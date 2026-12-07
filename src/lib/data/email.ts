@@ -302,6 +302,11 @@ export async function getFamilyEnquiries(status?: FamilyEnquiryStatus): Promise<
     converted_child_id: r.converted_child_id,
     notes: r.notes,
     created_at: r.created_at,
+    // Family-reported source (migration 0066); left undefined until that
+    // column exists so the screens know not to offer it yet.
+    ...("reported_source" in r
+      ? { reported_source: (r as any).reported_source ?? null, reported_source_detail: (r as any).reported_source_detail ?? null }
+      : {}),
   }));
 }
 

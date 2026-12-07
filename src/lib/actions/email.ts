@@ -16,7 +16,7 @@ import {
   getEmailMessageById,
   type EmailChildSearchResult,
 } from "@/lib/data/email";
-import type { EmailAttachment, EmailReminderKind, EmailMessage, EmailRecipientOption } from "@/lib/types";
+import type { EmailAttachment, EmailReminderKind, EmailMessage, EmailRecipientOption, EnquiryReportedSource } from "@/lib/types";
 
 const ATTACHMENTS_BUCKET = "email-attachments";
 
@@ -467,6 +467,9 @@ export async function createFamilyEnquiry(
     intendedRoomId?: string | null;
     intendedStartDate?: string | null;
     notes?: string | null;
+    /** What the family said about how they heard of Beach Kids (migration 0066). */
+    reportedSource?: EnquiryReportedSource | null;
+    reportedSourceDetail?: string | null;
   },
   opts?: { force?: boolean }
 ): Promise<CreateEnquiryResult> {
@@ -485,25 +488,57 @@ export async function createFamilyEnquiry(
 
   const supabase = createClient();
   const userId = await currentUserId();
-  const { data: created, error } = await supabase.from("family_enquiries")
-    .insert({
-      child_full_name: childFullName,
-      parent_full_name: parentFullName,
-      parent_email: parentEmail,
-      parent_phone: input.parentPhone?.trim() || null,
-      intended_room_id: input.intendedRoomId || null,
-      intended_start_date: input.intendedStartDate || null,
-      notes: input.notes?.trim() || null,
-      created_by: userId,
-    } as any)
-    .select("id")
-    .single<{ id: string }>();
+  const row: Record<string, unknown> = {
+    child_full_name: childFullName,
+    parent_full_name: parentFullName,
+    parent_email: parentEmail,
+    parent_phone: input.parentPhone?.trim() || null,
+    intended_room_id: input.intendedRoomId || null,
+    intended_start_date: input.intendedStartDate || null,
+    notes: input.notes?.trim() || null,
+    created_by: userId,
+  };
+  if (input.reportedSource) {
+    row.reported_source = input.reportedSource;
+    row.reported_source_detail = input.reportedSourceDetail?.trim() || null;
+  }
+  const insert = (r: Record<string, unknown>) => supabase.from("family_enquiries").insert(r as any).select("id").single<{ id: string }>();
+  let { data: created, error } = await insert(row);
+  if (error && /reported_source/.test(error.message) && "reported_source" in row) {
+    // Migration 0066 hasn't been run yet — save the enquiry without the source.
+    const { reported_source: _a, reported_source_detail: _b, ...rest } = row;
+    void _a;
+    void _b;
+    ({ data: created, error } = await insert(rest));
+  }
 
   if (error || !created) return { success: false, error: `Could not save this enquiry: ${error?.message ?? "unknown error"}` };
 
   revalidatePath("/email");
   revalidatePath("/email/enquiries");
   return { success: true, id: created.id };
+}
+
+const REPORTED_SOURCES: EnquiryReportedSource[] = ["facebook", "instagram", "google", "word_of_mouth", "drove_past", "other"];
+
+/** Records what the family said about how they heard of Beach Kids. This is
+ * their own answer — it's never filled in automatically. */
+export async function updateEnquiryReportedSource(id: string, source: EnquiryReportedSource | null, detail: string | null): Promise<UpdateDraftResult> {
+  if (source && !REPORTED_SOURCES.includes(source)) return { success: false, error: "Choose one of the listed answers." };
+  const supabase = createClient();
+  const { error } = await supabase
+    .from("family_enquiries")
+    .update({ reported_source: source, reported_source_detail: source ? detail?.trim() || null : null } as any)
+    .eq("id", id);
+  if (error) {
+    return {
+      success: false,
+      error: /reported_source/.test(error.message) ? "This needs the database update in migration 0066 before it can be saved." : `Couldn't save: ${error.message}`,
+    };
+  }
+  revalidatePath("/email/enquiries");
+  revalidatePath("/marketing");
+  return { success: true };
 }
 
 export async function updateFamilyEnquiryStatus(id: string, status: "enquiry" | "converted" | "dismissed"): Promise<UpdateDraftResult> {

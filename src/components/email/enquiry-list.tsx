@@ -6,7 +6,9 @@ import { useRouter } from "next/navigation";
 import { StatusPill } from "@/components/ui/status-pill";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FilterChips, SearchField } from "@/components/finances/finance-page";
-import { updateFamilyEnquiryStatus } from "@/lib/actions/email";
+import { updateEnquiryReportedSource, updateFamilyEnquiryStatus } from "@/lib/actions/email";
+import { ENQUIRY_SOURCES, enquirySourceLabel } from "@/lib/enquiry-source";
+import type { EnquiryReportedSource } from "@/lib/types";
 import { MESSAGE_STATUS } from "@/lib/email-format";
 import { fmtDate, fmtDateTime } from "@/lib/finance-format";
 import { cn } from "@/lib/utils";
@@ -59,8 +61,84 @@ function Actions({ e }: { e: EnquiryWithActivity }) {
   );
 }
 
+/** What the family said about how they heard of Beach Kids — recorded by
+ * staff, never filled in automatically. */
+function ReportedSource({ e }: { e: EnquiryWithActivity }) {
+  const router = useRouter();
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState<EnquiryReportedSource | "">(e.reported_source ?? "");
+  const [detail, setDetail] = useState(e.reported_source_detail ?? "");
+  const [state, setState] = useState<{ saving: boolean; error: string | null }>({ saving: false, error: null });
+  const label = enquirySourceLabel(e.reported_source);
+
+  if (!editing) {
+    return (
+      <span className="flex flex-wrap items-center gap-2">
+        <span>
+          {label ? `${label}${e.reported_source_detail ? ` — “${e.reported_source_detail}”` : ""}` : "Not recorded"}
+          {label && <span className="text-charcoal/70"> (as the family said)</span>}
+        </span>
+        <button type="button" className="text-sm font-medium text-lilac-700 underline-offset-4 hover:underline" onClick={() => setEditing(true)}>
+          {label ? "Change" : "Record answer"}
+        </button>
+      </span>
+    );
+  }
+  return (
+    <span className="flex flex-col gap-2">
+      <span className="flex flex-wrap gap-2">
+        <label htmlFor={`src-${e.id}`} className="sr-only">
+          How they heard about Beach Kids
+        </label>
+        <select id={`src-${e.id}`} className="input max-w-xs" value={value} onChange={(ev) => setValue(ev.target.value as EnquiryReportedSource | "")}>
+          <option value="">Not asked</option>
+          {ENQUIRY_SOURCES.map((s) => (
+            <option key={s.value} value={s.value}>
+              {s.label}
+            </option>
+          ))}
+        </select>
+        {value && (
+          <>
+            <label htmlFor={`src-d-${e.id}`} className="sr-only">
+              In their words
+            </label>
+            <input id={`src-d-${e.id}`} className="input max-w-xs" placeholder="In their words (optional)" value={detail} onChange={(ev) => setDetail(ev.target.value)} />
+          </>
+        )}
+      </span>
+      <span className="flex gap-2">
+        <button
+          type="button"
+          className="btn-secondary px-3 py-1.5"
+          disabled={state.saving}
+          onClick={async () => {
+            setState({ saving: true, error: null });
+            const res = await updateEnquiryReportedSource(e.id, value || null, detail || null);
+            setState({ saving: false, error: res.success ? null : res.error });
+            if (res.success) {
+              setEditing(false);
+              router.refresh();
+            }
+          }}
+        >
+          {state.saving ? "Saving…" : "Save"}
+        </button>
+        <button type="button" className="btn-ghost px-3 py-1.5" onClick={() => setEditing(false)}>
+          Cancel
+        </button>
+      </span>
+      {state.error && (
+        <span role="alert" className="text-sm text-charcoal">
+          {state.error}
+        </span>
+      )}
+    </span>
+  );
+}
+
 /** Enquiries from prospective families, with their emails and follow-up actions. */
-export function EnquiryList({ enquiries, initialOpen }: { enquiries: EnquiryWithActivity[]; initialOpen: string | null }) {
+export function EnquiryList({ enquiries, initialOpen, sourceSupported = false }: { enquiries: EnquiryWithActivity[]; initialOpen: string | null; sourceSupported?: boolean }) {
   const [filter, setFilter] = useState<Filter>(() => {
     const e = enquiries.find((x) => x.id === initialOpen);
     return e && e.status !== "enquiry" ? "all" : "enquiry";
@@ -131,6 +209,14 @@ export function EnquiryList({ enquiries, initialOpen }: { enquiries: EnquiryWith
                         <dd className="text-charcoal">{e.intended_room_name ?? "Not recorded"}</dd>
                         <dt className="text-charcoal/70">Hoped start</dt>
                         <dd className="text-charcoal">{e.intended_start_date ? fmtDate(e.intended_start_date) : "Not recorded"}</dd>
+                        {sourceSupported && (
+                          <>
+                            <dt className="text-charcoal/70">Heard about us</dt>
+                            <dd className="text-charcoal">
+                              <ReportedSource e={e} />
+                            </dd>
+                          </>
+                        )}
                         {e.notes && (
                           <>
                             <dt className="text-charcoal/70">Notes</dt>

@@ -5,13 +5,20 @@ import { randomUUID } from "crypto";
 import { createClient } from "@/lib/supabase/server";
 import { validateMediaForPlatforms } from "@/lib/marketing/media-validation";
 import { encryptToken, decryptToken } from "@/lib/marketing/token-crypto";
+import { debugToken } from "@/lib/marketing/meta-graph";
 import { publishMarketingPost } from "@/lib/cron/marketing-publisher";
-import { searchChildrenForMarketingTagging } from "@/lib/data/marketing";
+import { getIdeaGuidance, getMarketingConnections, getMarketingPostById, searchChildrenForMarketingTagging } from "@/lib/data/marketing";
+import { postChecks, type PostCheck } from "@/lib/marketing/readiness";
+import { nzWallTimeToUtcIso } from "@/lib/marketing/timezone";
+import { imageSizeFromBytes } from "@/lib/marketing/image-size";
 import type { MarketingPlatform, MarketingMediaConsentSource } from "@/lib/types";
 import type { MarketingOauthPendingPage } from "@/lib/supabase/database.types";
 
 const MEDIA_BUCKET = process.env.NEXT_PUBLIC_MARKETING_MEDIA_BUCKET || "marketing-media";
 const ALLOWED_MEDIA_TYPES = new Set(["image/png", "image/jpeg", "image/jpg", "image/webp", "video/mp4", "video/quicktime"]);
+const EDITABLE = ["draft", "failed"];
+
+export type MarketingActionResult<T = object> = ({ ok: true } & T) | { ok: false; error: string; blockers?: PostCheck[] };
 
 async function currentUserId(): Promise<string | null> {
   const supabase = createClient();
@@ -22,299 +29,507 @@ async function currentUserId(): Promise<string | null> {
 }
 
 function revalidateMarketingPaths(postId?: string) {
-  revalidatePath("/marketing");
-  revalidatePath("/marketing/calendar");
-  revalidatePath("/marketing/drafts");
-  revalidatePath("/marketing/published");
-  revalidatePath("/marketing/connections");
+  for (const p of ["/marketing", "/marketing/planner", "/marketing/posts", "/marketing/ideas", "/marketing/settings"]) revalidatePath(p);
   if (postId) revalidatePath(`/marketing/posts/${postId}`);
 }
 
+function missingColumn(error: { message?: string; code?: string } | null, column: string) {
+  return Boolean(error && (error.code === "PGRST204" || error.code === "42703") && (error.message ?? "").includes(column));
+}
+
+async function editableStatus(postId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const supabase = createClient();
+  const { data } = await supabase.from("marketing_posts").select("status").eq("id", postId).maybeSingle();
+  if (!data) return { ok: false, error: "This post no longer exists." };
+  if (!EDITABLE.includes(data.status)) {
+    return { ok: false, error: data.status === "scheduled" ? "This post is scheduled. Move it back to drafts to change it." : "This post can't be changed now." };
+  }
+  return { ok: true };
+}
+
 // ---------------------------------------------------------------------------
-// Posts
+// Drafts
 // ---------------------------------------------------------------------------
 
-export async function createDraftPost(input: { caption?: string; platforms?: MarketingPlatform[]; suggestionKey?: string }): Promise<{ id: string }> {
+export type SaveDraftInput = {
+  id: string | null;
+  title: string;
+  caption: string;
+  captionFacebook: string | null;
+  captionInstagram: string | null;
+  platforms: MarketingPlatform[];
+  /** Target date (NZ, YYYY-MM-DD) and time (HH:MM). Saving a date makes a
+   * planned draft — it never schedules or publishes anything. */
+  plannedDate: string | null;
+  plannedTime: string | null;
+  suggestionKey?: string | null;
+};
+
+/** Creates or updates a draft. New posts aren't created until the first
+ * save, so opening "Create post" and leaving doesn't leave an empty draft. */
+export async function saveMarketingDraft(input: SaveDraftInput): Promise<MarketingActionResult<{ id: string; titleSaved: boolean }>> {
+  const platforms = (["facebook", "instagram"] as const).filter((p) => input.platforms.includes(p));
+  if (platforms.length === 0) return { ok: false, error: "Choose Facebook, Instagram or both." };
+  if (input.plannedDate && !/^\d{4}-\d{2}-\d{2}$/.test(input.plannedDate)) return { ok: false, error: "That date isn't valid." };
+  if (input.plannedTime && !/^\d{2}:\d{2}$/.test(input.plannedTime)) return { ok: false, error: "That time isn't valid." };
+
+  const fields: Record<string, unknown> = {
+    title: input.title.trim() || null,
+    caption: input.caption,
+    caption_facebook: input.captionFacebook && input.captionFacebook.trim() ? input.captionFacebook : null,
+    caption_instagram: input.captionInstagram && input.captionInstagram.trim() ? input.captionInstagram : null,
+    platforms,
+    scheduled_at: input.plannedDate ? nzWallTimeToUtcIso(input.plannedDate, input.plannedTime || "09:00") : null,
+  };
+
   const supabase = createClient();
-  const userId = await currentUserId();
-  const { data, error } = await supabase
-    .from("marketing_posts")
-    .insert({
-      caption: input.caption ?? "",
-      platforms: input.platforms ?? ["facebook", "instagram"],
-      suggestion_key: input.suggestionKey ?? null,
-      created_by: userId,
-    } as any)
-    .select("id")
-    .single<{ id: string }>();
-  if (error || !data) throw new Error(`Could not create draft: ${error?.message}`);
-  revalidateMarketingPaths();
-  return { id: data.id };
+  const write = async (f: Record<string, unknown>) => {
+    if (input.id) {
+      return (supabase.from("marketing_posts") as any).update(f).eq("id", input.id).in("status", EDITABLE).select("id");
+    }
+    return (supabase.from("marketing_posts") as any)
+      .insert({ ...f, status: "draft", suggestion_key: input.suggestionKey ?? null, created_by: await currentUserId() })
+      .select("id");
+  };
+
+  let titleSaved = true;
+  let { data, error } = await write(fields);
+  if (missingColumn(error, "title")) {
+    // Migration 0066 hasn't been run yet — save everything except the title.
+    const { title: _omit, ...rest } = fields;
+    void _omit;
+    titleSaved = false;
+    ({ data, error } = await write(rest));
+  }
+  if (error) return { ok: false, error: `Couldn't save: ${error.message}` };
+  if (!data || data.length === 0) {
+    const check = input.id ? await editableStatus(input.id) : null;
+    return { ok: false, error: check && !check.ok ? check.error : "Couldn't save this post." };
+  }
+  const id = data[0].id as string;
+  revalidateMarketingPaths(id);
+  return { ok: true, id, titleSaved };
+}
+
+/** Older entry point kept for compatibility: creates an empty draft. */
+export async function createDraftPost(input: { caption?: string; platforms?: MarketingPlatform[]; suggestionKey?: string }): Promise<{ id: string }> {
+  const res = await saveMarketingDraft({
+    id: null,
+    title: "",
+    caption: input.caption ?? "",
+    captionFacebook: null,
+    captionInstagram: null,
+    platforms: input.platforms ?? ["facebook", "instagram"],
+    plannedDate: null,
+    plannedTime: null,
+    suggestionKey: input.suggestionKey ?? null,
+  });
+  if (!res.ok) throw new Error(res.error);
+  return { id: res.id };
 }
 
 export async function updatePostContent(
   postId: string,
-  fields: {
-    caption?: string;
-    caption_facebook?: string | null;
-    caption_instagram?: string | null;
-    platforms?: MarketingPlatform[];
-  }
-) {
+  fields: { caption?: string; caption_facebook?: string | null; caption_instagram?: string | null; platforms?: MarketingPlatform[] }
+): Promise<MarketingActionResult> {
+  const check = await editableStatus(postId);
+  if (!check.ok) return check;
   const supabase = createClient();
-  const { error } = await (supabase.from("marketing_posts") as any).update(fields as any).eq("id", postId);
-  if (error) throw new Error(`Could not save post: ${error.message}`);
+  const { error } = await (supabase.from("marketing_posts") as any).update(fields).eq("id", postId);
+  if (error) return { ok: false, error: `Couldn't save: ${error.message}` };
   revalidateMarketingPaths(postId);
+  return { ok: true };
 }
 
-export async function deleteDraftPost(postId: string) {
+/** Deletes a draft and its media. A post that has gone out anywhere is
+ * kept, so the record of what was published isn't lost. */
+export async function deleteDraftPost(postId: string): Promise<MarketingActionResult> {
   const supabase = createClient();
   const { data: post } = await supabase.from("marketing_posts").select("status").eq("id", postId).maybeSingle();
-  if (post && post.status !== "draft" && post.status !== "failed") {
-    throw new Error("Only drafts (or failed posts) can be deleted — cancel a scheduled post first.");
+  if (!post) return { ok: true };
+  const { data: results } = await supabase.from("marketing_post_platform_results").select("status").eq("post_id", postId);
+  if (!EDITABLE.includes(post.status) || (results ?? []).some((r: any) => r.status === "published" || r.status === "publishing")) {
+    return { ok: false, error: "Only drafts that haven't been published anywhere can be deleted." };
   }
   const { data: mediaRows } = await supabase.from("marketing_post_media").select("storage_path").eq("post_id", postId);
-  if (mediaRows && mediaRows.length > 0) {
-    await supabase.storage.from(MEDIA_BUCKET).remove(mediaRows.map((m) => m.storage_path));
-  }
   const { error } = await supabase.from("marketing_posts").delete().eq("id", postId);
-  if (error) throw new Error(`Could not delete post: ${error.message}`);
+  if (error) return { ok: false, error: `Couldn't delete: ${error.message}` };
+  if (mediaRows && mediaRows.length > 0) await supabase.storage.from(MEDIA_BUCKET).remove(mediaRows.map((m: any) => m.storage_path));
   revalidateMarketingPaths();
+  return { ok: true };
 }
 
 // ---------------------------------------------------------------------------
-// Media upload / tagging / photo-permission review
+// Media
 // ---------------------------------------------------------------------------
 
-/** Thin "use server" wrapper so the Create/Edit post screen's child-tagging
- * search box (a Client Component) can call the data layer without
- * importing a server-only module directly into the client bundle. */
 export async function searchMarketingChildren(query: string) {
   return searchChildrenForMarketingTagging(query);
 }
 
-function safeMediaPath(postId: string, file: File) {
-  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-  return `${postId}/${randomUUID()}-${safeName}`;
+function safeMediaPath(postId: string, name: string) {
+  return `${postId}/${randomUUID()}-${name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
 }
 
-export type UploadPostMediaResult =
-  | { success: true; mediaId: string; url: string; warnings: string[] }
-  | { success: false; errors: string[] };
+export type UploadPostMediaResult = { success: true; mediaId: string; url: string; warnings: string[] } | { success: false; errors: string[] };
 
+/** Uploads a photo or video. With `replaceMediaId` in the form data, the
+ * old file is removed only after the new one is safely stored. A new file
+ * always resets the "who's pictured" review — it hasn't been checked. */
 export async function uploadPostMedia(postId: string, formData: FormData, platforms: MarketingPlatform[]): Promise<UploadPostMediaResult> {
+  const check = await editableStatus(postId);
+  if (!check.ok) return { success: false, errors: [check.error] };
   const file = formData.get("file") as File | null;
   if (!file || file.size === 0) return { success: false, errors: ["Choose a photo or video to upload."] };
   if (!ALLOWED_MEDIA_TYPES.has(file.type)) {
-    return { success: false, errors: [`Unsupported file type (${file.type || "unknown"}). Use JPEG, PNG, WEBP, MP4 or MOV.`] };
+    return { success: false, errors: [`${file.type || "This file type"} isn't supported. Use JPEG, PNG, MP4 or MOV.`] };
   }
-
   const mediaType: "image" | "video" = file.type.startsWith("video/") ? "video" : "image";
-  const { errors, warnings } = validateMediaForPlatforms(
-    { mediaType, mimeType: file.type, fileSize: file.size, durationSeconds: null },
-    platforms
-  );
+  const num = (k: string) => {
+    const v = Number(formData.get(k));
+    return Number.isFinite(v) && v > 0 ? v : null;
+  };
+  const durationSeconds = num("durationSeconds");
+  const { errors } = validateMediaForPlatforms({ mediaType, mimeType: file.type, fileSize: file.size, durationSeconds }, platforms);
   if (errors.length > 0) return { success: false, errors };
 
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const measured = mediaType === "image" ? imageSizeFromBytes(bytes) : null;
+  const width = measured?.width ?? (num("width") ? Math.round(num("width")!) : null);
+  const height = measured?.height ?? (num("height") ? Math.round(num("height")!) : null);
+
   const supabase = createClient();
-  const storagePath = safeMediaPath(postId, file);
-  const arrayBuffer = await file.arrayBuffer();
-  const { error: uploadError } = await supabase.storage.from(MEDIA_BUCKET).upload(storagePath, arrayBuffer, {
-    contentType: file.type,
-    upsert: false,
-  });
+  const storagePath = safeMediaPath(postId, file.name || (mediaType === "image" ? "image.jpg" : "video.mp4"));
+  const { error: uploadError } = await supabase.storage.from(MEDIA_BUCKET).upload(storagePath, bytes, { contentType: file.type, upsert: false });
   if (uploadError) return { success: false, errors: [`Upload failed: ${uploadError.message}`] };
 
-  const { data: existing } = await supabase
+  const { data: row, error: insertError } = await supabase
     .from("marketing_post_media")
-    .select("sort_order")
-    .eq("post_id", postId)
-    .order("sort_order", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  const nextSortOrder = (existing?.sort_order ?? -1) + 1;
-
-  const { data: mediaRow, error: insertError } = await supabase
-    .from("marketing_post_media")
-    .insert({
-      post_id: postId,
-      storage_path: storagePath,
-      media_type: mediaType,
-      mime_type: file.type,
-      file_size: file.size,
-      sort_order: nextSortOrder,
-    } as any)
+    .insert({ post_id: postId, storage_path: storagePath, media_type: mediaType, mime_type: file.type, file_size: file.size, width, height, duration_seconds: durationSeconds, sort_order: 0 } as any)
     .select("id")
     .single<{ id: string }>();
-
-  if (insertError || !mediaRow) {
+  if (insertError || !row) {
     await supabase.storage.from(MEDIA_BUCKET).remove([storagePath]);
-    return { success: false, errors: [`Could not save the upload: ${insertError?.message}`] };
+    return { success: false, errors: [`Couldn't save the upload: ${insertError?.message}`] };
   }
 
-  // A new photo/video resets the review flag — it hasn't been checked yet.
-  await (supabase.from("marketing_posts") as any).update({ photo_permission_reviewed: false } as any).eq("id", postId);
+  // One photo or video per post: remove whatever was there before.
+  const { data: others } = await supabase.from("marketing_post_media").select("id, storage_path").eq("post_id", postId).neq("id", row.id);
+  if (others && others.length > 0) {
+    await supabase.from("marketing_post_media").delete().in("id", others.map((o: any) => o.id));
+    await supabase.storage.from(MEDIA_BUCKET).remove(others.map((o: any) => o.storage_path));
+  }
+  await (supabase.from("marketing_posts") as any).update({ photo_permission_reviewed: false }).eq("id", postId);
 
   revalidateMarketingPaths(postId);
-  const { data: publicUrl } = supabase.storage.from(MEDIA_BUCKET).getPublicUrl(storagePath);
-  return { success: true, mediaId: mediaRow.id, url: publicUrl.publicUrl, warnings };
+  return { success: true, mediaId: row.id, url: supabase.storage.from(MEDIA_BUCKET).getPublicUrl(storagePath).data.publicUrl, warnings: [] };
 }
 
-export async function removePostMedia(mediaId: string, postId: string) {
+export async function removePostMedia(mediaId: string, postId: string): Promise<MarketingActionResult> {
+  const check = await editableStatus(postId);
+  if (!check.ok) return check;
   const supabase = createClient();
-  const { data: media } = await supabase.from("marketing_post_media").select("storage_path").eq("id", mediaId).maybeSingle();
-  if (media) await supabase.storage.from(MEDIA_BUCKET).remove([media.storage_path]);
-  await supabase.from("marketing_post_media").delete().eq("id", mediaId);
+  const { data: media } = await supabase.from("marketing_post_media").select("storage_path").eq("id", mediaId).eq("post_id", postId).maybeSingle();
+  if (!media) return { ok: true };
+  const { error } = await supabase.from("marketing_post_media").delete().eq("id", mediaId);
+  if (error) return { ok: false, error: `Couldn't remove: ${error.message}` };
+  await supabase.storage.from(MEDIA_BUCKET).remove([media.storage_path]);
+  await (supabase.from("marketing_posts") as any).update({ photo_permission_reviewed: false }).eq("id", postId);
   revalidateMarketingPaths(postId);
+  return { ok: true };
 }
 
-/** Tags a real child as appearing in this media, snapshotting their
- * current marketing_photo_consent as `consent_source` — never assumes
- * permission. consent_confirmed only becomes true via
- * setMediaChildConsentConfirmed, below, a separate explicit step. */
-export async function tagChildOnMedia(mediaId: string, postId: string, childId: string) {
+// ---------------------------------------------------------------------------
+// Who's pictured — permission comes from each child's profile, never from
+// uploading or tagging.
+// ---------------------------------------------------------------------------
+
+async function recomputeReviewed(postId: string) {
+  const supabase = createClient();
+  const { data: media } = await supabase.from("marketing_post_media").select("id").eq("post_id", postId);
+  const ids = (media ?? []).map((m: any) => m.id);
+  if (ids.length === 0) return;
+  const { data: tags } = await supabase.from("marketing_post_media_children").select("child_id, consent_confirmed").in("media_id", ids);
+  if (!tags || tags.length === 0) {
+    await (supabase.from("marketing_posts") as any).update({ photo_permission_reviewed: false }).eq("id", postId);
+    return;
+  }
+  const childIds = tags.map((t: any) => t.child_id).filter(Boolean);
+  const { data: kids } = await supabase.from("children").select("id, marketing_photo_consent").in("id", childIds);
+  const ok = new Set<string>((kids ?? []).filter((k: any) => k.marketing_photo_consent === true).map((k: any) => k.id as string));
+  const allGood = tags.every((t: any) => t.consent_confirmed && ok.has(t.child_id));
+  await (supabase.from("marketing_posts") as any).update({ photo_permission_reviewed: allGood }).eq("id", postId);
+}
+
+/** "No children pictured" — for artwork, buildings or staff-only photos. */
+export async function setNoChildrenPictured(postId: string, noChildren: boolean): Promise<MarketingActionResult> {
+  const check = await editableStatus(postId);
+  if (!check.ok) return check;
+  const supabase = createClient();
+  if (noChildren) {
+    const { data: media } = await supabase.from("marketing_post_media").select("id").eq("post_id", postId);
+    const ids = (media ?? []).map((m: any) => m.id);
+    if (ids.length === 0) return { ok: false, error: "Add a photo or video first." };
+    const { data: tags } = await supabase.from("marketing_post_media_children").select("id").in("media_id", ids);
+    if ((tags ?? []).length > 0) return { ok: false, error: "Remove the tagged children first, or keep “Children are pictured”." };
+  }
+  const { error } = await (supabase.from("marketing_posts") as any).update({ photo_permission_reviewed: noChildren }).eq("id", postId);
+  if (error) return { ok: false, error: error.message };
+  revalidateMarketingPaths(postId);
+  return { ok: true };
+}
+
+export async function tagChildOnMedia(mediaId: string, postId: string, childId: string): Promise<MarketingActionResult> {
+  const check = await editableStatus(postId);
+  if (!check.ok) return check;
   const supabase = createClient();
   const { data: child } = await supabase.from("children").select("marketing_photo_consent").eq("id", childId).maybeSingle();
   const consentSource: MarketingMediaConsentSource =
     child?.marketing_photo_consent === true ? "on_file" : child?.marketing_photo_consent === false ? "declined" : "unknown";
-
   const { error } = await supabase
     .from("marketing_post_media_children")
-    .upsert({ media_id: mediaId, child_id: childId, consent_source: consentSource, consent_confirmed: false } as any, {
-      onConflict: "media_id,child_id",
-    });
-  if (error) throw new Error(`Could not tag child: ${error.message}`);
-  await (supabase.from("marketing_posts") as any).update({ photo_permission_reviewed: false } as any).eq("id", postId);
+    .upsert({ media_id: mediaId, child_id: childId, consent_source: consentSource, consent_confirmed: false } as any, { onConflict: "media_id,child_id" });
+  if (error) return { ok: false, error: `Couldn't tag: ${error.message}` };
+  await (supabase.from("marketing_posts") as any).update({ photo_permission_reviewed: false }).eq("id", postId);
   revalidateMarketingPaths(postId);
+  return { ok: true };
 }
 
-export async function untagChildFromMedia(mediaId: string, childId: string, postId: string) {
+export async function untagChildFromMedia(mediaId: string, childId: string, postId: string): Promise<MarketingActionResult> {
+  const check = await editableStatus(postId);
+  if (!check.ok) return check;
   const supabase = createClient();
   await supabase.from("marketing_post_media_children").delete().eq("media_id", mediaId).eq("child_id", childId);
+  await recomputeReviewed(postId);
   revalidateMarketingPaths(postId);
+  return { ok: true };
 }
 
-/** The actual, explicit "yes, we've checked, this child can be in this
- * post" tick — set this true only after really checking, per the brief.
- * Even when consent_source was already 'on_file' at tag time, this still
- * has to be ticked separately here; nothing becomes true on its own. */
-export async function setMediaChildConsentConfirmed(mediaId: string, childId: string, postId: string, confirmed: boolean) {
+/** Confirms a tagged child can appear in this post. Refused unless the
+ * child's profile records public-media permission. */
+export async function setMediaChildConsentConfirmed(mediaId: string, childId: string, postId: string, confirmed: boolean): Promise<MarketingActionResult> {
+  const check = await editableStatus(postId);
+  if (!check.ok) return check;
   const supabase = createClient();
+  if (confirmed) {
+    const { data: child } = await supabase.from("children").select("marketing_photo_consent").eq("id", childId).maybeSingle();
+    if (child?.marketing_photo_consent !== true) {
+      return { ok: false, error: "This child's profile doesn't record public-media permission, so they can't be confirmed for a post." };
+    }
+  }
   const { error } = await supabase
     .from("marketing_post_media_children")
-    .update({ consent_confirmed: confirmed } as any)
+    .update({ consent_confirmed: confirmed, consent_source: confirmed ? "on_file" : undefined } as any)
     .eq("media_id", mediaId)
     .eq("child_id", childId);
-  if (error) throw new Error(`Could not save permission review: ${error.message}`);
+  if (error) return { ok: false, error: `Couldn't save: ${error.message}` };
+  await recomputeReviewed(postId);
   revalidateMarketingPaths(postId);
+  return { ok: true };
 }
 
-/** The Create/Edit post screen's "Photo permissions checked" tick (see the
- * reference mockup). Refuses to set true while any tagged child on this
- * post still has consent_confirmed = false, so this can never be ticked
- * past a real unresolved tag. */
-export async function setPhotoPermissionReviewed(postId: string, reviewed: boolean) {
-  const supabase = createClient();
-  if (reviewed) {
-    const { data: media } = await supabase.from("marketing_post_media").select("id").eq("post_id", postId);
-    const mediaIds = (media ?? []).map((m) => m.id);
-    if (mediaIds.length > 0) {
-      const { data: tags } = await supabase.from("marketing_post_media_children").select("consent_confirmed").in("media_id", mediaIds);
-      const unresolved = (tags ?? []).some((t) => !t.consent_confirmed);
-      if (unresolved) throw new Error("Every child tagged in this post's photos/video needs permission confirmed first.");
-    }
-  }
-  const { error } = await (supabase.from("marketing_posts") as any).update({ photo_permission_reviewed: reviewed } as any).eq("id", postId);
-  if (error) throw new Error(error.message);
+/** Older entry point kept for compatibility. */
+export async function setPhotoPermissionReviewed(postId: string, reviewed: boolean): Promise<MarketingActionResult> {
+  if (!reviewed) return setNoChildrenPictured(postId, false);
+  await recomputeReviewed(postId);
   revalidateMarketingPaths(postId);
+  return { ok: true };
 }
 
 // ---------------------------------------------------------------------------
-// Scheduling / publishing
+// Scheduling and publishing
 // ---------------------------------------------------------------------------
 
-async function assertCanSchedule(postId: string) {
+async function ensureResultRows(postId: string, platforms: MarketingPlatform[]) {
   const supabase = createClient();
-  const { data: post } = await supabase.from("marketing_posts").select("*").eq("id", postId).maybeSingle();
-  if (!post) throw new Error("Post not found.");
-  if (!post.caption?.trim() && !post.caption_facebook?.trim() && !post.caption_instagram?.trim()) {
-    throw new Error("Add a caption before scheduling.");
-  }
-  if (!post.photo_permission_reviewed) {
-    const { data: media } = await supabase.from("marketing_post_media").select("id").eq("post_id", postId);
-    const mediaIds = (media ?? []).map((m: any) => m.id);
-    if (mediaIds.length > 0) {
-      const { data: tags } = await supabase.from("marketing_post_media_children").select("id").in("media_id", mediaIds);
-      if ((tags ?? []).length > 0) {
-        throw new Error('Tick "Photo permissions checked" before scheduling — this post has a tagged child.');
-      }
-    }
-  }
-  return post;
-}
-
-async function ensurePlatformResultRows(postId: string, platforms: MarketingPlatform[]) {
-  const supabase = createClient();
+  await supabase.from("marketing_post_platform_results").delete().eq("post_id", postId).neq("status", "published");
   for (const platform of platforms) {
-    await supabase.from("marketing_post_platform_results").upsert({ post_id: postId, platform, status: "pending" } as any, { onConflict: "post_id,platform" });
+    await supabase.from("marketing_post_platform_results").upsert({ post_id: postId, platform, status: "pending", error_message: null } as any, { onConflict: "post_id,platform" });
   }
 }
 
-export async function schedulePost(postId: string, scheduledAtIso: string) {
-  const post = await assertCanSchedule(postId);
+/** The explicit authorisation step. Re-checks everything against current
+ * data on the server, then marks the post scheduled. */
+export async function schedulePost(postId: string, scheduledAtIso?: string): Promise<MarketingActionResult<{ scheduledAt: string }>> {
   const supabase = createClient();
-  const { error } = await (supabase.from("marketing_posts") as any)
-    .update({ status: "scheduled", scheduled_at: scheduledAtIso } as any)
-    .eq("id", postId);
-  if (error) throw new Error(error.message);
-  await ensurePlatformResultRows(postId, post.platforms);
+  if (scheduledAtIso) {
+    const check = await editableStatus(postId);
+    if (!check.ok) return check;
+    await (supabase.from("marketing_posts") as any).update({ scheduled_at: scheduledAtIso }).eq("id", postId).eq("status", "draft");
+  }
+  const [post, connections] = await Promise.all([getMarketingPostById(postId), getMarketingConnections()]);
+  if (!post) return { ok: false, error: "This post no longer exists." };
+  if (post.status !== "draft") return { ok: false, error: "Only drafts can be scheduled." };
+  const blockers = postChecks(post, { connections, mode: "schedule" });
+  if (blockers.length > 0) return { ok: false, error: "This post can't be scheduled yet.", blockers };
+
+  const { data, error } = await (supabase.from("marketing_posts") as any).update({ status: "scheduled" }).eq("id", postId).eq("status", "draft").select("id");
+  if (error) return { ok: false, error: error.message };
+  if (!data || data.length === 0) return { ok: false, error: "This post changed while you were reviewing it. Reload and try again." };
+  await ensureResultRows(postId, post.platforms);
   revalidateMarketingPaths(postId);
+  return { ok: true, scheduledAt: post.scheduledAt! };
 }
 
-/** "Publish now" — schedules for the current instant and immediately
- * attempts the publish in the same request, rather than waiting for the
- * next Vercel Cron tick, so the person doing it gets to see the result. */
-export async function publishPostNow(postId: string) {
-  await schedulePost(postId, new Date().toISOString());
+/** Publishes straight away, then reports what actually happened. */
+export async function publishPostNow(postId: string): Promise<MarketingActionResult<{ status: string }>> {
+  const [post, connections] = await Promise.all([getMarketingPostById(postId), getMarketingConnections()]);
+  if (!post) return { ok: false, error: "This post no longer exists." };
+  if (post.status !== "draft") return { ok: false, error: "Only drafts can be published from here." };
+  const blockers = postChecks(post, { connections, mode: "publish_now" });
+  if (blockers.length > 0) return { ok: false, error: "This post can't be published yet.", blockers };
+
+  const supabase = createClient();
+  const { data } = await (supabase.from("marketing_posts") as any)
+    .update({ status: "scheduled", scheduled_at: new Date().toISOString() })
+    .eq("id", postId)
+    .eq("status", "draft")
+    .select("id");
+  if (!data || data.length === 0) return { ok: false, error: "This post changed while you were reviewing it. Reload and try again." };
+  await ensureResultRows(postId, post.platforms);
   await publishMarketingPost(postId);
+  const { data: after } = await supabase.from("marketing_posts").select("status").eq("id", postId).maybeSingle();
   revalidateMarketingPaths(postId);
+  return { ok: true, status: after?.status ?? "publishing" };
 }
 
-export async function cancelScheduledPost(postId: string) {
+/** Takes a scheduled post back to a planned draft (its date is kept). */
+export async function cancelScheduledPost(postId: string): Promise<MarketingActionResult> {
   const supabase = createClient();
-  const { data: post } = await supabase.from("marketing_posts").select("status").eq("id", postId).maybeSingle();
-  if (!post || post.status !== "scheduled") throw new Error("Only a still-scheduled post can be cancelled.");
-  const { error } = await (supabase.from("marketing_posts") as any).update({ status: "draft", scheduled_at: null } as any).eq("id", postId);
-  if (error) throw new Error(error.message);
-  await supabase.from("marketing_post_platform_results").delete().eq("post_id", postId);
+  const { data, error } = await (supabase.from("marketing_posts") as any).update({ status: "draft" }).eq("id", postId).eq("status", "scheduled").select("id");
+  if (error) return { ok: false, error: error.message };
+  if (!data || data.length === 0) return { ok: false, error: "This post is no longer scheduled — it may already be publishing." };
+  await supabase.from("marketing_post_platform_results").delete().eq("post_id", postId).eq("status", "pending");
   revalidateMarketingPaths(postId);
+  return { ok: true };
 }
 
-/** Retries ONLY the given platform — per the brief, "if one platform
- * succeeds and the other fails, retry only the failed platform." */
-export async function retryFailedPlatform(postId: string, platform: MarketingPlatform) {
+/** Retries ONE failed destination. A destination that already published is
+ * never touched, so nothing is posted twice. */
+export async function retryFailedPlatform(postId: string, platform: MarketingPlatform): Promise<MarketingActionResult<{ status: string }>> {
   const supabase = createClient();
-  await (supabase.from("marketing_post_platform_results") as any)
-    .update({ status: "pending", error_message: null } as any)
+  const { data } = await (supabase.from("marketing_post_platform_results") as any)
+    .update({ status: "pending", error_message: null })
     .eq("post_id", postId)
-    .eq("platform", platform);
+    .eq("platform", platform)
+    .eq("status", "failed")
+    .select("id");
+  if (!data || data.length === 0) return { ok: false, error: "There's no failed attempt to retry for that account." };
   await publishMarketingPost(postId, [platform]);
+  const { data: result } = await supabase.from("marketing_post_platform_results").select("status, error_message").eq("post_id", postId).eq("platform", platform).maybeSingle();
   revalidateMarketingPaths(postId);
+  return { ok: true, status: result?.status ?? "failed" };
 }
 
-// ---------------------------------------------------------------------------
-// Suggestions
-// ---------------------------------------------------------------------------
-
-export async function dismissSuggestion(key: string) {
+/** For a destination stuck at "publishing" (the run stopped part-way):
+ * after checking the platform, record what's really there. */
+export async function resolveStalledPlatform(postId: string, platform: MarketingPlatform, foundOnPlatform: boolean): Promise<MarketingActionResult> {
   const supabase = createClient();
-  const userId = await currentUserId();
-  await supabase.from("marketing_dismissed_suggestions").upsert({ suggestion_key: key, dismissed_by: userId } as any);
-  revalidateMarketingPaths();
+  const update = foundOnPlatform
+    ? { status: "published", published_at: new Date().toISOString(), error_message: "Confirmed on the platform by a staff member; no link was recorded." }
+    : { status: "failed", error_message: "Publishing stopped part-way. Checked and not found on the platform, so it can be retried." };
+  const { data } = await (supabase.from("marketing_post_platform_results") as any).update(update).eq("post_id", postId).eq("platform", platform).eq("status", "publishing").select("id");
+  if (!data || data.length === 0) return { ok: false, error: "That account isn't stuck any more. Reload to see its current state." };
+  const { data: rows } = await supabase.from("marketing_post_platform_results").select("platform, status").eq("post_id", postId);
+  const { data: post } = await supabase.from("marketing_posts").select("platforms").eq("id", postId).maybeSingle();
+  const platforms = (post?.platforms ?? []) as MarketingPlatform[];
+  const all = platforms.every((p) => (rows ?? []).some((r: any) => r.platform === p && r.status === "published"));
+  const inFlight = (rows ?? []).some((r: any) => r.status === "pending" || r.status === "publishing");
+  if (all) await (supabase.from("marketing_posts") as any).update({ status: "published", published_at: new Date().toISOString() }).eq("id", postId);
+  else if (!inFlight) await (supabase.from("marketing_posts") as any).update({ status: "failed" }).eq("id", postId);
+  revalidateMarketingPaths(postId);
+  return { ok: true };
 }
 
+// ---------------------------------------------------------------------------
+// Ideas
+// ---------------------------------------------------------------------------
+
+/** Starts a draft from an idea. The caption holds only confirmed facts
+ * (often nothing); the idea's guidance stays beside the editor. */
+export async function createDraftFromIdea(key: string): Promise<MarketingActionResult<{ id: string }>> {
+  const idea = await getIdeaGuidance(key);
+  if (!idea || idea.actionHref) return { ok: false, error: "That idea isn't available any more." };
+  const supabase = createClient();
+  const { data: existing } = await supabase.from("marketing_posts").select("id").eq("suggestion_key", key).limit(1);
+  if (existing && existing.length > 0) return { ok: true, id: existing[0].id as string };
+  const res = await saveMarketingDraft({
+    id: null,
+    title: idea.draftTitle,
+    caption: idea.startCaption,
+    captionFacebook: null,
+    captionInstagram: null,
+    platforms: ["facebook", "instagram"],
+    plannedDate: null,
+    plannedTime: null,
+    suggestionKey: key,
+  });
+  return res.ok ? { ok: true, id: res.id } : res;
+}
+
+export async function dismissSuggestion(key: string): Promise<MarketingActionResult> {
+  const supabase = createClient();
+  const { error } = await supabase.from("marketing_dismissed_suggestions").upsert({ suggestion_key: key, dismissed_by: await currentUserId() } as any);
+  if (error) return { ok: false, error: error.message };
+  revalidateMarketingPaths();
+  return { ok: true };
+}
+
+/** Older entry point kept for compatibility. */
 export async function createDraftFromSuggestion(key: string, suggestedCaption: string): Promise<{ id: string }> {
   return createDraftPost({ caption: suggestedCaption, suggestionKey: key });
+}
+
+// ---------------------------------------------------------------------------
+// Writing help (uses the same ANTHROPIC_API_KEY as the app's other AI help)
+// ---------------------------------------------------------------------------
+
+const ASSIST_SYSTEM = `You help Beach Kids, an early childhood centre in Waihi, New Zealand, write Facebook and Instagram captions for local families.
+
+Rules — follow all of them:
+- Use ONLY facts given in the notes or the existing caption. Never add or guess activities, events, dates, times, prices, fees, offers, availability, spaces, ages, names, quotes or claims about the centre.
+- Never include children's names.
+- If an important detail is missing, do not invent it or leave a placeholder. Write the caption without it and list what's missing.
+- Warm, plain New Zealand English. Te reo Māori words (tamariki, whānau, kai) are fine where the input uses them. At most two emoji, and none if the tone is "professional".
+- Return ONLY JSON: {"caption": string, "missing": string[]}`;
+
+export type CaptionAssistMode = "draft" | "shorten" | "warmer" | "professional" | "simpler";
+
+export async function assistCaption(input: { mode: CaptionAssistMode; notes: string; caption: string }): Promise<MarketingActionResult<{ caption: string; missing: string[] }>> {
+  const apiKey = process.env.ANTHROPIC_API_KEY;
+  if (!apiKey) return { ok: false, error: "Writing help isn't switched on. Add an ANTHROPIC_API_KEY to the app's settings to use it — you can still write captions by hand." };
+  const source = input.mode === "draft" ? input.notes.trim() : input.caption.trim();
+  if (!source) return { ok: false, error: input.mode === "draft" ? "Type a few notes first." : "Write a caption first." };
+  const task =
+    input.mode === "draft"
+      ? `Write one caption from these notes:\n${input.notes}`
+      : input.mode === "shorten"
+        ? `Shorten this caption, keeping every fact:\n${input.caption}`
+        : `Rewrite this caption in a ${input.mode === "warmer" ? "warmer, friendlier" : input.mode === "professional" ? "more professional" : "simpler, easier-to-read"} tone, keeping every fact and adding none:\n${input.caption}`;
+  try {
+    const response = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
+      body: JSON.stringify({
+        model: process.env.ANTHROPIC_LEARNING_STORY_MODEL || "claude-sonnet-5",
+        max_tokens: 800,
+        system: ASSIST_SYSTEM,
+        messages: [{ role: "user", content: task }],
+      }),
+    });
+    if (!response.ok) return { ok: false, error: `Writing help didn't respond (${response.status}). Try again, or write it by hand.` };
+    const data = await response.json();
+    let text: string = Array.isArray(data?.content) ? data.content.map((b: any) => (b?.type === "text" ? b.text : "")).join("").trim() : "";
+    const fence = text.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/);
+    if (fence) text = fence[1];
+    const parsed = JSON.parse(text);
+    const caption = typeof parsed.caption === "string" ? parsed.caption.trim() : "";
+    if (!caption) return { ok: false, error: "Writing help didn't return a caption. Try again." };
+    const missing = Array.isArray(parsed.missing) ? parsed.missing.filter((m: unknown): m is string => typeof m === "string").slice(0, 5) : [];
+    return { ok: true, caption, missing };
+  } catch {
+    return { ok: false, error: "Writing help couldn't be reached. Try again, or write it by hand." };
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -327,82 +542,83 @@ export async function saveMarketingSettings(fields: {
   weekly_goal?: number | null;
   christmas_closure_start?: string | null;
   christmas_reopening_date?: string | null;
-}) {
+}): Promise<MarketingActionResult> {
+  if (fields.monthly_goal !== undefined && (!Number.isInteger(fields.monthly_goal) || fields.monthly_goal < 1 || fields.monthly_goal > 60)) {
+    return { ok: false, error: "The monthly goal must be a whole number from 1 to 60." };
+  }
+  if (fields.weekly_goal_enabled && (!fields.weekly_goal || fields.weekly_goal < 1 || fields.weekly_goal > 14)) {
+    return { ok: false, error: "Enter a weekly goal from 1 to 14, or turn weekly tracking off." };
+  }
+  if (fields.christmas_closure_start && fields.christmas_reopening_date && fields.christmas_reopening_date <= fields.christmas_closure_start) {
+    return { ok: false, error: "The reopening date must be after the last day open." };
+  }
   const supabase = createClient();
-  const userId = await currentUserId();
-  const { error } = await (supabase.from("marketing_settings") as any)
-    .update({ ...fields, updated_by: userId } as any)
-    .eq("id", "default");
-  if (error) throw new Error(error.message);
+  const { error } = await (supabase.from("marketing_settings") as any).update({ ...fields, updated_by: await currentUserId() }).eq("id", "default");
+  if (error) return { ok: false, error: error.message };
   revalidateMarketingPaths();
+  return { ok: true };
 }
 
 // ---------------------------------------------------------------------------
 // Connections
 // ---------------------------------------------------------------------------
 
-/** Called from the Connections page's "pick a Page" step after the Meta
- * OAuth redirect lands (see app/api/marketing/meta/callback). Stores an
- * ENCRYPTED Page access token; if that Page has a linked Instagram
- * Business account, connects that too using the same Page token (Meta
- * publishes to the linked Instagram account using the Page's own token
- * under this login flow). */
-export async function selectMetaPage(state: string, pageId: string) {
+/** Finishes connecting after the Meta login: stores the chosen Page's token
+ * (encrypted) and its linked Instagram account, if it has one. */
+export async function selectMetaPage(state: string, pageId: string): Promise<MarketingActionResult> {
   const supabase = createClient();
   const userId = await currentUserId();
-
   const { data: pending } = await supabase.from("marketing_oauth_pending").select("*").eq("state", state).maybeSingle();
-  if (!pending) throw new Error("This connection attempt has expired — please reconnect.");
-  const pages = (pending.pages ?? []) as MarketingOauthPendingPage[];
-  const chosen = pages.find((p) => p.id === pageId);
-  if (!chosen) throw new Error("That Page wasn't found in this connection attempt.");
+  if (!pending) return { ok: false, error: "This connection attempt has expired. Start again." };
+  const chosen = ((pending.pages ?? []) as MarketingOauthPendingPage[]).find((p) => p.id === pageId);
+  if (!chosen) return { ok: false, error: "That Page wasn't part of this connection attempt." };
+  const pageToken = decryptToken(chosen.access_token_encrypted);
+  if (!pageToken) return { ok: false, error: "The Page's access was missing. Start again." };
+  const now = new Date().toISOString();
+  const base = { access_token_encrypted: encryptToken(pageToken), long_lived_token_obtained_at: now, status: "connected", last_verified_at: now, last_error: null, connected_by: userId };
 
-  // The pending row stores each page's own access token, encrypted (see
-  // the callback route), so this step never needs to re-call Meta.
-  const pageAccessToken = decryptToken(chosen.access_token_encrypted);
-  if (!pageAccessToken) throw new Error("Missing Page access token — please reconnect.");
-
-  await supabase.from("marketing_connections").upsert(
-    {
-      platform: "facebook_page",
-      external_account_id: chosen.id,
-      external_account_name: chosen.name,
-      access_token_encrypted: encryptToken(pageAccessToken),
-      long_lived_token_obtained_at: new Date().toISOString(),
-      status: "connected",
-      last_verified_at: new Date().toISOString(),
-      last_error: null,
-      connected_by: userId,
-    } as any,
-    { onConflict: "platform" }
-  );
-
+  const { error } = await supabase
+    .from("marketing_connections")
+    .upsert({ platform: "facebook_page", external_account_id: chosen.id, external_account_name: chosen.name, ...base } as any, { onConflict: "platform" });
+  if (error) return { ok: false, error: error.message };
   if (chosen.instagram_business_account_id) {
     await supabase.from("marketing_connections").upsert(
-      {
-        platform: "instagram_business",
-        external_account_id: chosen.instagram_business_account_id,
-        external_account_name: chosen.instagram_business_account_name,
-        access_token_encrypted: encryptToken(pageAccessToken),
-        long_lived_token_obtained_at: new Date().toISOString(),
-        status: "connected",
-        last_verified_at: new Date().toISOString(),
-        last_error: null,
-        connected_by: userId,
-      } as any,
+      { platform: "instagram_business", external_account_id: chosen.instagram_business_account_id, external_account_name: chosen.instagram_business_account_name, ...base } as any,
       { onConflict: "platform" }
     );
   }
-
   await supabase.from("marketing_oauth_pending").delete().eq("state", state);
   revalidateMarketingPaths();
+  return { ok: true };
 }
 
-export async function disconnectMetaConnection(platform: "facebook_page" | "instagram_business") {
+export async function disconnectMetaConnection(platform: "facebook_page" | "instagram_business"): Promise<MarketingActionResult> {
   const supabase = createClient();
-  const { error } = await (supabase.from("marketing_connections") as any)
-    .update({ status: "disconnected", access_token_encrypted: null, last_error: null } as any)
-    .eq("platform", platform);
-  if (error) throw new Error(error.message);
+  const { error } = await (supabase.from("marketing_connections") as any).update({ status: "disconnected", access_token_encrypted: null, last_error: null }).eq("platform", platform);
+  if (error) return { ok: false, error: error.message };
   revalidateMarketingPaths();
+  return { ok: true };
+}
+
+/** Asks Meta whether each stored login is still valid. Read-only on Meta's
+ * side — it doesn't post anything. A valid login still isn't proof that
+ * publishing works; only a confirmed post is. */
+export async function verifyMetaConnections(): Promise<MarketingActionResult<{ checked: number }>> {
+  const supabase = createClient();
+  const { data: rows } = await supabase.from("marketing_connections").select("id, platform, access_token_encrypted, status").neq("status", "disconnected");
+  let checked = 0;
+  for (const row of (rows ?? []) as { id: string; platform: string; access_token_encrypted: string | null; status: string }[]) {
+    if (!row.access_token_encrypted) continue;
+    try {
+      const result = await debugToken(decryptToken(row.access_token_encrypted));
+      await (supabase.from("marketing_connections") as any)
+        .update(result.is_valid ? { status: "connected", last_verified_at: new Date().toISOString(), last_error: null } : { status: "expired", last_error: "Meta says this login is no longer valid." })
+        .eq("id", row.id);
+      checked += 1;
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : "Couldn't check the connection." };
+    }
+  }
+  revalidateMarketingPaths();
+  return { ok: true, checked };
 }

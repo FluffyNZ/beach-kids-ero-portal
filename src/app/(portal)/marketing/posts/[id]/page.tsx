@@ -1,29 +1,32 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getMarketingPostById, getMarketingConnections } from "@/lib/data/marketing";
-import { CreatePostForm } from "@/components/marketing/create-post-form";
+import { EditorHeader } from "@/components/marketing/editor-header";
+import { PostEditor } from "@/components/marketing/post-editor";
+import { getIdeaGuidance, getMarketingConnections, getMarketingPostById, getMarketingSchemaSupport, getPublishingSetup } from "@/lib/data/marketing";
+import { displayTitle, postState } from "@/lib/marketing/post-state";
+import { todayIso } from "@/lib/marketing/timezone";
 
 export const dynamic = "force-dynamic";
+// "Publish now" and "Retry" call Facebook/Instagram from this page.
+export const maxDuration = 60;
 
 export default async function MarketingPostPage({ params }: { params: { id: string } }) {
-  const [post, connections] = await Promise.all([getMarketingPostById(params.id), getMarketingConnections()]);
+  const [post, connections, schema] = await Promise.all([getMarketingPostById(params.id), getMarketingConnections(), getMarketingSchemaSupport()]);
   if (!post) notFound();
+  const idea = await getIdeaGuidance(post.suggestionKey);
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-charcoal md:text-3xl">
-            {post.status === "draft" ? "Edit draft" : "Post"}
-          </h1>
-          <p className="mt-1 text-sm text-charcoal/60">Upload media, write your caption, and schedule or publish when ready.</p>
-        </div>
-        <Link href="/marketing" className="btn-ghost">
-          Back to Marketing
-        </Link>
-      </div>
-
-      <CreatePostForm post={post} connections={connections} />
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 [contain:inline-size]">
+      <EditorHeader title={displayTitle(post)} state={postState(post, Date.now())} />
+      <PostEditor
+        key={post.id}
+        post={post}
+        connections={connections}
+        idea={idea}
+        aiAvailable={getPublishingSetup().aiKey}
+        titleSupported={schema.titles}
+        suggestionKey={post.suggestionKey}
+        todayNz={todayIso()}
+      />
     </div>
   );
 }

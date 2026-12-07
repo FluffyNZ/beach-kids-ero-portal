@@ -1277,7 +1277,15 @@ export type FamilyEnquiry = {
   converted_child_id: string | null;
   notes: string | null;
   created_at: string;
+  /** What the family said when asked how they heard about Beach Kids
+   * (family_enquiries.reported_source, migration 0066). Reported by the
+   * family, not tracked automatically. undefined when the migration hasn't
+   * been run; null when not asked/recorded. */
+  reported_source?: EnquiryReportedSource | null;
+  reported_source_detail?: string | null;
 };
+
+export type EnquiryReportedSource = "facebook" | "instagram" | "google" | "word_of_mouth" | "drove_past" | "other";
 
 export type PotentialDuplicateFamily = {
   kind: "bill_payer" | "enquiry";
@@ -1362,6 +1370,11 @@ export type MarketingPostMediaChildTag = {
   childName: string | null;
   consentConfirmed: boolean;
   consentSource: MarketingMediaConsentSource;
+  /** The child's public-media permission as recorded on their profile
+   * right now (children.marketing_photo_consent) — true, false (family
+   * declined) or null (not recorded). This, not the tag, decides whether
+   * the child can appear in a post. */
+  currentConsent: boolean | null;
 };
 
 export type MarketingPostMedia = {
@@ -1391,6 +1404,11 @@ export type MarketingPostPlatformResult = {
 
 export type MarketingPost = {
   id: string;
+  /** Internal title, never posted (marketing_posts.title, migration 0066).
+   * null when not set — or when that migration hasn't been run yet, in
+   * which case titleSupported is false. */
+  title: string | null;
+  titleSupported: boolean;
   caption: string;
   captionFacebook: string | null; // null = falls back to `caption` for Facebook
   captionInstagram: string | null; // null = falls back to `caption` for Instagram

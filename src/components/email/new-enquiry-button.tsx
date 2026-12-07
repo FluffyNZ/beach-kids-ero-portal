@@ -5,7 +5,8 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Modal } from "@/components/ui/modal";
 import { createFamilyEnquiry, type CreateEnquiryResult } from "@/lib/actions/email";
-import type { PotentialDuplicateFamily, RosterRoom } from "@/lib/types";
+import type { EnquiryReportedSource, PotentialDuplicateFamily, RosterRoom } from "@/lib/types";
+import { ENQUIRY_SOURCES } from "@/lib/enquiry-source";
 import { PlusIcon } from "@/components/icons";
 
 type Duplicates = PotentialDuplicateFamily[];
@@ -16,7 +17,7 @@ type Duplicates = PotentialDuplicateFamily[];
  * findPotentialDuplicateFamilies check) and shows what it found before
  * creating anything — "Create anyway" re-submits with force so a genuinely
  * new family with a common name is never blocked, just double-checked. */
-export function NewEnquiryButton({ rooms }: { rooms: RosterRoom[] }) {
+export function NewEnquiryButton({ rooms, sourceSupported = false }: { rooms: RosterRoom[]; sourceSupported?: boolean }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [pending, startTransition] = useTransition();
@@ -30,6 +31,8 @@ export function NewEnquiryButton({ rooms }: { rooms: RosterRoom[] }) {
   const [intendedRoomId, setIntendedRoomId] = useState("");
   const [intendedStartDate, setIntendedStartDate] = useState("");
   const [notes, setNotes] = useState("");
+  const [reportedSource, setReportedSource] = useState<EnquiryReportedSource | "">("");
+  const [reportedDetail, setReportedDetail] = useState("");
 
   function reset() {
     setChildFullName("");
@@ -39,6 +42,8 @@ export function NewEnquiryButton({ rooms }: { rooms: RosterRoom[] }) {
     setIntendedRoomId("");
     setIntendedStartDate("");
     setNotes("");
+    setReportedSource("");
+    setReportedDetail("");
     setError(null);
     setDuplicates(null);
   }
@@ -55,6 +60,8 @@ export function NewEnquiryButton({ rooms }: { rooms: RosterRoom[] }) {
           intendedRoomId: intendedRoomId || null,
           intendedStartDate: intendedStartDate || null,
           notes: notes || null,
+          reportedSource: reportedSource || null,
+          reportedSourceDetail: reportedDetail || null,
         },
         { force }
       );
@@ -172,6 +179,31 @@ export function NewEnquiryButton({ rooms }: { rooms: RosterRoom[] }) {
               <label className="mb-1.5 block text-sm font-medium text-charcoal">Notes (optional)</label>
               <textarea className="input" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
             </div>
+            {sourceSupported && (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="enq-source" className="mb-1.5 block text-sm font-medium text-charcoal">
+                    How did they hear about Beach Kids? (optional)
+                  </label>
+                  <select id="enq-source" className="input" value={reportedSource} onChange={(e) => setReportedSource(e.target.value as EnquiryReportedSource | "")}>
+                    <option value="">Not asked</option>
+                    {ENQUIRY_SOURCES.map((s) => (
+                      <option key={s.value} value={s.value}>
+                        {s.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {reportedSource && (
+                  <div>
+                    <label htmlFor="enq-source-detail" className="mb-1.5 block text-sm font-medium text-charcoal">
+                      In their words (optional)
+                    </label>
+                    <input id="enq-source-detail" className="input" value={reportedDetail} onChange={(e) => setReportedDetail(e.target.value)} />
+                  </div>
+                )}
+              </div>
+            )}
 
             {error && <p role="alert" className="rounded-xl border border-status-action/40 bg-status-actionBg px-3 py-2 text-sm text-charcoal">{error}</p>}
 

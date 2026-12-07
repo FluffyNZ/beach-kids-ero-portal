@@ -7,7 +7,7 @@ import { exchangeCodeForShortLivedToken, exchangeForLongLivedToken, fetchPagesFo
 export const dynamic = "force-dynamic";
 
 function connectionsUrl(request: NextRequest, params: Record<string, string>) {
-  const url = new URL("/marketing/connections", request.url);
+  const url = new URL("/marketing/settings", request.url);
   for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
   return url;
 }
@@ -17,7 +17,7 @@ function connectionsUrl(request: NextRequest, params: Record<string, string>) {
 // long-lived user token, lists every Page that user administers (each
 // with its own Page Access Token and, if linked, Instagram Business
 // account — see fetchPagesForUser), and stores them in a short-lived
-// marketing_oauth_pending row for the Connections page's "pick a Page"
+// marketing_oauth_pending row for Marketing settings' "pick a Page"
 // step, since a login can return more than one Page.
 export async function GET(request: NextRequest) {
   const url = new URL(request.url);

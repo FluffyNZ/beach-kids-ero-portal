@@ -1,29 +1,29 @@
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
-import { addDays, addMonths, mondayOfDateString } from "@/lib/utils";
+import { addDays } from "@/lib/utils";
 import { getNzPublicHolidaysInRange } from "@/lib/nz-public-holidays";
-import { todayIso, nzWallTimeToUtcIso, utcIsoToNzWallTime } from "@/lib/marketing/timezone";
+import { todayIso } from "@/lib/marketing/timezone";
 import { getStaffList } from "@/lib/data/staff";
-import { buildMarketingSuggestions } from "@/lib/marketing/post-suggestions";
+import { buildIdeas, ideaForKey, type Idea } from "@/lib/marketing/ideas";
+import { imageSizeFromBytes } from "@/lib/marketing/image-size";
+import { nzDateOfInstant } from "@/lib/marketing/format";
 import type {
+  EnquiryReportedSource,
+  MarketingConnection,
   MarketingPlatform,
   MarketingPost,
   MarketingPostMedia,
   MarketingPostMediaChildTag,
   MarketingPostPlatformResult,
   MarketingPostStatus,
-  MarketingConnection,
   MarketingSettings,
-  MarketingOverviewStats,
-  MarketingSuggestion,
-  MarketingCalendarWeek,
 } from "@/lib/types";
 import type {
-  MarketingPostRow,
-  MarketingPostMediaRow,
-  MarketingPostMediaChildRow,
-  MarketingPostPlatformResultRow,
   MarketingConnectionRow,
+  MarketingPostMediaChildRow,
+  MarketingPostMediaRow,
+  MarketingPostPlatformResultRow,
+  MarketingPostRow,
   MarketingSettingsRow,
 } from "@/lib/supabase/database.types";
 
@@ -37,7 +37,13 @@ function mediaPublicUrl(supabase: ReturnType<typeof createClient>, storagePath: 
 // Settings
 // ---------------------------------------------------------------------------
 
-function mapSettings(row: MarketingSettingsRow): MarketingSettings {
+export async function getMarketingSettings(): Promise<MarketingSettings> {
+  const supabase = createClient();
+  const { data } = await supabase.from("marketing_settings").select("*").eq("id", "default").maybeSingle();
+  if (!data) {
+    return { monthlyGoal: 1, weeklyGoalEnabled: false, weeklyGoal: null, christmasClosureStart: null, christmasReopeningDate: null, updatedAt: new Date().toISOString() };
+  }
+  const row = data as MarketingSettingsRow;
   return {
     monthlyGoal: row.monthly_goal,
     weeklyGoalEnabled: row.weekly_goal_enabled,
@@ -48,23 +54,23 @@ function mapSettings(row: MarketingSettingsRow): MarketingSettings {
   };
 }
 
-export async function getMarketingSettings(): Promise<MarketingSettings> {
-  const supabase = createClient();
-  const { data } = await supabase.from("marketing_settings").select("*").eq("id", "default").maybeSingle();
-  if (!data) {
-    // Shouldn't happen (migration seeds the row), but fall back sensibly
-    // rather than throwing on a page load.
-    return { monthlyGoal: 1, weeklyGoalEnabled: false, weeklyGoal: null, christmasClosureStart: null, christmasReopeningDate: null, updatedAt: new Date().toISOString() };
+// ---------------------------------------------------------------------------
+// Posts
+// ---------------------------------------------------------------------------
+
+/** Reads an image's pixel size from storage when it wasn't recorded at
+ * upload (older uploads). Read-only: nothing is written back. */
+async function measureStoredImage(supabase: ReturnType<typeof createClient>, path: string): Promise<{ width: number; height: number } | null> {
+  try {
+    const { data } = await supabase.storage.from(MEDIA_BUCKET).download(path);
+    if (!data) return null;
+    return imageSizeFromBytes(new Uint8Array(await data.arrayBuffer()));
+  } catch {
+    return null;
   }
-  return mapSettings(data as MarketingSettingsRow);
 }
 
-// ---------------------------------------------------------------------------
-// Posts — shared mapping from rows (+ their media/children/platform rows)
-// to the app-level MarketingPost shape.
-// ---------------------------------------------------------------------------
-
-async function mapPosts(postRows: MarketingPostRow[]): Promise<MarketingPost[]> {
+async function mapPosts(postRows: MarketingPostRow[], opts: { measure?: boolean } = {}): Promise<MarketingPost[]> {
   if (postRows.length === 0) return [];
   const supabase = createClient();
   const postIds = postRows.map((p) => p.id);
@@ -73,56 +79,60 @@ async function mapPosts(postRows: MarketingPostRow[]): Promise<MarketingPost[]> 
     supabase.from("marketing_post_media").select("*").in("post_id", postIds).order("sort_order", { ascending: true }),
     supabase.from("marketing_post_platform_results").select("*").in("post_id", postIds),
   ]);
-
   const media = (mediaRows ?? []) as MarketingPostMediaRow[];
   const mediaIds = media.map((m) => m.id);
 
-  const { data: childTagRows } = mediaIds.length > 0
+  const { data: tagRows } = mediaIds.length
     ? await supabase.from("marketing_post_media_children").select("*").in("media_id", mediaIds)
     : { data: [] as MarketingPostMediaChildRow[] };
+  const childIds = Array.from(new Set<string>((tagRows ?? []).map((t: any) => t.child_id as string).filter(Boolean)));
+  const { data: childRows } = childIds.length
+    ? await supabase.from("children").select("id, full_name, marketing_photo_consent").in("id", childIds)
+    : { data: [] as { id: string; full_name: string; marketing_photo_consent: boolean | null }[] };
+  const childById = new Map<string, { full_name: string; marketing_photo_consent: boolean | null }>((childRows ?? []).map((c: any) => [c.id as string, c]));
 
-  const taggedChildIds = Array.from(
-    new Set((childTagRows ?? []).map((t) => t.child_id).filter((v): v is string => Boolean(v)))
-  );
-  const { data: childRows } = taggedChildIds.length > 0
-    ? await supabase.from("children").select("id, full_name").in("id", taggedChildIds)
-    : { data: [] as { id: string; full_name: string }[] };
-  const childNameById = new Map((childRows ?? []).map((c) => [c.id, c.full_name]));
-
-  const tagsByMediaId = new Map<string, MarketingPostMediaChildTag[]>();
-  for (const tag of (childTagRows ?? []) as MarketingPostMediaChildRow[]) {
-    const list = tagsByMediaId.get(tag.media_id) ?? [];
+  const tagsByMedia = new Map<string, MarketingPostMediaChildTag[]>();
+  for (const t of (tagRows ?? []) as MarketingPostMediaChildRow[]) {
+    const child = t.child_id ? childById.get(t.child_id) : null;
+    const list = tagsByMedia.get(t.media_id) ?? [];
     list.push({
-      childId: tag.child_id,
-      childName: tag.child_id ? childNameById.get(tag.child_id) ?? null : null,
-      consentConfirmed: tag.consent_confirmed,
-      consentSource: tag.consent_source,
+      childId: t.child_id,
+      childName: child?.full_name ?? null,
+      consentConfirmed: t.consent_confirmed,
+      consentSource: t.consent_source,
+      currentConsent: child ? (child.marketing_photo_consent as boolean | null) : null,
     });
-    tagsByMediaId.set(tag.media_id, list);
+    tagsByMedia.set(t.media_id, list);
   }
 
-  const mediaByPostId = new Map<string, MarketingPostMedia[]>();
+  const mediaByPost = new Map<string, MarketingPostMedia[]>();
   for (const m of media) {
-    const list = mediaByPostId.get(m.post_id) ?? [];
+    let width = m.width;
+    let height = m.height;
+    if (opts.measure && m.media_type === "image" && (!width || !height)) {
+      const size = await measureStoredImage(supabase, m.storage_path);
+      if (size) ({ width, height } = size);
+    }
+    const list = mediaByPost.get(m.post_id) ?? [];
     list.push({
       id: m.id,
       url: mediaPublicUrl(supabase, m.storage_path),
       mediaType: m.media_type,
       mimeType: m.mime_type,
       fileSize: m.file_size,
-      width: m.width,
-      height: m.height,
-      durationSeconds: m.duration_seconds,
+      width,
+      height,
+      durationSeconds: m.duration_seconds === null ? null : Number(m.duration_seconds),
       sortOrder: m.sort_order,
       altText: m.alt_text,
-      taggedChildren: tagsByMediaId.get(m.id) ?? [],
+      taggedChildren: tagsByMedia.get(m.id) ?? [],
     });
-    mediaByPostId.set(m.post_id, list);
+    mediaByPost.set(m.post_id, list);
   }
 
-  const resultsByPostId = new Map<string, MarketingPostPlatformResult[]>();
+  const resultsByPost = new Map<string, MarketingPostPlatformResult[]>();
   for (const r of (resultRows ?? []) as MarketingPostPlatformResultRow[]) {
-    const list = resultsByPostId.get(r.post_id) ?? [];
+    const list = resultsByPost.get(r.post_id) ?? [];
     list.push({
       platform: r.platform,
       status: r.status,
@@ -133,14 +143,16 @@ async function mapPosts(postRows: MarketingPostRow[]): Promise<MarketingPost[]> 
       lastAttemptedAt: r.last_attempted_at,
       publishedAt: r.published_at,
     });
-    resultsByPostId.set(r.post_id, list);
+    resultsByPost.set(r.post_id, list);
   }
 
   return postRows.map((p) => {
-    const postMedia = mediaByPostId.get(p.id) ?? [];
-    const needsReview = postMedia.some((m) => m.taggedChildren.some((t) => !t.consentConfirmed));
+    const postMedia = mediaByPost.get(p.id) ?? [];
+    const raw = p as MarketingPostRow & { title?: string | null };
     return {
       id: p.id,
+      title: raw.title ?? null,
+      titleSupported: "title" in raw,
       caption: p.caption,
       captionFacebook: p.caption_facebook,
       captionInstagram: p.caption_instagram,
@@ -151,175 +163,42 @@ async function mapPosts(postRows: MarketingPostRow[]): Promise<MarketingPost[]> 
       suggestionKey: p.suggestion_key,
       photoPermissionReviewed: p.photo_permission_reviewed,
       media: postMedia,
-      platformResults: resultsByPostId.get(p.id) ?? [],
+      platformResults: resultsByPost.get(p.id) ?? [],
       createdAt: p.created_at,
       updatedAt: p.updated_at,
-      needsPhotoPermissionReview: needsReview || (postMedia.length > 0 && !p.photo_permission_reviewed && postMedia.some((m) => m.taggedChildren.length > 0)),
+      needsPhotoPermissionReview: postMedia.some((m) => m.taggedChildren.some((t) => !t.consentConfirmed || t.currentConsent !== true)),
     };
   });
 }
 
 export async function getMarketingPosts(status?: MarketingPostStatus | MarketingPostStatus[]): Promise<MarketingPost[]> {
   const supabase = createClient();
-  let query = supabase.from("marketing_posts").select("*").order("created_at", { ascending: false });
-  if (status) {
-    query = Array.isArray(status) ? query.in("status", status) : query.eq("status", status);
-  }
+  let query = supabase.from("marketing_posts").select("*").order("updated_at", { ascending: false });
+  if (status) query = Array.isArray(status) ? query.in("status", status) : query.eq("status", status);
   const { data } = await query;
-  const posts = await mapPosts((data ?? []) as MarketingPostRow[]);
-  // Scheduled posts read more naturally soonest-first; everything else
-  // (drafts, published, failed) stays most-recently-touched-first.
-  if (!status || status === "scheduled" || (Array.isArray(status) && status.includes("scheduled"))) {
-    posts.sort((a, b) => {
-      if (a.status === "scheduled" && b.status === "scheduled") {
-        return (a.scheduledAt ?? "").localeCompare(b.scheduledAt ?? "");
-      }
-      return 0;
-    });
-  }
-  return posts;
+  return mapPosts((data ?? []) as MarketingPostRow[]);
 }
 
 export async function getMarketingPostById(id: string): Promise<MarketingPost | null> {
   const supabase = createClient();
   const { data } = await supabase.from("marketing_posts").select("*").eq("id", id).maybeSingle();
   if (!data) return null;
-  const [mapped] = await mapPosts([data as MarketingPostRow]);
+  const [mapped] = await mapPosts([data as MarketingPostRow], { measure: true });
   return mapped ?? null;
 }
 
-// ---------------------------------------------------------------------------
-// Overview stats
-// ---------------------------------------------------------------------------
-
-export async function getMarketingOverviewStats(): Promise<MarketingOverviewStats> {
+/** Whether migration 0066 (internal titles, enquiry source) has been run. */
+export async function getMarketingSchemaSupport(): Promise<{ titles: boolean; enquirySource: boolean }> {
   const supabase = createClient();
-  const settings = await getMarketingSettings();
-  const monthStartDate = `${todayIso().slice(0, 7)}-01`;
-  const monthEndDate = addMonths(monthStartDate, 1);
-  // NZ-calendar-date boundaries converted to real UTC instants before
-  // comparing against the timestamptz columns — comparing the plain date
-  // strings directly would implicitly anchor to UTC midnight, not NZ
-  // midnight, and misattribute up to half a day's posts at the boundary.
-  const monthStart = nzWallTimeToUtcIso(monthStartDate, "00:00");
-  const monthEnd = nzWallTimeToUtcIso(monthEndDate, "00:00");
-
-  const [{ count: draftCount }, { count: scheduledCount }, { data: publishedThisMonthRows }, { data: scheduledThisMonthRows }, { data: failedResultRows }] =
-    await Promise.all([
-      supabase.from("marketing_posts").select("id", { count: "exact", head: true }).eq("status", "draft"),
-      supabase.from("marketing_posts").select("id", { count: "exact", head: true }).eq("status", "scheduled"),
-      supabase.from("marketing_posts").select("id").eq("status", "published").gte("published_at", monthStart).lt("published_at", monthEnd),
-      supabase.from("marketing_posts").select("id").eq("status", "scheduled").gte("scheduled_at", monthStart).lt("scheduled_at", monthEnd),
-      supabase.from("marketing_post_platform_results").select("id").eq("status", "failed"),
-    ]);
-
-  return {
-    monthlyGoal: settings.monthlyGoal,
-    weeklyGoalEnabled: settings.weeklyGoalEnabled,
-    weeklyGoal: settings.weeklyGoal,
-    publishedThisMonth: publishedThisMonthRows?.length ?? 0,
-    scheduledThisMonth: scheduledThisMonthRows?.length ?? 0,
-    draftCount: draftCount ?? 0,
-    scheduledCount: scheduledCount ?? 0,
-    failedCount: failedResultRows?.length ?? 0,
-  };
-}
-
-// ---------------------------------------------------------------------------
-// Suggestions
-// ---------------------------------------------------------------------------
-
-export async function getMarketingSuggestions(): Promise<MarketingSuggestion[]> {
-  const supabase = createClient();
-  const [settings, { data: draftedRows }, { data: dismissedRows }, staff] = await Promise.all([
-    getMarketingSettings(),
-    supabase.from("marketing_posts").select("suggestion_key").not("suggestion_key", "is", null),
-    supabase.from("marketing_dismissed_suggestions").select("suggestion_key"),
-    getStaffList({ status: "active" }),
+  const [a, b] = await Promise.all([
+    supabase.from("marketing_posts").select("title").limit(1),
+    supabase.from("family_enquiries").select("reported_source").limit(1),
   ]);
-
-  // Rotate which staff member gets featured by picking the one whose
-  // record was updated longest ago among active staff with a role set —
-  // simple, real, and never repeats the same person every month by luck
-  // of alphabetical order alone.
-  const candidates = staff.filter((s) => s.role);
-  const featured = candidates.length > 0
-    ? [...candidates].sort((a, b) => a.updated_at.localeCompare(b.updated_at))[0]
-    : null;
-
-  return buildMarketingSuggestions({
-    settings,
-    alreadyDraftedKeys: new Set((draftedRows ?? []).map((r) => r.suggestion_key).filter((v): v is string => Boolean(v))),
-    dismissedKeys: new Set((dismissedRows ?? []).map((r) => r.suggestion_key)),
-    featuredStaff: featured ? { name: featured.full_name, role: featured.role } : null,
-  });
+  return { titles: !a.error, enquirySource: !b.error };
 }
 
 // ---------------------------------------------------------------------------
-// Calendar
-// ---------------------------------------------------------------------------
-
-export async function getMarketingCalendarMonth(monthKey: string): Promise<MarketingCalendarWeek[]> {
-  const monthStart = `${monthKey}-01`;
-  const monthEnd = addMonths(monthStart, 1);
-  const gridStart = mondayOfDateString(monthStart);
-
-  const weekStarts: string[] = [];
-  let w = gridStart;
-  while (w < monthEnd) {
-    weekStarts.push(w);
-    w = addDays(w, 7);
-  }
-  const gridEnd = addDays(weekStarts[weekStarts.length - 1], 7);
-
-  // Same NZ-midnight-to-UTC conversion as getMarketingOverviewStats — the
-  // grid's own date strings stay NZ-calendar dates for display/grouping,
-  // but the DB query needs real UTC instants to compare against the
-  // timestamptz columns correctly.
-  const gridStartUtc = nzWallTimeToUtcIso(gridStart, "00:00");
-  const gridEndUtc = nzWallTimeToUtcIso(gridEnd, "00:00");
-
-  const [posts, holidays] = await Promise.all([
-    (async () => {
-      const supabase = createClient();
-      const { data } = await supabase
-        .from("marketing_posts")
-        .select("*")
-        .or(`and(scheduled_at.gte.${gridStartUtc},scheduled_at.lt.${gridEndUtc}),and(published_at.gte.${gridStartUtc},published_at.lt.${gridEndUtc})`);
-      return mapPosts((data ?? []) as MarketingPostRow[]);
-    })(),
-    Promise.resolve(getNzPublicHolidaysInRange(gridStart, gridEnd)),
-  ]);
-
-  const holidayByDate = new Map(holidays.map((h) => [h.date, h]));
-  const postsByDate = new Map<string, MarketingPost[]>();
-  for (const post of posts) {
-    const instant = post.scheduledAt ?? post.publishedAt;
-    if (!instant) continue;
-    const nzDate = utcIsoToNzWallTime(instant).date; // grid is laid out in NZ calendar dates
-    const list = postsByDate.get(nzDate) ?? [];
-    list.push(post);
-    postsByDate.set(nzDate, list);
-  }
-
-  return weekStarts.map((weekStartDate) => ({
-    weekStartDate,
-    days: Array.from({ length: 7 }, (_, i) => {
-      const date = addDays(weekStartDate, i);
-      return {
-        date,
-        inMonth: date >= monthStart && date < monthEnd,
-        posts: postsByDate.get(date) ?? [],
-        publicHoliday: holidayByDate.get(date) ?? null,
-      };
-    }),
-  }));
-}
-
-// ---------------------------------------------------------------------------
-// Connections — NEVER selects access_token_encrypted into the returned
-// shape; see src/lib/marketing/token-crypto.ts for where the real token is
-// decrypted (only inside the publish/cron path, never for display).
+// Connections and publishing readiness
 // ---------------------------------------------------------------------------
 
 function mapConnection(row: MarketingConnectionRow): MarketingConnection {
@@ -336,9 +215,15 @@ function mapConnection(row: MarketingConnectionRow): MarketingConnection {
   };
 }
 
-/** Reads back a pending OAuth hand-off row for the Connections page's
- * "pick a Page" step — never exposes the encrypted tokens to the
- * component, only each Page's id/name/Instagram-link for display. */
+/** Never selects access_token_encrypted. */
+export async function getMarketingConnections(): Promise<MarketingConnection[]> {
+  const supabase = createClient();
+  const { data } = await supabase
+    .from("marketing_connections")
+    .select("id, platform, external_account_id, external_account_name, token_expires_at, long_lived_token_obtained_at, scopes, status, last_verified_at, last_error, connected_by, created_at, updated_at");
+  return ((data ?? []) as MarketingConnectionRow[]).map(mapConnection);
+}
+
 export async function getMarketingOauthPendingPages(state: string): Promise<{ id: string; name: string; instagramAccountName: string | null }[] | null> {
   const supabase = createClient();
   const { data } = await supabase.from("marketing_oauth_pending").select("pages, expires_at").eq("state", state).maybeSingle();
@@ -351,17 +236,151 @@ export async function getMarketingOauthPendingPages(state: string): Promise<{ id
   }));
 }
 
-export async function getMarketingConnections(): Promise<MarketingConnection[]> {
+export type PublishingProof = Record<MarketingPlatform, { lastPublishedAt: string | null; permalink: string | null }>;
+
+/** The most recent CONFIRMED publish per platform — the only real proof
+ * that publishing works. A connected account alone isn't. */
+export async function getPublishingProof(): Promise<PublishingProof> {
   const supabase = createClient();
   const { data } = await supabase
-    .from("marketing_connections")
-    .select("id, platform, external_account_id, external_account_name, token_expires_at, long_lived_token_obtained_at, scopes, status, last_verified_at, last_error, connected_by, created_at, updated_at");
-  return ((data ?? []) as Omit<MarketingConnectionRow, "access_token_encrypted">[]).map((row) => mapConnection(row as MarketingConnectionRow));
+    .from("marketing_post_platform_results")
+    .select("platform, published_at, external_permalink")
+    .eq("status", "published")
+    .order("published_at", { ascending: false })
+    .limit(20);
+  const proof: PublishingProof = { facebook: { lastPublishedAt: null, permalink: null }, instagram: { lastPublishedAt: null, permalink: null } };
+  for (const r of (data ?? []) as { platform: MarketingPlatform; published_at: string | null; external_permalink: string | null }[]) {
+    if (!proof[r.platform].lastPublishedAt) proof[r.platform] = { lastPublishedAt: r.published_at, permalink: r.external_permalink };
+  }
+  return proof;
+}
+
+/** Which server settings exist — names only, never values. */
+export function getPublishingSetup() {
+  const has = (k: string) => Boolean(process.env[k] && process.env[k]!.trim());
+  return {
+    metaAppId: has("META_APP_ID"),
+    metaAppSecret: has("META_APP_SECRET"),
+    siteUrl: has("NEXT_PUBLIC_SITE_URL"),
+    tokenKey: has("MARKETING_TOKEN_ENCRYPTION_KEY"),
+    cronSecret: has("CRON_SECRET"),
+    aiKey: has("ANTHROPIC_API_KEY"),
+  };
 }
 
 // ---------------------------------------------------------------------------
-// Child tagging search — reuses the same children table the rest of the
-// app already uses; no separate "marketing contacts" list.
+// Ideas
+// ---------------------------------------------------------------------------
+
+async function ideaInputs() {
+  const supabase = createClient();
+  const [settings, { data: usedRows }, { data: dismissedRows }, staff] = await Promise.all([
+    getMarketingSettings(),
+    supabase.from("marketing_posts").select("suggestion_key").not("suggestion_key", "is", null),
+    supabase.from("marketing_dismissed_suggestions").select("suggestion_key"),
+    getStaffList({ status: "active" }),
+  ]);
+  // Rotate the featured team member month by month through active staff
+  // with a role, so the same person isn't suggested every time.
+  const withRole = staff.filter((s) => s.role).sort((a, b) => a.full_name.localeCompare(b.full_name));
+  const today = todayIso();
+  const monthIndex = Number(today.slice(0, 4)) * 12 + Number(today.slice(5, 7));
+  const featured = withRole.length ? withRole[monthIndex % withRole.length] : null;
+  return {
+    todayNz: today,
+    christmasLastDay: settings.christmasClosureStart,
+    reopeningDate: settings.christmasReopeningDate,
+    featuredStaff: featured ? { name: featured.full_name, role: featured.role } : null,
+    usedKeys: new Set<string>((usedRows ?? []).map((r: any) => r.suggestion_key as string)),
+    dismissedKeys: new Set<string>((dismissedRows ?? []).map((r: any) => r.suggestion_key as string)),
+  };
+}
+
+export async function getMarketingIdeas(): Promise<Idea[]> {
+  return buildIdeas(await ideaInputs());
+}
+
+/** Guidance for a draft that was started from an idea. */
+export async function getIdeaGuidance(key: string | null): Promise<Idea | null> {
+  if (!key) return null;
+  const inputs = await ideaInputs();
+  return ideaForKey(key, inputs);
+}
+
+// ---------------------------------------------------------------------------
+// Planner
+// ---------------------------------------------------------------------------
+
+export type PlannerReference = { date: string; label: string; kind: "public_holiday" | "centre_closure" | "centre_reopening" };
+
+/** Reference dates (not content) between two NZ dates, end exclusive. */
+export async function getPlannerReferences(start: string, end: string): Promise<PlannerReference[]> {
+  const settings = await getMarketingSettings();
+  const refs: PlannerReference[] = getNzPublicHolidaysInRange(start, end).map((h) => ({ date: h.date, label: h.name, kind: "public_holiday" as const }));
+  if (settings.christmasClosureStart && settings.christmasClosureStart >= start && settings.christmasClosureStart < end) {
+    refs.push({ date: settings.christmasClosureStart, label: "Last day before the Christmas break", kind: "centre_closure" });
+  }
+  if (settings.christmasReopeningDate && settings.christmasReopeningDate >= start && settings.christmasReopeningDate < end) {
+    refs.push({ date: settings.christmasReopeningDate, label: "Centre reopens", kind: "centre_reopening" });
+  }
+  return refs.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+// ---------------------------------------------------------------------------
+// Posting progress
+// ---------------------------------------------------------------------------
+
+export type PostingProgress = {
+  monthlyGoal: number;
+  publishedThisMonth: number;
+  scheduledThisMonth: number;
+  weeklyGoal: number | null;
+  publishedThisWeek: number;
+};
+
+/** Counts content items (a post to both accounts counts once), using
+ * only confirmed publishes. */
+export function postingProgress(posts: MarketingPost[], settings: MarketingSettings, todayNz: string, mondayNz: string): PostingProgress {
+  const month = todayNz.slice(0, 7);
+  const weekEnd = addDays(mondayNz, 7);
+  const published = posts.filter((p) => p.status === "published" && p.publishedAt);
+  return {
+    monthlyGoal: settings.monthlyGoal,
+    publishedThisMonth: published.filter((p) => nzDateOfInstant(p.publishedAt!).slice(0, 7) === month).length,
+    scheduledThisMonth: posts.filter((p) => p.status === "scheduled" && p.scheduledAt && nzDateOfInstant(p.scheduledAt).slice(0, 7) === month).length,
+    weeklyGoal: settings.weeklyGoalEnabled ? settings.weeklyGoal : null,
+    publishedThisWeek: published.filter((p) => {
+      const d = nzDateOfInstant(p.publishedAt!);
+      return d >= mondayNz && d < weekEnd;
+    }).length,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Enquiries — reported source (migration 0066)
+// ---------------------------------------------------------------------------
+
+export type EnquirySourceSummary = { recorded: number; total: number; bySource: Partial<Record<EnquiryReportedSource, number>> };
+
+/** What families SAID about how they heard of Beach Kids. Returns null
+ * until the column exists and at least one answer is recorded, so nothing
+ * is shown on an empty dataset. */
+export async function getEnquirySourceSummary(): Promise<EnquirySourceSummary | null> {
+  const supabase = createClient();
+  const { data, error } = await supabase.from("family_enquiries").select("reported_source");
+  if (error || !data) return null;
+  const bySource: Partial<Record<EnquiryReportedSource, number>> = {};
+  let recorded = 0;
+  for (const r of data as { reported_source: EnquiryReportedSource | null }[]) {
+    if (!r.reported_source) continue;
+    recorded += 1;
+    bySource[r.reported_source] = (bySource[r.reported_source] ?? 0) + 1;
+  }
+  return recorded > 0 ? { recorded, total: data.length, bySource } : null;
+}
+
+// ---------------------------------------------------------------------------
+// Child tagging search — the same children table as the rest of the app.
 // ---------------------------------------------------------------------------
 
 export async function searchChildrenForMarketingTagging(query: string): Promise<{ id: string; full_name: string; marketing_photo_consent: boolean | null }[]> {
@@ -370,11 +389,4 @@ export async function searchChildrenForMarketingTagging(query: string): Promise<
   if (query.trim()) q = q.ilike("full_name", `%${query.trim()}%`);
   const { data } = await q;
   return (data ?? []).map((r: any) => ({ id: r.id, full_name: r.full_name, marketing_photo_consent: r.marketing_photo_consent }));
-}
-
-export function platformsLabel(platforms: MarketingPlatform[]): string {
-  if (platforms.length === 2) return "Facebook & Instagram";
-  if (platforms[0] === "facebook") return "Facebook";
-  if (platforms[0] === "instagram") return "Instagram";
-  return "—";
 }

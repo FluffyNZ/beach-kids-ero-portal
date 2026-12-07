@@ -13,207 +13,280 @@ import {
   debugToken,
   MetaGraphError,
 } from "@/lib/marketing/meta-graph";
-import type { MarketingPlatform } from "@/lib/types";
-import type { MarketingConnectionRow, MarketingPostMediaRow, MarketingPostRow } from "@/lib/supabase/database.types";
+import { postChecks } from "@/lib/marketing/readiness";
+import { captionFor } from "@/lib/marketing/post-state";
+import type { MarketingConnection, MarketingPlatform, MarketingPost } from "@/lib/types";
+import type {
+  MarketingConnectionRow,
+  MarketingPostMediaChildRow,
+  MarketingPostMediaRow,
+  MarketingPostPlatformResultRow,
+  MarketingPostRow,
+} from "@/lib/supabase/database.types";
 
+// Publishes posts to Facebook and Instagram. Runs from the daily
+// /api/cron/marketing-publish job (no browser needed) and from "Publish
+// now" / "Retry" in the editor. Always uses the service-role client,
+// because the cron job has no signed-in user.
+//
+// Each destination is tracked separately in marketing_post_platform_results:
+//  - A destination is only attempted after it has been CLAIMED (pending →
+//    publishing in one conditional update), so two runs can't post the
+//    same thing twice.
+//  - A destination that's already "published" is never attempted again,
+//    so retrying a failed Instagram post can't duplicate the Facebook one.
+//  - The post only becomes "published" when every chosen destination has
+//    confirmed success.
+//  - Before posting, the same checks as Review & schedule run again
+//    against current data (connections, media format, recorded child
+//    permissions) — if a family's permission was withdrawn after
+//    scheduling, nothing is posted.
+//
+// Only the first photo/video on a post is published (the editor allows
+// one), so nothing is silently dropped.
+
+type Admin = ReturnType<typeof createAdminClient>;
 const MEDIA_BUCKET = process.env.NEXT_PUBLIC_MARKETING_MEDIA_BUCKET || "marketing-media";
+const label = (p: MarketingPlatform) => (p === "facebook" ? "Facebook" : "Instagram");
 
-// Known, deliberate v1 limitation: only the FIRST photo/video on a post is
-// actually published — Facebook multi-photo albums and Instagram carousels
-// (up to 10 items, per Meta's docs) are real documented features but
-// weren't built here given the size of everything else in this feature.
-// The Create/Edit post UI only allows one attachment per post for exactly
-// this reason, so nothing is silently dropped. See the explanation given
-// to Ethan alongside this feature for the follow-up work this implies.
-function primaryMedia(media: MarketingPostMediaRow[]): MarketingPostMediaRow | null {
-  return media.length > 0 ? media[0] : null;
+async function loadPost(supabase: Admin, postId: string): Promise<{ post: MarketingPost; storagePath: string | null } | null> {
+  const { data: row } = await supabase.from("marketing_posts").select("*").eq("id", postId).maybeSingle();
+  if (!row) return null;
+  const p = row as MarketingPostRow & { title?: string | null };
+  const [{ data: mediaRows }, { data: resultRows }] = await Promise.all([
+    supabase.from("marketing_post_media").select("*").eq("post_id", postId).order("sort_order", { ascending: true }),
+    supabase.from("marketing_post_platform_results").select("*").eq("post_id", postId),
+  ]);
+  const m = ((mediaRows ?? []) as MarketingPostMediaRow[])[0] ?? null;
+  let tags: MarketingPostMediaChildRow[] = [];
+  let children = new Map<string, { full_name: string; marketing_photo_consent: boolean | null }>();
+  if (m) {
+    const { data: t } = await supabase.from("marketing_post_media_children").select("*").eq("media_id", m.id);
+    tags = (t ?? []) as MarketingPostMediaChildRow[];
+    const ids = tags.map((x) => x.child_id).filter(Boolean) as string[];
+    if (ids.length) {
+      const { data: c } = await supabase.from("children").select("id, full_name, marketing_photo_consent").in("id", ids);
+      children = new Map<string, { full_name: string; marketing_photo_consent: boolean | null }>((c ?? []).map((x: any) => [x.id as string, x]));
+    }
+  }
+  const post: MarketingPost = {
+    id: p.id,
+    title: p.title ?? null,
+    titleSupported: "title" in p,
+    caption: p.caption,
+    captionFacebook: p.caption_facebook,
+    captionInstagram: p.caption_instagram,
+    platforms: p.platforms,
+    status: p.status,
+    scheduledAt: p.scheduled_at,
+    publishedAt: p.published_at,
+    suggestionKey: p.suggestion_key,
+    photoPermissionReviewed: p.photo_permission_reviewed,
+    media: m
+      ? [
+          {
+            id: m.id,
+            url: supabase.storage.from(MEDIA_BUCKET).getPublicUrl(m.storage_path).data.publicUrl,
+            mediaType: m.media_type,
+            mimeType: m.mime_type,
+            fileSize: m.file_size,
+            width: m.width,
+            height: m.height,
+            durationSeconds: m.duration_seconds === null ? null : Number(m.duration_seconds),
+            sortOrder: m.sort_order,
+            altText: m.alt_text,
+            taggedChildren: tags.map((t) => ({
+              childId: t.child_id,
+              childName: t.child_id ? children.get(t.child_id)?.full_name ?? null : null,
+              consentConfirmed: t.consent_confirmed,
+              consentSource: t.consent_source,
+              currentConsent: t.child_id ? children.get(t.child_id)?.marketing_photo_consent ?? null : null,
+            })),
+          },
+        ]
+      : [],
+    platformResults: ((resultRows ?? []) as MarketingPostPlatformResultRow[]).map((r) => ({
+      platform: r.platform,
+      status: r.status,
+      externalPostId: r.external_post_id,
+      externalPermalink: r.external_permalink,
+      errorMessage: r.error_message,
+      attemptCount: r.attempt_count,
+      lastAttemptedAt: r.last_attempted_at,
+      publishedAt: r.published_at,
+    })),
+    createdAt: p.created_at,
+    updatedAt: p.updated_at,
+    needsPhotoPermissionReview: false,
+  };
+  return { post, storagePath: m?.storage_path ?? null };
 }
 
-async function getConnection(supabase: ReturnType<typeof createAdminClient>, platform: "facebook_page" | "instagram_business"): Promise<MarketingConnectionRow | null> {
-  const { data } = await supabase.from("marketing_connections").select("*").eq("platform", platform).maybeSingle();
+async function getConnectionRow(supabase: Admin, platform: MarketingPlatform): Promise<MarketingConnectionRow | null> {
+  const { data } = await supabase
+    .from("marketing_connections")
+    .select("*")
+    .eq("platform", platform === "facebook" ? "facebook_page" : "instagram_business")
+    .maybeSingle();
   return (data as MarketingConnectionRow | null) ?? null;
 }
 
-async function resolveToken(
-  supabase: ReturnType<typeof createAdminClient>,
-  connection: MarketingConnectionRow
-): Promise<string> {
-  if (connection.status !== "connected" || !connection.access_token_encrypted) {
-    throw new MetaGraphError(`${connection.platform === "facebook_page" ? "Facebook" : "Instagram"} isn't connected — connect it on the Marketing > Connections page.`);
+function toConnection(row: MarketingConnectionRow | null): MarketingConnection[] {
+  if (!row) return [];
+  return [
+    {
+      platform: row.platform,
+      externalAccountId: row.external_account_id,
+      externalAccountName: row.external_account_name,
+      status: row.status,
+      scopes: row.scopes,
+      tokenExpiresAt: row.token_expires_at,
+      connectedAt: row.long_lived_token_obtained_at,
+      lastVerifiedAt: row.last_verified_at,
+      lastError: row.last_error,
+    },
+  ];
+}
+
+async function resolveToken(supabase: Admin, connection: MarketingConnectionRow, platform: MarketingPlatform): Promise<string> {
+  if (connection.status !== "connected" || !connection.access_token_encrypted || !connection.external_account_id) {
+    throw new MetaGraphError(`${label(platform)} isn't connected. Connect it in Marketing settings.`);
   }
   const token = decryptToken(connection.access_token_encrypted);
-  let debugResult: { is_valid: boolean } | null = null;
+  let check: { is_valid: boolean } | null = null;
   try {
-    debugResult = await debugToken(token);
+    check = await debugToken(token);
   } catch {
-    // The debug_token check itself failed (e.g. META_APP_ID/SECRET not set
-    // yet) — don't block on this secondary check; the real publish call
-    // below will surface a clear error if the token is genuinely bad.
+    // The token check itself couldn't run (e.g. Meta app settings missing);
+    // the publish call below reports a clear error if the token is bad.
   }
-  if (debugResult && !debugResult.is_valid) {
-    await supabase.from("marketing_connections").update({ status: "expired", last_error: "Token is no longer valid." } as any).eq("id", connection.id);
-    throw new MetaGraphError(`The ${connection.platform === "facebook_page" ? "Facebook" : "Instagram"} connection has expired — reconnect it on the Connections page.`);
+  if (check && !check.is_valid) {
+    await supabase.from("marketing_connections").update({ status: "expired", last_error: "Meta says this login is no longer valid." } as any).eq("id", connection.id);
+    throw new MetaGraphError(`The ${label(platform)} connection has expired. Reconnect it in Marketing settings.`);
   }
   return token;
 }
 
-async function publishToFacebook(
-  supabase: ReturnType<typeof createAdminClient>,
-  post: MarketingPostRow,
-  media: MarketingPostMediaRow | null,
+async function publishTo(
+  supabase: Admin,
+  platform: MarketingPlatform,
+  post: MarketingPost,
+  storagePath: string | null,
   connection: MarketingConnectionRow
 ): Promise<{ externalPostId: string; externalPermalink: string | null }> {
-  const token = await resolveToken(supabase, connection);
-  const caption = post.caption_facebook ?? post.caption;
-  const pageId = connection.external_account_id!;
+  const token = await resolveToken(supabase, connection, platform);
+  const accountId = connection.external_account_id!;
+  const caption = captionFor(post, platform);
+  const media = post.media[0] ?? null;
+  const publicUrl = storagePath ? supabase.storage.from(MEDIA_BUCKET).getPublicUrl(storagePath).data.publicUrl : null;
 
-  if (!media) {
-    const result = await publishFacebookFeedPost(pageId, token, caption);
-    return { externalPostId: result.id, externalPermalink: facebookPostPermalink(pageId, result.id) };
+  if (platform === "facebook") {
+    if (!media || !publicUrl) {
+      const r = await publishFacebookFeedPost(accountId, token, caption);
+      return { externalPostId: r.id, externalPermalink: facebookPostPermalink(accountId, r.id) };
+    }
+    if (media.mediaType === "image") {
+      const r = await publishFacebookPhoto(accountId, token, publicUrl, caption);
+      const id = r.post_id ?? r.id;
+      return { externalPostId: id, externalPermalink: facebookPostPermalink(accountId, id) };
+    }
+    const r = await publishFacebookVideo(accountId, token, publicUrl, caption);
+    return { externalPostId: r.id, externalPermalink: facebookPostPermalink(accountId, r.id) };
   }
-  const { data: publicUrl } = supabase.storage.from(MEDIA_BUCKET).getPublicUrl(media.storage_path);
-  if (media.media_type === "image") {
-    const result = await publishFacebookPhoto(pageId, token, publicUrl.publicUrl, caption);
-    const postId = result.post_id ?? result.id;
-    return { externalPostId: postId, externalPermalink: facebookPostPermalink(pageId, postId) };
-  }
-  const result = await publishFacebookVideo(pageId, token, publicUrl.publicUrl, caption);
-  return { externalPostId: result.id, externalPermalink: facebookPostPermalink(pageId, result.id) };
-}
 
-async function publishToInstagram(
-  supabase: ReturnType<typeof createAdminClient>,
-  post: MarketingPostRow,
-  media: MarketingPostMediaRow | null,
-  connection: MarketingConnectionRow
-): Promise<{ externalPostId: string; externalPermalink: string | null }> {
-  if (!media) throw new MetaGraphError("Instagram needs a photo or video — this post has none.");
-  const token = await resolveToken(supabase, connection);
-  const igUserId = connection.external_account_id!;
-  const caption = post.caption_instagram ?? post.caption;
-  const { data: publicUrl } = supabase.storage.from(MEDIA_BUCKET).getPublicUrl(media.storage_path);
-
+  if (!media || !publicUrl) throw new MetaGraphError("Instagram needs a photo or video.");
+  // Instagram only accepts feed video as a Reel (the older VIDEO type was retired).
   const container =
-    media.media_type === "image"
-      ? await createInstagramMediaContainer(igUserId, token, { type: "image", imageUrl: publicUrl.publicUrl }, caption)
-      : await createInstagramMediaContainer(igUserId, token, { type: "video", videoUrl: publicUrl.publicUrl }, caption);
-
-  await waitForInstagramContainerReady(container.id, token);
-  const published = await publishInstagramContainer(igUserId, token, container.id);
-  const permalink = await getInstagramMediaPermalink(published.id, token);
-  return { externalPostId: published.id, externalPermalink: permalink };
+    media.mediaType === "image"
+      ? await createInstagramMediaContainer(accountId, token, { type: "image", imageUrl: publicUrl }, caption)
+      : await createInstagramMediaContainer(accountId, token, { type: "reels", videoUrl: publicUrl }, caption);
+  await waitForInstagramContainerReady(container.id, token, media.mediaType === "video" ? { maxAttempts: 8, delayMs: 5000 } : undefined);
+  const published = await publishInstagramContainer(accountId, token, container.id);
+  return { externalPostId: published.id, externalPermalink: await getInstagramMediaPermalink(published.id, token) };
 }
 
-/** Publishes one post's remaining due platforms. Called both by the cron
- * route (no session — see app/api/cron/marketing-publish) and directly by
- * the "Publish now" / "Retry" actions for immediate feedback — always
- * through the service-role client, since a cron-triggered call has no
- * logged-in session to authenticate ordinary RLS-protected writes as. */
+/** Publishes the post's pending destinations (or only `onlyPlatforms`). */
 export async function publishMarketingPost(postId: string, onlyPlatforms?: MarketingPlatform[]): Promise<void> {
   const supabase = createAdminClient();
+  const loaded = await loadPost(supabase, postId);
+  if (!loaded) return;
+  const { post, storagePath } = loaded;
 
-  const { data: postRow } = await supabase.from("marketing_posts").select("*").eq("id", postId).maybeSingle();
-  if (!postRow) return;
-  const post = postRow as MarketingPostRow;
+  const targets = (onlyPlatforms ?? post.platforms).filter((p) => post.platforms.includes(p));
+  if (targets.length === 0) return;
 
-  const { data: mediaRows } = await supabase.from("marketing_post_media").select("*").eq("post_id", postId).order("sort_order", { ascending: true });
-  const media = primaryMedia((mediaRows ?? []) as MarketingPostMediaRow[]);
+  await supabase.from("marketing_posts").update({ status: "publishing" } as any).eq("id", postId).in("status", ["scheduled", "failed", "publishing"]);
 
-  const { data: resultRows } = await supabase.from("marketing_post_platform_results").select("*").eq("post_id", postId);
-  const platformsToProcess = (onlyPlatforms ?? post.platforms).filter((platform) => {
-    const existing = (resultRows ?? []).find((r: any) => r.platform === platform);
-    return !existing || existing.status === "pending";
-  });
-  if (platformsToProcess.length === 0) return;
+  for (const platform of targets) {
+    const existing = post.platformResults.find((r) => r.platform === platform);
+    if (!existing || existing.status !== "pending") continue; // published, failed or claimed elsewhere — never re-post
 
-  await supabase.from("marketing_posts").update({ status: "publishing" } as any).eq("id", postId);
-
-  for (const platform of platformsToProcess) {
-    const existingResult = (resultRows ?? []).find((r: any) => r.platform === platform);
-    await supabase
+    // Claim this destination. If another run claimed it first, nothing comes back.
+    const { data: claimed } = await supabase
       .from("marketing_post_platform_results")
-      .update({
-        status: "publishing",
-        last_attempted_at: new Date().toISOString(),
-        attempt_count: (existingResult?.attempt_count ?? 0) + 1,
-      } as any)
+      .update({ status: "publishing", last_attempted_at: new Date().toISOString(), attempt_count: existing.attemptCount + 1, error_message: null } as any)
       .eq("post_id", postId)
-      .eq("platform", platform);
+      .eq("platform", platform)
+      .eq("status", "pending")
+      .select("id");
+    if (!claimed || claimed.length === 0) continue;
 
     try {
-      const connection = await getConnection(supabase, platform === "facebook" ? "facebook_page" : "instagram_business");
-      if (!connection) throw new MetaGraphError(`${platform === "facebook" ? "Facebook" : "Instagram"} has never been connected — connect it on the Connections page.`);
+      const connection = await getConnectionRow(supabase, platform);
+      const blockers = postChecks(post, { connections: toConnection(connection) }).filter(
+        (c) => (c.platform === undefined || c.platform === platform) && c.group !== "timing"
+      );
+      if (blockers.length > 0) throw new MetaGraphError(`Not posted: ${blockers.map((b) => b.message).join(" ")}`);
 
-      const { externalPostId, externalPermalink } =
-        platform === "facebook" ? await publishToFacebook(supabase, post, media, connection) : await publishToInstagram(supabase, post, media, connection);
-
+      const { externalPostId, externalPermalink } = await publishTo(supabase, platform, post, storagePath, connection!);
       await supabase
         .from("marketing_post_platform_results")
-        .update({
-          status: "published",
-          external_post_id: externalPostId,
-          external_permalink: externalPermalink,
-          published_at: new Date().toISOString(),
-          error_message: null,
-        } as any)
+        .update({ status: "published", external_post_id: externalPostId, external_permalink: externalPermalink, published_at: new Date().toISOString(), error_message: null } as any)
         .eq("post_id", postId)
         .eq("platform", platform);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Unknown error while publishing.";
-      await supabase
-        .from("marketing_post_platform_results")
-        .update({ status: "failed", error_message: message } as any)
-        .eq("post_id", postId)
-        .eq("platform", platform);
+      await supabase.from("marketing_post_platform_results").update({ status: "failed", error_message: message } as any).eq("post_id", postId).eq("platform", platform);
     }
   }
 
-  const { data: finalResults } = await supabase.from("marketing_post_platform_results").select("status").eq("post_id", postId);
-  const statuses = (finalResults ?? []).map((r: any) => r.status);
-  const allPublished = statuses.length > 0 && statuses.every((s) => s === "published" || s === "skipped");
-  const anyFailed = statuses.some((s) => s === "failed");
-  const anyPending = statuses.some((s) => s === "pending" || s === "publishing");
+  const { data: finalRows } = await supabase.from("marketing_post_platform_results").select("platform, status, published_at").eq("post_id", postId);
+  const rows = (finalRows ?? []) as { platform: MarketingPlatform; status: string; published_at: string | null }[];
+  const chosen = rows.filter((r) => post.platforms.includes(r.platform));
+  const allPublished = post.platforms.every((p) => chosen.some((r) => r.platform === p && r.status === "published"));
+  const anyInFlight = chosen.some((r) => r.status === "pending" || r.status === "publishing");
 
   if (allPublished) {
-    await supabase.from("marketing_posts").update({ status: "published", published_at: new Date().toISOString() } as any).eq("id", postId);
-  } else if (!anyPending && anyFailed) {
+    const latest = chosen.map((r) => r.published_at ?? "").sort().pop() || new Date().toISOString();
+    await supabase.from("marketing_posts").update({ status: "published", published_at: latest } as any).eq("id", postId);
+  } else if (!anyInFlight) {
     await supabase.from("marketing_posts").update({ status: "failed" } as any).eq("id", postId);
   }
-  // else: a platform is still genuinely pending (shouldn't normally happen
-  // within one call, since every requested platform is awaited above) —
-  // left as "publishing" for the next cron tick to pick back up.
+  // Otherwise a destination is still in flight elsewhere; that run settles the status.
 }
 
-export type ProcessDueResult = {
-  processed: number;
-  succeeded: number;
-  failed: number;
-};
+export type ProcessDueResult = { processed: number; succeeded: number; failed: number; skipped: number };
 
-/** Finds every post whose scheduled time has arrived and publishes it —
- * what the Vercel Cron job calls. Facebook has native scheduling
- * (published=false + scheduled_publish_time on /feed) but this app
- * deliberately does NOT use it, for one reason: Instagram has no native
- * scheduling at all (confirmed — Meta's own guidance is to hold the
- * content and fire the publish call yourself), so a single, one-code-path
- * scheduler here is simpler and more honest about status than splitting
- * Facebook onto Meta's native scheduler and Instagram onto this one. */
+/** Publishes every scheduled post whose time has arrived. Facebook has its
+ * own scheduler but Instagram doesn't, so both go through this one path. */
 export async function processDueMarketingPosts(): Promise<ProcessDueResult> {
   const supabase = createAdminClient();
-  const { data: dueRows } = await supabase
-    .from("marketing_posts")
-    .select("id")
-    .eq("status", "scheduled")
-    .lte("scheduled_at", new Date().toISOString());
+  const { data: dueRows } = await supabase.from("marketing_posts").select("id").eq("status", "scheduled").lte("scheduled_at", new Date().toISOString());
 
-  const result: ProcessDueResult = { processed: 0, succeeded: 0, failed: 0 };
-  for (const row of dueRows ?? []) {
+  const result: ProcessDueResult = { processed: 0, succeeded: 0, failed: 0, skipped: 0 };
+  for (const row of (dueRows ?? []) as { id: string }[]) {
+    // Claim the post so an overlapping run (or "Publish now") skips it.
+    const { data: claimed } = await supabase.from("marketing_posts").update({ status: "publishing" } as any).eq("id", row.id).eq("status", "scheduled").select("id");
+    if (!claimed || claimed.length === 0) {
+      result.skipped += 1;
+      continue;
+    }
     result.processed += 1;
     try {
       await publishMarketingPost(row.id);
       const { data: post } = await supabase.from("marketing_posts").select("status").eq("id", row.id).maybeSingle();
       if (post?.status === "published") result.succeeded += 1;
-      else if (post?.status === "failed") result.failed += 1;
+      else result.failed += 1;
     } catch {
       result.failed += 1;
     }
