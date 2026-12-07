@@ -35,7 +35,8 @@ const ITEMS: QuickCreateItem[] = [
     icon: AlertIcon,
     href: "/records/accidents-illness/new",
   },
-  { label: "Staff leave", description: "Book leave on the calendar", icon: CalendarIcon, href: "/calendar" },
+  { label: "Event", description: "Add a centre event or closure", icon: CalendarIcon, href: "/calendar?add=event" },
+  { label: "Staff leave", description: "Book leave in Roster", icon: CalendarIcon, href: "/roster/leave" },
   { label: "Document", description: "Upload to the Evidence Library", icon: UploadIcon, href: "/evidence" },
   { label: "Email", description: "Write a new email", icon: MailIcon, href: "/email/compose" },
 ];

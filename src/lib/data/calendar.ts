@@ -3,6 +3,10 @@ import { createClient } from "@/lib/supabase/server";
 import { getProfilesMap } from "@/lib/data/profiles";
 import { addDays, addMonths, mondayOfDateString } from "@/lib/utils";
 import { getNzPublicHolidaysInRange } from "@/lib/nz-public-holidays";
+import { STAFF_DOCUMENT_CATEGORY_LABEL, STAFF_LEAVE_TYPE_LABEL } from "@/lib/constants";
+import { PUBLIC_SUGGESTION_CATEGORIES, categoryOfCentreEvent } from "@/lib/calendar/categories";
+import type { CalendarItem, CentreEvent } from "@/lib/calendar/types";
+import { shortDate } from "@/lib/calendar/dates";
 import type { CalendarDay, CalendarEvent, StaffLeave } from "@/lib/types";
 import type { StaffLeaveType, StaffLeaveStatus } from "@/lib/supabase/database.types";
 
@@ -243,4 +247,356 @@ export async function getStaffLeaveForRange(startDate: string, endDate: string):
       updated_at: r.updated_at,
     }))
     .sort((a, b) => a.start_date.localeCompare(b.start_date));
+}
+
+// ---------------------------------------------------------------------------
+// Calendar redesign — one list of items from every place a centre date is
+// actually recorded. Nothing is copied: each item points back to its own
+// record, and only centre events and staff leave can be changed from the
+// Calendar itself (everything else is edited on its own page).
+// ---------------------------------------------------------------------------
+
+/** Rows of centre_events overlapping [start, endExclusive). Returns [] if
+ * the table isn't there (migration 0067 not run), so the page still works. */
+export async function getCentreEvents(start: string, endExclusive: string): Promise<CentreEvent[]> {
+  const supabase = createClient();
+  const { data, error } = await supabase
+    .from("centre_events")
+    .select("id, title, category, start_date, end_date, all_day, start_time, end_time, location, notes, created_at, updated_at")
+    .lt("start_date", endExclusive)
+    .gte("end_date", start)
+    .order("start_date", { ascending: true });
+  if (error) return [];
+  return (data ?? []) as CentreEvent[];
+}
+
+const hhmm = (t: string | null) => (t ? t.slice(0, 5) : null);
+
+function yearsBetween(dob: string, onDate: string): number {
+  let age = Number(onDate.slice(0, 4)) - Number(dob.slice(0, 4));
+  if (onDate.slice(5) < dob.slice(5)) age -= 1;
+  return age;
+}
+
+/** Each yearly occurrence of a month/day within [start, endExclusive).
+ * Same rule as the existing calendar: the month and day must match, so a
+ * 29 February birthday shows only in leap years. */
+function anniversariesIn(date: string, start: string, endExclusive: string): string[] {
+  const out: string[] = [];
+  const md = date.slice(5, 10);
+  for (let y = Number(start.slice(0, 4)); y <= Number(endExclusive.slice(0, 4)); y++) {
+    const d = `${y}-${md}`;
+    const valid = new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) === d;
+    if (valid && d >= start && d < endExclusive) out.push(d);
+  }
+  return out;
+}
+
+export async function getCalendarItems(start: string, endExclusive: string, todayNz: string): Promise<CalendarItem[]> {
+  const supabase = createClient();
+  const [events, leaveRows, staffRes, childRes, policyRes, docRes, qualRes, growthRes, settingsRes, profiles] = await Promise.all([
+    getCentreEvents(start, endExclusive),
+    supabase.from("staff_leave").select("*").lt("start_date", endExclusive).gte("end_date", start),
+    supabase.from("staff").select("id, full_name, status, date_of_birth"),
+    supabase.from("children").select("id, full_name, status, date_of_birth, start_date, leaving_date"),
+    supabase.from("policies").select("id, title, status, next_review_date").gte("next_review_date", start).lt("next_review_date", endExclusive),
+    supabase.from("staff_documents").select("id, staff_id, category, expiry_date").not("expiry_date", "is", null),
+    supabase.from("staff_qualifications").select("id, staff_id, next_review_date").gte("next_review_date", start).lt("next_review_date", endExclusive),
+    supabase.from("staff_growth_cycles").select("id, staff_id, title, status, review_date").gte("review_date", start).lt("review_date", endExclusive),
+    supabase.from("marketing_settings").select("christmas_closure_start, christmas_reopening_date").eq("id", "default").maybeSingle(),
+    getProfilesMap(),
+  ]);
+
+  const items: CalendarItem[] = [];
+  const staff = (staffRes.data ?? []) as { id: string; full_name: string; status: string; date_of_birth: string | null }[];
+  const staffById = new Map(staff.map((s) => [s.id, s]));
+  const activeStaff = (id: string) => staffById.get(id)?.status === "active";
+  const staffName = (id: string) => staffById.get(id)?.full_name ?? "Former staff member";
+
+  // Centre events — the only items created on the Calendar.
+  for (const e of events) {
+    const category = categoryOfCentreEvent(e.category);
+    const isPublic = PUBLIC_SUGGESTION_CATEGORIES.includes(e.category);
+    items.push({
+      key: `ce:${e.id}`,
+      category,
+      title: e.title,
+      startDate: e.start_date,
+      endDate: e.end_date,
+      allDay: e.all_day,
+      startTime: hhmm(e.start_time),
+      endTime: hhmm(e.end_time),
+      location: e.location,
+      notes: e.notes,
+      detail: null,
+      source: "Centre event",
+      sourceHref: null,
+      sourceLinkLabel: null,
+      editable: "centre_event",
+      centreEvent: e,
+      marketingIdeaKey: isPublic && e.start_date >= todayNz ? `centre_event:${e.id}` : null,
+    });
+  }
+
+  // The Christmas break, as entered in Marketing settings — shown, not copied.
+  const settings = settingsRes.data as { christmas_closure_start: string | null; christmas_reopening_date: string | null } | null;
+  if (settings?.christmas_closure_start && settings.christmas_reopening_date) {
+    const from = addDays(settings.christmas_closure_start, 1);
+    const to = addDays(settings.christmas_reopening_date, -1);
+    const alreadyAnEvent = events.some((e) => e.category === "closure" && e.start_date <= to && e.end_date >= from);
+    if (to >= from && from < endExclusive && to >= start && !alreadyAnEvent) {
+      items.push({
+        key: `xmas:${from}`,
+        category: "closure",
+        title: "Christmas break — centre closed",
+        startDate: from,
+        endDate: to,
+        allDay: true,
+        startTime: null,
+        endTime: null,
+        location: null,
+        notes: null,
+        detail: `Last day open ${shortDate(settings.christmas_closure_start)} · back on ${shortDate(settings.christmas_reopening_date)}`,
+        source: "Marketing settings (Christmas break)",
+        sourceHref: "/marketing/settings#centre-dates",
+        sourceLinkLabel: "Edit in Marketing settings",
+        editable: null,
+      });
+    }
+  }
+
+  // NZ public holidays — reference dates, never confirmed closures.
+  for (const h of getNzPublicHolidaysInRange(start, endExclusive)) {
+    items.push({
+      key: `ph:${h.date}`,
+      category: "public_holiday",
+      title: h.name,
+      startDate: h.date,
+      endDate: h.date,
+      allDay: true,
+      startTime: null,
+      endTime: null,
+      location: null,
+      notes: null,
+      detail: "Public holiday. Add a centre closure if Beach Kids is closed.",
+      source: "NZ public holidays (Auckland Anniversary region, which includes Waihi)",
+      sourceHref: null,
+      sourceLinkLabel: null,
+      editable: null,
+    });
+  }
+
+  // Staff leave — requested and approved only (same rule as before).
+  for (const r of ((leaveRows.data ?? []) as StaffLeaveRow[]).filter((x) => isVisibleLeaveStatus(x.status))) {
+    const leave: StaffLeave = {
+      id: r.id,
+      staff_id: r.staff_id,
+      staff_name: staffName(r.staff_id),
+      leave_type: r.leave_type,
+      start_date: r.start_date,
+      end_date: r.end_date,
+      start_time: r.start_time,
+      end_time: r.end_time,
+      notes: r.notes,
+      private_notes: r.private_notes,
+      status: r.status,
+      decided_by_name: r.decided_by ? profiles.get(r.decided_by)?.full_name ?? null : null,
+      decided_at: r.decided_at,
+      created_at: r.created_at,
+      updated_at: r.updated_at,
+    };
+    items.push({
+      key: `leave:${r.id}`,
+      category: "staff_leave",
+      title: `${leave.staff_name} — ${r.leave_type === "unavailable" || r.leave_type === "day_off" ? STAFF_LEAVE_TYPE_LABEL[r.leave_type].toLowerCase() : `${STAFF_LEAVE_TYPE_LABEL[r.leave_type].toLowerCase()} leave`}`,
+      startDate: r.start_date,
+      endDate: r.end_date,
+      allDay: !r.start_time,
+      startTime: hhmm(r.start_time),
+      endTime: hhmm(r.end_time),
+      location: null,
+      notes: r.notes,
+      detail: r.status === "requested" ? "Requested — not yet approved" : "Approved",
+      source: "Staff leave",
+      sourceHref: `/staff/${r.staff_id}`,
+      sourceLinkLabel: "Open staff profile",
+      editable: "staff_leave",
+      leave,
+    });
+  }
+
+  // Birthdays — active staff and children with a date of birth on file.
+  for (const s of staff) {
+    if (s.status !== "active" || !s.date_of_birth) continue;
+    for (const d of anniversariesIn(s.date_of_birth, start, endExclusive)) {
+      items.push({
+        key: `bs:${s.id}:${d}`,
+        category: "birthday",
+        title: `${s.full_name}'s birthday`,
+        startDate: d,
+        endDate: d,
+        allDay: true,
+        startTime: null,
+        endTime: null,
+        location: null,
+        notes: null,
+        detail: "Staff birthday",
+        source: "Staff profile (date of birth)",
+        sourceHref: `/staff/${s.id}`,
+        sourceLinkLabel: "Open staff profile",
+        editable: null,
+      });
+    }
+  }
+  const children = (childRes.data ?? []) as { id: string; full_name: string; status: string; date_of_birth: string | null; start_date: string | null; leaving_date: string | null }[];
+  for (const c of children) {
+    if (c.status === "active" && c.date_of_birth) {
+      for (const d of anniversariesIn(c.date_of_birth, start, endExclusive)) {
+        items.push({
+          key: `bc:${c.id}:${d}`,
+          category: "birthday",
+          title: `${c.full_name}'s birthday`,
+          startDate: d,
+          endDate: d,
+          allDay: true,
+          startTime: null,
+          endTime: null,
+          location: null,
+          notes: null,
+          detail: `Turns ${yearsBetween(c.date_of_birth, d)}`,
+          source: "Child profile (date of birth)",
+          sourceHref: `/children/${c.id}`,
+          sourceLinkLabel: "Open child profile",
+          editable: null,
+        });
+      }
+    }
+    for (const [field, label] of [["start_date", "First day"], ["leaving_date", "Last day"]] as const) {
+      const d = c[field];
+      if (!d || d < start || d >= endExclusive) continue;
+      items.push({
+        key: `cd:${c.id}:${field}`,
+        category: "child_dates",
+        title: `${label}: ${c.full_name}`,
+        startDate: d,
+        endDate: d,
+        allDay: true,
+        startTime: null,
+        endTime: null,
+        location: null,
+        notes: null,
+        detail: field === "start_date" ? "Starting at Beach Kids" : "Leaving Beach Kids",
+        source: "Child profile",
+        sourceHref: `/children/${c.id}`,
+        sourceLinkLabel: "Open child profile",
+        editable: null,
+      });
+    }
+  }
+
+  // Reviews and renewals.
+  for (const p of (policyRes.data ?? []) as { id: string; title: string; status: string; next_review_date: string }[]) {
+    if (p.status !== "active") continue;
+    items.push({
+      key: `pol:${p.id}`,
+      category: "review",
+      title: `Policy review: ${p.title}`,
+      startDate: p.next_review_date,
+      endDate: p.next_review_date,
+      allDay: true,
+      startTime: null,
+      endTime: null,
+      location: null,
+      notes: null,
+      detail: p.next_review_date < todayNz ? "Review date has passed" : "Policy due for review",
+      source: "Policy",
+      sourceHref: `/policies/${p.id}`,
+      sourceLinkLabel: "Open policy",
+      editable: null,
+    });
+  }
+  // Staff documents: only the latest expiry per person and document type,
+  // so an old, replaced certificate doesn't show as a renewal.
+  const latestDoc = new Map<string, { id: string; staff_id: string; category: string; expiry_date: string }>();
+  for (const d of (docRes.data ?? []) as { id: string; staff_id: string; category: string; expiry_date: string }[]) {
+    const k = `${d.staff_id}:${d.category}`;
+    const cur = latestDoc.get(k);
+    if (!cur || d.expiry_date > cur.expiry_date) latestDoc.set(k, d);
+  }
+  for (const d of Array.from(latestDoc.values())) {
+    if (!activeStaff(d.staff_id) || d.expiry_date < start || d.expiry_date >= endExclusive) continue;
+    const label = STAFF_DOCUMENT_CATEGORY_LABEL[d.category as keyof typeof STAFF_DOCUMENT_CATEGORY_LABEL] ?? "Document";
+    items.push({
+      key: `doc:${d.id}`,
+      category: "review",
+      title: `${label} expires: ${staffName(d.staff_id)}`,
+      startDate: d.expiry_date,
+      endDate: d.expiry_date,
+      allDay: true,
+      startTime: null,
+      endTime: null,
+      location: null,
+      notes: null,
+      detail: "Staff document expiry",
+      source: "Staff documents",
+      sourceHref: `/staff/${d.staff_id}?tab=documents`,
+      sourceLinkLabel: "Open staff documents",
+      editable: null,
+    });
+  }
+  for (const q of (qualRes.data ?? []) as { id: string; staff_id: string; next_review_date: string }[]) {
+    if (!activeStaff(q.staff_id)) continue;
+    items.push({
+      key: `qual:${q.id}`,
+      category: "review",
+      title: `Qualification review: ${staffName(q.staff_id)}`,
+      startDate: q.next_review_date,
+      endDate: q.next_review_date,
+      allDay: true,
+      startTime: null,
+      endTime: null,
+      location: null,
+      notes: null,
+      detail: "Qualification or registration review",
+      source: "Staff qualifications",
+      sourceHref: `/staff/${q.staff_id}?tab=qualifications`,
+      sourceLinkLabel: "Open qualifications",
+      editable: null,
+    });
+  }
+  for (const g of (growthRes.data ?? []) as { id: string; staff_id: string; title: string | null; status: string | null; review_date: string }[]) {
+    if (!activeStaff(g.staff_id) || /complete/i.test(g.status ?? "")) continue;
+    items.push({
+      key: `growth:${g.id}`,
+      category: "review",
+      title: `Growth cycle review: ${staffName(g.staff_id)}`,
+      startDate: g.review_date,
+      endDate: g.review_date,
+      allDay: true,
+      startTime: null,
+      endTime: null,
+      location: null,
+      notes: null,
+      detail: g.title ?? "Professional growth cycle",
+      source: "Professional growth",
+      sourceHref: `/staff/${g.staff_id}?tab=growth`,
+      sourceLinkLabel: "Open professional growth",
+      editable: null,
+    });
+  }
+
+  return items.sort(
+    (a, b) =>
+      a.startDate.localeCompare(b.startDate) ||
+      Number(b.allDay) - Number(a.allDay) ||
+      (a.startTime ?? "").localeCompare(b.startTime ?? "") ||
+      a.title.localeCompare(b.title)
+  );
+}
+
+/** Upcoming public-facing centre events (events and closures) for
+ * Marketing ideas. Staff-only categories are never returned. */
+export async function getPublicCentreEvents(fromNz: string, toNzExclusive: string): Promise<CentreEvent[]> {
+  const events = await getCentreEvents(fromNz, toNzExclusive);
+  return events.filter((e) => PUBLIC_SUGGESTION_CATEGORIES.includes(e.category) && e.start_date >= fromNz);
 }

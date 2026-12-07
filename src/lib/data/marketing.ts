@@ -4,6 +4,7 @@ import { addDays } from "@/lib/utils";
 import { getNzPublicHolidaysInRange } from "@/lib/nz-public-holidays";
 import { todayIso } from "@/lib/marketing/timezone";
 import { getStaffList } from "@/lib/data/staff";
+import { getPublicCentreEvents } from "@/lib/data/calendar";
 import { buildIdeas, ideaForKey, type Idea } from "@/lib/marketing/ideas";
 import { imageSizeFromBytes } from "@/lib/marketing/image-size";
 import { nzDateOfInstant } from "@/lib/marketing/format";
@@ -274,16 +275,18 @@ export function getPublishingSetup() {
 
 async function ideaInputs() {
   const supabase = createClient();
-  const [settings, { data: usedRows }, { data: dismissedRows }, staff] = await Promise.all([
+  const today = todayIso();
+  const [settings, { data: usedRows }, { data: dismissedRows }, staff, centreEvents] = await Promise.all([
     getMarketingSettings(),
     supabase.from("marketing_posts").select("suggestion_key").not("suggestion_key", "is", null),
     supabase.from("marketing_dismissed_suggestions").select("suggestion_key"),
     getStaffList({ status: "active" }),
+    // Public-facing centre events (events and closures) from the Calendar.
+    getPublicCentreEvents(today, addDays(today, 400)),
   ]);
   // Rotate the featured team member month by month through active staff
   // with a role, so the same person isn't suggested every time.
   const withRole = staff.filter((s) => s.role).sort((a, b) => a.full_name.localeCompare(b.full_name));
-  const today = todayIso();
   const monthIndex = Number(today.slice(0, 4)) * 12 + Number(today.slice(5, 7));
   const featured = withRole.length ? withRole[monthIndex % withRole.length] : null;
   return {
@@ -293,6 +296,7 @@ async function ideaInputs() {
     featuredStaff: featured ? { name: featured.full_name, role: featured.role } : null,
     usedKeys: new Set<string>((usedRows ?? []).map((r: any) => r.suggestion_key as string)),
     dismissedKeys: new Set<string>((dismissedRows ?? []).map((r: any) => r.suggestion_key as string)),
+    centreEvents: centreEvents.map((e) => ({ id: e.id, title: e.title, category: e.category as "event" | "closure", start_date: e.start_date, end_date: e.end_date })),
   };
 }
 

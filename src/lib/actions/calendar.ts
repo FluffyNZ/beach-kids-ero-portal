@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import type { StaffLeaveType, StaffLeaveStatus } from "@/lib/supabase/database.types";
+import { validateCentreEvent, type CentreEventInput, type FieldErrors } from "@/lib/calendar/validate";
 
 const LEAVE_TYPES: StaffLeaveType[] = ["annual", "sick", "unpaid", "other", "unavailable", "day_off"];
 const LEAVE_STATUSES: StaffLeaveStatus[] = ["requested", "approved", "declined", "cancelled"];
@@ -13,6 +14,8 @@ export type StaffLeaveResult = { success: true; id: string } | { success: false;
 // so every write here revalidates both areas.
 function revalidateCalendar() {
   revalidatePath("/calendar");
+  revalidatePath("/marketing");
+  revalidatePath("/marketing/ideas");
   revalidatePath("/dashboard");
   revalidatePath("/roster");
   revalidatePath("/roster/leave");
@@ -188,6 +191,77 @@ export async function deleteStaffLeave(leaveId: string): Promise<DeleteStaffLeav
     return { success: false, error: `Could not remove the leave: ${error.message}` };
   }
 
+  revalidateCalendar();
+  return { success: true };
+}
+
+// ---------------------------------------------------------------------------
+// Centre events (migration 0067). Same access as every other table: any
+// signed-in Beach Kids user (row-level security on centre_events). Nothing
+// here sends invitations or notifications, and nothing creates a social post.
+// ---------------------------------------------------------------------------
+
+export type CentreEventResult = { success: true; id: string } | { success: false; error: string; fieldErrors?: FieldErrors };
+
+function toRow(input: CentreEventInput) {
+  return {
+    title: input.title.trim(),
+    category: input.category,
+    start_date: input.startDate,
+    end_date: input.endDate,
+    all_day: input.allDay,
+    start_time: input.allDay ? null : input.startTime,
+    end_time: input.allDay ? null : input.endTime || null,
+    location: input.location?.trim() || null,
+    notes: input.notes?.trim() || null,
+  };
+}
+
+function friendlyDbError(message: string): string {
+  if (/relation .*centre_events.* does not exist|could not find the table .*centre_events/i.test(message)) return "Centre events need migration 0067 to be run in Supabase first.";
+  if (/centre_events_times_valid/.test(message)) return "Check the times: a timed event needs a start time, and the end must be after the start.";
+  if (/centre_events_dates_valid/.test(message)) return "The end date can't be before the start date.";
+  return `Couldn't save the event: ${message}`;
+}
+
+export async function createCentreEvent(input: CentreEventInput): Promise<CentreEventResult> {
+  const fieldErrors = validateCentreEvent(input);
+  if (Object.keys(fieldErrors).length > 0) return { success: false, error: "Check the highlighted fields.", fieldErrors };
+  const supabase = createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  const { data, error } = await supabase
+    .from("centre_events")
+    .insert({ ...toRow(input), created_by: user?.id ?? null, updated_by: user?.id ?? null } as any)
+    .select("id")
+    .single<{ id: string }>();
+  if (error || !data) return { success: false, error: friendlyDbError(error?.message ?? "unknown error") };
+  revalidateCalendar();
+  return { success: true, id: data.id };
+}
+
+export async function updateCentreEvent(id: string, input: CentreEventInput): Promise<CentreEventResult> {
+  const fieldErrors = validateCentreEvent(input);
+  if (Object.keys(fieldErrors).length > 0) return { success: false, error: "Check the highlighted fields.", fieldErrors };
+  const supabase = createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  const { data, error } = await (supabase.from("centre_events") as any)
+    .update({ ...toRow(input), updated_by: user?.id ?? null })
+    .eq("id", id)
+    .select("id");
+  if (error) return { success: false, error: friendlyDbError(error.message) };
+  if (!data || data.length === 0) return { success: false, error: "This event no longer exists — it may have been deleted." };
+  revalidateCalendar();
+  return { success: true, id };
+}
+
+export async function deleteCentreEvent(id: string): Promise<DeleteStaffLeaveResult> {
+  const supabase = createClient();
+  const { error } = await supabase.from("centre_events").delete().eq("id", id);
+  if (error) return { success: false, error: `Couldn't delete the event: ${error.message}` };
   revalidateCalendar();
   return { success: true };
 }

@@ -1,61 +1,78 @@
-import { getCalendarMonth, getStaffLeaveForRange } from "@/lib/data/calendar";
+import { CalendarView, type CalendarLinks } from "@/components/calendar/calendar-view";
+import { getCalendarItems } from "@/lib/data/calendar";
 import { getStaffList } from "@/lib/data/staff";
-import { currentMonthKey, monthLabel } from "@/lib/data/learning-stories";
-import { addMonths } from "@/lib/utils";
-import { MonthNav } from "@/components/learning-stories/month-nav";
-import { CalendarMonthGrid, CalendarLegend, CalendarEventList } from "@/components/calendar/calendar-month-grid";
-import { CalendarSwipeNav } from "@/components/calendar/calendar-swipe-nav";
-import { StaffLeaveManager } from "@/components/calendar/staff-leave-manager";
+import { FILTER_GROUPS, type FilterGroup } from "@/lib/calendar/categories";
+import { AGENDA_DAYS, isValidDate, monthGrid, monthTitle, rangeTitle } from "@/lib/calendar/dates";
+import { todayIso } from "@/lib/marketing/timezone";
+import { addDays, addMonths } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
-export default async function CalendarPage({
-  searchParams,
-}: {
-  searchParams: { month?: string };
-}) {
-  const monthKey = searchParams.month || currentMonthKey();
-  const monthStart = `${monthKey}-01`;
-  const monthEnd = addMonths(monthStart, 1);
-  const today = new Date().toISOString().slice(0, 10);
+type Search = { view?: string; date?: string; month?: string; hide?: string; open?: string; add?: string };
 
-  const [weeks, leave, staff] = await Promise.all([
-    getCalendarMonth(monthKey),
-    getStaffLeaveForRange(monthStart, monthEnd),
-    getStaffList({ status: "active" }),
-  ]);
+/** The Calendar. Everything is in New Zealand time: "today" comes from
+ * Pacific/Auckland, and dates are NZ calendar dates. `?month=YYYY-MM` (the
+ * old address) still works. */
+export default async function CalendarPage({ searchParams }: { searchParams: Search }) {
+  const today = todayIso();
+  const view: "month" | "agenda" = searchParams.view === "agenda" ? "agenda" : "month";
+  const anchor = isValidDate(searchParams.date)
+    ? searchParams.date
+    : searchParams.month && /^\d{4}-\d{2}$/.test(searchParams.month)
+      ? `${searchParams.month}-01`
+      : today;
+  const hidden = (searchParams.hide ?? "").split(",").filter((h): h is FilterGroup => FILTER_GROUPS.some((g) => g.key === h));
 
-  const staffOptions = staff.map((s) => ({ id: s.id, full_name: s.full_name }));
+  const monthKey = anchor.slice(0, 7);
+  const grid = monthGrid(monthKey);
+  const rangeStart = view === "month" ? grid.start : anchor;
+  const rangeEnd = view === "month" ? grid.end : addDays(anchor, AGENDA_DAYS);
+
+  const [items, staff] = await Promise.all([getCalendarItems(rangeStart, rangeEnd, today), getStaffList({ status: "active" })]);
+
+  const href = (p: { view?: "month" | "agenda"; date?: string; hide?: FilterGroup[] }) => {
+    const q = new URLSearchParams();
+    const v = p.view ?? view;
+    if (v !== "month") q.set("view", v);
+    const d = p.date ?? anchor;
+    if (d !== today) q.set("date", d);
+    const h = p.hide ?? hidden;
+    if (h.length) q.set("hide", h.join(","));
+    const s = q.toString();
+    return `/calendar${s ? `?${s}` : ""}`;
+  };
+  const links: CalendarLinks = {
+    prev: href({ date: view === "month" ? addMonths(`${monthKey}-01`, -1) : addDays(anchor, -AGENDA_DAYS) }),
+    next: href({ date: view === "month" ? addMonths(`${monthKey}-01`, 1) : addDays(anchor, AGENDA_DAYS) }),
+    today: href({ date: today }),
+    month: href({ view: "month" }),
+    agenda: href({ view: "agenda", date: view === "month" && monthKey === today.slice(0, 7) ? today : anchor }),
+    showAll: href({ hide: [] }),
+    toggle: Object.fromEntries(
+      FILTER_GROUPS.map((g) => [g.key, href({ hide: hidden.includes(g.key) ? hidden.filter((h) => h !== g.key) : [...hidden, g.key] })])
+    ) as Record<FilterGroup, string>,
+  };
+
+  const heading = view === "month" ? monthTitle(monthKey) : rangeTitle(anchor, addDays(anchor, AGENDA_DAYS - 1));
+  const defaultAddDate = view === "month" && monthKey !== today.slice(0, 7) ? `${monthKey}-01` : anchor < today ? today : anchor;
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
-      <div>
-        <h1 className="font-display text-2xl font-bold text-charcoal md:text-3xl">Centre Calendar</h1>
-        <p className="mt-0.5 text-sm text-charcoal/60">
-          NZ public holidays (Auckland region), booked staff leave, and staff &amp; child birthdays.
-        </p>
-      </div>
-
-      <MonthNav monthKey={monthKey} monthLabel={monthLabel(monthKey)} basePath="/calendar" />
-
-      <CalendarLegend />
-
-      <CalendarSwipeNav monthKey={monthKey} basePath="/calendar">
-        <CalendarMonthGrid weeks={weeks} today={today} />
-      </CalendarSwipeNav>
-
-      <section className="flex flex-col gap-3">
-        <h2 className="font-display text-sm font-semibold text-charcoal">This month</h2>
-        <CalendarEventList weeks={weeks} />
-      </section>
-
-      <StaffLeaveManager leave={leave} staffOptions={staffOptions} />
-
-      <p className="text-xs text-charcoal/40">
-        Birthdays only show up once a date of birth is on file — add one from a staff or child&apos;s profile page.
-        Matariki dates are confirmed through 2030; if you&apos;re looking further ahead than that, check the date
-        against MBIE&apos;s official notice before relying on it.
-      </p>
-    </div>
+    <CalendarView
+      key={`${view}-${anchor}`}
+      view={view}
+      todayNz={today}
+      heading={heading}
+      periodLabel={view === "month" ? monthTitle(monthKey) : heading}
+      rangeStart={rangeStart}
+      rangeEnd={rangeEnd}
+      month={view === "month" ? { gridStart: grid.start, gridEnd: grid.end, monthStart: grid.monthStart, monthEnd: grid.monthEnd } : null}
+      items={items}
+      hidden={hidden}
+      links={links}
+      staffOptions={staff.map((s) => ({ id: s.id, full_name: s.full_name }))}
+      initialOpenKey={searchParams.open ?? null}
+      initialAdd={searchParams.add === "event"}
+      defaultAddDate={defaultAddDate}
+    />
   );
 }

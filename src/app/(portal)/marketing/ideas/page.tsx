@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { MarketingPage } from "@/components/marketing/marketing-page";
 import { IdeaActions } from "@/components/marketing/idea-start-button";
 import { Panel } from "@/components/ui/panel";
@@ -36,6 +37,14 @@ export default async function MarketingIdeasPage() {
                       <div>
                         <h3 className="text-sm font-semibold text-charcoal">{idea.title}</h3>
                         <p className="mt-1 text-sm text-charcoal/80">{idea.angle}</p>
+                        {idea.source && (
+                          <p className="mt-1 text-sm text-charcoal/70">
+                            From the{" "}
+                            <Link href={idea.source.href} className="font-medium text-lilac-700 underline-offset-4 hover:underline">
+                              {idea.source.label}
+                            </Link>
+                          </p>
+                        )}
                       </div>
                       <dl className="flex flex-col gap-1.5 text-sm">
                         {idea.media !== "—" && (

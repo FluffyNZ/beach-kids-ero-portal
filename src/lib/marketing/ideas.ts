@@ -41,7 +41,13 @@ export type Idea = {
   /** When set, the idea's action is a link (e.g. to settings) rather than a draft. */
   actionHref?: string;
   actionLabel?: string;
+  /** Where the idea came from, e.g. a centre event on the Calendar. */
+  source?: { label: string; href: string };
 };
+
+/** A public-facing centre event from the Calendar (events and closures
+ * only — staff meetings, excursions and "other" are never passed in). */
+export type IdeaCentreEvent = { id: string; title: string; category: "event" | "closure"; start_date: string; end_date: string };
 
 export type IdeaInputs = {
   todayNz: string;
@@ -51,6 +57,7 @@ export type IdeaInputs = {
   /** suggestion_key values already used by a post. */
   usedKeys: Set<string>;
   dismissedKeys: Set<string>;
+  centreEvents?: IdeaCentreEvent[];
   lookAheadDays?: number;
 };
 
@@ -206,9 +213,39 @@ export function buildIdeas(inputs: IdeaInputs): Idea[] {
     });
   }
 
-  // Public holidays — real dates only.
+  // Centre events from the Calendar — suggestions only. A draft is created
+  // only when someone chooses "Start draft"; nothing is ever posted from here.
   const lookAhead = inputs.lookAheadDays ?? 45;
-  for (const h of getNzPublicHolidaysInRange(todayNz, addDaysIso(todayNz, lookAhead))) {
+  const horizon = addDaysIso(todayNz, lookAhead);
+  const events = (inputs.centreEvents ?? []).filter((e) => e.start_date >= todayNz && e.start_date < horizon);
+  for (const e of events) {
+    const when = e.end_date > e.start_date ? `${nzDay(e.start_date)} – ${nzDay(e.end_date)}` : nzDay(e.start_date);
+    const closure = e.category === "closure";
+    add({
+      key: `centre_event:${e.id}`,
+      group: "events",
+      title: `${e.title} — ${when}`,
+      why: `From the Calendar: ${closure ? "the centre is closed" : "a centre event"} on ${when}.`,
+      angle: closure ? "Let families know the centre will be closed, and when it reopens." : "Let families know what's happening and whether they're invited.",
+      media: closure ? "A simple graphic or a photo without children." : "A photo from a past event where every child shown has public-media permission, or a simple graphic.",
+      needs: closure
+        ? ["Check the closure dates on the Calendar are final", "Anything families need to arrange"]
+        : ["Check the event details on the Calendar are final and OK to share publicly", "What families need to know: time, who's welcome, what to bring"],
+      startCaption: closure
+        ? e.end_date > e.start_date
+          ? `Beach Kids will be closed from ${nzDay(e.start_date)} to ${nzDay(e.end_date)}.`
+          : `Beach Kids will be closed on ${nzDay(e.start_date)}.`
+        : "",
+      draftTitle: e.title,
+      date: e.start_date,
+      source: { label: "Calendar", href: `/calendar?date=${e.start_date}&open=ce:${e.id}` },
+    });
+  }
+
+  // Public holidays — real dates only. A holiday already covered by a
+  // centre closure on the Calendar isn't suggested twice.
+  const closedDays = (h: string) => events.some((e) => e.category === "closure" && e.start_date <= h && e.end_date >= h);
+  for (const h of getNzPublicHolidaysInRange(todayNz, horizon).filter((x) => !closedDays(x.date))) {
     add({
       key: `public_holiday:${h.date}`,
       group: "events",

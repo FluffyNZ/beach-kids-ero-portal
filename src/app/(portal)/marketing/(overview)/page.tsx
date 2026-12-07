@@ -123,6 +123,11 @@ export default async function MarketingOverviewPage() {
                 <li key={s.key} className="flex flex-col gap-2 px-5 py-4">
                   <p className="text-sm font-semibold text-charcoal">{s.title}</p>
                   <p className="text-sm text-charcoal/80">{s.why}</p>
+                  {s.source && (
+                    <Link href={s.source.href} className="self-start text-sm font-medium text-lilac-700 underline-offset-4 hover:underline">
+                      View on the {s.source.label}
+                    </Link>
+                  )}
                   <IdeaActions ideaKey={s.key} actionHref={s.actionHref} actionLabel={s.actionLabel} />
                 </li>
               ))}
