@@ -38,7 +38,7 @@ export const NAV_ITEMS = [
   { href: "/marketing", label: "Marketing", icon: "marketing" },
   { href: "/stock-orders", label: "Stock Orders", icon: "stock" },
   { href: "/finances", label: "Finances", icon: "finances" },
-  { href: "/actions", label: "Actions", icon: "actions" },
+  { href: "/actions", label: "Tasks", icon: "actions" },
   { href: "/audit-pack", label: "Audit Pack", icon: "pack" },
   { href: "/settings", label: "Settings", icon: "settings" },
 ] as const;

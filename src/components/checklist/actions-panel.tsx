@@ -1,181 +1,128 @@
 "use client";
 
-import { useState, useTransition } from "react";
-import { Modal } from "@/components/ui/modal";
-import { StatusBadge } from "@/components/status-badge";
+import { useCallback, useMemo, useState } from "react";
+import Link from "next/link";
 import { PlusIcon } from "@/components/icons";
-import { createAction, completeAction, deleteAction } from "@/lib/actions/actions";
-import { ACTION_PRIORITY_LABEL, ACTION_STATUS_LABEL, priorityTone } from "@/lib/constants";
-import { formatDate, isOverdue } from "@/lib/utils";
-import type { ActionItem } from "@/lib/types";
-import type { ActionPriority } from "@/lib/supabase/database.types";
+import { TaskListRow } from "@/components/tasks/task-list";
+import { TaskDetail, type TaskChange } from "@/components/tasks/task-detail";
+import { TaskForm } from "@/components/tasks/task-form";
+import { groupOpenTasks, sortCompletedTasks, taskTitle } from "@/lib/tasks/order";
+import type { TaskRow } from "@/lib/tasks/types";
 
+/**
+ * "Follow-up tasks" on a criterion page. These are the same records as the
+ * Tasks page (the `actions` table), using the same panel and server
+ * actions, so completing a task here shows as completed there and the
+ * other way round. Completing a task never changes the compliance status
+ * shown above — that stays a separate, deliberate decision.
+ */
 export function ActionsPanel({
-  criterionId,
-  criterionCode,
-  actions,
+  criterion,
+  tasks,
+  todayNz,
 }: {
-  criterionId: string;
-  criterionCode: string;
-  actions: ActionItem[];
+  criterion: { id: string; code: string; title: string };
+  tasks: TaskRow[];
+  todayNz: string;
 }) {
-  const [open, setOpen] = useState(false);
-  const [pending, startTransition] = useTransition();
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [form, setForm] = useState<{ task: TaskRow | null } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const open = useMemo(() => groupOpenTasks(tasks, todayNz).flatMap((g) => g.tasks), [tasks, todayNz]);
+  const completed = useMemo(() => sortCompletedTasks(tasks), [tasks]);
+  const selected = tasks.find((t) => t.id === openId) ?? null;
+  const owners = useMemo(
+    () => Array.from(new Set(tasks.map((t) => t.owner).filter((o): o is string => Boolean(o)))).sort(),
+    [tasks]
+  );
+
+  const closeDetail = useCallback(() => setOpenId(null), []);
+  const closeForm = useCallback(() => setForm(null), []);
+  const onChanged = useCallback((task: TaskRow, change: TaskChange) => {
+    const title = `“${taskTitle(task.description)}”`;
+    if (change === "completed") setNotice(`${title} is complete. This criterion’s compliance status hasn’t changed.`);
+    else if (change === "reopened") setNotice(`${title} is open again.`);
+    else {
+      setOpenId(null);
+      setNotice(`${title} was removed.`);
+    }
+  }, []);
+  const onEdit = useCallback((task: TaskRow) => {
+    setOpenId(null);
+    setForm({ task });
+  }, []);
+  const onSaved = useCallback((id: string, mode: "created" | "updated") => {
+    setForm(null);
+    setOpenId(id);
+    setNotice(mode === "created" ? "Follow-up added. It’s also listed in Tasks." : "Changes saved.");
+  }, []);
 
   return (
     <div className="flex flex-col gap-3">
-      {actions.length === 0 ? (
-        <p className="text-sm text-ocean-500">No actions raised for this criterion.</p>
-      ) : (
-        <ul className="flex flex-col gap-2">
-          {actions.map((a) => {
-            const overdue = a.status !== "completed" && isOverdue(a.due_date);
-            return (
-              <li key={a.id} className="rounded-xl border border-ocean-100 p-3">
-                <div className="flex items-start justify-between gap-3">
-                  <p className={a.status === "completed" ? "text-sm text-ocean-400 line-through" : "text-sm text-ocean-950"}>
-                    {a.description}
-                  </p>
-                  <StatusBadge tone={priorityTone(a.priority)} className="shrink-0">
-                    {ACTION_PRIORITY_LABEL[a.priority]}
-                  </StatusBadge>
-                </div>
-                <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ocean-500">
-                  <span>Responsible: {a.responsible_person}</span>
-                  <span className={overdue ? "font-medium text-status-action" : undefined}>
-                    Due {formatDate(a.due_date)}
-                    {overdue ? " (overdue)" : ""}
-                  </span>
-                  <span>{ACTION_STATUS_LABEL[a.status]}</span>
-                </div>
-                {a.status !== "completed" && (
-                  <div className="mt-2 flex gap-2">
-                    <button
-                      type="button"
-                      disabled={pending}
-                      className="btn-ghost px-2.5 py-1 text-xs"
-                      onClick={() => startTransition(() => completeAction(a.id, criterionId, criterionCode))}
-                    >
-                      Mark complete
-                    </button>
-                    <button
-                      type="button"
-                      disabled={pending}
-                      className="btn-ghost px-2.5 py-1 text-xs text-status-action"
-                      onClick={() => startTransition(() => deleteAction(a.id, criterionCode))}
-                    >
-                      Remove
-                    </button>
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+      <p className="text-sm text-charcoal/70">
+        Follow-ups for this criterion also appear in{" "}
+        <Link href="/actions" className="font-medium text-lilac-700 underline-offset-4 hover:underline">
+          Tasks
+        </Link>
+        . Completing one doesn’t change the compliance status above.
+      </p>
+
+      {notice && (
+        <p role="status" className="rounded-xl border border-lilac-200 bg-lilac-50 px-3.5 py-2.5 text-sm text-charcoal">
+          {notice}
+        </p>
       )}
 
-      <button type="button" className="btn-secondary self-start" onClick={() => setOpen(true)}>
+      {tasks.length === 0 ? (
+        <p className="text-sm text-charcoal/70">No follow-ups raised for this criterion.</p>
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-charcoal/10">
+          {open.length > 0 && (
+            <>
+              <h3 className="border-b border-charcoal/10 bg-charcoal/[0.02] px-4 py-2 text-xs font-semibold uppercase tracking-wide text-charcoal/60">
+                Open · {open.length}
+              </h3>
+              <ul className="divide-y divide-charcoal/10">
+                {open.map((t) => (
+                  <TaskListRow key={t.id} task={t} todayNz={todayNz} onOpen={setOpenId} showSource={false} />
+                ))}
+              </ul>
+            </>
+          )}
+          {completed.length > 0 && (
+            <>
+              <h3
+                className={`border-b border-charcoal/10 bg-charcoal/[0.02] px-4 py-2 text-xs font-semibold uppercase tracking-wide text-charcoal/60 ${
+                  open.length > 0 ? "border-t" : ""
+                }`}
+              >
+                Completed · {completed.length}
+              </h3>
+              <ul className="divide-y divide-charcoal/10">
+                {completed.map((t) => (
+                  <TaskListRow key={t.id} task={t} todayNz={todayNz} onOpen={setOpenId} showSource={false} />
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+      )}
+
+      <button type="button" className="btn-secondary self-start" onClick={() => setForm({ task: null })}>
         <PlusIcon className="h-4 w-4" />
-        New action
+        Add follow-up
       </button>
 
-      <NewActionModal
-        open={open}
-        onClose={() => setOpen(false)}
-        criterionId={criterionId}
-        criterionCode={criterionCode}
+      <TaskDetail task={selected} todayNz={todayNz} onClose={closeDetail} onEdit={onEdit} onChanged={onChanged} context="criterion" />
+      <TaskForm
+        open={form !== null}
+        onClose={closeForm}
+        onSaved={onSaved}
+        task={form?.task ?? null}
+        criterion={criterion}
+        ownerSuggestions={owners}
       />
     </div>
-  );
-}
-
-function NewActionModal({
-  open,
-  onClose,
-  criterionId,
-  criterionCode,
-}: {
-  open: boolean;
-  onClose: () => void;
-  criterionId: string;
-  criterionCode: string;
-}) {
-  const [description, setDescription] = useState("");
-  const [responsible, setResponsible] = useState("");
-  const [dueDate, setDueDate] = useState("");
-  const [priority, setPriority] = useState<ActionPriority>("medium");
-  const [pending, startTransition] = useTransition();
-
-  function reset() {
-    setDescription("");
-    setResponsible("");
-    setDueDate("");
-    setPriority("medium");
-  }
-
-  return (
-    <Modal open={open} onClose={onClose} title="New action">
-      <form
-        className="flex flex-col gap-4"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!description.trim() || !responsible.trim()) return;
-          startTransition(async () => {
-            await createAction(criterionId, criterionCode, {
-              description: description.trim(),
-              responsible_person: responsible.trim(),
-              due_date: dueDate || null,
-              priority,
-            });
-            reset();
-            onClose();
-          });
-        }}
-      >
-        <div>
-          <label className="label">Action description</label>
-          <textarea
-            className="input min-h-[70px]"
-            required
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-          />
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="label">Responsible person</label>
-            <input
-              type="text"
-              className="input"
-              required
-              value={responsible}
-              onChange={(e) => setResponsible(e.target.value)}
-            />
-          </div>
-          <div>
-            <label className="label">Due date</label>
-            <input type="date" className="input" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
-          </div>
-        </div>
-        <div>
-          <label className="label">Priority</label>
-          <select className="input" value={priority} onChange={(e) => setPriority(e.target.value as ActionPriority)}>
-            {(Object.keys(ACTION_PRIORITY_LABEL) as ActionPriority[]).map((p) => (
-              <option key={p} value={p}>
-                {ACTION_PRIORITY_LABEL[p]}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="flex justify-end gap-2 pt-1">
-          <button type="button" onClick={onClose} className="btn-ghost">
-            Cancel
-          </button>
-          <button type="submit" disabled={pending} className="btn-primary">
-            {pending ? "Saving…" : "Create action"}
-          </button>
-        </div>
-      </form>
-    </Modal>
   );
 }

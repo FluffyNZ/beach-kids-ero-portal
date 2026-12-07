@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getCriterionByCode } from "@/lib/data/checklist";
 import { getEvidenceForCriterion, getEvidenceList } from "@/lib/data/evidence";
-import { getActionsForCriterion } from "@/lib/data/actions";
+import { getTasksForCriterion } from "@/lib/data/actions";
 import { StatusBadge } from "@/components/status-badge";
 import { StatusSelect } from "@/components/checklist/status-select";
 import { NotesField } from "@/components/checklist/notes-field";
@@ -26,7 +26,7 @@ import {
   updateFlag,
   updateReviewInfo,
 } from "@/lib/actions/criteria";
-import { formatDateTime } from "@/lib/utils";
+import { formatDateTime, nzTodayDateString } from "@/lib/utils";
 import type { ComplianceStatus, EvidenceStatusValue } from "@/lib/supabase/database.types";
 
 export const dynamic = "force-dynamic";
@@ -41,7 +41,7 @@ export default async function CriterionDetailPage({ params }: { params: { code: 
   const [linkedEvidence, libraryEvidence, actions] = await Promise.all([
     getEvidenceForCriterion(criterion.id),
     getEvidenceList(),
-    getActionsForCriterion(criterion.id),
+    getTasksForCriterion(criterion.id),
   ]);
 
   return (
@@ -162,8 +162,12 @@ export default async function CriterionDetailPage({ params }: { params: { code: 
       </section>
 
       <section className="card p-5">
-        <h2 className="mb-3 text-xs font-semibold uppercase tracking-wide text-ocean-500">Actions Required</h2>
-        <ActionsPanel criterionId={criterion.id} criterionCode={criterion.code} actions={actions} />
+        <h2 className="mb-3 text-xs font-semibold uppercase tracking-wide text-ocean-500">Follow-up tasks</h2>
+        <ActionsPanel
+          criterion={{ id: criterion.id, code: criterion.code, title: criterion.title }}
+          tasks={actions}
+          todayNz={nzTodayDateString()}
+        />
       </section>
 
       <section className="card p-5">

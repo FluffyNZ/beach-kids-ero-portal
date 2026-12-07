@@ -12,6 +12,7 @@ import {
   MailIcon,
   AlertIcon,
   UploadIcon,
+  ActionsIcon,
 } from "@/components/icons";
 
 type QuickCreateItem = {
@@ -23,9 +24,9 @@ type QuickCreateItem = {
 
 // Every item opens the existing page where that thing is actually created
 // today (a form or modal on that page, or — for Incident — a real "new"
-// route). Only things with a working create flow are listed: "Task" was
-// removed because /actions has no way to raise a new task yet, and
-// Learning story is parked (see src/lib/features.ts).
+// route). Only things with a working create flow are listed. "Task" opens
+// the Add ERO follow-up form on Tasks (every task is a follow-up on an ERO
+// criterion). Learning story is parked (see src/lib/features.ts).
 const ITEMS: QuickCreateItem[] = [
   { label: "Child", description: "Add a new enrolment", icon: ChildrenIcon, href: "/children" },
   { label: "Staff member", description: "Add a new team member", icon: StaffIcon, href: "/staff" },
@@ -37,6 +38,7 @@ const ITEMS: QuickCreateItem[] = [
   },
   { label: "Event", description: "Add a centre event or closure", icon: CalendarIcon, href: "/calendar?add=event" },
   { label: "Staff leave", description: "Book leave in Roster", icon: CalendarIcon, href: "/roster/leave" },
+  { label: "Task", description: "Add an ERO follow-up", icon: ActionsIcon, href: "/actions?add=1" },
   { label: "Document", description: "Upload to the Evidence Library", icon: UploadIcon, href: "/evidence" },
   { label: "Email", description: "Write a new email", icon: MailIcon, href: "/email/compose" },
 ];
