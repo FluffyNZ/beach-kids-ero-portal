@@ -1,48 +1,61 @@
 "use client";
 
-import { useRef, useState, useTransition } from "react";
+import { useId, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Modal } from "@/components/ui/modal";
 import { POLICY_CATEGORIES, REVIEW_CYCLE_LABEL } from "@/lib/constants";
 import { createPolicy } from "@/lib/actions/policies";
 
-export function NewPolicyModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+/** Creates a policy with its first document as a draft (it isn't approved until someone approves it). */
+export function NewPolicyModal({ open, onClose, ownerSupported = false }: { open: boolean; onClose: () => void; ownerSupported?: boolean }) {
   const router = useRouter();
-  const formRef = useRef<HTMLFormElement>(null);
-  const [pending, startTransition] = useTransition();
+  const uid = useId();
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+  async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (saving) return;
     setError(null);
-    const formData = new FormData(e.currentTarget);
-    startTransition(async () => {
-      const result = await createPolicy(formData);
+    setSaving(true);
+    try {
+      const result = await createPolicy(new FormData(e.currentTarget));
       if (!result.success) {
         setError(result.error);
         return;
       }
-      formRef.current?.reset();
       onClose();
       router.push(`/policies/${result.policyId}`);
-    });
+    } catch {
+      setError("The policy couldn’t be created. Check your connection and try again.");
+    } finally {
+      setSaving(false);
+    }
   }
 
+  const label = "mb-1.5 block text-sm font-medium text-charcoal";
   return (
     <Modal open={open} onClose={onClose} title="New policy">
-      <form ref={formRef} onSubmit={handleSubmit} className="flex flex-col gap-4">
+      <form onSubmit={handleSubmit} className="flex flex-col gap-4">
         <div>
-          <label className="label" htmlFor="title">
+          <label className={label} htmlFor={`${uid}-title`}>
             Policy title
           </label>
-          <input id="title" name="title" type="text" required className="input" placeholder="e.g. Health and Safety Policy" />
+          <input id={`${uid}-title`} name="title" type="text" required maxLength={200} className="input" placeholder="e.g. Health and Safety Policy" />
         </div>
-
+        {ownerSupported && (
+          <div>
+            <label className={label} htmlFor={`${uid}-owner`}>
+              Owner (optional)
+            </label>
+            <input id={`${uid}-owner`} name="owner" type="text" maxLength={120} className="input" placeholder="Who looks after this policy" />
+          </div>
+        )}
         <div>
-          <label className="label" htmlFor="category">
+          <label className={label} htmlFor={`${uid}-category`}>
             Category
           </label>
-          <select id="category" name="category" className="input">
+          <select id={`${uid}-category`} name="category" className="input">
             <option value="">Select a category…</option>
             {POLICY_CATEGORIES.map((c) => (
               <option key={c} value={c}>
@@ -51,62 +64,60 @@ export function NewPolicyModal({ open, onClose }: { open: boolean; onClose: () =
             ))}
           </select>
         </div>
-
         <div>
-          <label className="label" htmlFor="description">
+          <label className={label} htmlFor={`${uid}-description`}>
             Description
           </label>
-          <textarea id="description" name="description" className="input min-h-[60px]" placeholder="What this policy covers" />
+          <textarea id={`${uid}-description`} name="description" className="input min-h-[60px]" placeholder="What this policy covers" />
         </div>
-
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
-            <label className="label" htmlFor="review_cycle">
+            <label className={label} htmlFor={`${uid}-cycle`}>
               Review cycle
             </label>
-            <select id="review_cycle" name="review_cycle" className="input">
+            <select id={`${uid}-cycle`} name="review_cycle" className="input">
               <option value="">Not set</option>
-              {Object.entries(REVIEW_CYCLE_LABEL).map(([value, label]) => (
+              {Object.entries(REVIEW_CYCLE_LABEL).map(([value, l]) => (
                 <option key={value} value={value}>
-                  {label}
+                  {l}
                 </option>
               ))}
             </select>
           </div>
           <div>
-            <label className="label" htmlFor="next_review_date">
+            <label className={label} htmlFor={`${uid}-next`}>
               Next review date
             </label>
-            <input id="next_review_date" name="next_review_date" type="date" className="input" />
+            <input id={`${uid}-next`} name="next_review_date" type="date" className="input" />
           </div>
         </div>
-
         <div>
-          <label className="label" htmlFor="file">
+          <label className={label} htmlFor={`${uid}-file`}>
             First version (document)
           </label>
           <input
-            id="file"
+            id={`${uid}-file`}
             name="file"
             type="file"
             required
             accept=".pdf,.doc,.docx,.png,.jpg,.jpeg"
-            className="input file:mr-3 file:rounded-lg file:border-0 file:bg-burgundy-50 file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-burgundy-600"
+            className="input file:mr-3 file:rounded-lg file:border-0 file:bg-lilac-100 file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-lilac-700"
           />
-          <p className="mt-1 text-xs text-charcoal/40">
-            PDF, Word or image. Up to 50MB. This becomes version 1 — approve it once you&apos;re ready for it to
-            go live.
+          <p className="mt-1 text-xs text-charcoal/60">
+            PDF, Word or image. Up to 50MB. This becomes version 1 — approve it once you&apos;re ready for it to go live.
           </p>
         </div>
-
-        {error && <p className="rounded-lg bg-status-actionBg px-3 py-2 text-sm text-status-action">{error}</p>}
-
-        <div className="flex justify-end gap-2 pt-1">
-          <button type="button" onClick={onClose} className="btn-ghost">
+        {error && (
+          <p role="alert" className="rounded-xl bg-status-actionBg px-3.5 py-2.5 text-sm text-charcoal">
+            {error}
+          </p>
+        )}
+        <div className="flex justify-end gap-2 border-t border-charcoal/10 pt-4">
+          <button type="button" onClick={onClose} className="btn-secondary">
             Cancel
           </button>
-          <button type="submit" disabled={pending} className="btn-primary">
-            {pending ? "Creating…" : "Create policy"}
+          <button type="submit" disabled={saving} className="btn-primary">
+            {saving ? "Creating…" : "Create policy"}
           </button>
         </div>
       </form>

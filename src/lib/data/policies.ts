@@ -2,6 +2,7 @@ import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import { getProfilesMap } from "./profiles";
 import type { PolicyItem, PolicyVersion, PolicyWithVersions } from "@/lib/types";
+import type { PolicyRow, PolicyVersionView } from "@/lib/policies/status";
 
 const BUCKET = process.env.NEXT_PUBLIC_POLICIES_BUCKET || "policies";
 const SIGNED_URL_TTL_SECONDS = 60 * 5; // 5 minutes — short-lived, minted on demand
@@ -138,4 +139,118 @@ export async function getSignedPolicyUrl(
     .createSignedUrl(storagePath, SIGNED_URL_TTL_SECONDS, options);
   if (error) return null;
   return data.signedUrl;
+}
+
+// ---------------------------------------------------------------------------
+// Register and policy page (redesign)
+// ---------------------------------------------------------------------------
+// Owner, last review and review records come from migration 0069. Until it
+// has been run, `reviewsReady` is false: the page still works, shows those
+// as not recorded, and hides the actions that would need them.
+
+
+function toView(v: VersionRow, profiles: Map<string, { id: string; full_name: string }>): PolicyVersionView {
+  return {
+    id: v.id,
+    versionNumber: v.version_number,
+    storagePath: v.storage_path,
+    originalFilename: v.original_filename,
+    fileSizeBytes: v.file_size_bytes,
+    changeSummary: v.change_summary,
+    status: v.status,
+    approvedAt: v.approved_at,
+    approvedByName: v.approved_by ? profiles.get(v.approved_by)?.full_name ?? null : null,
+    createdAt: v.created_at,
+    createdByName: v.created_by ? profiles.get(v.created_by)?.full_name ?? null : null,
+  };
+}
+
+function toRow(r: any, versions: VersionRow[], profiles: Map<string, { id: string; full_name: string }>): PolicyRow {
+  const sorted = versions.slice().sort((a, b) => b.version_number - a.version_number);
+  const approved = sorted.find((v) => v.id === r.current_version_id) ?? null;
+  const pending = sorted.find((v) => v.status === "draft" && v.version_number > (approved?.version_number ?? 0)) ?? null;
+  return {
+    id: r.id,
+    title: r.title,
+    owner: r.owner?.trim() ? r.owner.trim() : null,
+    category: r.category ?? null,
+    description: r.description ?? null,
+    archived: r.status === "archived",
+    reviewCycle: r.review_cycle ?? null,
+    nextReviewDate: r.next_review_date ?? null,
+    lastReviewedAt: r.last_reviewed_at ?? null,
+    approved: approved ? toView(approved, profiles) : null,
+    pendingDraft: pending ? toView(pending, profiles) : null,
+    versionCount: sorted.length,
+  };
+}
+
+async function reviewsTableReady(): Promise<boolean> {
+  const supabase = createClient();
+  const { error } = await supabase.from("policy_reviews").select("id").limit(1);
+  return !error;
+}
+
+export async function getPolicyRegister(): Promise<{ policies: PolicyRow[]; reviewsReady: boolean; error: string | null }> {
+  const supabase = createClient();
+  const [{ data: rows, error }, { data: versions }, profiles, reviewsReady] = await Promise.all([
+    supabase.from("policies").select("*").order("title", { ascending: true }),
+    supabase.from("policy_versions").select("*"),
+    getProfilesMap(),
+    reviewsTableReady(),
+  ]);
+  if (error) return { policies: [], reviewsReady, error: "Policies couldn’t be loaded. Refresh the page to try again." };
+  const byPolicy = new Map<string, VersionRow[]>();
+  (versions ?? []).forEach((v: any) => byPolicy.set(v.policy_id, [...(byPolicy.get(v.policy_id) ?? []), v as VersionRow]));
+  const policies = (rows ?? [])
+    .map((r: any) => toRow(r, byPolicy.get(r.id) ?? [], profiles))
+    .sort((a: PolicyRow, b: PolicyRow) => a.title.localeCompare(b.title, "en-NZ", { sensitivity: "base" }));
+  return { policies, reviewsReady, error: null };
+}
+
+export type PolicyReviewEntry = {
+  id: string;
+  reviewedOn: string;
+  nextReviewDate: string | null;
+  notes: string | null;
+  reviewedByName: string | null;
+  reviewedVersionNumber: number | null;
+  createdAt: string;
+};
+
+export async function getPolicyDetail(id: string): Promise<{
+  policy: PolicyRow;
+  versions: PolicyVersionView[];
+  reviews: PolicyReviewEntry[];
+  reviewsReady: boolean;
+  lastReviewedByName: string | null;
+} | null> {
+  const supabase = createClient();
+  const { data: row } = await supabase.from("policies").select("*").eq("id", id).maybeSingle();
+  if (!row) return null;
+  const [{ data: versions }, profiles, reviewsRes] = await Promise.all([
+    supabase.from("policy_versions").select("*").eq("policy_id", id).order("version_number", { ascending: false }),
+    getProfilesMap(),
+    supabase.from("policy_reviews").select("*").eq("policy_id", id).order("reviewed_on", { ascending: false }),
+  ]);
+  const versionRows = (versions ?? []) as VersionRow[];
+  const numberById = new Map(versionRows.map((v) => [v.id, v.version_number] as [string, number]));
+  const reviews: PolicyReviewEntry[] = (reviewsRes.data ?? [])
+    .map((r: any) => ({
+      id: r.id,
+      reviewedOn: r.reviewed_on,
+      nextReviewDate: r.next_review_date ?? null,
+      notes: r.notes ?? null,
+      reviewedByName: r.reviewed_by ? profiles.get(r.reviewed_by)?.full_name ?? null : null,
+      reviewedVersionNumber: r.reviewed_version_id ? numberById.get(r.reviewed_version_id) ?? null : null,
+      createdAt: r.created_at,
+    }))
+    .sort((a: PolicyReviewEntry, b: PolicyReviewEntry) => (a.reviewedOn === b.reviewedOn ? (a.createdAt < b.createdAt ? 1 : -1) : a.reviewedOn < b.reviewedOn ? 1 : -1));
+  return {
+    policy: toRow(row, versionRows, profiles),
+    versions: versionRows.map((v) => toView(v, profiles)),
+    reviews,
+    reviewsReady: !reviewsRes.error,
+    lastReviewedByName: (row as any).last_reviewed_by ? profiles.get((row as any).last_reviewed_by)?.full_name ?? null : null,
+  };
 }
