@@ -155,7 +155,6 @@ export const NAV_GROUPS: ShellNavGroup[] = [
     label: "Operations",
     items: [
       { href: "/actions", label: "Tasks", icon: "actions", status: "active" },
-      { label: "Records", icon: "recordsFolder", status: "soon" },
       { href: "/finances", label: "Finance", icon: "finances", status: "active" },
       // Not in the brief's list, but a real, already-built feature that
       // needs a home somewhere so it isn't dropped from the nav entirely --
@@ -181,16 +180,11 @@ export const NAV_GROUPS: ShellNavGroup[] = [
       { href: "/records", label: "Health & Safety", icon: "records", status: "active", alsoActiveFor: ["/emergency-drills"] },
     ],
   },
-  {
-    label: "Insights",
-    items: [{ label: "Reports", icon: "reports", status: "soon" }],
-  },
 ];
 
 // Rendered as their own unlabelled group at the very bottom of the sidebar,
 // above the account footer.
 export const NAV_BOTTOM_ITEMS: ShellNavItem[] = [
-  { label: "Help", icon: "help", status: "soon" },
   { href: "/settings", label: "Settings", icon: "settings", status: "active" },
 ];
 

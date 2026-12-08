@@ -2,7 +2,9 @@ import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import { getRosterRooms, getRosterWeekByStartDate } from "@/lib/data/roster";
 import { getWeekdayRoomRoll, minStaffRequired } from "@/lib/data/roster-ratios";
-import { getCalendarMonth, getStaffLeaveForRange } from "@/lib/data/calendar";
+import { getCalendarMonth, getStaffLeaveForRange, loadCentreEvents, type CentreEventsResult } from "@/lib/data/calendar";
+import { CATEGORY_LABEL as CALENDAR_CATEGORY_LABEL, categoryOfCentreEvent } from "@/lib/calendar/categories";
+import { timeLabel } from "@/lib/calendar/dates";
 import { getUpcomingFamilyReminders } from "@/lib/data/email";
 import { getThisWeeksHazardCheckStatus, type RoomWeekStatus } from "@/lib/data/hazard-checks";
 import { getOpenHazards } from "@/lib/data/health-safety";
@@ -544,7 +546,7 @@ export async function getAttentionItems(overview: TodayOverview): Promise<Attent
 // Coming up
 // ---------------------------------------------------------------------------
 
-export type ComingUpKind = "child_birthday" | "starting" | "leaving" | "staff_birthday" | "staff_leave" | "public_holiday";
+export type ComingUpKind = "centre_event" | "child_birthday" | "starting" | "leaving" | "staff_birthday" | "staff_leave" | "public_holiday";
 
 export type ComingUpItem = {
   key: string;
@@ -555,24 +557,63 @@ export type ComingUpItem = {
   title: string;
   detail: string | null;
   action: { label: string; href: string } | null;
+  /** "HH:MM" start for a timed centre event — orders a day's events. */
+  startTime?: string | null;
+  /** Shown instead of the kind's usual label (a centre event's Calendar category). */
+  label?: string;
 };
+
+/** Whether this window's centre events loaded, and if any are on. */
+export type CentreEventsState = "listed" | "none" | "error";
+
+export type ComingUp = { items: ComingUpItem[]; centreEvents: CentreEventsState };
 
 const COMING_UP_DAYS = 14;
 
-export async function getComingUp(today: string): Promise<ComingUpItem[]> {
+export async function getComingUp(today: string): Promise<ComingUp> {
   const end = addDays(today, COMING_UP_DAYS);
   const monthKeys = Array.from(new Set([today.slice(0, 7), end.slice(0, 7)]));
 
-  const [months, leave, reminders] = await Promise.all([
+  const [months, leave, reminders, centreEvents] = await Promise.all([
     Promise.all(monthKeys.map((m) => getCalendarMonth(m))),
     getStaffLeaveForRange(today, addDays(end, 1)),
     // Guarded like the sidebar badge: this depends on the email migration,
     // and Home must never fail just because that isn't in place.
     getUpcomingFamilyReminders(COMING_UP_DAYS).catch(() => []),
+    // The same centre_events records the Calendar shows (NZ calendar dates),
+    // read as the signed-in user.
+    loadCentreEvents(today, addDays(end, 1)).catch((): CentreEventsResult => ({ ok: false })),
   ]);
 
   const items: ComingUpItem[] = [];
   const seenDays = new Set<string>();
+
+  // Centre events: one row each, on its first day in the window. Opening
+  // it goes to that same event in the Calendar.
+  if (centreEvents.ok) {
+    centreEvents.events.forEach((e) => {
+      const startTime = e.all_day ? null : e.start_time?.slice(0, 5) ?? null;
+      const label = CALENDAR_CATEGORY_LABEL[categoryOfCentreEvent(e.category)];
+      items.push({
+        key: `ce-${e.id}`,
+        date: e.start_date < today ? today : e.start_date,
+        endDate: e.end_date !== e.start_date ? e.end_date : null,
+        kind: "centre_event",
+        title: e.title,
+        label,
+        detail: [
+          // Same wording as the Calendar: "All day", "9:30am" or "9:30am–11:00am".
+          e.all_day || !startTime ? "All day" : e.end_time ? `${timeLabel(startTime)}–${timeLabel(e.end_time.slice(0, 5))}` : timeLabel(startTime),
+          e.start_date < today ? `started ${formatShortDate(e.start_date)}` : null,
+          e.location,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        action: { label: "Open in Calendar", href: `/calendar?date=${e.start_date}&open=${encodeURIComponent(`ce:${e.id}`)}` },
+        startTime,
+      });
+    });
+  }
 
   months
     .flat()
@@ -649,13 +690,23 @@ export async function getComingUp(today: string): Promise<ComingUpItem[]> {
 
   const kindOrder: Record<ComingUpKind, number> = {
     public_holiday: 0,
-    staff_leave: 1,
-    starting: 2,
-    leaving: 3,
-    child_birthday: 4,
-    staff_birthday: 5,
+    centre_event: 1,
+    staff_leave: 2,
+    starting: 3,
+    leaving: 4,
+    child_birthday: 5,
+    staff_birthday: 6,
   };
-  return items.sort((a, b) => a.date.localeCompare(b.date) || kindOrder[a.kind] - kindOrder[b.kind]);
+  items.sort(
+    (a, b) =>
+      a.date.localeCompare(b.date) ||
+      kindOrder[a.kind] - kindOrder[b.kind] ||
+      // All-day events first, then by start time.
+      (a.startTime ?? "").localeCompare(b.startTime ?? "") ||
+      a.title.localeCompare(b.title)
+  );
+  const eventCount = items.filter((i) => i.kind === "centre_event").length;
+  return { items, centreEvents: !centreEvents.ok ? "error" : eventCount > 0 ? "listed" : "none" };
 }
 
 // ---------------------------------------------------------------------------

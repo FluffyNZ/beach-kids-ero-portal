@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Panel } from "@/components/ui/panel";
 import { EmptyState } from "@/components/ui/empty-state";
 import { formatShortDate } from "@/lib/utils";
-import { relativeDayLabel, type ComingUpItem, type ComingUpKind } from "@/lib/data/home-dashboard";
+import { relativeDayLabel, type CentreEventsState, type ComingUpItem, type ComingUpKind } from "@/lib/data/home-dashboard";
 
 const dayFormat = new Intl.DateTimeFormat("en-NZ", { weekday: "long", day: "numeric", month: "short", timeZone: "UTC" });
 
@@ -15,6 +15,7 @@ function dayHeading(date: string, today: string): string {
 }
 
 const KIND_LABEL: Record<ComingUpKind, string> = {
+  centre_event: "Centre event",
   child_birthday: "Birthday",
   staff_birthday: "Staff birthday",
   starting: "Starting",
@@ -24,6 +25,7 @@ const KIND_LABEL: Record<ComingUpKind, string> = {
 };
 
 const KIND_DOT: Record<ComingUpKind, string> = {
+  centre_event: "bg-charcoal",
   child_birthday: "bg-lilac-400",
   staff_birthday: "bg-lilac-400",
   starting: "bg-status-ready",
@@ -32,10 +34,12 @@ const KIND_DOT: Record<ComingUpKind, string> = {
   public_holiday: "bg-lilac-600",
 };
 
-/** The next two weeks, grouped by day: birthdays, new starters, children
- * leaving, staff leave and public holidays. Only days with something on
- * are listed, so a quiet fortnight stays short. */
-export function ComingUp({ items, today }: { items: ComingUpItem[]; today: string }) {
+/** The next two weeks, grouped by day: centre events (from the same
+ * records as the Calendar), birthdays, new starters, children leaving,
+ * staff leave and public holidays. Only days with something on are listed,
+ * so a quiet fortnight stays short. Whether centre events loaded is always
+ * said underneath, so "none" is never confused with "couldn't load". */
+export function ComingUp({ items, today, centreEvents }: { items: ComingUpItem[]; today: string; centreEvents: CentreEventsState }) {
   const groups: { date: string; items: ComingUpItem[] }[] = [];
   for (const item of items) {
     const last = groups[groups.length - 1];
@@ -53,7 +57,7 @@ export function ComingUp({ items, today }: { items: ComingUpItem[]; today: strin
       {groups.length === 0 ? (
         <EmptyState
           title="Nothing in the next two weeks"
-          description="Birthdays, starters, leavers, staff leave and public holidays will show here."
+          description="Centre events, birthdays, starters, leavers, staff leave and public holidays will show here."
         />
       ) : (
         <ol className="border-t border-charcoal/10">
@@ -64,12 +68,12 @@ export function ComingUp({ items, today }: { items: ComingUpItem[]; today: strin
               </h3>
               <ul className="divide-y divide-charcoal/[0.06]">
                 {group.items.map((item) => (
-                  <li key={item.key} className="flex gap-3 px-5 py-3">
+                  <li key={item.key} data-coming-up={item.kind} className="flex gap-3 px-5 py-3">
                     <span aria-hidden="true" className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${KIND_DOT[item.kind]}`} />
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-medium text-charcoal">{item.title}</p>
                       <p className="text-sm text-charcoal/70">
-                        {KIND_LABEL[item.kind]}
+                        {item.label ?? KIND_LABEL[item.kind]}
                         {item.endDate && item.endDate !== item.date && <> · until {formatShortDate(item.endDate)}</>}
                         {item.detail && <> · {item.detail}</>}
                       </p>
@@ -89,9 +93,16 @@ export function ComingUp({ items, today }: { items: ComingUpItem[]; today: strin
           ))}
         </ol>
       )}
-      <p className="border-t border-charcoal/10 px-5 py-3 text-xs text-charcoal/70">
-        Centre events aren&apos;t recorded in Earlydesk yet, so they don&apos;t appear here.
-      </p>
+      {centreEvents === "none" && (
+        <p data-centre-events="none" className="border-t border-charcoal/10 px-5 py-3 text-sm text-charcoal/70">
+          No upcoming centre events.
+        </p>
+      )}
+      {centreEvents === "error" && (
+        <p data-centre-events="error" role="alert" className="border-t border-charcoal/10 bg-status-actionBg px-5 py-3 text-sm text-charcoal">
+          Centre events couldn&apos;t be loaded. Refresh the page to try again, or check the Calendar.
+        </p>
+      )}
     </Panel>
   );
 }

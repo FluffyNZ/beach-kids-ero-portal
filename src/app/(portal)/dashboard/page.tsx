@@ -59,7 +59,7 @@ export default async function DashboardPage() {
           />
         </div>
         <div className="flex flex-col gap-6 lg:col-start-3 lg:row-span-3 lg:row-start-1">
-          <ComingUp items={comingUp} today={header.today} />
+          <ComingUp items={comingUp.items} centreEvents={comingUp.centreEvents} today={header.today} />
           <QuickActions />
         </div>
         <div className="lg:col-span-2 lg:col-start-1 lg:row-start-3">

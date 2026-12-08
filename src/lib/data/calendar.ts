@@ -256,9 +256,13 @@ export async function getStaffLeaveForRange(startDate: string, endDate: string):
 // Calendar itself (everything else is edited on its own page).
 // ---------------------------------------------------------------------------
 
-/** Rows of centre_events overlapping [start, endExclusive). Returns [] if
- * the table isn't there (migration 0067 not run), so the page still works. */
-export async function getCentreEvents(start: string, endExclusive: string): Promise<CentreEvent[]> {
+export type CentreEventsResult = { ok: true; events: CentreEvent[] } | { ok: false };
+
+/** Rows of centre_events overlapping [start, endExclusive), read with the
+ * signed-in user's own session (so the table's access rules apply), and
+ * saying whether the read worked — Home tells "none" and "couldn't load"
+ * apart. */
+export async function loadCentreEvents(start: string, endExclusive: string): Promise<CentreEventsResult> {
   const supabase = createClient();
   const { data, error } = await supabase
     .from("centre_events")
@@ -266,8 +270,15 @@ export async function getCentreEvents(start: string, endExclusive: string): Prom
     .lt("start_date", endExclusive)
     .gte("end_date", start)
     .order("start_date", { ascending: true });
-  if (error) return [];
-  return (data ?? []) as CentreEvent[];
+  if (error) return { ok: false };
+  return { ok: true, events: (data ?? []) as CentreEvent[] };
+}
+
+/** Rows of centre_events overlapping [start, endExclusive). Returns [] if
+ * the table isn't there (migration 0067 not run), so the page still works. */
+export async function getCentreEvents(start: string, endExclusive: string): Promise<CentreEvent[]> {
+  const result = await loadCentreEvents(start, endExclusive);
+  return result.ok ? result.events : [];
 }
 
 const hhmm = (t: string | null) => (t ? t.slice(0, 5) : null);
