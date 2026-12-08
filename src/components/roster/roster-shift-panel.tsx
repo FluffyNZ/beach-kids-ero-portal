@@ -4,7 +4,8 @@ import { useState, useTransition } from "react";
 import { saveRosterShift, deleteRosterShift } from "@/lib/actions/roster";
 import { formatShortDate } from "@/lib/utils";
 import { CloseIcon } from "@/components/icons";
-import { rosterShiftRole, type RosterRoom, type RosterShift, type RosterShiftRole } from "@/lib/types";
+import type { RosterRoom, RosterShift } from "@/lib/types";
+import { floatRoomIdOf, shiftActivity, shiftRooms, type ShiftRole } from "@/lib/roster-activity";
 
 /** The brief's "clicking a cell opens a side panel, closing it returns the
  * roster to full width" — same docked-panel pattern already used for
@@ -24,6 +25,8 @@ export function RosterShiftPanel({
   shiftDate,
   rooms,
   existingShift,
+  defaultKind = "room",
+  defaultRoomId = null,
 }: {
   onClose: () => void;
   weekStartDate: string;
@@ -32,10 +35,21 @@ export function RosterShiftPanel({
   shiftDate: string;
   rooms: RosterRoom[];
   existingShift: RosterShift | null;
+  /** For a new shift: what the section it was added from is for. */
+  defaultKind?: "room" | ShiftRole;
+  defaultRoomId?: string | null;
 }) {
-  const [roomId, setRoomId] = useState(existingShift?.room_id ?? "");
-  // "room" = a normal shift in a room; Admin and Event shifts have no room.
-  const [kind, setKind] = useState<"room" | RosterShiftRole>((existingShift && rosterShiftRole(existingShift)) ?? "room");
+  const floatRoomId = floatRoomIdOf(rooms);
+  const roomChoices = shiftRooms(rooms);
+  const existingActivity = existingShift ? shiftActivity(existingShift, floatRoomId) : null;
+  // "room" = a shift in a room; Float, Admin and Event shifts have no room.
+  const [kind, setKind] = useState<"room" | ShiftRole>(existingActivity ? existingActivity.kind : defaultKind);
+  const [roomId, setRoomId] = useState(existingActivity?.kind === "room" ? existingActivity.roomId : defaultRoomId ?? "");
+  // A float can record one room it covers for part of the shift.
+  const [covering, setCovering] = useState(Boolean(existingShift?.cover_room_id));
+  const [coverRoomId, setCoverRoomId] = useState(existingShift?.cover_room_id ?? "");
+  const [coverStart, setCoverStart] = useState(existingShift?.cover_start?.slice(0, 5) ?? "");
+  const [coverEnd, setCoverEnd] = useState(existingShift?.cover_end?.slice(0, 5) ?? "");
   const [startTime, setStartTime] = useState(existingShift?.start_time.slice(0, 5) ?? "08:30");
   const [endTime, setEndTime] = useState(existingShift?.end_time.slice(0, 5) ?? "15:00");
   const [notes, setNotes] = useState(existingShift?.notes ?? "");
@@ -53,6 +67,21 @@ export function RosterShiftPanel({
       setError("End time must be after the start time.");
       return;
     }
+    const recordCover = kind === "float" && covering;
+    if (recordCover) {
+      if (!coverRoomId || !coverStart || !coverEnd) {
+        setError("Choose the room and the times the float covers it, or untick it.");
+        return;
+      }
+      if (coverEnd <= coverStart) {
+        setError("The cover's end time must be after its start time.");
+        return;
+      }
+      if (coverStart < startTime || coverEnd > endTime) {
+        setError("The cover has to fall within the shift's own times.");
+        return;
+      }
+    }
     startTransition(async () => {
       try {
         await saveRosterShift({
@@ -61,6 +90,7 @@ export function RosterShiftPanel({
           shiftDate,
           roomId: kind === "room" ? roomId : null,
           role: kind === "room" ? null : kind,
+          cover: recordCover ? { roomId: coverRoomId, start: coverStart, end: coverEnd } : null,
           startTime,
           endTime,
           notes: notes.trim() || null,
@@ -107,13 +137,16 @@ export function RosterShiftPanel({
           <label className="label" htmlFor="shift_kind">
             Shift type
           </label>
-          <select id="shift_kind" className="input" value={kind} onChange={(e) => setKind(e.target.value as "room" | RosterShiftRole)}>
+          <select id="shift_kind" className="input" value={kind} onChange={(e) => setKind(e.target.value as "room" | ShiftRole)}>
             <option value="room">In a room</option>
+            <option value="float">Float (no room)</option>
             <option value="admin">Admin (no room)</option>
             <option value="event">Event (no room)</option>
           </select>
           {kind !== "room" && (
-            <p className="mt-1 text-xs text-charcoal/60">Counts towards their hours, not towards any room&apos;s staffing or ratios.</p>
+            <p className="mt-1 text-xs text-charcoal/60">
+              Counts towards their rostered hours, not towards any room&apos;s staffing — including their usual room.
+            </p>
           )}
         </div>
 
@@ -124,12 +157,48 @@ export function RosterShiftPanel({
             </label>
             <select id="room" className="input" value={roomId ?? ""} onChange={(e) => setRoomId(e.target.value)}>
               <option value="">Choose a room…</option>
-              {rooms.map((r) => (
+              {roomChoices.map((r) => (
                 <option key={r.id} value={r.id}>
                   {r.name}
                 </option>
               ))}
             </select>
+          </div>
+        )}
+
+        {kind === "float" && (
+          <div className="flex flex-col gap-2 rounded-lg border border-charcoal/10 p-3">
+            <label className="flex items-center gap-2 text-sm text-charcoal">
+              <input type="checkbox" className="h-4 w-4 accent-charcoal" checked={covering} onChange={(e) => setCovering(e.target.checked)} />
+              Covers a room for part of the shift
+            </label>
+            {covering && (
+              <>
+                <select aria-label="Room covered" id="cover_room" className="input" value={coverRoomId} onChange={(e) => setCoverRoomId(e.target.value)}>
+                  <option value="">Choose the room…</option>
+                  {roomChoices.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name}
+                    </option>
+                  ))}
+                </select>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="label" htmlFor="cover_start">
+                      From
+                    </label>
+                    <input id="cover_start" type="time" className="input" value={coverStart} onChange={(e) => setCoverStart(e.target.value)} />
+                  </div>
+                  <div>
+                    <label className="label" htmlFor="cover_end">
+                      To
+                    </label>
+                    <input id="cover_end" type="time" className="input" value={coverEnd} onChange={(e) => setCoverEnd(e.target.value)} />
+                  </div>
+                </div>
+                <p className="text-xs text-charcoal/60">Room coverage counts them in that room for this period only.</p>
+              </>
+            )}
           </div>
         )}
 

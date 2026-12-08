@@ -9,6 +9,7 @@ import { nzThisWeek, weekFromParam } from "@/lib/roster-links";
 import { RosterGrid } from "@/components/roster/roster-grid";
 import { RosterWeekNav } from "@/components/roster/roster-week-nav";
 import { RosterNav } from "@/components/roster/roster-nav";
+import { shiftRooms } from "@/lib/roster-activity";
 
 export const dynamic = "force-dynamic";
 
@@ -39,7 +40,10 @@ export default async function RosterPage({
     getStaffLeaveForRange(weekStartDate, addDays(weekStartDate, 5)),
   ]);
   const toCheck = await getBookingTimesToCheck();
-  const selectedRoom = rooms.find((r) => r.id === searchParams.room) ?? null;
+  // The old "Float" room isn't a room you can filter to any more — Float
+  // cover is its own section of the roster.
+  const realRooms = shiftRooms(rooms);
+  const selectedRoom = realRooms.find((r) => r.id === searchParams.room) ?? null;
   const roomId = selectedRoom?.id ?? null;
 
   const hasWeekData = Boolean(week && week.shifts.length > 0);
@@ -81,7 +85,7 @@ export default async function RosterPage({
         weekStartDate={weekStartDate}
         thisWeek={thisWeek}
         roomId={roomId}
-        rooms={rooms.map((r) => ({ id: r.id, name: r.name }))}
+        rooms={realRooms.map((r) => ({ id: r.id, name: r.name }))}
         weekId={week?.id ?? null}
         hasWeekData={hasWeekData}
         status={week?.status ?? null}

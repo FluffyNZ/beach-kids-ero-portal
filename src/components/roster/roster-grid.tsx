@@ -5,17 +5,26 @@ import { addDays, formatShortDate, formatTime } from "@/lib/utils";
 import { getRoomColorClasses, STAFF_LEAVE_TYPES, STAFF_LEAVE_TYPE_LABEL } from "@/lib/constants";
 import { PlusIcon } from "@/components/icons";
 import { RosterShiftPanel } from "@/components/roster/roster-shift-panel";
-import { ROSTER_SHIFT_ROLE_LABEL, rosterShiftRole, type RosterRoom, type RosterShift, type StaffLeave } from "@/lib/types";
+import {
+  ROLE_LABEL,
+  ROLE_SECTION_LABEL,
+  activityKey,
+  coverPeriod,
+  floatRoomIdOf,
+  rosteredHours,
+  shiftActivity,
+  shiftRooms,
+  type ShiftActivity,
+  type ShiftRole,
+} from "@/lib/roster-activity";
+import type { RosterRoom, RosterShift, StaffLeave } from "@/lib/types";
 import type { Weekday, RoomWeekRatioRow } from "@/lib/data/roster-ratios";
 
 const WEEKDAY_LABELS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
 const WEEKDAY_KEYS: Weekday[] = ["mon", "tue", "wed", "thu", "fri"];
 
 // Restrained, distinct-from-room-colour tones for leave, reusing existing
-// design tokens rather than inventing a new palette — lilac (the app's
-// existing accent) for annual, the status-attention amber for sick, and a
-// neutral sand tone for unpaid/other so none of the three are mistaken for
-// a room colour.
+// design tokens rather than inventing a new palette.
 const LEAVE_TONE: Record<string, string> = {
   annual: "bg-lilac-100 text-lilac-700",
   sick: "bg-status-attentionBg text-status-attention",
@@ -25,46 +34,48 @@ const LEAVE_TONE: Record<string, string> = {
   day_off: "bg-charcoal/5 text-charcoal/50",
 };
 
+// No-room shifts get their own neutral tones — never a room's colour.
+const ROLE_TONE: Record<ShiftRole, { bg: string; text: string; chip: string; header: string }> = {
+  float: { bg: "bg-amber-50", text: "text-amber-800", chip: "bg-amber-400", header: "bg-amber-50" },
+  admin: { bg: "bg-slate-100", text: "text-slate-700", chip: "bg-slate-400", header: "bg-slate-100" },
+  event: { bg: "bg-orange-100", text: "text-orange-800", chip: "bg-orange-400", header: "bg-orange-50" },
+};
+
 type StaffOption = { id: string; full_name: string; room_id: string | null; is_relief: boolean };
 
-function timeToMinutes(value: string): number {
-  const [h, m] = value.split(":").map(Number);
-  return h * 60 + (m || 0);
-}
-
-/** Weekly worked hours — sum of each shift's duration this week. Leave
- * (even a partial-day one) isn't folded into this number — it's shown as
- * its own "days leave" count alongside it instead, since a day of leave
- * and a day of rostered work are different kinds of thing to total up. */
-function weeklyWorkedHours(shifts: RosterShift[]): number {
-  const minutes = shifts.reduce((sum, s) => sum + (timeToMinutes(s.end_time) - timeToMinutes(s.start_time)), 0);
-  return Math.round((minutes / 60) * 10) / 10;
-}
-
-// Declined/cancelled leave didn't happen — the roster grid ignores it
-// entirely, same as the Calendar and Home dashboard. Requested leave shows
-// as an informational pill (see dayLeaveFor below) but, unlike Approved,
-// doesn't count toward the "days leave" total or block the normal +
-// add-shift button, since nothing has been decided yet.
-function leaveDaysThisWeek(leave: StaffLeave[], staffId: string, days: string[]): number {
-  return days.filter((d) =>
-    leave.some((l) => l.staff_id === staffId && l.status === "approved" && d >= l.start_date && d <= l.end_date)
-  ).length;
-}
-
+// Declined/cancelled leave didn't happen — the roster ignores it, same as
+// the Calendar. Requested leave shows as an informational pill.
 function dayLeaveFor(leave: StaffLeave[], staffId: string, date: string): StaffLeave | null {
   return (
     leave.find(
-      (l) =>
-        l.staff_id === staffId &&
-        l.status !== "declined" &&
-        l.status !== "cancelled" &&
-        date >= l.start_date &&
-        date <= l.end_date
+      (l) => l.staff_id === staffId && l.status !== "declined" && l.status !== "cancelled" && date >= l.start_date && date <= l.end_date
     ) ?? null
   );
 }
 
+function leaveDaysThisWeek(leave: StaffLeave[], staffId: string, days: string[]): number {
+  return days.filter((d) => leave.some((l) => l.staff_id === staffId && l.status === "approved" && d >= l.start_date && d <= l.end_date)).length;
+}
+
+type Section = {
+  key: string;
+  label: string;
+  /** The room for a room section; null for Float cover / Admin / Event. */
+  room: RosterRoom | null;
+  role: ShiftRole | null;
+  colors: { bg: string; text: string; chip: string; header: string };
+  /** People listed in this section this week. */
+  people: StaffOption[];
+  /** Anyone who could be added here with "+ Add someone". */
+  candidates: StaffOption[];
+};
+
+/** The weekly roster (and its printout). Each shift is shown once, in the
+ * section for what the person is doing that day — a room (Tainui, Pukewa,
+ * Ohinemuri), Float cover, Admin or Event — not under their usual room.
+ * Someone who floats on Monday and works in Ohinemuri on Tuesday appears in
+ * both sections, with each shift in one place only. Leave shows in the row
+ * for the person's usual room (from their profile), so it's never lost. */
 export function RosterGrid({
   weekStartDate,
   shifts,
@@ -80,7 +91,7 @@ export function RosterGrid({
   rooms: RosterRoom[];
   leave: StaffLeave[];
   ratioRows: RoomWeekRatioRow[];
-  /** One room's sections only (from ?room=), or null for All rooms. */
+  /** One room's section only (from ?room=), or null for everything. */
   roomId?: string | null;
 }) {
   const [editing, setEditing] = useState<{
@@ -88,108 +99,71 @@ export function RosterGrid({
     staffName: string;
     shiftDate: string;
     shift: RosterShift | null;
+    defaultKind: "room" | ShiftRole;
+    defaultRoomId: string | null;
   } | null>(null);
-
-  // Staff someone has deliberately brought into view this week via "+ Add to
-  // roster" even though they don't have a shift (or leave) yet — purely a
-  // display thing, not persisted. Once they're given a real shift they stay
-  // visible on their own (see hasEngagementThisWeek below), so this is only
-  // needed for the gap between clicking "Add" and saving their first shift.
-  const [pinnedStaffIds, setPinnedStaffIds] = useState<Set<string>>(new Set());
-  const [addingSectionId, setAddingSectionId] = useState<string | null>(null);
+  // People brought into a section with "+ Add someone" before their first
+  // shift there is saved — display only, keyed by section.
+  const [pinned, setPinned] = useState<Set<string>>(new Set());
+  const [addingSectionKey, setAddingSectionKey] = useState<string | null>(null);
   const [addPickerValue, setAddPickerValue] = useState("");
 
   const days = Array.from({ length: 5 }, (_, i) => addDays(weekStartDate, i));
-
-  const shiftByStaffAndDate = new Map<string, RosterShift>();
-  shifts.forEach((s) => shiftByStaffAndDate.set(`${s.staff_id}__${s.shift_date}`, s));
-
+  const floatRoomId = floatRoomIdOf(rooms);
+  const realRooms = shiftRooms(rooms);
+  const roomById = new Map(rooms.map((r) => [r.id, r]));
   const ratioByRoomId = new Map(ratioRows.filter((r) => r.room).map((r) => [r.room!.id, r]));
 
-  function hasEngagementThisWeek(staffId: string): boolean {
-    const hasShift = days.some((d) => shiftByStaffAndDate.has(`${staffId}__${d}`));
-    if (hasShift) return true;
-    // Any leave touching this week — not just Approved — keeps someone
-    // visible too, since a Requested day still shows its pill on the grid
-    // and shouldn't vanish along with the row it's attached to.
-    return days.some((d) => dayLeaveFor(leave, staffId, d) !== null);
-  }
+  const weekShifts = shifts.filter((s) => days.includes(s.shift_date));
+  const activityOf = (s: RosterShift): ShiftActivity => shiftActivity(s, floatRoomId);
+  const shiftByStaffAndDate = new Map<string, RosterShift>();
+  weekShifts.forEach((s) => shiftByStaffAndDate.set(`${s.staff_id}__${s.shift_date}`, s));
 
-  // Grouped by each staff member's home room (set on their profile), not by
-  // where they happen to be rostered this particular week — a day they're
-  // covering a different room still shows under their usual section, with
-  // that room named on the cell itself (see roomLabelForCell below).
-  // Nobody with no home room set is grouped under Float, same as the room's
-  // existing "not tied to one room" meaning elsewhere in the app.
-  //
-  // Float is further split into "Float" and "Relief" sub-sections, going by
-  // each person's is_relief flag (set on their profile) — Relief only shows
-  // up at all once someone's actually flagged that way. This is a display
-  // split only: it isn't a real room, so it never changes which room a
-  // Relief person is actually rostered to on a given day (still the normal
-  // Tainui/Pukewa/Ohinemuri/Float choice, same as everyone else) — see
-  // migration 0061 for why this lives on staff rather than roster_rooms.
-  //
-  // Within a section, only staff actually rostered on this week (a shift or
-  // booked leave) show by default — someone not working this particular
-  // week shouldn't clutter the grid every week regardless. "+ Add to
-  // roster" below brings anyone else in that section into view (pinned
-  // client-side via pinnedStaffIds) so their day cells can be clicked to
-  // give them a first shift; once saved they show up normally on their own.
-  const floatRoom = rooms.find((r) => r.name === "Float") ?? null;
-  const shownRooms = roomId ? rooms.filter((r) => r.id === roomId) : rooms;
-  const homeSections = shownRooms.flatMap((room) => {
-    const everyoneInRoom = staff.filter((s) => (s.room_id ?? floatRoom?.id ?? null) === room.id);
-    const isFloat = room.id === floatRoom?.id;
-    const everyoneInSection = isFloat ? everyoneInRoom.filter((s) => !s.is_relief) : everyoneInRoom;
-    const floatGroup = {
-      key: room.id,
+  /** The section a person's leave and "usual" row belongs to: their
+   * profile's room, or Float cover if that's the old Float room or unset. */
+  const usualSectionKey = (person: StaffOption) =>
+    person.room_id && person.room_id !== floatRoomId && roomById.has(person.room_id) ? `room:${person.room_id}` : "float";
+
+  const hasLeaveThisWeek = (staffId: string) => days.some((d) => dayLeaveFor(leave, staffId, d) !== null);
+
+  const sectionDefs: Array<Omit<Section, "people" | "candidates">> = [
+    ...realRooms.map((room) => ({
+      key: `room:${room.id}`,
+      label: room.name,
       room,
-      headerLabel: room.name,
-      isRelief: false,
-      isCovering: false,
-      everyoneInSection,
-      people: everyoneInSection.filter((s) => hasEngagementThisWeek(s.id) || pinnedStaffIds.has(s.id)),
-    };
-    if (!isFloat) return [floatGroup];
+      role: null,
+      colors: { ...getRoomColorClasses(room.color), header: getRoomColorClasses(room.color).bg },
+    })),
+    ...(["float", "admin", "event"] as ShiftRole[]).map((role) => ({
+      key: role,
+      label: ROLE_SECTION_LABEL[role],
+      room: null,
+      role,
+      colors: ROLE_TONE[role],
+    })),
+  ];
 
-    const reliefEveryone = everyoneInRoom.filter((s) => s.is_relief);
-    if (reliefEveryone.length === 0) return [floatGroup];
+  const sections: Section[] = sectionDefs
+    .map((def) => {
+      const withShift = new Set(weekShifts.filter((s) => activityKey(activityOf(s)) === def.key).map((s) => s.staff_id));
+      const people = staff
+        .filter(
+          (p) =>
+            withShift.has(p.id) ||
+            (usualSectionKey(p) === def.key && hasLeaveThisWeek(p.id)) ||
+            pinned.has(`${def.key}|${p.id}`)
+        )
+        .sort((a, b) => a.full_name.localeCompare(b.full_name));
+      const shown = new Set(people.map((p) => p.id));
+      return { ...def, people, candidates: staff.filter((p) => !shown.has(p.id)) };
+    })
+    // Admin and Event only appear in weeks that have them.
+    .filter((sec) => (sec.role === "admin" || sec.role === "event" ? sec.people.length > 0 : true))
+    .filter((sec) => !roomId || sec.room?.id === roomId);
 
-    const reliefGroup = {
-      key: `${room.id}-relief`,
-      room,
-      headerLabel: "Relief",
-      isRelief: true,
-      isCovering: false,
-      everyoneInSection: reliefEveryone,
-      people: reliefEveryone.filter((s) => hasEngagementThisWeek(s.id) || pinnedStaffIds.has(s.id)),
-    };
-    return [floatGroup, reliefGroup];
-  });
-
-  // With one room selected, anyone from another room who has a shift in it
-  // this week is listed underneath, so the filtered grid still shows
-  // everyone working in that room — not just the people based there.
-  const selectedRoom = roomId ? rooms.find((r) => r.id === roomId) ?? null : null;
-  const shownIds = new Set(homeSections.flatMap((s) => s.everyoneInSection.map((p) => p.id)));
-  const coveringPeople = selectedRoom
-    ? staff.filter((s) => !shownIds.has(s.id) && shifts.some((sh) => sh.staff_id === s.id && sh.room_id === selectedRoom.id && days.includes(sh.shift_date)))
-    : [];
-  const sections = selectedRoom && coveringPeople.length > 0
-    ? [
-        ...homeSections,
-        {
-          key: `${selectedRoom.id}-covering`,
-          room: selectedRoom,
-          headerLabel: `Also in ${selectedRoom.name} this week`,
-          isRelief: false,
-          isCovering: true,
-          everyoneInSection: coveringPeople,
-          people: coveringPeople,
-        },
-      ]
-    : homeSections;
+  // With one room selected, floats recorded as covering it are listed too.
+  const coveringRoom = roomId ? roomById.get(roomId) ?? null : null;
+  const floatCoversHere = coveringRoom ? weekShifts.filter((s) => activityOf(s).kind === "float" && s.cover_room_id === coveringRoom.id) : [];
 
   if (staff.length === 0) {
     return (
@@ -199,106 +173,99 @@ export function RosterGrid({
     );
   }
 
+  const openCell = (person: StaffOption, date: string, shift: RosterShift | null, section: Section) =>
+    setEditing({
+      staffId: person.id,
+      staffName: person.full_name,
+      shiftDate: date,
+      shift,
+      defaultKind: section.role ?? "room",
+      defaultRoomId: section.room?.id ?? null,
+    });
+
   return (
     <div className="relative flex items-start gap-6">
       <div className="flex min-w-0 flex-1 flex-col gap-4">
-      <div className="card overflow-x-auto p-0">
-        <table className="w-full min-w-[820px] border-collapse text-sm">
-          <thead>
-            <tr className="border-b border-charcoal/10 bg-sand-50">
-              <th className="sticky left-0 top-0 z-20 w-[7.5rem] min-w-[7.5rem] bg-sand-50 px-3 py-3 sm:w-auto sm:min-w-[180px] sm:px-4 text-left text-sm font-semibold text-charcoal">
-                Staff
-              </th>
-              {days.map((d, i) => (
-                <th key={d} className="sticky top-0 z-10 min-w-[120px] bg-sand-50 px-3 py-3 text-left text-sm font-semibold text-charcoal">
-                  {WEEKDAY_LABELS[i]}
-                  <span className="block text-xs font-normal text-charcoal/50">{formatShortDate(d)}</span>
+        <div className="card overflow-x-auto p-0">
+          <table className="w-full min-w-[820px] border-collapse text-sm">
+            <thead>
+              <tr className="border-b border-charcoal/10 bg-sand-50">
+                <th className="sticky left-0 top-0 z-20 w-[7.5rem] min-w-[7.5rem] bg-sand-50 px-3 py-3 text-left text-sm font-semibold text-charcoal sm:w-auto sm:min-w-[180px] sm:px-4">
+                  Staff
                 </th>
-              ))}
-            </tr>
-          </thead>
-          {sections.map(({ key, room, headerLabel, isRelief, isCovering, people, everyoneInSection }) => {
-              // Relief isn't a real room, so it gets a neutral header
-              // instead of borrowing Float's colour — the app's colour
-              // discipline reserves colour for actual room identification.
-              // The same goes for the "Also in …" list under a room filter.
-              const colors = isRelief || isCovering
-                ? { bg: "bg-sand-100", text: "text-charcoal/70", chip: "bg-charcoal/30" }
-                : getRoomColorClasses(room.color);
-              const ratioRow = ratioByRoomId.get(room.id);
-              const visibleIds = new Set(people.map((p) => p.id));
-              const hiddenCandidates = everyoneInSection.filter((s) => !visibleIds.has(s.id));
+                {days.map((d, i) => (
+                  <th key={d} className="sticky top-0 z-10 min-w-[120px] bg-sand-50 px-3 py-3 text-left text-sm font-semibold text-charcoal">
+                    {WEEKDAY_LABELS[i]}
+                    <span className="block text-xs font-normal text-charcoal/50">{formatShortDate(d)}</span>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            {sections.map((section) => {
+              const { key, label, room, role, colors, people, candidates } = section;
+              const ratioRow = room ? ratioByRoomId.get(room.id) : undefined;
               return (
-                <tbody key={key}>
-                  <tr className={`border-b border-charcoal/10 ${colors.bg}`}>
-                    <th
-                      scope="colgroup"
-                      className={`sticky left-0 z-10 px-4 py-2 text-left text-xs font-semibold uppercase tracking-wide ${colors.text} ${colors.bg}`}
-                    >
-                      {headerLabel}
-                      {!isRelief && !isCovering && (
+                <tbody key={key} data-section={label}>
+                  <tr className={`border-b border-charcoal/10 ${colors.header}`}>
+                    <th scope="colgroup" className={`sticky left-0 z-10 px-4 py-2 text-left text-xs font-semibold uppercase tracking-wide ${colors.text} ${colors.header}`}>
+                      {label}
+                      {room ? (
                         <span className="block text-[11px] font-normal normal-case opacity-70">Booked children</span>
-                      )}
-                      {isCovering && (
-                        <span className="block text-[11px] font-normal normal-case opacity-70">Based in another room</span>
-                      )}
+                      ) : role === "float" ? (
+                        <span className="block text-[11px] font-normal normal-case opacity-70">Not counted in a room unless cover is recorded</span>
+                      ) : null}
                     </th>
                     {WEEKDAY_KEYS.map((wd) => {
-                      const cell = isRelief || isCovering ? undefined : ratioRow?.cells[wd];
+                      const cell = room ? ratioRow?.cells[wd] : undefined;
                       return (
                         <td key={wd} className={`px-3 py-2 text-sm font-semibold ${colors.text}`}>
-                          {cell && cell.enrolledTotal > 0 ? cell.enrolledTotal : <span className="opacity-40">—</span>}
+                          {room ? cell && cell.enrolledTotal > 0 ? cell.enrolledTotal : <span className="opacity-40">—</span> : null}
                         </td>
                       );
                     })}
                   </tr>
 
-                  {people.length === 0 && everyoneInSection.length === 0 ? (
+                  {people.length === 0 ? (
                     <tr className="border-b border-charcoal/5">
                       <td colSpan={6} className="px-4 py-2.5 text-xs text-charcoal/40">
-                        Nobody&apos;s home room is set to {headerLabel} — set it on a staff profile&apos;s Overview tab.
-                      </td>
-                    </tr>
-                  ) : people.length === 0 ? (
-                    <tr className="border-b border-charcoal/5">
-                      <td colSpan={6} className="px-4 py-2.5 text-xs text-charcoal/40">
-                        Nobody from {headerLabel} is rostered on this week.
+                        Nobody is rostered {room ? `in ${label}` : `for ${label.toLowerCase()}`} this week.
                       </td>
                     </tr>
                   ) : (
                     people.map((person) => {
-                      const personShifts = days
-                        .map((d) => shiftByStaffAndDate.get(`${person.id}__${d}`))
-                        .filter((s): s is RosterShift => Boolean(s));
-                      const hours = weeklyWorkedHours(personShifts);
-                      const leaveDays = leaveDaysThisWeek(leave, person.id, days);
-
+                      const personWeek = weekShifts.filter((s) => s.staff_id === person.id);
+                      const hours = rosteredHours(personWeek);
+                      const isUsualRow = usualSectionKey(person) === key;
+                      const leaveDays = isUsualRow ? leaveDaysThisWeek(leave, person.id, days) : 0;
                       return (
-                        <tr key={person.id} className="border-b border-charcoal/5 last:border-0">
+                        <tr key={person.id} className="border-b border-charcoal/5 last:border-0" data-person={person.full_name}>
                           <td className="sticky left-0 z-10 w-[7.5rem] min-w-[7.5rem] break-words bg-white px-3 py-2.5 align-top font-medium text-charcoal sm:w-auto sm:min-w-[180px] sm:px-4">
                             {person.full_name}
-                            <span className="block text-[11px] font-normal text-charcoal/40">
-                              {hours > 0 ? `${hours}h worked` : "—"}
+                            {person.is_relief && <span className="ml-1.5 rounded bg-sand-100 px-1 text-[10px] font-medium text-charcoal/60">Relief</span>}
+                            <span className="block text-[11px] font-normal text-charcoal/40" data-hours={hours}>
+                              {hours > 0 ? `${hours}h rostered this week` : "—"}
                               {leaveDays > 0 ? ` · ${leaveDays} day${leaveDays === 1 ? "" : "s"} leave` : ""}
                             </span>
                           </td>
                           {days.map((d) => {
                             const shift = shiftByStaffAndDate.get(`${person.id}__${d}`) ?? null;
-                            const shiftRoom = shift?.room_id ? rooms.find((r) => r.id === shift.room_id) ?? null : null;
-                            const shiftRole = shift ? rosterShiftRole(shift) : null;
-                            // Admin / Event shifts have no room: a neutral tone, never a room colour.
-                            const shiftColors = shiftRole ? { bg: "bg-slate-100", text: "text-slate-700" } : getRoomColorClasses(shiftRoom?.color);
-                            const dayLeave = dayLeaveFor(leave, person.id, d);
-                            // Only Approved leave blocks the normal
-                            // add-shift button and switches it to "Arrange
-                            // cover" — a Requested day still shows the
-                            // pill, but is otherwise rostered normally
-                            // until it's actually approved.
+                            const activity = shift ? activityOf(shift) : null;
+                            const here = shift && activityKey(activity!) === key;
+                            const elsewhere = shift && !here;
+                            const dayLeave = isUsualRow ? dayLeaveFor(leave, person.id, d) : null;
                             const approvedLeave = dayLeave?.status === "approved" ? dayLeave : null;
-                            const coveringElsewhere = shift && shiftRoom && shiftRoom.id !== room.id;
-
+                            const shiftRoom = activity?.kind === "room" ? roomById.get(activity.roomId) ?? null : null;
+                            const tone =
+                              activity && activity.kind !== "room" ? ROLE_TONE[activity.kind] : getRoomColorClasses(shiftRoom?.color);
+                            const cover = here && shift && activity?.kind === "float" ? coverPeriod(shift) : null;
+                            const coverRoom = cover && shift?.cover_room_id ? roomById.get(shift.cover_room_id) ?? null : null;
+                            const elsewhereLabel = elsewhere
+                              ? activity!.kind === "room"
+                                ? roomById.get(activity!.roomId)?.name ?? "another room"
+                                : ROLE_SECTION_LABEL[activity!.kind as ShiftRole]
+                              : "";
                             return (
-                              <td key={d} className="px-1.5 py-1.5 align-top">
+                              <td key={d} className="px-1.5 py-1.5 align-top" data-date={d}>
                                 <div className="flex min-w-[110px] flex-col gap-1">
                                   {dayLeave && (
                                     <span
@@ -311,40 +278,53 @@ export function RosterGrid({
                                       {dayLeave.status === "requested" ? " (requested)" : ""}
                                     </span>
                                   )}
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setEditing({ staffId: person.id, staffName: person.full_name, shiftDate: d, shift })
-                                    }
-                                    className={
-                                      shift
-                                        ? `flex w-full flex-col items-start gap-0.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-opacity hover:opacity-75 ${shiftColors.bg} ${shiftColors.text}`
-                                        : approvedLeave
-                                          ? "flex w-full items-center justify-center rounded-lg border border-dashed border-charcoal/10 px-2.5 py-1.5 text-[11px] text-charcoal/30 hover:border-charcoal/30 hover:text-charcoal/50"
-                                          : "flex w-full items-center justify-center rounded-lg border border-dashed border-charcoal/15 px-2.5 py-3 text-charcoal/25 hover:border-charcoal/30 hover:text-charcoal/50"
-                                    }
-                                  >
-                                    {shift ? (
-                                      <>
-                                        <span>
-                                          {formatTime(shift.start_time)} – {formatTime(shift.end_time)}
-                                        </span>
-                                        {shiftRole && <span className="font-semibold">{ROSTER_SHIFT_ROLE_LABEL[shiftRole]}</span>}
-                                        {coveringElsewhere && (
-                                          <span className="font-normal opacity-80">{isCovering ? shiftRoom!.name : `${shiftRoom!.name} cover`}</span>
-                                        )}
-                                        {shift.notes && !(shiftRole === "admin" && /^admin$/i.test(shift.notes.trim())) && (
-                                          <span className="line-clamp-2 text-[11px] font-normal opacity-80" title={shift.notes}>
-                                            {shift.notes}
+                                  {elsewhere ? (
+                                    // Shown once, in its own section — here just a quiet marker.
+                                    <span className="px-2.5 py-1 text-[11px] text-charcoal/30" title={`Rostered in ${elsewhereLabel} that day`}>
+                                      —<span className="sr-only"> rostered in {elsewhereLabel}</span>
+                                    </span>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      data-shift={here ? "yes" : undefined}
+                                      onClick={() => openCell(person, d, here ? shift : null, section)}
+                                      className={
+                                        here
+                                          ? `flex w-full flex-col items-start gap-0.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-opacity hover:opacity-75 ${tone.bg} ${tone.text}`
+                                          : approvedLeave
+                                            ? "flex w-full items-center justify-center rounded-lg border border-dashed border-charcoal/10 px-2.5 py-1.5 text-[11px] text-charcoal/30 hover:border-charcoal/30 hover:text-charcoal/50 print:hidden"
+                                            : "flex w-full items-center justify-center rounded-lg border border-dashed border-charcoal/15 px-2.5 py-3 text-charcoal/25 hover:border-charcoal/30 hover:text-charcoal/50 print:hidden"
+                                      }
+                                    >
+                                      {here && shift ? (
+                                        <>
+                                          <span>
+                                            {formatTime(shift.start_time)} – {formatTime(shift.end_time)}
                                           </span>
-                                        )}
-                                      </>
-                                    ) : approvedLeave ? (
-                                      "Arrange cover"
-                                    ) : (
-                                      <PlusIcon className="h-4 w-4" />
-                                    )}
-                                  </button>
+                                          {activity!.kind !== "room" && key !== activity!.kind && (
+                                            <span className="font-semibold">{ROLE_LABEL[activity!.kind as ShiftRole]}</span>
+                                          )}
+                                          {cover && coverRoom && (
+                                            <span className="font-normal opacity-90">
+                                              Covers {coverRoom.name} {formatTime(cover.from)}–{formatTime(cover.to)}
+                                            </span>
+                                          )}
+                                          {shift.notes && !/^admin$/i.test(shift.notes.trim()) && (
+                                            <span className="line-clamp-2 text-[11px] font-normal opacity-80" title={shift.notes}>
+                                              {shift.notes}
+                                            </span>
+                                          )}
+                                        </>
+                                      ) : approvedLeave ? (
+                                        "Arrange cover"
+                                      ) : (
+                                        <>
+                                          <PlusIcon className="h-4 w-4" />
+                                          <span className="sr-only">Add a shift for {person.full_name}</span>
+                                        </>
+                                      )}
+                                    </button>
+                                  )}
                                 </div>
                               </td>
                             );
@@ -354,19 +334,20 @@ export function RosterGrid({
                     })
                   )}
 
-                  {hiddenCandidates.length > 0 && (
-                    <tr className="border-b border-charcoal/5">
+                  {candidates.length > 0 && (
+                    <tr className="border-b border-charcoal/5 print:hidden">
                       <td colSpan={6} className="px-4 py-2 align-top">
-                        {addingSectionId === key ? (
+                        {addingSectionKey === key ? (
                           <div className="flex flex-wrap items-center gap-2">
                             <select
                               value={addPickerValue}
                               onChange={(e) => setAddPickerValue(e.target.value)}
                               className="input w-auto min-w-[180px] py-1 text-xs"
                               autoFocus
+                              aria-label={`Add someone to ${label}`}
                             >
                               <option value="">Choose a staff member…</option>
-                              {hiddenCandidates.map((c) => (
+                              {candidates.map((c) => (
                                 <option key={c.id} value={c.id}>
                                   {c.full_name}
                                 </option>
@@ -378,8 +359,8 @@ export function RosterGrid({
                               className="btn-secondary px-2.5 py-1 text-xs disabled:opacity-40"
                               onClick={() => {
                                 if (!addPickerValue) return;
-                                setPinnedStaffIds((prev) => new Set(prev).add(addPickerValue));
-                                setAddingSectionId(null);
+                                setPinned((prev) => new Set(prev).add(`${key}|${addPickerValue}`));
+                                setAddingSectionKey(null);
                                 setAddPickerValue("");
                               }}
                             >
@@ -389,7 +370,7 @@ export function RosterGrid({
                               type="button"
                               className="btn-ghost px-2.5 py-1 text-xs"
                               onClick={() => {
-                                setAddingSectionId(null);
+                                setAddingSectionKey(null);
                                 setAddPickerValue("");
                               }}
                             >
@@ -400,10 +381,10 @@ export function RosterGrid({
                           <button
                             type="button"
                             className="flex items-center gap-1 text-xs font-medium text-charcoal/50 hover:text-charcoal"
-                            onClick={() => setAddingSectionId(key)}
+                            onClick={() => setAddingSectionKey(key)}
                           >
                             <PlusIcon className="h-3.5 w-3.5" />
-                            Add someone from {headerLabel} to this week
+                            Add someone to {label} this week
                           </button>
                         )}
                       </td>
@@ -412,42 +393,69 @@ export function RosterGrid({
                 </tbody>
               );
             })}
-        </table>
-      </div>
+            {coveringRoom && floatCoversHere.length > 0 && (
+              <tbody data-section={`Float cover in ${coveringRoom.name}`}>
+                <tr className={`border-b border-charcoal/10 ${ROLE_TONE.float.header}`}>
+                  <th scope="colgroup" colSpan={6} className={`px-4 py-2 text-left text-xs font-semibold uppercase tracking-wide ${ROLE_TONE.float.text}`}>
+                    Float cover recorded in {coveringRoom.name}
+                  </th>
+                </tr>
+                {Array.from(new Set(floatCoversHere.map((s) => s.staff_id))).map((sid) => {
+                  const person = staff.find((p) => p.id === sid);
+                  return (
+                    <tr key={sid} className="border-b border-charcoal/5">
+                      <td className="sticky left-0 z-10 bg-white px-4 py-2.5 font-medium text-charcoal">{person?.full_name ?? "Staff member"}</td>
+                      {days.map((d) => {
+                        const s = floatCoversHere.find((x) => x.staff_id === sid && x.shift_date === d);
+                        const p = s ? coverPeriod(s) : null;
+                        return (
+                          <td key={d} className="px-3 py-2.5 text-xs text-charcoal/70">
+                            {p ? `${formatTime(p.from)}–${formatTime(p.to)}` : ""}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            )}
+          </table>
+        </div>
 
-      <div className="flex flex-wrap items-center gap-4">
-        <div className="flex flex-wrap gap-3">
-          {rooms.map((r) => {
-            const colors = getRoomColorClasses(r.color);
-            return (
-              <span key={r.id} className={`badge ${colors.bg} ${colors.text}`}>
-                <span className={`h-2 w-2 rounded-full ${colors.chip}`} />
-                {r.name}
+        <div className="flex flex-wrap items-center gap-4">
+          <div className="flex flex-wrap gap-3">
+            {realRooms.map((r) => {
+              const colors = getRoomColorClasses(r.color);
+              return (
+                <span key={r.id} className={`badge ${colors.bg} ${colors.text}`}>
+                  <span className={`h-2 w-2 rounded-full ${colors.chip}`} />
+                  {r.name}
+                </span>
+              );
+            })}
+            {(["float", "admin", "event"] as ShiftRole[]).map((r) => (
+              <span key={r} className={`badge ${ROLE_TONE[r].bg} ${ROLE_TONE[r].text}`}>
+                <span className={`h-2 w-2 rounded-full ${ROLE_TONE[r].chip}`} />
+                {ROLE_SECTION_LABEL[r]}
               </span>
-            );
-          })}
-          {staff.some((s) => s.is_relief) && (
-            <span className="badge bg-sand-100 text-charcoal/70">
-              <span className="h-2 w-2 rounded-full bg-charcoal/30" />
-              Relief
-            </span>
-          )}
+            ))}
+          </div>
+          <div className="flex flex-wrap gap-3 border-l border-charcoal/10 pl-4">
+            {STAFF_LEAVE_TYPES.map((t) => (
+              <span key={t} className={`badge ${LEAVE_TONE[t]}`}>
+                {STAFF_LEAVE_TYPE_LABEL[t]}
+              </span>
+            ))}
+          </div>
         </div>
-        <div className="flex flex-wrap gap-3 border-l border-charcoal/10 pl-4">
-          {STAFF_LEAVE_TYPES.map((t) => (
-            <span key={t} className={`badge ${LEAVE_TONE[t]}`}>
-              {STAFF_LEAVE_TYPE_LABEL[t]}
-            </span>
-          ))}
-        </div>
-      </div>
       </div>
 
       {editing && (
         <>
           <div className="fixed inset-0 z-40 bg-charcoal/20 md:hidden" onClick={() => setEditing(null)} aria-hidden="true" />
-          <div className="fixed inset-0 z-50 md:sticky md:top-20 md:inset-auto md:z-auto md:max-h-[calc(100vh-6rem)] md:w-[26rem] md:shrink-0 md:rounded-xl md:border md:border-charcoal/10 md:bg-white md:shadow-cardHover">
+          <div className="fixed inset-0 z-50 md:sticky md:top-20 md:inset-auto md:z-auto md:max-h-[calc(100vh-6rem)] md:w-[26rem] md:shrink-0 md:rounded-xl md:border md:border-charcoal/10 md:bg-white md:shadow-cardHover print:hidden">
             <RosterShiftPanel
+              key={`${editing.staffId}-${editing.shiftDate}`}
               onClose={() => setEditing(null)}
               weekStartDate={weekStartDate}
               staffId={editing.staffId}
@@ -455,6 +463,8 @@ export function RosterGrid({
               shiftDate={editing.shiftDate}
               rooms={rooms}
               existingShift={editing.shift}
+              defaultKind={editing.defaultKind}
+              defaultRoomId={editing.defaultRoomId}
             />
           </div>
         </>

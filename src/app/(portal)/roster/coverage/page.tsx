@@ -6,6 +6,9 @@ import { addDays, formatShortDate } from "@/lib/utils";
 import { rosterHref, weekFromParam } from "@/lib/roster-links";
 import { RosterNav } from "@/components/roster/roster-nav";
 import { getStaffLeaveForRange } from "@/lib/data/calendar";
+import { getStaffList } from "@/lib/data/staff";
+import { coverPeriod, floatRoomIdOf, shiftActivity, shiftRooms } from "@/lib/roster-activity";
+import { formatTime } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -26,12 +29,21 @@ export default async function RosterCoveragePage({
 }) {
   const weekStartDate = weekFromParam(searchParams.week);
 
-  const [allRooms, week, ratioSummary, leave] = await Promise.all([
+  const [roomList, week, ratioSummary, leave, staffNames] = await Promise.all([
     getRosterRooms(),
     getRosterWeekByStartDate(weekStartDate),
     getWeekRoomRatioSummary(),
     getStaffLeaveForRange(weekStartDate, addDays(weekStartDate, 5)),
+    getStaffList({ status: "active" }),
   ]);
+  // Only real rooms are checked. Float, Admin and Event shifts count towards
+  // the person's rostered hours, never towards a room's staffing — not even
+  // their usual room. A float counts in a room only for a cover period that
+  // was recorded on the shift.
+  const floatRoomId = floatRoomIdOf(roomList);
+  const allRooms = shiftRooms(roomList);
+  const nameById = new Map(staffNames.map((s) => [s.id, s.full_name]));
+  const nameOf = (id: string) => nameById.get(id) ?? "Staff member";
   // Someone on approved whole-day leave isn't counted in a room that day,
   // even if a shift is still saved for them.
   const onLeave = (staffId: string, date: string) =>
@@ -49,9 +61,30 @@ export default async function RosterCoveragePage({
     if (!week) return 0;
     const date = addDays(weekStartDate, WEEKDAYS.findIndex((w) => w.key === weekday));
     const staffIds = new Set(
-      week.shifts.filter((s) => s.room_id === roomId && s.shift_date === date && !onLeave(s.staff_id, date)).map((s) => s.staff_id)
+      week.shifts
+        .filter((s) => {
+          const a = shiftActivity(s, floatRoomId);
+          return a.kind === "room" && a.roomId === roomId && s.shift_date === date && !onLeave(s.staff_id, date);
+        })
+        .map((s) => s.staff_id)
     );
     return staffIds.size;
+  };
+
+  /** Floats recorded as covering this room on this day, with their period. */
+  const floatCovers = (roomId: string, weekday: (typeof WEEKDAYS)[number]["key"]) => {
+    if (!week) return [];
+    const date = addDays(weekStartDate, WEEKDAYS.findIndex((w) => w.key === weekday));
+    return week.shifts
+      .filter(
+        (s) =>
+          s.shift_date === date &&
+          s.cover_room_id === roomId &&
+          shiftActivity(s, floatRoomId).kind === "float" &&
+          !onLeave(s.staff_id, date)
+      )
+      .map((s) => ({ staffId: s.staff_id, period: coverPeriod(s)! }))
+      .filter((c) => c.period);
   };
 
   return (
@@ -123,20 +156,28 @@ export default async function RosterCoveragePage({
                     {WEEKDAYS.map((w) => {
                       const required = ratioRow?.cells[w.key].peakMinStaff ?? 0;
                       const rostered = rosteredCount(room.id, w.key);
+                      const covers = floatCovers(room.id, w.key);
                       const gap = required - rostered;
+                      // Floats only fill the gap during their recorded period.
+                      const coveredDuringPeriod = gap > 0 && covers.length > 0 && rostered + covers.length >= required;
                       return (
-                        <td key={w.key} className="px-3 py-2.5">
+                        <td key={w.key} className="px-3 py-2.5 align-top" data-room={room.name} data-day={w.key}>
                           {required === 0 ? (
                             <span className="text-charcoal/30">—</span>
                           ) : gap > 0 ? (
                             <span className="inline-flex items-center gap-1 rounded-full bg-status-actionBg px-2 py-0.5 text-xs font-medium text-status-action">
-                              Cover needed ({rostered}/{required})
+                              {coveredDuringPeriod ? "Short outside float cover" : "Cover needed"} ({rostered}/{required})
                             </span>
                           ) : (
                             <span className="text-charcoal/70">
                               {rostered}/{required}
                             </span>
                           )}
+                          {covers.map((c) => (
+                            <span key={c.staffId} className="mt-1 block text-[11px] text-amber-800" data-float-cover>
+                              + {nameOf(c.staffId)} (float) {formatTime(c.period.from)}–{formatTime(c.period.to)}
+                            </span>
+                          ))}
                         </td>
                       );
                     })}
@@ -151,7 +192,9 @@ export default async function RosterCoveragePage({
       <p className="card p-4 text-xs text-charcoal/50">
         &quot;Required&quot; is each day&apos;s peak minimum-staff figure from Room Ratios (Schedule 2, same as
         elsewhere in the app) — it doesn&apos;t yet account for arrival/departure times within the day, breaks, leave,
-        non-contact time, or room transitions like Ohinemuri&apos;s afternoon move. A later phase will tighten this
+        non-contact time, or room transitions like Ohinemuri&apos;s afternoon move. Only shifts in the room count;
+        Float, Admin and Event shifts don&apos;t count towards any room, including the person&apos;s usual room. A float
+        recorded as covering a room is listed under it for that period only, and isn&apos;t counted for the rest of the day. A later phase will tighten this
         into the brief&apos;s full time-of-day coverage check.
       </p>
     </div>

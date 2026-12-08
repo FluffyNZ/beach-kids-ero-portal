@@ -60,39 +60,82 @@ export type SaveShiftInput = {
   startTime: string;
   endTime: string;
   notes?: string | null;
-  /** "admin" / "event" for a shift with no room (migration 0075). */
-  role?: "admin" | "event" | null;
+  /** "float" / "admin" / "event" for a shift with no room (migrations 0075/0076). */
+  role?: "float" | "admin" | "event" | null;
+  /** A float's recorded cover of one room for part of the shift (migration 0076). */
+  cover?: { roomId: string; start: string; end: string } | null;
 };
 
-const missingRoleColumn = (message: string) => /role/.test(message) && /column|schema cache/i.test(message);
+const missingColumn = (message: string, column: string) => new RegExp(column).test(message) && /column|schema cache/i.test(message);
+const floatRoleNotAllowed = (message: string) => /roster_shifts_role_valid/.test(message);
+
+/** The old "Float" roster room, kept only so shifts saved in it still read
+ * as Float. Never offered for new shifts. */
+async function oldFloatRoomId(): Promise<string | null> {
+  const supabase = createClient();
+  const { data } = await supabase.from("roster_rooms").select("id, name");
+  return ((data ?? []) as { id: string; name: string }[]).find((r) => r.name.trim().toLowerCase() === "float")?.id ?? null;
+}
+
+/** Writes one shift row (insert or update by week/person/day). Float, Admin
+ * and Event shifts have no room. If the database is older than the
+ * migrations, a Float shift falls back to the old Float room so rostering
+ * keeps working; Admin/Event and recorded room cover need the migration. */
+async function writeShift(
+  supabase: ReturnType<typeof createClient>,
+  base: { week_id: string; staff_id: string; shift_date: string; start_time: string; end_time: string; notes: string | null },
+  opts: { roomId: string | null; role: "float" | "admin" | "event" | null; cover: { roomId: string; start: string; end: string } | null }
+) {
+  const upsert = (values: Record<string, unknown>) =>
+    (supabase.from("roster_shifts") as any).upsert(values as any, { onConflict: "week_id,staff_id,shift_date" });
+  const cover = opts.role === "float" && opts.cover ? opts.cover : null;
+  const full = {
+    ...base,
+    room_id: opts.role ? null : opts.roomId,
+    role: opts.role,
+    cover_room_id: cover?.roomId ?? null,
+    cover_start: cover?.start ?? null,
+    cover_end: cover?.end ?? null,
+  };
+  let { error } = await upsert(full);
+  if (!error) return null;
+
+  const noCoverColumns = missingColumn(error.message, "cover_");
+  const noRoleColumn = missingColumn(error.message, "role");
+  if (cover && (noCoverColumns || floatRoleNotAllowed(error.message))) {
+    return "Recording which room a float covers needs migration 0076 to be run in Supabase first.";
+  }
+  if (noRoleColumn && (opts.role === "admin" || opts.role === "event")) {
+    return "Admin and Event shifts need migration 0075 to be run in Supabase first.";
+  }
+  if (noCoverColumns || noRoleColumn || (opts.role === "float" && floatRoleNotAllowed(error.message))) {
+    // Older database: save the way it was saved before (a Float shift in the old Float room).
+    const legacy: Record<string, unknown> = { ...base, room_id: opts.role === "float" ? await oldFloatRoomId() : opts.role ? null : opts.roomId };
+    if (!noRoleColumn) legacy.role = opts.role === "float" ? null : opts.role;
+    ({ error } = await upsert(legacy));
+  }
+  return error ? error.message : null;
+}
 
 /** Creates or updates the one shift for this staff member on this day —
  * the roster week is created automatically if this is its first shift. */
 export async function saveRosterShift(input: SaveShiftInput) {
   const { weekId } = await ensureRosterWeek(input.weekStartDate);
-
   const supabase = createClient();
-  const row = {
-    week_id: weekId,
-    staff_id: input.staffId,
-    shift_date: input.shiftDate,
-    room_id: input.role ? null : input.roomId,
-    start_time: input.startTime,
-    end_time: input.endTime,
-    notes: input.notes ?? null,
-  };
-  const upsert = (values: Record<string, unknown>) =>
-    (supabase.from("roster_shifts") as any).upsert(values as any, { onConflict: "week_id,staff_id,shift_date" });
-  let { error } = await upsert({ ...row, role: input.role ?? null });
-  // Before migration 0075 the role column doesn't exist: room shifts still
-  // save normally; an Admin/Event shift needs the migration first.
-  if (error && missingRoleColumn(error.message)) {
-    if (input.role) throw new Error("Admin and Event shifts need migration 0075 to be run in Supabase first.");
-    ({ error } = await upsert(row));
-  }
-
-  if (error) {
-    throw new Error(`Could not save the shift: ${error.message}`);
+  const problem = await writeShift(
+    supabase,
+    {
+      week_id: weekId,
+      staff_id: input.staffId,
+      shift_date: input.shiftDate,
+      start_time: input.startTime,
+      end_time: input.endTime,
+      notes: input.notes ?? null,
+    },
+    { roomId: input.roomId, role: input.role ?? null, cover: input.cover ?? null }
+  );
+  if (problem) {
+    throw new Error(problem.startsWith("Recording") || problem.startsWith("Admin and Event") ? problem : `Could not save the shift: ${problem}`);
   }
   await markWeekTouchedIfApproved(weekId);
   revalidatePath("/roster");
@@ -131,33 +174,50 @@ export async function duplicateRosterWeek(
     throw new Error("That week no longer exists.");
   }
 
-  // select("*") so the role column (migration 0075) is copied when present.
+  // select("*") so role and recorded cover (migrations 0075/0076) are
+  // copied when present.
   const { data: sourceShifts } = await supabase.from("roster_shifts").select("*").eq("week_id", sourceWeekId);
 
   const { weekId: targetWeekId } = await ensureRosterWeek(targetWeekStartDate);
+  const floatRoomId = await oldFloatRoomId();
 
   const sourceMondayMs = new Date(`${sourceWeek.week_start_date}T00:00:00Z`).getTime();
   const targetMondayMs = new Date(`${targetWeekStartDate}T00:00:00Z`).getTime();
   const offsetMs = targetMondayMs - sourceMondayMs;
 
-  for (const shift of sourceShifts ?? []) {
+  const problems: string[] = [];
+  for (const shift of (sourceShifts ?? []) as Array<Record<string, any>>) {
     const newDate = new Date(new Date(`${shift.shift_date}T00:00:00Z`).getTime() + offsetMs)
       .toISOString()
       .slice(0, 10);
-
-    await (supabase.from("roster_shifts") as any).upsert(
+    // A shift in the old Float room is copied as a Float shift (no room),
+    // so the copy doesn't keep offering Float as a room.
+    const role: "float" | "admin" | "event" | null =
+      shift.role === "float" || shift.role === "admin" || shift.role === "event"
+        ? shift.role
+        : shift.room_id && shift.room_id === floatRoomId
+          ? "float"
+          : null;
+    const problem = await writeShift(
+      supabase,
       {
         week_id: targetWeekId,
         staff_id: shift.staff_id,
         shift_date: newDate,
-        room_id: shift.room_id,
         start_time: shift.start_time,
         end_time: shift.end_time,
-        notes: shift.notes,
-        ...("role" in shift ? { role: (shift as { role?: string | null }).role ?? null } : {}),
-      } as any,
-      { onConflict: "week_id,staff_id,shift_date" }
+        notes: shift.notes ?? null,
+      },
+      {
+        roomId: role ? null : shift.room_id,
+        role,
+        cover: shift.cover_room_id && shift.cover_start && shift.cover_end ? { roomId: shift.cover_room_id, start: shift.cover_start, end: shift.cover_end } : null,
+      }
     );
+    if (problem) problems.push(problem);
+  }
+  if (problems.length > 0) {
+    throw new Error(`Some shifts couldn't be copied: ${Array.from(new Set(problems)).join("; ")}`);
   }
 
   await markWeekTouchedIfApproved(targetWeekId);

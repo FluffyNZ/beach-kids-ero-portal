@@ -5,6 +5,13 @@ import { getRoomColorClasses } from "@/lib/constants";
 import { addDays, formatShortDate, formatTime } from "@/lib/utils";
 import { nzThisWeek, rosterHref, weekFromParam } from "@/lib/roster-links";
 import type { RosterShift } from "@/lib/types";
+import { ROLE_SECTION_LABEL, activityKey, coverPeriod, floatRoomIdOf, shiftActivity, shiftRooms, type ShiftRole } from "@/lib/roster-activity";
+
+const ROLE_TONE: Record<ShiftRole, { bg: string; text: string; chip: string }> = {
+  float: { bg: "bg-amber-50", text: "text-amber-800", chip: "bg-amber-400" },
+  admin: { bg: "bg-slate-100", text: "text-slate-700", chip: "bg-slate-400" },
+  event: { bg: "bg-orange-100", text: "text-orange-800", chip: "bg-orange-400" },
+};
 
 export const dynamic = "force-dynamic";
 
@@ -33,8 +40,23 @@ export default async function RosterBoardPage({
   const staffNameById = new Map(staff.map((s) => [s.id, s.full_name]));
   const shifts = week?.shifts ?? [];
 
-  const roomSections = rooms.map((room) => {
-    const roomShifts = shifts.filter((s) => s.room_id === room.id);
+  // Each shift shows once, under what the person is doing that day: a room,
+  // Float cover, Admin or Event — never under the old "Float" room.
+  const floatRoomId = floatRoomIdOf(rooms);
+  const roomNameById = new Map(rooms.map((r) => [r.id, r.name]));
+  const sectionDefs = [
+    ...shiftRooms(rooms).map((r) => ({ key: `room:${r.id}`, id: r.id, name: r.name, colors: getRoomColorClasses(r.color), isRole: false })),
+    ...(["float", "admin", "event"] as ShiftRole[]).map((role) => ({
+      key: role,
+      id: role,
+      name: ROLE_SECTION_LABEL[role],
+      colors: ROLE_TONE[role],
+      isRole: true,
+    })),
+  ];
+
+  const roomSections = sectionDefs.map((room) => {
+    const roomShifts = shifts.filter((s) => activityKey(shiftActivity(s, floatRoomId)) === room.key);
 
     const staffIds = Array.from(new Set(roomShifts.map((s) => s.staff_id))).sort((a, b) =>
       (staffNameById.get(a) ?? "").localeCompare(staffNameById.get(b) ?? "")
@@ -47,7 +69,7 @@ export default async function RosterBoardPage({
     });
 
     return { room, rows };
-  });
+  }).filter(({ room, rows }) => !room.isRole || room.key === "float" || rows.length > 0);
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
@@ -85,7 +107,7 @@ export default async function RosterBoardPage({
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {roomSections.map(({ room, rows }) => {
-          const colors = getRoomColorClasses(room.color);
+          const colors = room.colors;
           return (
             <div key={room.id} className="card overflow-hidden p-0">
               <div className={`flex items-center gap-2 px-4 py-3 ${colors.bg}`}>
@@ -95,7 +117,7 @@ export default async function RosterBoardPage({
 
               {rows.length === 0 ? (
                 <p className="px-4 py-6 text-sm text-charcoal/50">
-                  No one rostered in {room.name} this week.
+                  {room.isRole ? `No ${room.name.toLowerCase()} shifts this week.` : `No one rostered in ${room.name} this week.`}
                 </p>
               ) : (
                 <div className="overflow-x-auto">
@@ -124,6 +146,11 @@ export default async function RosterBoardPage({
                             return (
                               <td key={d} className="px-3 py-2.5 text-charcoal/80">
                                 {shift ? `${formatTime(shift.start_time)} – ${formatTime(shift.end_time)}` : "—"}
+                                {shift && coverPeriod(shift) && shift.cover_room_id && (
+                                  <span className="block text-xs text-charcoal/60">
+                                    {roomNameById.get(shift.cover_room_id)} {formatTime(coverPeriod(shift)!.from)}–{formatTime(coverPeriod(shift)!.to)}
+                                  </span>
+                                )}
                               </td>
                             );
                           })}
