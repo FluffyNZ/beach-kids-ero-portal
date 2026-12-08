@@ -3,7 +3,7 @@
 import { cn } from "@/lib/utils";
 import { addDays } from "@/lib/utils";
 import { eachDay, shortDate } from "@/lib/calendar/dates";
-import { CategoryTag, sortForDay, timeRange } from "@/components/calendar/calendar-item-ui";
+import { CategoryTag, NoteIcon, sortForDay, timeRange } from "@/components/calendar/calendar-item-ui";
 import type { CalendarItem } from "@/lib/calendar/types";
 
 /** Items grouped under day headings. A multi-day item is listed once, on
@@ -56,11 +56,20 @@ export function AgendaList({
                     onClick={() => onOpenItem(item)}
                     className="flex w-full items-start gap-3 px-4 py-2.5 text-left hover:bg-lilac-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-charcoal sm:gap-4 sm:px-5"
                   >
-                    <span className="w-[5.5rem] shrink-0 pt-0.5 text-sm tabular-nums text-charcoal/80 sm:w-28">{timeRange(item)}</span>
+                    <span className="w-[5.5rem] shrink-0 pt-0.5 text-sm tabular-nums text-charcoal/80 sm:w-28">
+                      {item.category === "note" ? (
+                        <span className="inline-flex items-center gap-1 text-yellow-800">
+                          <NoteIcon />
+                          Note
+                        </span>
+                      ) : (
+                        timeRange(item)
+                      )}
+                    </span>
                     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <span className="break-words text-sm font-medium text-charcoal">{item.title}</span>
+                      <span className={cn("break-words text-sm text-charcoal", item.category === "note" ? "whitespace-pre-line" : "font-medium")}>{item.title}</span>
                       <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm text-charcoal/70">
-                        <CategoryTag category={item.category} />
+                        {item.category !== "note" && <CategoryTag category={item.category} />}
                         {multi && (
                           <span>
                             {item.startDate < d ? "Started " + shortDate(item.startDate, year) + " · " : ""}until {shortDate(item.endDate, year)}

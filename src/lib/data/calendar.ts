@@ -5,7 +5,7 @@ import { addDays, addMonths, mondayOfDateString } from "@/lib/utils";
 import { getNzPublicHolidaysInRange } from "@/lib/nz-public-holidays";
 import { STAFF_DOCUMENT_CATEGORY_LABEL, STAFF_LEAVE_TYPE_LABEL } from "@/lib/constants";
 import { PUBLIC_SUGGESTION_CATEGORIES, categoryOfCentreEvent } from "@/lib/calendar/categories";
-import type { CalendarItem, CentreEvent } from "@/lib/calendar/types";
+import type { CalendarItem, CentreEvent, CentreNote } from "@/lib/calendar/types";
 import { shortDate } from "@/lib/calendar/dates";
 import type { CalendarDay, CalendarEvent, StaffLeave } from "@/lib/types";
 import type { StaffLeaveType, StaffLeaveStatus } from "@/lib/supabase/database.types";
@@ -277,6 +277,54 @@ export async function loadCentreEvents(
     .order("start_date", { ascending: true });
   if (error) return { ok: false };
   return { ok: true, events: (data ?? []) as CentreEvent[] };
+}
+
+/** `available` is false until migration 0073 has been run; `loadFailed`
+ * means the table is there but couldn't be read this time. */
+export type CalendarNotesResult = { available: boolean; loadFailed: boolean; items: CalendarItem[] };
+
+/** Centre notes in [start, endExclusive), as Calendar items. Only the
+ * Calendar page calls this — notes are deliberately not part of
+ * getCalendarItems or anything Marketing, Home or notifications read.
+ */
+export async function getCalendarNotes(start: string, endExclusive: string): Promise<CalendarNotesResult> {
+  const supabase = createClient();
+  const [{ data, error }, profiles] = await Promise.all([
+    supabase
+      .from("centre_notes")
+      .select("id, note_date, body, created_at, updated_at, created_by")
+      .gte("note_date", start)
+      .lt("note_date", endExclusive)
+      .order("created_at", { ascending: true }),
+    getProfilesMap(),
+  ]);
+  if (error) {
+    const missing = /42P01|PGRST205|does not exist|could not find the table/i.test(`${error.code ?? ""} ${error.message ?? ""}`);
+    return { available: !missing, loadFailed: !missing, items: [] };
+  }
+  const items = ((data ?? []) as CentreNote[]).map((n): CalendarItem => {
+    const by = n.created_by ? profiles.get(n.created_by)?.full_name ?? null : null;
+    return {
+      key: `note:${n.id}`,
+      category: "note",
+      title: n.body,
+      startDate: n.note_date,
+      endDate: n.note_date,
+      allDay: true,
+      startTime: null,
+      endTime: null,
+      location: null,
+      notes: null,
+      detail: by ? `Added by ${by}` : null,
+      source: "Calendar note",
+      sourceHref: null,
+      sourceLinkLabel: null,
+      editable: "centre_note",
+      centreNote: n,
+      marketingIdeaKey: null,
+    };
+  });
+  return { available: true, loadFailed: false, items };
 }
 
 /** Rows of centre_events overlapping [start, endExclusive). Returns [] if

@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import type { StaffLeaveType, StaffLeaveStatus } from "@/lib/supabase/database.types";
-import { validateCentreEvent, type CentreEventInput, type FieldErrors } from "@/lib/calendar/validate";
+import { NOTE_MAX_LENGTH, validateCentreEvent, type CentreEventInput, type FieldErrors } from "@/lib/calendar/validate";
 
 const LEAVE_TYPES: StaffLeaveType[] = ["annual", "sick", "unpaid", "other", "unavailable", "day_off"];
 const LEAVE_STATUSES: StaffLeaveStatus[] = ["requested", "approved", "declined", "cancelled"];
@@ -263,5 +263,72 @@ export async function deleteCentreEvent(id: string): Promise<DeleteStaffLeaveRes
   const { error } = await supabase.from("centre_events").delete().eq("id", id);
   if (error) return { success: false, error: `Couldn't delete the event: ${error.message}` };
   revalidateCalendar();
+  return { success: true };
+}
+
+// ---------------------------------------------------------------------------
+// Centre notes (migration 0073): a short internal note on one Calendar date.
+// Same access as centre events (any signed-in Beach Kids user). Only the
+// Calendar is revalidated — notes are never used by Marketing, Home or
+// notifications, and nothing here sends anything.
+// ---------------------------------------------------------------------------
+
+export type CentreNoteResult = { success: true; id: string } | { success: false; error: string };
+
+function checkNote(date: string, body: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(`${date}T00:00:00Z`))) return "Choose a date for the note.";
+  const text = body.trim();
+  if (!text) return "Write the note before saving.";
+  if (text.length > NOTE_MAX_LENGTH) return `Keep the note to ${NOTE_MAX_LENGTH} characters or fewer.`;
+  return null;
+}
+
+function friendlyNoteError(message: string): string {
+  if (/relation .*centre_notes.* does not exist|could not find the table .*centre_notes/i.test(message)) {
+    return "Notes need migration 0073 to be run in Supabase first.";
+  }
+  return `Couldn't save the note: ${message}`;
+}
+
+export async function createCentreNote(date: string, body: string): Promise<CentreNoteResult> {
+  const problem = checkNote(date, body);
+  if (problem) return { success: false, error: problem };
+  const supabase = createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  const { data, error } = await supabase
+    .from("centre_notes")
+    .insert({ note_date: date, body: body.trim(), created_by: user?.id ?? null, updated_by: user?.id ?? null } as any)
+    .select("id")
+    .single<{ id: string }>();
+  if (error || !data) return { success: false, error: friendlyNoteError(error?.message ?? "unknown error") };
+  revalidatePath("/calendar");
+  return { success: true, id: data.id };
+}
+
+export async function updateCentreNote(id: string, body: string): Promise<CentreNoteResult> {
+  const text = body.trim();
+  if (!text) return { success: false, error: "Write the note before saving." };
+  if (text.length > NOTE_MAX_LENGTH) return { success: false, error: `Keep the note to ${NOTE_MAX_LENGTH} characters or fewer.` };
+  const supabase = createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  const { data, error } = await (supabase.from("centre_notes") as any)
+    .update({ body: text, updated_by: user?.id ?? null })
+    .eq("id", id)
+    .select("id");
+  if (error) return { success: false, error: friendlyNoteError(error.message) };
+  if (!data || data.length === 0) return { success: false, error: "This note no longer exists — it may have been deleted." };
+  revalidatePath("/calendar");
+  return { success: true, id };
+}
+
+export async function deleteCentreNote(id: string): Promise<{ success: true } | { success: false; error: string }> {
+  const supabase = createClient();
+  const { error } = await supabase.from("centre_notes").delete().eq("id", id);
+  if (error) return { success: false, error: `Couldn't delete the note: ${error.message}` };
+  revalidatePath("/calendar");
   return { success: true };
 }

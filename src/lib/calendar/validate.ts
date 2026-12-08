@@ -41,3 +41,6 @@ export function validateCentreEvent(input: CentreEventInput): FieldErrors {
   if ((input.notes ?? "").length > 2000) e.notes = "Keep notes to 2,000 characters or fewer.";
   return e;
 }
+
+/** Longest note the Calendar accepts (the database allows a little more). */
+export const NOTE_MAX_LENGTH = 300;

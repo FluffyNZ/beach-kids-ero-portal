@@ -7,6 +7,10 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Drawer } from "@/components/ui/drawer";
 import { PlusIcon } from "@/components/icons";
 import { MonthGrid } from "@/components/calendar/month-grid";
+import { MobileMonthGrid } from "@/components/calendar/mobile-month-grid";
+import { DayAddMenu } from "@/components/calendar/day-add-menu";
+import { NoteForm } from "@/components/calendar/note-form";
+import { NoteDetail } from "@/components/calendar/note-detail";
 import { AgendaList } from "@/components/calendar/agenda-list";
 import { EventDetail } from "@/components/calendar/event-detail";
 import { EventForm, type EventFormSeed } from "@/components/calendar/event-form";
@@ -15,7 +19,7 @@ import { CategoryTag, sortForDay, timeRange } from "@/components/calendar/calend
 import { CATEGORY_STYLE, FILTER_GROUPS, groupOf, type FilterGroup } from "@/lib/calendar/categories";
 import { longDate } from "@/lib/calendar/dates";
 import { cn } from "@/lib/utils";
-import type { CalendarItem, CentreEvent } from "@/lib/calendar/types";
+import type { CalendarItem, CentreEvent, CentreNote } from "@/lib/calendar/types";
 import type { StaffLeave } from "@/lib/types";
 
 export type CalendarLinks = {
@@ -46,6 +50,8 @@ export function CalendarView({
   initialOpenKey,
   initialAdd,
   defaultAddDate,
+  notesAvailable = true,
+  notesLoadFailed = false,
 }: {
   view: "month" | "agenda";
   todayNz: string;
@@ -61,6 +67,9 @@ export function CalendarView({
   initialOpenKey: string | null;
   initialAdd: boolean;
   defaultAddDate: string;
+  /** False until the notes table (migration 0073) exists. */
+  notesAvailable?: boolean;
+  notesLoadFailed?: boolean;
 }) {
   const router = useRouter();
   const [openItem, setOpenItem] = useState<CalendarItem | null>(() => items.find((i) => i.key === initialOpenKey) ?? null);
@@ -69,6 +78,9 @@ export function CalendarView({
     initialAdd ? { editing: null, seed: { start_date: defaultAddDate } } : null
   );
   const [leaveForm, setLeaveForm] = useState<{ editing: StaffLeave | null } | null>(null);
+  // The add menu for one date square, and the note form it can open.
+  const [menu, setMenu] = useState<{ date: string; mode: "popover" | "sheet"; anchor: HTMLElement | null } | null>(null);
+  const [noteForm, setNoteForm] = useState<{ date: string; editing: CentreNote | null } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const visible = items.filter((i) => !hidden.includes(groupOf(i.category)));
@@ -78,14 +90,19 @@ export function CalendarView({
 
   const closeItem = useCallback(() => setOpenItem(null), []);
   const closeDay = useCallback(() => setOpenDay(null), []);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  // After saving or deleting, stay on the same month (the address doesn't
+  // change) and reload its entries.
   const changed = (message: string) => {
     setOpenItem(null);
     setForm(null);
+    setNoteForm(null);
     setNotice(message);
     router.refresh();
   };
+  const itemsOn = (date: string) => sortForDay(visible.filter((i) => i.startDate <= date && i.endDate >= date));
 
-  const dayItems = openDay ? sortForDay(visible.filter((i) => i.startDate <= openDay && i.endDate >= openDay)) : [];
+  const dayItems = openDay ? itemsOn(openDay) : [];
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 [contain:inline-size]">
@@ -175,7 +192,52 @@ export function CalendarView({
         </p>
       )}
 
-      {visible.length === 0 ? (
+      {notesLoadFailed && (
+        <p role="alert" className="rounded-2xl bg-status-actionBg px-4 py-3 text-sm text-charcoal">
+          Notes couldn&apos;t be loaded. Events are shown; refresh the page to try again.
+        </p>
+      )}
+
+      {view === "month" && month ? (
+        <>
+          {visible.length === 0 && (
+            <p className="text-sm text-charcoal/70">
+              {items.length > 0 ? (
+                <>
+                  {items.length} {items.length === 1 ? "item is" : "items are"} hidden by the category filters.{" "}
+                  <Link href={links.showAll} className="font-medium text-lilac-700 underline-offset-4 hover:underline">
+                    Show everything
+                  </Link>
+                </>
+              ) : (
+                <>Nothing on the calendar for {periodLabel} yet. Choose a date to add an event or note.</>
+              )}
+            </p>
+          )}
+          <div className="hidden md:block">
+            <MonthGrid
+              {...month}
+              todayNz={todayNz}
+              items={visible}
+              onOpenItem={setOpenItem}
+              onOpenDay={setOpenDay}
+              onAddAt={(date, anchor) => setMenu({ date, mode: "popover", anchor })}
+              menuDate={menu?.mode === "popover" ? menu.date : null}
+            />
+          </div>
+          <MobileMonthGrid
+            className="md:hidden"
+            {...month}
+            todayNz={todayNz}
+            items={visible}
+            onSelectDate={(date, anchor) => setMenu({ date, mode: "sheet", anchor })}
+            menuDate={menu?.mode === "sheet" ? menu.date : null}
+          />
+          {visible.length > 0 && (
+            <AgendaList className="md:hidden" start={month.monthStart} endExclusive={month.monthEnd} todayNz={todayNz} items={visible} onOpenItem={setOpenItem} />
+          )}
+        </>
+      ) : visible.length === 0 ? (
         <div className="flex flex-col items-start gap-3 rounded-2xl border border-charcoal/10 bg-white px-5 py-6">
           {items.length > 0 ? (
             <>
@@ -196,13 +258,6 @@ export function CalendarView({
             </>
           )}
         </div>
-      ) : view === "month" && month ? (
-        <>
-          <div className="hidden md:block">
-            <MonthGrid {...month} todayNz={todayNz} items={visible} onOpenItem={setOpenItem} onOpenDay={setOpenDay} />
-          </div>
-          <AgendaList className="md:hidden" start={month.monthStart} endExclusive={month.monthEnd} todayNz={todayNz} items={visible} onOpenItem={setOpenItem} />
-        </>
       ) : (
         <AgendaList start={rangeStart} endExclusive={rangeEnd} todayNz={todayNz} items={visible} onOpenItem={setOpenItem} />
       )}
@@ -218,18 +273,33 @@ export function CalendarView({
           title={longDate(openDay)}
           description={`${dayItems.length} ${dayItems.length === 1 ? "item" : "items"}`}
           footer={
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={() => {
-                const d = openDay;
-                setOpenDay(null);
-                setForm({ editing: null, seed: { start_date: d } });
-              }}
-            >
-              <PlusIcon className="h-4 w-4" />
-              Add event on this day
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => {
+                  const d = openDay;
+                  setOpenDay(null);
+                  setForm({ editing: null, seed: { start_date: d } });
+                }}
+              >
+                <PlusIcon className="h-4 w-4" />
+                Add event on this day
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={!notesAvailable}
+                title={notesAvailable ? undefined : "Notes need migration 0073 in Supabase first."}
+                onClick={() => {
+                  const d = openDay;
+                  setOpenDay(null);
+                  setNoteForm({ date: d, editing: null });
+                }}
+              >
+                Add note
+              </button>
+            </div>
           }
         >
           {dayItems.length === 0 ? (
@@ -259,7 +329,46 @@ export function CalendarView({
         </Drawer>
       )}
 
-      {openItem && (
+      {menu && (
+        <DayAddMenu
+          date={menu.date}
+          mode={menu.mode}
+          anchor={menu.anchor}
+          dayItems={itemsOn(menu.date)}
+          notesAvailable={notesAvailable}
+          onClose={closeMenu}
+          onAddEvent={() => {
+            const d = menu.date;
+            setMenu(null);
+            setForm({ editing: null, seed: { start_date: d } });
+          }}
+          onAddNote={() => {
+            const d = menu.date;
+            setMenu(null);
+            setNoteForm({ date: d, editing: null });
+          }}
+          onOpenItem={(i) => {
+            setMenu(null);
+            setOpenItem(i);
+          }}
+        />
+      )}
+
+      {openItem && openItem.category === "note" && openItem.centreNote && (
+        <NoteDetail
+          item={openItem}
+          onClose={closeItem}
+          onEdit={(i) => {
+            setOpenItem(null);
+            setNoteForm({ date: i.startDate, editing: i.centreNote! });
+          }}
+          onChanged={changed}
+        />
+      )}
+
+      {noteForm && <NoteForm date={noteForm.date} editing={noteForm.editing} onClose={() => setNoteForm(null)} onSaved={changed} />}
+
+      {openItem && openItem.category !== "note" && (
         <EventDetail
           item={openItem}
           todayNz={todayNz}

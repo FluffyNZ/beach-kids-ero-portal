@@ -17,6 +17,17 @@ export type CentreEvent = {
   updated_at: string;
 };
 
+/** A row of centre_notes (migration 0073): a short internal note on one
+ * date. Calendar-only — never used by Marketing, Home or notifications. */
+export type CentreNote = {
+  id: string;
+  note_date: string; // YYYY-MM-DD, NZ calendar date
+  body: string;
+  created_at: string;
+  updated_at: string;
+  created_by: string | null;
+};
+
 /** One thing on the Calendar, from whichever record it really lives in.
  * Serialisable, so the page can hand the whole list to the client view. */
 export type CalendarItem = {
@@ -37,8 +48,9 @@ export type CalendarItem = {
   sourceHref: string | null;
   sourceLinkLabel: string | null;
   /** What can be changed from the Calendar itself. */
-  editable: "centre_event" | "staff_leave" | null;
+  editable: "centre_event" | "staff_leave" | "centre_note" | null;
   centreEvent?: CentreEvent;
+  centreNote?: CentreNote;
   leave?: StaffLeave;
   /** Set for upcoming public-facing centre events. */
   marketingIdeaKey?: string | null;

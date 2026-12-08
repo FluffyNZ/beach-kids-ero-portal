@@ -1,5 +1,5 @@
 import { CalendarView, type CalendarLinks } from "@/components/calendar/calendar-view";
-import { getCalendarItems } from "@/lib/data/calendar";
+import { getCalendarItems, getCalendarNotes } from "@/lib/data/calendar";
 import { getStaffList } from "@/lib/data/staff";
 import { FILTER_GROUPS, type FilterGroup } from "@/lib/calendar/categories";
 import { AGENDA_DAYS, isValidDate, monthGrid, monthTitle, rangeTitle } from "@/lib/calendar/dates";
@@ -28,7 +28,14 @@ export default async function CalendarPage({ searchParams }: { searchParams: Sea
   const rangeStart = view === "month" ? grid.start : anchor;
   const rangeEnd = view === "month" ? grid.end : addDays(anchor, AGENDA_DAYS);
 
-  const [items, staff] = await Promise.all([getCalendarItems(rangeStart, rangeEnd, today), getStaffList({ status: "active" })]);
+  // Notes are loaded here only, so they stay out of everything else that
+  // reads calendar dates (Home, Marketing, notifications).
+  const [baseItems, notes, staff] = await Promise.all([
+    getCalendarItems(rangeStart, rangeEnd, today),
+    getCalendarNotes(rangeStart, rangeEnd),
+    getStaffList({ status: "active" }),
+  ]);
+  const items = [...baseItems, ...notes.items];
 
   const href = (p: { view?: "month" | "agenda"; date?: string; hide?: FilterGroup[] }) => {
     const q = new URLSearchParams();
@@ -73,6 +80,8 @@ export default async function CalendarPage({ searchParams }: { searchParams: Sea
       initialOpenKey={searchParams.open ?? null}
       initialAdd={searchParams.add === "event"}
       defaultAddDate={defaultAddDate}
+      notesAvailable={notes.available}
+      notesLoadFailed={notes.loadFailed}
     />
   );
 }

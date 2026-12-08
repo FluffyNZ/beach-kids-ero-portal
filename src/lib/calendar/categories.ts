@@ -12,7 +12,8 @@ export type CalendarCategory =
   | "staff_leave"
   | "birthday"
   | "child_dates"
-  | "review";
+  | "review"
+  | "note";
 
 /** Categories a person can choose for a centre event (centre_events.category). */
 export type CentreEventCategory = "event" | "closure" | "excursion" | "meeting" | "other";
@@ -40,13 +41,15 @@ export const CATEGORY_LABEL: Record<CalendarCategory, string> = {
   birthday: "Birthday",
   child_dates: "Starting / leaving",
   review: "Review or renewal",
+  note: "Note",
 };
 
 /** Filter chips — a few categories share one chip. */
-export type FilterGroup = "events" | "closures" | "meetings" | "holidays" | "leave" | "birthdays" | "children" | "reviews";
+export type FilterGroup = "events" | "notes" | "closures" | "meetings" | "holidays" | "leave" | "birthdays" | "children" | "reviews";
 
 export const FILTER_GROUPS: { key: FilterGroup; label: string; categories: CalendarCategory[] }[] = [
   { key: "events", label: "Centre events", categories: ["centre_event", "excursion", "other"] },
+  { key: "notes", label: "Notes", categories: ["note"] },
   { key: "closures", label: "Closures", categories: ["closure"] },
   { key: "holidays", label: "Public holidays", categories: ["public_holiday"] },
   { key: "meetings", label: "Staff meetings", categories: ["meeting"] },
@@ -74,6 +77,8 @@ export const CATEGORY_STYLE: Record<CalendarCategory, { chip: string; dot: strin
   birthday: { chip: "bg-orange-50 border-l-orange-400", dot: "bg-orange-400" },
   child_dates: { chip: "bg-indigo-50 border-l-indigo-500", dot: "bg-indigo-500" },
   review: { chip: "bg-lime-50 border-l-lime-700", dot: "bg-lime-700" },
+  // Notes also carry a note icon everywhere they appear.
+  note: { chip: "bg-yellow-50 border-l-yellow-500", dot: "bg-yellow-500" },
 };
 
 /** Centre-event categories that may be suggested as public social posts.

@@ -8,6 +8,9 @@ import type { CalendarItem } from "@/lib/calendar/types";
 const PRIORITY: Record<CalendarCategory, number> = {
   closure: 0,
   public_holiday: 1,
+  // Notes come straight after closures and holidays so they aren't hidden
+  // behind "+ more" on a busy day.
+  note: 1.5,
   centre_event: 2,
   excursion: 3,
   meeting: 4,
@@ -33,11 +36,28 @@ export function timeRange(item: Pick<CalendarItem, "allDay" | "startTime" | "end
   return item.endTime ? `${timeLabel(item.startTime)}–${timeLabel(item.endTime)}` : timeLabel(item.startTime);
 }
 
-/** The category name with its colour dot — the text carries the meaning. */
+/** A small "note" icon (a page with a folded corner and lines), so notes
+ * read differently from events even without colour. */
+export function NoteIcon({ className = "h-3.5 w-3.5" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <path d="M3.5 1.75h6l3 3v9.5h-9z" />
+      <path d="M9.5 1.75v3h3" />
+      <path d="M5.75 8h4.5M5.75 10.75h3" />
+    </svg>
+  );
+}
+
+/** The category name with its colour dot — the text carries the meaning.
+ * Notes show the note icon instead of a dot. */
 export function CategoryTag({ category, className }: { category: CalendarCategory; className?: string }) {
   return (
     <span className={cn("inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-medium text-charcoal/80", className)}>
-      <span aria-hidden="true" className={cn("h-2 w-2 shrink-0 rounded-full", CATEGORY_STYLE[category].dot)} />
+      {category === "note" ? (
+        <NoteIcon className="h-3.5 w-3.5 shrink-0 text-yellow-700" />
+      ) : (
+        <span aria-hidden="true" className={cn("h-2 w-2 shrink-0 rounded-full", CATEGORY_STYLE[category].dot)} />
+      )}
       {CATEGORY_LABEL[category]}
     </span>
   );
