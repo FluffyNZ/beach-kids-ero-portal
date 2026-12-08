@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Modal } from "@/components/ui/modal";
 import { cn } from "@/lib/utils";
 import { placeStockOrder } from "@/lib/actions/stock-orders";
+import { estimate, estimateLabel } from "@/lib/stock/price";
 import { mailtoHref, orderEmailDraft, orderListText, shortNzDate, supplierLine, websiteLabel, type EmailDraft } from "@/lib/stock/format";
 import { ORDER_METHODS, ORDER_METHOD_LABEL, type OrderMethod, type StockItem, type StockSupplier } from "@/lib/stock/types";
 
@@ -76,6 +77,15 @@ export function PrepareOrder({
             </li>
           ))}
         </ol>
+        {(() => {
+          const e = estimate(items.map((i) => ({ quantity: i.quantity, price: i.unitPriceNzd, gst: i.unitPriceGst })));
+          const label = estimateLabel(e);
+          return label ? (
+            <p className={e.unpriced ? "mt-2 text-sm font-medium text-status-attention" : "mt-2 text-sm text-charcoal/80"} data-prepare-estimate>
+              {label}
+            </p>
+          ) : null;
+        })()}
       </div>
 
       <div className="flex flex-wrap gap-2">

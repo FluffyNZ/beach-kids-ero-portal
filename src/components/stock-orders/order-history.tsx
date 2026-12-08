@@ -7,6 +7,8 @@ import { Modal } from "@/components/ui/modal";
 import { cn } from "@/lib/utils";
 import { ChevronRightIcon } from "@/components/icons";
 import { reuseOrderItems, type ReuseChoice } from "@/lib/actions/stock-orders";
+import { estimate, estimateLabel, formatNzd, priceLabel } from "@/lib/stock/price";
+import { GST_LABEL } from "@/lib/stock/types";
 import { formatQuantity, longNzDate, orderListText, quantityLabel, sameItem, shortNzDate, supplierLine } from "@/lib/stock/format";
 import { ORDER_METHOD_LABEL, type PlacedOrder, type StockItem, type StockSupplier } from "@/lib/stock/types";
 import { copyText } from "./prepare-order";
@@ -110,10 +112,20 @@ function OrderBody({ order }: { order: PlacedOrder }) {
             <li key={i.id} className="px-3.5 py-2.5 text-sm">
               <span className="font-medium text-charcoal">{i.itemName}</span>
               <span className="text-charcoal"> — {quantityLabel(i)}</span>
+              {i.unitPriceNzd !== null && i.unitPriceNzd !== undefined && (
+                <span className="block text-charcoal/70" data-history-price>
+                  {formatNzd(i.quantity * i.unitPriceNzd)} at {priceLabel(i.unitPriceNzd, i.unit)} · {GST_LABEL[i.unitPriceGst ?? "unknown"]} (price when ordered)
+                </span>
+              )}
               {i.note && <span className="block text-charcoal/70">{i.note}{i.noteForSupplier ? "" : " (staff only)"}</span>}
             </li>
           ))}
         </ul>
+        {order.items.some((i) => i.unitPriceNzd !== null && i.unitPriceNzd !== undefined) && (
+          <p className="mt-2 text-sm text-charcoal/70" data-history-estimate>
+            {estimateLabel(estimate(order.items.map((i) => ({ quantity: i.quantity, price: i.unitPriceNzd, gst: i.unitPriceGst }))))} at the prices when ordered
+          </p>
+        )}
       </section>
     </div>
   );

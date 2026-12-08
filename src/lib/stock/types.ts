@@ -39,6 +39,11 @@ export type StockItem = {
   /** From the stock item, when saved: the supplier's own name and code. */
   supplierProductName?: string | null;
   productCode?: string | null;
+  /** Price per unit (0080): follows the stock item while on the list, then fixed when the order is placed. */
+  unitPriceNzd?: number | null;
+  unitPriceGst?: GstBasis | null;
+  /** The stock item's photo (signed link), for the order list. */
+  photoUrl?: string | null;
 };
 
 export type PlacedOrder = {
@@ -76,4 +81,22 @@ export type StockProduct = {
   productCode: string | null;
   notes: string | null;
   archivedAt: string | null;
+  /** Migration 0080 — link, photo and price. */
+  productUrl?: string | null;
+  photoUrl?: string | null;
+  photoSource?: "website" | "upload" | null;
+  priceNzd?: number | null;
+  priceGst?: GstBasis | null;
+  priceCheckedOn?: string | null;
+  priceSource?: "website" | "manual" | null;
 };
+
+export type GstBasis = "incl" | "excl" | "unknown";
+export const GST_LABEL: Record<GstBasis, string> = { incl: "incl. GST", excl: "excl. GST", unknown: "GST unknown" };
+
+/** How a product photo is being set when a stock item is saved. */
+export type PhotoChoice =
+  | { kind: "keep" }
+  | { kind: "none" }
+  | { kind: "website"; url: string }
+  | { kind: "upload"; storagePath: string };

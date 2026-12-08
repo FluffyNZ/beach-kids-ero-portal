@@ -59,6 +59,13 @@ export type ProductInput = {
   supplierProductName: string;
   productCode: string;
   notes: string;
+  /** Migration 0080 (optional). */
+  productUrl?: string;
+  /** NZD per ordering unit; null = price not set. */
+  priceNzd?: number | null;
+  priceGst?: "incl" | "excl" | "unknown";
+  priceCheckedOn?: string | null;
+  priceSource?: "website" | "manual";
 };
 
 export type ProductFieldErrors = Partial<Record<keyof ProductInput, string>>;
@@ -76,7 +83,24 @@ export function validateProduct(input: ProductInput): ProductFieldErrors {
   if (input.supplierProductName.trim().length > 200) e.supplierProductName = "Keep this under 200 characters.";
   if (input.productCode.trim().length > 60) e.productCode = "Keep the code under 60 characters.";
   if (input.notes.trim().length > 500) e.notes = "Keep notes under 500 characters.";
+  const link = (input.productUrl ?? "").trim();
+  if (link && (!/^https?:\/\/[^\s]+\.[^\s]+/i.test(link) || link.length > 2000)) e.productUrl = "Enter the full link, starting with https://";
+  const price = input.priceNzd;
+  if (price !== null && price !== undefined) {
+    if (!Number.isFinite(price) || price < 0 || price >= 100000) e.priceNzd = "Enter a price in dollars, e.g. 24.50.";
+    else if (Math.round(price * 100) !== Math.round(price * 1000) / 10) e.priceNzd = "Use dollars and cents, e.g. 24.50.";
+    if (!input.priceGst) e.priceGst = "Choose incl. GST, excl. GST or GST unknown.";
+    if (input.priceCheckedOn && !/^\d{4}-\d{2}-\d{2}$/.test(input.priceCheckedOn)) e.priceCheckedOn = "Choose a date.";
+  }
   return e;
+}
+
+/** "$24.50" or "24.5" → 24.5; blank → null; anything else → NaN. */
+export function parsePrice(text: string): number | null {
+  const t = text.replace(/[$,\s]/g, "").replace(/nzd/i, "");
+  if (!t) return null;
+  if (!/^\d+(\.\d{1,2})?$/.test(t)) return NaN;
+  return Number(t);
 }
 
 /** A whole-number quantity from 1 to 9,999 for the order list. */

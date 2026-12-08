@@ -27,7 +27,25 @@ function mapSupplier(r: any): StockSupplier {
   };
 }
 
-type ProductInfo = { supplier_product_name: string | null; product_code: string | null };
+type ProductInfo = { supplier_product_name: string | null; product_code: string | null; photo_url?: string | null };
+
+const STOCK_PHOTO_BUCKET = process.env.NEXT_PUBLIC_STOCK_PHOTOS_BUCKET || "stock-photos";
+const STOCK_PHOTO_TTL_SECONDS = 60 * 60 * 12;
+
+/** One batched signing call for every product photo (private bucket, like staff photos). */
+async function signPhotos(paths: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const unique = Array.from(new Set(paths.filter(Boolean)));
+  if (!unique.length) return out;
+  const supabase = createClient();
+  const { data } = await supabase.storage.from(STOCK_PHOTO_BUCKET).createSignedUrls(unique, STOCK_PHOTO_TTL_SECONDS);
+  (data ?? []).forEach((d: any) => {
+    if (d.signedUrl && !d.error && d.path) out.set(d.path, d.signedUrl);
+  });
+  return out;
+}
+
+const num = (v: unknown) => (v === null || v === undefined || v === "" ? null : Number(v));
 
 function mapItem(r: any, names: Map<string, { full_name: string }>, products?: Map<string, ProductInfo>): StockItem {
   const product = r.product_id ? products?.get(r.product_id) : undefined;
@@ -35,6 +53,9 @@ function mapItem(r: any, names: Map<string, { full_name: string }>, products?: M
     productId: r.product_id ?? null,
     supplierProductName: product?.supplier_product_name ?? null,
     productCode: product?.product_code ?? null,
+    photoUrl: product?.photo_url ?? null,
+    unitPriceNzd: num(r.unit_price_nzd),
+    unitPriceGst: r.unit_price_nzd === null || r.unit_price_nzd === undefined ? null : (r.unit_price_gst ?? "unknown"),
     id: r.id,
     supplierId: r.supplier_id,
     orderId: r.order_id ?? null,
@@ -147,8 +168,15 @@ export async function getSupplierPage(supplierId: string): Promise<SupplierPageD
 
 // --- Order list and stock list (migration 0079) --------------------------------
 
-function mapProduct(r: any, supplierName: string): StockProduct {
+function mapProduct(r: any, supplierName: string, photos?: Map<string, string>): StockProduct {
   return {
+    productUrl: r.product_url ?? null,
+    photoUrl: r.photo_storage_path ? photos?.get(r.photo_storage_path) ?? null : null,
+    photoSource: r.photo_source ?? null,
+    priceNzd: num(r.price_nzd),
+    priceGst: r.price_nzd === null || r.price_nzd === undefined ? null : (r.price_gst ?? "unknown"),
+    priceCheckedOn: r.price_checked_on ?? null,
+    priceSource: r.price_source ?? null,
     id: r.id,
     supplierId: r.supplier_id,
     supplierName,
@@ -206,10 +234,13 @@ export async function getStockWorkspace(): Promise<StockWorkspace> {
   const supplierById = new Map<string, StockSupplier>(allSuppliers.map((x) => [x.id, x]));
   const active = allSuppliers.filter((x: StockSupplier) => !x.archivedAt).sort(byName);
   const productRows = stockListReady ? ((products.data ?? []) as any[]) : [];
+  const photos = await signPhotos(productRows.map((r) => r.photo_storage_path));
   const mapped = productRows
     .filter((r) => supplierById.has(r.supplier_id))
-    .map((r) => mapProduct(r, supplierById.get(r.supplier_id)!.name));
-  const productInfo = new Map<string, ProductInfo>(productRows.map((r) => [r.id, r]));
+    .map((r) => mapProduct(r, supplierById.get(r.supplier_id)!.name, photos));
+  const productInfo = new Map<string, ProductInfo>(
+    productRows.map((r) => [r.id, { ...r, photo_url: r.photo_storage_path ? photos.get(r.photo_storage_path) ?? null : null }])
+  );
   const activeIds = new Set(active.map((x: StockSupplier) => x.id));
 
   return {

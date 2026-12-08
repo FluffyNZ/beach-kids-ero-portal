@@ -13,6 +13,9 @@ import { searchProducts } from "@/lib/stock/search";
 import type { StockItem, StockProduct, StockSupplier } from "@/lib/stock/types";
 import { StockNav } from "./stock-nav";
 import { ProductForm, type ProductSaved } from "./product-form";
+import { ProductThumb } from "./product-thumb";
+import { estimate, estimateLabel, formatNzd, priceLabel } from "@/lib/stock/price";
+import { GST_LABEL } from "@/lib/stock/types";
 
 type Notice = { text: string; undo?: { productId: string; quantity: number } } | null;
 
@@ -132,9 +135,12 @@ export function OrderList({
         groups.map(({ supplier, lines }) => (
           <section key={supplier.id} aria-labelledby={`grp-${supplier.id}`} className="card overflow-hidden" data-group={supplier.name}>
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-charcoal/10 px-4 py-3 sm:px-5">
-              <h3 id={`grp-${supplier.id}`} className="text-base font-semibold text-charcoal">
-                {supplier.name} <span className="font-normal text-charcoal/60">· {lines.length}</span>
-              </h3>
+              <div className="min-w-0">
+                <h3 id={`grp-${supplier.id}`} className="text-base font-semibold text-charcoal">
+                  {supplier.name} <span className="font-normal text-charcoal/60">· {lines.length}</span>
+                </h3>
+                <GroupEstimate lines={lines} />
+              </div>
               <Link href={`/stock-orders/${supplier.id}#prepare`} className="btn-secondary px-3 py-1.5 text-sm" data-prepare={supplier.name}>
                 Prepare order
               </Link>
@@ -173,7 +179,7 @@ export function OrderList({
           onSaved={(saved: ProductSaved) => {
             setCreating(null);
             if (saved.kind === "added") {
-              setNotice({ text: `Saved ${saved.name} to the stock list and added ${amountLabel(saved.quantity, saved.unit)} to the order list.` });
+              setNotice({ text: `Saved ${saved.name} to the stock list and added ${amountLabel(saved.quantity, saved.unit)} to the order list.${saved.warning ? ` ${saved.warning}` : ""}` });
             }
           }}
         />
@@ -338,16 +344,22 @@ function AddPanel({
                       type="button"
                       onClick={() => choose(p)}
                       onMouseEnter={() => setActive(i)}
-                      className={cn("flex w-full flex-col items-start gap-0.5 border-b border-charcoal/5 px-3.5 py-3 text-left", i === active ? "bg-lilac-50" : "hover:bg-lilac-50/60")}
+                      className={cn("flex w-full items-center gap-3 border-b border-charcoal/5 px-3 py-2.5 text-left", i === active ? "bg-lilac-50" : "hover:bg-lilac-50/60")}
                       data-result={`${p.name} · ${p.orderUnit} · ${p.supplierName}`}
                     >
+                      <ProductThumb src={p.photoUrl} size="sm" />
+                      <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
                       <span className="text-base font-medium text-charcoal">
                         {p.name} <span className="font-normal text-charcoal/60">· {p.orderUnit} · {p.supplierName}</span>
                       </span>
                       {(p.supplierProductName || p.productCode) && (
                         <span className="text-xs text-charcoal/60">{[p.supplierProductName, p.productCode ? `Code ${p.productCode}` : null].filter(Boolean).join(" · ")}</span>
                       )}
+                      <span className={cn("text-xs", p.priceNzd === null || p.priceNzd === undefined ? "text-charcoal/50" : "text-charcoal/80")} data-result-price>
+                        {priceLabel(p.priceNzd, p.orderUnit)}
+                      </span>
                       {line && <span className="text-xs font-medium text-status-attention">Already on list: {amountLabel(line.quantity, line.unit)}</span>}
+                      </span>
                     </button>
                   </li>
                 );
@@ -373,13 +385,17 @@ function AddPanel({
       ) : (
         <form onSubmit={add} className="flex flex-col gap-3 px-4 py-4 sm:px-5" data-qty-form>
           <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
+            <ProductThumb src={selected.photoUrl} size="md" alt={selected.photoUrl ? `Photo of ${selected.name}` : ""} />
+            <div className="min-w-0 flex-1">
               <p className="text-base font-semibold text-charcoal" data-selected>
                 {selected.name} <span className="font-normal text-charcoal/60">· {selected.orderUnit} · {selected.supplierName}</span>
               </p>
               {(selected.supplierProductName || selected.productCode) && (
                 <p className="text-xs text-charcoal/60">{[selected.supplierProductName, selected.productCode ? `Code ${selected.productCode}` : null].filter(Boolean).join(" · ")}</p>
               )}
+              <p className="text-sm text-charcoal/80" data-selected-price>
+                {selected.priceNzd === null || selected.priceNzd === undefined ? "Price not set" : `${priceLabel(selected.priceNzd, selected.orderUnit)} · ${GST_LABEL[selected.priceGst ?? "unknown"]}`}
+              </p>
               {existing && (
                 <p className="mt-1 text-sm font-medium text-status-attention" data-already>
                   Already on list: {amountLabel(existing.quantity, existing.unit)}. Change the amount below to adjust that line.
@@ -415,6 +431,11 @@ function AddPanel({
               {amountLabel(Number(qtyText) || 1, selected.orderUnit).replace(/^[\d.]+\s*(×\s*)?/, "") || "each"}
             </span>
           </div>
+          <p className="text-sm text-charcoal/80" data-estimate>
+            {selected.priceNzd === null || selected.priceNzd === undefined
+              ? "No price set — it can still be ordered."
+              : `Estimated ${formatNzd((Number(qtyText) || 0) * selected.priceNzd)} ${GST_LABEL[selected.priceGst ?? "unknown"]}`}
+          </p>
           {error && (
             <p role="alert" className="rounded-xl bg-status-actionBg px-3.5 py-2.5 text-sm text-charcoal">
               {error}
@@ -483,12 +504,16 @@ function OrderLine({
 
   return (
     <li className="flex items-center gap-3 px-4 py-3 sm:px-5" data-line={line.itemName}>
+      <ProductThumb src={line.photoUrl} size="sm" className="hidden min-[380px]:flex" />
       <div className="min-w-0 flex-1">
         <p className="break-words text-base font-medium text-charcoal">{line.itemName}</p>
         <p className="text-sm text-charcoal/70" data-amount>
           {amountLabel(qty, line.unit)}
           {line.productCode && <span className="text-charcoal/50"> · Code {line.productCode}</span>}
           {saving && <span className="text-charcoal/50"> · Saving…</span>}
+        </p>
+        <p className={cn("text-xs", line.unitPriceNzd === null || line.unitPriceNzd === undefined ? "font-medium text-status-attention" : "text-charcoal/60")} data-line-price>
+          {line.unitPriceNzd === null || line.unitPriceNzd === undefined ? "Price not set" : `${formatNzd(qty * line.unitPriceNzd)} (${priceLabel(line.unitPriceNzd, line.unit)})`}
         </p>
       </div>
       <div className="flex shrink-0 items-center gap-1">
@@ -512,5 +537,17 @@ function OrderLine({
         </button>
       </div>
     </li>
+  );
+}
+
+/** "Estimated $49.00 incl. GST · 1 item not priced" for one supplier's lines. */
+function GroupEstimate({ lines }: { lines: StockItem[] }) {
+  const e = estimate(lines.map((l) => ({ quantity: l.quantity, price: l.unitPriceNzd, gst: l.unitPriceGst })));
+  const label = estimateLabel(e);
+  if (!label) return null;
+  return (
+    <p className={cn("text-sm", e.unpriced ? "text-status-attention" : "text-charcoal/70")} data-estimate-group>
+      {label}
+    </p>
   );
 }

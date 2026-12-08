@@ -12,6 +12,10 @@ import { searchProducts } from "@/lib/stock/search";
 import type { StockItem, StockProduct, StockSupplier } from "@/lib/stock/types";
 import { StockNav } from "./stock-nav";
 import { ProductForm } from "./product-form";
+import { ProductThumb } from "./product-thumb";
+import { RefreshModal } from "./refresh-modal";
+import { priceWithGst } from "@/lib/stock/price";
+import { shortNzDate } from "@/lib/stock/format";
 
 /**
  * The stock list: the products Beach Kids buys, set up once (name,
@@ -38,6 +42,7 @@ export function StockList({
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<StockProduct | null>(null);
   const [removing, setRemoving] = useState<StockProduct | null>(null);
+  const [refreshing, setRefreshing] = useState<StockProduct | null>(null);
   const [filter, setFilter] = useState("");
   const [showRemoved, setShowRemoved] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -70,7 +75,7 @@ export function StockList({
         actions={
           <button type="button" className="btn-primary" onClick={() => setCreating(true)} disabled={!stockListReady} data-create-stock-item>
             <PlusIcon className="h-4 w-4" />
-            Create stock item
+            Add stock item
           </button>
         }
       />
@@ -114,7 +119,7 @@ export function StockList({
 
       {products.length === 0 ? (
         <div className="card">
-          <EmptyState title="No stock items yet" description="Use Create stock item to save the things you order, e.g. Wet wipes · 12-pack · Clean Boss." />
+          <EmptyState title="No stock items yet" description="Use Add stock item to save the things you order, e.g. Wet wipes · 12-pack · Clean Boss." />
         </div>
       ) : groups.length === 0 ? (
         <p className="text-sm text-charcoal/70">No stock items match “{filter}”.</p>
@@ -129,13 +134,33 @@ export function StockList({
                 const line = lineByProduct.get(p.id);
                 return (
                   <li key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 sm:px-5" data-product={p.name}>
+                    <ProductThumb src={p.photoUrl} size="sm" />
                     <div className="min-w-0 flex-1">
                       <p className="text-base font-medium text-charcoal">
                         {p.name} <span className="font-normal text-charcoal/60">· {p.orderUnit}</span>
                       </p>
+                      <p className={p.priceNzd === null || p.priceNzd === undefined ? "text-sm text-charcoal/50" : "text-sm text-charcoal"} data-price>
+                        {priceWithGst(p.priceNzd, p.orderUnit, p.priceGst)}
+                        {p.priceNzd !== null && p.priceNzd !== undefined && p.priceCheckedOn && (
+                          <span className="text-xs text-charcoal/50">
+                            {" "}
+                            · checked {shortNzDate(p.priceCheckedOn)} · {p.priceSource === "website" ? "from website" : "entered by us"}
+                          </span>
+                        )}
+                      </p>
                       {(p.supplierProductName || p.productCode || p.notes) && (
                         <p className="text-xs text-charcoal/60">
                           {[p.supplierProductName, p.productCode ? `Code ${p.productCode}` : null, p.notes].filter(Boolean).join(" · ")}
+                        </p>
+                      )}
+                      {p.productUrl && (
+                        <p className="mt-0.5 flex flex-wrap gap-x-3 text-xs">
+                          <a href={p.productUrl} target="_blank" rel="noopener noreferrer" className="font-medium text-lilac-700 underline-offset-4 hover:underline" data-view-supplier>
+                            View supplier product ↗<span className="sr-only"> (opens the supplier’s website in a new tab)</span>
+                          </a>
+                          <button type="button" className="font-medium text-lilac-700 underline-offset-4 hover:underline" onClick={() => setRefreshing(p)} data-refresh-button>
+                            Refresh from supplier
+                          </button>
                         </p>
                       )}
                       {line && <p className="text-xs font-medium text-status-attention">On the order list: {amountLabel(line.quantity, line.unit)}</p>}
@@ -198,7 +223,17 @@ export function StockList({
           }}
           onSaved={(s) => {
             setCreating(false);
-            setNotice(`Saved ${s.name} to the stock list.`);
+            setNotice(`Saved ${s.name} to the stock list.${s.warning ? ` ${s.warning}` : ""}`);
+          }}
+        />
+      )}
+      {refreshing && (
+        <RefreshModal
+          product={refreshing}
+          onClose={() => setRefreshing(null)}
+          onDone={(m) => {
+            setRefreshing(null);
+            setNotice(m);
           }}
         />
       )}
@@ -211,7 +246,7 @@ export function StockList({
           onClose={() => setEditing(null)}
           onSaved={(s) => {
             setEditing(null);
-            setNotice(`Saved changes to ${s.name}.`);
+            setNotice(`Saved changes to ${s.name}.${s.warning ? ` ${s.warning}` : ""}`);
           }}
         />
       )}

@@ -17,7 +17,8 @@ import {
   type SupplierFieldErrors,
   type SupplierInput,
 } from "@/lib/stock/validate";
-import { ORDER_METHODS, type OrderMethod } from "@/lib/stock/types";
+import { ORDER_METHODS, type GstBasis, type OrderMethod, type PhotoChoice } from "@/lib/stock/types";
+import { parseProductPage, type ProductPageDetails } from "@/lib/stock/product-page";
 
 // Stock Orders server actions (tables from migration 0068).
 //   - Anyone signed in can add, change and remove items on a current list,
@@ -331,23 +332,46 @@ export async function reuseOrderItems(orderId: string, choices: ReuseChoice[]): 
   return { success: true, id: orderId };
 }
 
-// --- Stock list (migration 0079) -------------------------------------------------
+// --- Stock list (migrations 0079 and 0080) ---------------------------------------
 // Anyone signed in can add, change and remove stock items, the same as list
 // items. Adding a new supplier from the stock item form still needs
-// authorised management (createSupplier above).
+// authorised management (createSupplier above). Reading a supplier's product
+// page only happens when someone presses Get product details or Refresh from
+// supplier, and nothing is ever sent to the supplier.
+
+const STOCK_PHOTO_BUCKET = process.env.NEXT_PUBLIC_STOCK_PHOTOS_BUCKET || "stock-photos";
+const NEEDS_0080 = "Photos, links and prices need database update 0080 to be run in Supabase first. The item wasn’t saved — remove the link, photo and price to save it without them.";
+const missing0080 = (m: string | undefined) => /(product_url|photo_storage_path|photo_source|price_nzd|price_gst|price_checked_on|price_source|website_checked_at|unit_price_nzd|unit_price_gst)/.test(m ?? "") && /column|schema cache/i.test(m ?? "");
+const UPLOAD_PATH = /^products\/[a-z0-9][a-z0-9/_-]{0,200}\.(jpe?g|png|webp)$/i;
 
 export type AddToListResult =
   | { success: true; itemId: string; quantity: number; combined: boolean; message: string }
   | { success: false; error: string; fieldErrors?: ProductFieldErrors; existingProductId?: string };
 
+export type ProductSaveResult =
+  | { success: true; id: string; warning?: string; added?: { itemId: string; quantity: number; combined: boolean } }
+  | { success: false; error: string; fieldErrors?: ProductFieldErrors; existingProductId?: string };
+
 function productRow(input: ProductInput) {
+  const hasPrice = input.priceNzd !== null && input.priceNzd !== undefined;
   return {
-    supplier_id: input.supplierId,
-    name: input.name.trim().replace(/\s+/g, " "),
-    order_unit: input.orderUnit.trim().replace(/\s+/g, " "),
-    supplier_product_name: input.supplierProductName.trim() || null,
-    product_code: input.productCode.trim() || null,
-    notes: input.notes.trim() || null,
+    base: {
+      supplier_id: input.supplierId,
+      name: input.name.trim().replace(/\s+/g, " "),
+      order_unit: input.orderUnit.trim().replace(/\s+/g, " "),
+      supplier_product_name: input.supplierProductName.trim() || null,
+      product_code: input.productCode.trim() || null,
+      notes: input.notes.trim() || null,
+    },
+    // Columns from 0080.
+    extra: {
+      product_url: (input.productUrl ?? "").trim() || null,
+      price_nzd: hasPrice ? Math.round(Number(input.priceNzd) * 100) / 100 : null,
+      price_gst: hasPrice ? input.priceGst ?? "unknown" : null,
+      price_checked_on: hasPrice ? input.priceCheckedOn || nzTodayDateString() : null,
+      price_source: hasPrice ? input.priceSource ?? "manual" : null,
+    },
+    uses0080: Boolean((input.productUrl ?? "").trim()) || hasPrice,
   };
 }
 
@@ -366,8 +390,51 @@ async function duplicateProduct(input: ProductInput, excludeId?: string): Promis
   return hit ? { id: hit.id } : null;
 }
 
+async function signedIn(): Promise<boolean> {
+  return Boolean(await currentUserId());
+}
+
+/** Saves the product photo: a copy of the website's image, or one staff uploaded. Returns a warning if it couldn't. */
+async function setProductPhoto(productId: string, choice: PhotoChoice | undefined): Promise<string | null> {
+  if (!choice || choice.kind === "keep") return null;
+  const supabase = createClient();
+  const { data: before } = await supabase.from("stock_products").select("photo_storage_path").eq("id", productId).maybeSingle();
+  const oldPath = (before as any)?.photo_storage_path as string | null | undefined;
+  let path: string | null = null;
+  let source: "website" | "upload" | null = null;
+
+  if (choice.kind === "upload") {
+    if (!UPLOAD_PATH.test(choice.storagePath)) return "The photo couldn’t be attached. Try uploading it again.";
+    path = choice.storagePath;
+    source = "upload";
+  } else if (choice.kind === "website") {
+    const { fetchPublic } = await import("@/lib/stock/fetch-page");
+    const img = await fetchPublic(choice.url, { accept: "image/webp,image/png,image/jpeg,image/*;q=0.8", maxBytes: 8 * 1024 * 1024 });
+    const type = img.ok ? img.contentType.split(";")[0].trim().toLowerCase() : "";
+    const ext = type === "image/png" ? "png" : type === "image/webp" ? "webp" : type === "image/jpeg" || type === "image/jpg" ? "jpg" : null;
+    if (!img.ok || img.status >= 400 || !ext) return "The website’s photo couldn’t be copied, so no photo was saved. You can upload one instead.";
+    path = `products/${productId}/${crypto.randomUUID()}.${ext}`;
+    const { error } = await supabase.storage.from(STOCK_PHOTO_BUCKET).upload(path, img.body, { contentType: type === "image/jpg" ? "image/jpeg" : type, upsert: false });
+    if (error) return "The website’s photo couldn’t be saved, so no photo was added. You can upload one instead.";
+    source = "website";
+  }
+
+  const { error } = await (supabase.from("stock_products") as any).update({ photo_storage_path: path, photo_source: source }).eq("id", productId);
+  if (error) {
+    if (path && choice.kind === "website") await supabase.storage.from(STOCK_PHOTO_BUCKET).remove([path]);
+    return missing0080(error.message) ? "The photo needs database update 0080 before it can be saved." : "The photo couldn’t be saved. Try again.";
+  }
+  if (oldPath && oldPath !== path) await supabase.storage.from(STOCK_PHOTO_BUCKET).remove([oldPath]);
+  return null;
+}
+
 /** Saves a stock item. With `addQuantity`, also puts it on the order list. */
-export async function createStockProduct(input: ProductInput, addQuantity: number | null = null): Promise<AddToListResult | StockResult<ProductFieldErrors>> {
+export async function createStockProduct(
+  input: ProductInput,
+  addQuantity: number | null = null,
+  photo?: PhotoChoice
+): Promise<ProductSaveResult> {
+  if (!(await signedIn())) return { success: false, error: "Sign in again to save stock items." };
   const fieldErrors = validateProduct(input);
   if (Object.keys(fieldErrors).length) return { success: false, error: "Check the highlighted fields.", fieldErrors };
   if (addQuantity !== null && !validListQuantity(addQuantity)) return { success: false, error: "Enter a quantity from 1 to 9,999." };
@@ -378,34 +445,38 @@ export async function createStockProduct(input: ProductInput, addQuantity: numbe
   const dup = await duplicateProduct(input);
   if (dup === "error") return { success: false, error: friendly({ message: "stock_products does not exist" }, "") };
   if (dup) {
-    return {
-      success: false,
-      error: `${input.name.trim()} (${input.orderUnit.trim()}) is already on the stock list for this supplier.`,
-      existingProductId: dup.id,
-    };
+    return { success: false, error: `${input.name.trim()} (${input.orderUnit.trim()}) is already on the stock list for this supplier.`, existingProductId: dup.id };
   }
 
   const supabase = createClient();
   const userId = await currentUserId();
-  const { data, error } = await supabase
+  const row = productRow(input);
+  const usesPhoto = photo && photo.kind !== "keep" && photo.kind !== "none";
+  let { data, error } = await supabase
     .from("stock_products")
-    .insert({ ...productRow(input), created_by: userId, updated_by: userId } as any)
+    .insert({ ...row.base, ...row.extra, created_by: userId, updated_by: userId } as any)
     .select("id")
     .single();
+  if (error && missing0080(error.message)) {
+    if (row.uses0080 || usesPhoto) return { success: false, error: NEEDS_0080 };
+    ({ data, error } = await supabase.from("stock_products").insert({ ...row.base, created_by: userId, updated_by: userId } as any).select("id").single());
+  }
   if (error || !data) {
     if (error?.code === "23505") return { success: false, error: `${input.name.trim()} is already on the stock list for this supplier.` };
     return { success: false, error: friendly(error, "The stock item couldn’t be saved. Check your connection and try again.") };
   }
   const productId = (data as any).id as string;
+  const warning = await setProductPhoto(productId, photo);
   revalidateStock(input.supplierId);
-  if (addQuantity === null) return { success: true, id: productId };
+  if (addQuantity === null) return { success: true, id: productId, warning: warning ?? undefined };
   const added = await addProductToOrderList(productId, addQuantity);
   if (!added.success) return { success: false, error: `Saved to the stock list, but not added to the order: ${added.error}` };
-  return added;
+  return { success: true, id: productId, warning: warning ?? undefined, added: { itemId: added.itemId, quantity: added.quantity, combined: added.combined } };
 }
 
-/** Changes a stock item. Lines for it still on the order list follow the change; past orders don't. */
-export async function updateStockProduct(productId: string, input: ProductInput): Promise<StockResult<ProductFieldErrors>> {
+/** Changes a stock item. Lines for it still on the order list follow the change (name, pack, price); placed orders don't. */
+export async function updateStockProduct(productId: string, input: ProductInput, photo?: PhotoChoice): Promise<ProductSaveResult> {
+  if (!(await signedIn())) return { success: false, error: "Sign in again to save stock items." };
   const fieldErrors = validateProduct(input);
   if (Object.keys(fieldErrors).length) return { success: false, error: "Check the highlighted fields.", fieldErrors };
   const supplier = await activeSupplier(input.supplierId);
@@ -418,20 +489,38 @@ export async function updateStockProduct(productId: string, input: ProductInput)
   const userId = await currentUserId();
   const row = productRow(input);
   const { data: before } = await supabase.from("stock_products").select("supplier_id").eq("id", productId).maybeSingle();
-  const { error } = await (supabase.from("stock_products") as any).update({ ...row, updated_by: userId }).eq("id", productId);
+  let { error } = await (supabase.from("stock_products") as any).update({ ...row.base, ...row.extra, updated_by: userId }).eq("id", productId);
+  let has0080 = true;
+  if (error && missing0080(error.message)) {
+    if (row.uses0080 || (photo && photo.kind !== "keep")) return { success: false, error: NEEDS_0080.replace("The item wasn’t saved", "Nothing was changed") };
+    has0080 = false;
+    ({ error } = await (supabase.from("stock_products") as any).update({ ...row.base, updated_by: userId }).eq("id", productId));
+  }
   if (error) {
     if (error.code === "23505") return { success: false, error: `${input.name.trim()} is already on the stock list for this supplier.` };
     return { success: false, error: friendly(error, "The change couldn’t be saved. Check your connection and try again.") };
   }
-  // Only lines not yet ordered (placed lines are locked by the database).
-  const { error: lineError } = await (supabase.from("stock_items") as any)
-    .update({ item_name: row.name, unit: row.order_unit, supplier_id: row.supplier_id, updated_by: userId })
-    .eq("product_id", productId)
-    .is("order_id", null);
+  const lineError = await syncOpenLines(productId, has0080);
+  const warning = await setProductPhoto(productId, photo);
+  revalidateStock(row.base.supplier_id);
+  if ((before as any)?.supplier_id && (before as any).supplier_id !== row.base.supplier_id) revalidateStock((before as any).supplier_id);
   if (lineError) return { success: false, error: "Saved, but the line on the order list couldn’t be updated. Refresh and check it." };
-  revalidateStock(row.supplier_id);
-  if ((before as any)?.supplier_id && (before as any).supplier_id !== row.supplier_id) revalidateStock((before as any).supplier_id);
-  return { success: true, id: productId };
+  return { success: true, id: productId, warning: warning ?? undefined };
+}
+
+/** Lines still on the order list follow the stock item (placed lines are locked by the database). */
+async function syncOpenLines(productId: string, withPrice = true): Promise<boolean> {
+  const supabase = createClient();
+  const userId = await currentUserId();
+  const { data: p } = await supabase.from("stock_products").select("*").eq("id", productId).maybeSingle();
+  if (!p) return false;
+  const values: Record<string, unknown> = { item_name: (p as any).name, unit: (p as any).order_unit, supplier_id: (p as any).supplier_id, updated_by: userId };
+  if (withPrice && "price_nzd" in (p as any)) {
+    values.unit_price_nzd = (p as any).price_nzd ?? null;
+    values.unit_price_gst = (p as any).price_nzd === null || (p as any).price_nzd === undefined ? null : (p as any).price_gst ?? "unknown";
+  }
+  const { error } = await (supabase.from("stock_items") as any).update(values).eq("product_id", productId).is("order_id", null);
+  return Boolean(error);
 }
 
 /** Takes an item off the stock list. Past orders keep it; any line on today's list stays until ordered or removed. */
@@ -463,8 +552,8 @@ export async function restoreStockProduct(productId: string): Promise<StockResul
 
 /**
  * Puts a stock item on the shared order list. If it's already there, the
- * quantity is added to that line — never a second line. Nothing is sent to
- * the supplier.
+ * quantity is added to that line — never a second line. The line carries the
+ * stock item's current price per unit. Nothing is sent to the supplier.
  */
 export async function addProductToOrderList(productId: string, quantity: number): Promise<AddToListResult> {
   const q = Math.round(Number(quantity) * 100) / 100;
@@ -477,6 +566,8 @@ export async function addProductToOrderList(productId: string, quantity: number)
   const supplier = await activeSupplier(p.supplier_id);
   if (!supplier || supplier.archived_at) return { success: false, error: "That item’s supplier is archived. Restore the supplier to order it." };
   const userId = await currentUserId();
+  const price =
+    "price_nzd" in p ? { unit_price_nzd: p.price_nzd ?? null, unit_price_gst: p.price_nzd === null || p.price_nzd === undefined ? null : p.price_gst ?? "unknown" } : {};
 
   const combine = async (): Promise<AddToListResult | null> => {
     const { data: lines } = await supabase.from("stock_items").select("id, quantity").eq("product_id", productId).is("order_id", null);
@@ -492,11 +583,9 @@ export async function addProductToOrderList(productId: string, quantity: number)
   const existing = await combine();
   if (existing) return existing;
 
-  const { data, error } = await supabase
-    .from("stock_items")
-    .insert({ supplier_id: p.supplier_id, product_id: productId, item_name: p.name, unit: p.order_unit, quantity: q, created_by: userId, updated_by: userId } as any)
-    .select("id")
-    .single();
+  const row = { supplier_id: p.supplier_id, product_id: productId, item_name: p.name, unit: p.order_unit, quantity: q, created_by: userId, updated_by: userId };
+  let { data, error } = await supabase.from("stock_items").insert({ ...row, ...price } as any).select("id").single();
+  if (error && missing0080(error.message)) ({ data, error } = await supabase.from("stock_items").insert(row as any).select("id").single());
   if (error?.code === "23505") {
     // Someone else added it at the same moment: add to their line instead.
     const again = await combine();
@@ -511,4 +600,101 @@ export async function addProductToOrderList(productId: string, quantity: number)
 export async function setOrderLineQuantity(itemId: string, quantity: number): Promise<StockResult> {
   if (!validListQuantity(Number(quantity))) return { success: false, error: "Enter a quantity from 1 to 9,999." };
   return updateStockItemQuantity(itemId, quantity);
+}
+
+// --- Reading a supplier's product page ---------------------------------------------
+
+export type SupplierPageResult =
+  | { success: true; details: ProductPageDetails; finalUrl: string; suggestedSupplierId: string | null }
+  | { success: false; error: string; loginRequired?: boolean };
+
+/** Get product details: reads one public product page. Nothing is saved. */
+export async function getProductDetailsFromLink(url: string): Promise<SupplierPageResult> {
+  if (!(await signedIn())) return { success: false, error: "Sign in again to read product pages." };
+  const { checkPublicUrl, fetchPublic, decodeText } = await import("@/lib/stock/fetch-page");
+  const checked = checkPublicUrl(url);
+  if (!checked.ok) return { success: false, error: checked.error };
+  const page = await fetchPublic(checked.url.toString(), { accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5", maxBytes: 3 * 1024 * 1024 });
+  if (!page.ok) return { success: false, error: page.error };
+  if (page.status === 401 || page.status === 403) {
+    return { success: false, loginRequired: true, error: "This page needs a login, so its details couldn’t be read. The link is kept — fill in the details yourself." };
+  }
+  if (page.status >= 400) return { success: false, error: `The supplier’s website said the page couldn’t be found (error ${page.status}). Check the link, or fill in the details yourself.` };
+  if (!/html|xml/i.test(page.contentType)) return { success: false, error: "That link isn’t a web page. Paste the link to the product’s page." };
+
+  const details = parseProductPage(decodeText(page), page.finalUrl);
+  if (details.loginRequired) {
+    return { success: false, loginRequired: true, error: "This page needs a login, so its details couldn’t be read. The link is kept — fill in the details yourself." };
+  }
+
+  // Suggest the supplier: same website, or a similar name.
+  const supabase = createClient();
+  const { data: suppliers } = await supabase.from("stock_suppliers").select("id, name, website, archived_at");
+  const active = ((suppliers ?? []) as any[]).filter((s) => !s.archived_at);
+  const host = (u: string) => {
+    try {
+      return new URL(u).hostname.replace(/^www\./, "").toLowerCase();
+    } catch {
+      return "";
+    }
+  };
+  const pageHost = host(page.finalUrl);
+  let suggested = active.find((s) => s.website && host(s.website) && (pageHost === host(s.website) || pageHost.endsWith(`.${host(s.website)}`)))?.id ?? null;
+  if (!suggested && details.siteName) {
+    const similar = similarSuppliers(details.siteName, active.map((s) => ({ id: s.id, name: s.name, archived: false })));
+    if (similar.length === 1) suggested = similar[0].id;
+  }
+  return { success: true, details, finalUrl: page.finalUrl, suggestedSupplierId: suggested };
+}
+
+/** Refresh from supplier, step 1: reads the saved link again. Nothing changes until applySupplierRefresh. */
+export async function checkSupplierProduct(productId: string): Promise<SupplierPageResult> {
+  const supabase = createClient();
+  const { data } = await supabase.from("stock_products").select("product_url").eq("id", productId).maybeSingle();
+  const url = (data as any)?.product_url as string | null | undefined;
+  if (!url) return { success: false, error: "This stock item doesn’t have a supplier product link yet." };
+  return getProductDetailsFromLink(url);
+}
+
+export type RefreshApply = {
+  supplierProductName?: string | null;
+  productCode?: string | null;
+  orderUnit?: string | null;
+  /** A price from the website (GST as stated there). */
+  price?: { nzd: number; gst: GstBasis } | null;
+  /** Keep the price but record it was checked today. */
+  priceChecked?: boolean;
+  photoUrl?: string | null;
+};
+
+/** Refresh from supplier, step 2: applies only the changes staff ticked. */
+export async function applySupplierRefresh(productId: string, apply: RefreshApply): Promise<ProductSaveResult> {
+  if (!(await signedIn())) return { success: false, error: "Sign in again to save stock items." };
+  const supabase = createClient();
+  const userId = await currentUserId();
+  const { data: before } = await supabase.from("stock_products").select("*").eq("id", productId).maybeSingle();
+  if (!before || (before as any).archived_at) return { success: false, error: "That stock item isn’t on the stock list any more." };
+  const today = nzTodayDateString();
+  const values: Record<string, unknown> = { website_checked_at: new Date().toISOString(), updated_by: userId };
+  if (apply.supplierProductName) values.supplier_product_name = apply.supplierProductName.trim().slice(0, 200);
+  if (apply.productCode) values.product_code = apply.productCode.trim().slice(0, 60);
+  if (apply.orderUnit) values.order_unit = apply.orderUnit.trim().slice(0, 60);
+  if (apply.price && Number.isFinite(apply.price.nzd) && apply.price.nzd >= 0 && apply.price.nzd < 100000) {
+    values.price_nzd = Math.round(apply.price.nzd * 100) / 100;
+    values.price_gst = apply.price.gst;
+    values.price_source = "website";
+    values.price_checked_on = today;
+  } else if (apply.priceChecked && (before as any).price_nzd !== null) {
+    values.price_checked_on = today;
+  }
+  const { error } = await (supabase.from("stock_products") as any).update(values).eq("id", productId);
+  if (error) {
+    if (error.code === "23505") return { success: false, error: "Another stock item already has that name and pack size for this supplier." };
+    return { success: false, error: missing0080(error.message) ? NEEDS_0080 : friendly(error, "The changes couldn’t be saved. Try again.") };
+  }
+  const lineError = await syncOpenLines(productId);
+  const warning = apply.photoUrl ? await setProductPhoto(productId, { kind: "website", url: apply.photoUrl }) : null;
+  revalidateStock((before as any).supplier_id);
+  if (lineError) return { success: false, error: "Saved, but the line on the order list couldn’t be updated. Refresh and check it." };
+  return { success: true, id: productId, warning: warning ?? undefined };
 }
