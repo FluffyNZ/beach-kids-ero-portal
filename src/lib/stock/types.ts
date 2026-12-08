@@ -34,6 +34,11 @@ export type StockItem = {
   noteForSupplier: boolean;
   createdAt: string;
   createdByName: string | null;
+  /** The stock-list product this line is for (migration 0079); null for a line typed in by hand. */
+  productId?: string | null;
+  /** From the stock item, when saved: the supplier's own name and code. */
+  supplierProductName?: string | null;
+  productCode?: string | null;
 };
 
 export type PlacedOrder = {
@@ -54,3 +59,21 @@ export type SupplierSummary = StockSupplier & {
 };
 
 export type SupplierNameRef = { id: string; name: string; archived: boolean };
+
+/** How a stock item is ordered. Anything else can be typed in. */
+export const ORDER_UNITS = ["each", "carton", "box", "pack", "6-pack", "12-pack", "bottle", "roll", "bag"] as const;
+
+/** A product on the stock list (migration 0079): set up once, reused for every order. */
+export type StockProduct = {
+  id: string;
+  supplierId: string;
+  supplierName: string;
+  /** What we call it, e.g. "Large gloves". */
+  name: string;
+  /** How it's ordered: each, carton, 12-pack, … */
+  orderUnit: string;
+  supplierProductName: string | null;
+  productCode: string | null;
+  notes: string | null;
+  archivedAt: string | null;
+};

@@ -51,3 +51,35 @@ export function validateItem(input: ItemInput): ItemFieldErrors {
   if (input.note.trim().length > 300) e.note = "Keep the note under 300 characters.";
   return e;
 }
+
+export type ProductInput = {
+  name: string;
+  supplierId: string;
+  orderUnit: string;
+  supplierProductName: string;
+  productCode: string;
+  notes: string;
+};
+
+export type ProductFieldErrors = Partial<Record<keyof ProductInput, string>>;
+
+/** Name, supplier and how it's ordered are required; the rest is optional. */
+export function validateProduct(input: ProductInput): ProductFieldErrors {
+  const e: ProductFieldErrors = {};
+  const name = input.name.trim();
+  if (!name) e.name = "Enter what it is, e.g. Large gloves.";
+  else if (name.length > 120) e.name = "Keep the name under 120 characters.";
+  if (!input.supplierId) e.supplierId = "Choose the supplier.";
+  const unit = input.orderUnit.trim();
+  if (!unit) e.orderUnit = "Choose how it’s ordered.";
+  else if (unit.length > 60) e.orderUnit = "Keep this under 60 characters.";
+  if (input.supplierProductName.trim().length > 200) e.supplierProductName = "Keep this under 200 characters.";
+  if (input.productCode.trim().length > 60) e.productCode = "Keep the code under 60 characters.";
+  if (input.notes.trim().length > 500) e.notes = "Keep notes under 500 characters.";
+  return e;
+}
+
+/** A whole-number quantity from 1 to 9,999 for the order list. */
+export function validListQuantity(q: number): boolean {
+  return Number.isFinite(q) && q >= 1 && q <= 9999 && Math.round(q * 100) === q * 100;
+}

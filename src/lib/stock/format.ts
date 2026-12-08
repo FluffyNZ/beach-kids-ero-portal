@@ -23,10 +23,25 @@ export function itemLine(item: Pick<StockItem, "itemName" | "quantity" | "unit">
   return `${item.itemName} — ${quantityLabel(item)}`;
 }
 
-/** The line as the supplier sees it, with any supplier-facing note. */
-export function supplierLine(item: Pick<StockItem, "itemName" | "quantity" | "unit" | "note" | "noteForSupplier">): string {
-  const note = item.note && item.noteForSupplier ? ` (${item.note})` : "";
-  return `${itemLine(item)}${note}`;
+/** The line as the supplier sees it: the supplier's own product name and
+ * code when saved on the stock list, and any supplier-facing note. */
+export function supplierLine(
+  item: Pick<StockItem, "itemName" | "quantity" | "unit" | "note" | "noteForSupplier"> & Partial<Pick<StockItem, "supplierProductName" | "productCode">>
+): string {
+  const extra = [item.supplierProductName, item.productCode ? `code ${item.productCode}` : null, item.note && item.noteForSupplier ? item.note : null].filter(Boolean);
+  return `${itemLine(item)}${extra.length ? ` (${extra.join(", ")})` : ""}`;
+}
+
+/** 2, "carton" → "2 cartons"; 1, "12-pack" → "1 × 12-pack"; 3, "each" → "3". */
+export function amountLabel(quantity: number, unit: string | null): string {
+  const q = formatQuantity(quantity);
+  const u = (unit ?? "").trim();
+  if (!u || /^each$/i.test(u)) return q;
+  if (/^[a-z ]+$/i.test(u) && !/\d/.test(u)) {
+    const plural = Number(quantity) === 1 ? u : /(s|x|ch|sh)$/i.test(u) ? `${u}es` : `${u}s`;
+    return `${q} ${plural}`;
+  }
+  return `${q} × ${u}`;
 }
 
 function toUtc(date: string): number {

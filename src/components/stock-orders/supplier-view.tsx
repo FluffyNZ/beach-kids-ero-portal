@@ -71,7 +71,7 @@ export function SupplierView({
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-4">
       <Link href="/stock-orders" className="inline-flex items-center gap-1 self-start text-sm font-medium text-charcoal/70 hover:text-charcoal">
         <ChevronRightIcon className="h-3.5 w-3.5 rotate-180" />
-        Stock Orders
+        Order list
       </Link>
 
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -182,7 +182,7 @@ export function SupplierView({
                 todayNz={todayNz}
                 onPlaced={(orderId, count, placedOn) =>
                   setNotice({
-                    text: `Order placed ${placedOn === todayNz ? "today" : shortNzDate(placedOn, todayNz)} — ${count} item${count === 1 ? "" : "s"} marked as ordered and saved in the history. The list is clear for the next order.`,
+                    text: `Order placed ${placedOn === todayNz ? "today" : shortNzDate(placedOn, todayNz)} — ${count} item${count === 1 ? "" : "s"} marked as ordered and saved in ${supplier.name}’s history. Other suppliers’ items are still on the order list.`,
                     orderId,
                   })
                 }

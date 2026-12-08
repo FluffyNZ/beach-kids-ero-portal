@@ -5,7 +5,18 @@ import { createClient } from "@/lib/supabase/server";
 import { isAuthorisedManagement } from "@/lib/data/profiles";
 import { nzTodayDateString } from "@/lib/utils";
 import { normaliseWebsite, sameItem, similarSuppliers } from "@/lib/stock/format";
-import { validateItem, validateSupplier, type ItemFieldErrors, type ItemInput, type SupplierFieldErrors, type SupplierInput } from "@/lib/stock/validate";
+import {
+  validateItem,
+  validateProduct,
+  validateSupplier,
+  validListQuantity,
+  type ItemFieldErrors,
+  type ItemInput,
+  type ProductFieldErrors,
+  type ProductInput,
+  type SupplierFieldErrors,
+  type SupplierInput,
+} from "@/lib/stock/validate";
 import { ORDER_METHODS, type OrderMethod } from "@/lib/stock/types";
 
 // Stock Orders server actions (tables from migration 0068).
@@ -30,14 +41,18 @@ async function currentUserId(): Promise<string | null> {
 
 function revalidateStock(supplierId?: string) {
   revalidatePath("/stock-orders");
+  revalidatePath("/stock-orders/stock-list");
+  revalidatePath("/stock-orders/suppliers");
   if (supplierId) revalidatePath(`/stock-orders/${supplierId}`);
 }
 
 function friendly(error: { message?: string; code?: string } | null, fallback: string): string {
   const m = error?.message ?? "";
+  if (/stock_products|product_id/.test(m) && /does not exist|schema cache|could not find/i.test(m)) return "The stock list needs database update 0079 to be run in Supabase first.";
   if (/does not exist|could not find the table/i.test(m)) return "Stock Orders needs database update 0068 to be run in Supabase first.";
   if (/stock_items_placed_locked/.test(m)) return "That item has already been ordered, so it can’t be changed. Refresh to see the current list.";
   if (/stock_order_nothing_to_place/.test(m)) return "These items have already been marked as placed — refresh to see the order in the history.";
+  if (/stock_products|product_id/.test(m) && /does not exist|schema cache|could not find/i.test(m)) return "The stock list needs database update 0079 to be run in Supabase first.";
   return fallback;
 }
 
@@ -314,4 +329,186 @@ export async function reuseOrderItems(orderId: string, choices: ReuseChoice[]): 
 
   revalidateStock(supplierId);
   return { success: true, id: orderId };
+}
+
+// --- Stock list (migration 0079) -------------------------------------------------
+// Anyone signed in can add, change and remove stock items, the same as list
+// items. Adding a new supplier from the stock item form still needs
+// authorised management (createSupplier above).
+
+export type AddToListResult =
+  | { success: true; itemId: string; quantity: number; combined: boolean; message: string }
+  | { success: false; error: string; fieldErrors?: ProductFieldErrors; existingProductId?: string };
+
+function productRow(input: ProductInput) {
+  return {
+    supplier_id: input.supplierId,
+    name: input.name.trim().replace(/\s+/g, " "),
+    order_unit: input.orderUnit.trim().replace(/\s+/g, " "),
+    supplier_product_name: input.supplierProductName.trim() || null,
+    product_code: input.productCode.trim() || null,
+    notes: input.notes.trim() || null,
+  };
+}
+
+const sameText = (a: string, b: string) => a.toLowerCase().replace(/\s+/g, " ").trim() === b.toLowerCase().replace(/\s+/g, " ").trim();
+
+/** An active stock item with the same name and order unit at the same supplier. */
+async function duplicateProduct(input: ProductInput, excludeId?: string): Promise<{ id: string } | null | "error"> {
+  const supabase = createClient();
+  const { data, error } = await supabase
+    .from("stock_products")
+    .select("id, name, order_unit")
+    .eq("supplier_id", input.supplierId)
+    .is("archived_at", null);
+  if (error) return "error";
+  const hit = ((data ?? []) as any[]).find((p) => p.id !== excludeId && sameText(p.name, input.name) && sameText(p.order_unit, input.orderUnit));
+  return hit ? { id: hit.id } : null;
+}
+
+/** Saves a stock item. With `addQuantity`, also puts it on the order list. */
+export async function createStockProduct(input: ProductInput, addQuantity: number | null = null): Promise<AddToListResult | StockResult<ProductFieldErrors>> {
+  const fieldErrors = validateProduct(input);
+  if (Object.keys(fieldErrors).length) return { success: false, error: "Check the highlighted fields.", fieldErrors };
+  if (addQuantity !== null && !validListQuantity(addQuantity)) return { success: false, error: "Enter a quantity from 1 to 9,999." };
+  const supplier = await activeSupplier(input.supplierId);
+  if (!supplier) return { success: false, error: "That supplier no longer exists." };
+  if (supplier.archived_at) return { success: false, error: "That supplier is archived. Restore it first, or choose another supplier." };
+
+  const dup = await duplicateProduct(input);
+  if (dup === "error") return { success: false, error: friendly({ message: "stock_products does not exist" }, "") };
+  if (dup) {
+    return {
+      success: false,
+      error: `${input.name.trim()} (${input.orderUnit.trim()}) is already on the stock list for this supplier.`,
+      existingProductId: dup.id,
+    };
+  }
+
+  const supabase = createClient();
+  const userId = await currentUserId();
+  const { data, error } = await supabase
+    .from("stock_products")
+    .insert({ ...productRow(input), created_by: userId, updated_by: userId } as any)
+    .select("id")
+    .single();
+  if (error || !data) {
+    if (error?.code === "23505") return { success: false, error: `${input.name.trim()} is already on the stock list for this supplier.` };
+    return { success: false, error: friendly(error, "The stock item couldn’t be saved. Check your connection and try again.") };
+  }
+  const productId = (data as any).id as string;
+  revalidateStock(input.supplierId);
+  if (addQuantity === null) return { success: true, id: productId };
+  const added = await addProductToOrderList(productId, addQuantity);
+  if (!added.success) return { success: false, error: `Saved to the stock list, but not added to the order: ${added.error}` };
+  return added;
+}
+
+/** Changes a stock item. Lines for it still on the order list follow the change; past orders don't. */
+export async function updateStockProduct(productId: string, input: ProductInput): Promise<StockResult<ProductFieldErrors>> {
+  const fieldErrors = validateProduct(input);
+  if (Object.keys(fieldErrors).length) return { success: false, error: "Check the highlighted fields.", fieldErrors };
+  const supplier = await activeSupplier(input.supplierId);
+  if (!supplier || supplier.archived_at) return { success: false, error: "Choose an active supplier." };
+  const dup = await duplicateProduct(input, productId);
+  if (dup === "error") return { success: false, error: "The change couldn’t be saved. Check your connection and try again." };
+  if (dup) return { success: false, error: `${input.name.trim()} (${input.orderUnit.trim()}) is already on the stock list for this supplier.` };
+
+  const supabase = createClient();
+  const userId = await currentUserId();
+  const row = productRow(input);
+  const { data: before } = await supabase.from("stock_products").select("supplier_id").eq("id", productId).maybeSingle();
+  const { error } = await (supabase.from("stock_products") as any).update({ ...row, updated_by: userId }).eq("id", productId);
+  if (error) {
+    if (error.code === "23505") return { success: false, error: `${input.name.trim()} is already on the stock list for this supplier.` };
+    return { success: false, error: friendly(error, "The change couldn’t be saved. Check your connection and try again.") };
+  }
+  // Only lines not yet ordered (placed lines are locked by the database).
+  const { error: lineError } = await (supabase.from("stock_items") as any)
+    .update({ item_name: row.name, unit: row.order_unit, supplier_id: row.supplier_id, updated_by: userId })
+    .eq("product_id", productId)
+    .is("order_id", null);
+  if (lineError) return { success: false, error: "Saved, but the line on the order list couldn’t be updated. Refresh and check it." };
+  revalidateStock(row.supplier_id);
+  if ((before as any)?.supplier_id && (before as any).supplier_id !== row.supplier_id) revalidateStock((before as any).supplier_id);
+  return { success: true, id: productId };
+}
+
+/** Takes an item off the stock list. Past orders keep it; any line on today's list stays until ordered or removed. */
+export async function archiveStockProduct(productId: string): Promise<StockResult> {
+  const supabase = createClient();
+  const userId = await currentUserId();
+  const { error } = await (supabase.from("stock_products") as any)
+    .update({ archived_at: new Date().toISOString(), archived_by: userId, updated_by: userId })
+    .eq("id", productId)
+    .is("archived_at", null);
+  if (error) return { success: false, error: friendly(error, "The stock item couldn’t be removed. Check your connection and try again.") };
+  revalidateStock();
+  return { success: true, id: productId };
+}
+
+export async function restoreStockProduct(productId: string): Promise<StockResult> {
+  const supabase = createClient();
+  const userId = await currentUserId();
+  const { error } = await (supabase.from("stock_products") as any)
+    .update({ archived_at: null, archived_by: null, updated_by: userId })
+    .eq("id", productId);
+  if (error) {
+    if (error.code === "23505") return { success: false, error: "The same item is already back on the stock list." };
+    return { success: false, error: friendly(error, "The stock item couldn’t be restored. Check your connection and try again.") };
+  }
+  revalidateStock();
+  return { success: true, id: productId };
+}
+
+/**
+ * Puts a stock item on the shared order list. If it's already there, the
+ * quantity is added to that line — never a second line. Nothing is sent to
+ * the supplier.
+ */
+export async function addProductToOrderList(productId: string, quantity: number): Promise<AddToListResult> {
+  const q = Math.round(Number(quantity) * 100) / 100;
+  if (!validListQuantity(q)) return { success: false, error: "Enter a quantity from 1 to 9,999." };
+  const supabase = createClient();
+  const { data: product, error: readError } = await supabase.from("stock_products").select("*").eq("id", productId).maybeSingle();
+  if (readError) return { success: false, error: friendly(readError, "The item couldn’t be added. Check your connection and try again.") };
+  if (!product || (product as any).archived_at) return { success: false, error: "That item isn’t on the stock list any more. Refresh and try again." };
+  const p = product as any;
+  const supplier = await activeSupplier(p.supplier_id);
+  if (!supplier || supplier.archived_at) return { success: false, error: "That item’s supplier is archived. Restore the supplier to order it." };
+  const userId = await currentUserId();
+
+  const combine = async (): Promise<AddToListResult | null> => {
+    const { data: lines } = await supabase.from("stock_items").select("id, quantity").eq("product_id", productId).is("order_id", null);
+    const line = ((lines ?? []) as any[])[0];
+    if (!line) return null;
+    const total = Math.min(9999, Math.round((Number(line.quantity) + q) * 100) / 100);
+    const { error } = await (supabase.from("stock_items") as any).update({ quantity: total, updated_by: userId }).eq("id", line.id).is("order_id", null);
+    if (error) return { success: false, error: friendly(error, "The quantity couldn’t be updated. Refresh and check the list.") };
+    revalidateStock(p.supplier_id);
+    return { success: true, itemId: line.id, quantity: total, combined: true, message: `${p.name} was already on the list — now ${total}.` };
+  };
+
+  const existing = await combine();
+  if (existing) return existing;
+
+  const { data, error } = await supabase
+    .from("stock_items")
+    .insert({ supplier_id: p.supplier_id, product_id: productId, item_name: p.name, unit: p.order_unit, quantity: q, created_by: userId, updated_by: userId } as any)
+    .select("id")
+    .single();
+  if (error?.code === "23505") {
+    // Someone else added it at the same moment: add to their line instead.
+    const again = await combine();
+    if (again) return again;
+  }
+  if (error || !data) return { success: false, error: friendly(error, "The item couldn’t be added. Check your connection and try again.") };
+  revalidateStock(p.supplier_id);
+  return { success: true, itemId: (data as any).id, quantity: q, combined: false, message: `Added ${p.name}.` };
+}
+
+/** Sets the quantity of a line already on the order list (e.g. "Already on list: 2 cartons" → 3). */
+export async function setOrderLineQuantity(itemId: string, quantity: number): Promise<StockResult> {
+  if (!validListQuantity(Number(quantity))) return { success: false, error: "Enter a quantity from 1 to 9,999." };
+  return updateStockItemQuantity(itemId, quantity);
 }

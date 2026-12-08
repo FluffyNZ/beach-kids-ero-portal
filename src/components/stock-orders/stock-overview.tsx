@@ -8,6 +8,7 @@ import { ChevronRightIcon, PlusIcon } from "@/components/icons";
 import { shortNzDate } from "@/lib/stock/format";
 import { ORDER_METHOD_LABEL, type SupplierNameRef, type SupplierSummary } from "@/lib/stock/types";
 import { SupplierForm } from "./supplier-form";
+import { StockNav } from "./stock-nav";
 
 export function StockOverview({
   active,
@@ -33,7 +34,7 @@ export function StockOverview({
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-5">
       <PageHeader
         title="Stock Orders"
-        description="A running list for each supplier, ready to order."
+        description="Who we order from, each with its own list, order preparation and history."
         actions={
           canManage ? (
             <button type="button" className="btn-primary" onClick={() => setAdding(true)}>
@@ -43,6 +44,7 @@ export function StockOverview({
           ) : undefined
         }
       />
+      <StockNav />
 
       {error ? (
         <div role="alert" className="card px-5 py-4 text-sm text-charcoal">
@@ -70,7 +72,7 @@ export function StockOverview({
                 <h2 id="archived-heading" className="text-sm font-semibold text-charcoal">
                   Archived suppliers
                 </h2>
-                <Link href="/stock-orders" className="text-sm font-medium text-lilac-700 underline-offset-4 hover:underline">
+                <Link href="/stock-orders/suppliers" className="text-sm font-medium text-lilac-700 underline-offset-4 hover:underline">
                   Hide archived
                 </Link>
               </div>
@@ -84,7 +86,7 @@ export function StockOverview({
               </div>
             </>
           ) : (
-            <Link id="archived-heading" href="/stock-orders?archived=1" className="self-start text-sm font-medium text-lilac-700 underline-offset-4 hover:underline">
+            <Link id="archived-heading" href="/stock-orders/suppliers?archived=1" className="self-start text-sm font-medium text-lilac-700 underline-offset-4 hover:underline">
               Archived suppliers ({archived.length})
             </Link>
           )}

@@ -1,7 +1,7 @@
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import { getProfilesMap } from "./profiles";
-import type { OrderMethod, PlacedOrder, StockItem, StockSupplier, SupplierNameRef, SupplierSummary } from "@/lib/stock/types";
+import type { OrderMethod, PlacedOrder, StockItem, StockProduct, StockSupplier, SupplierNameRef, SupplierSummary } from "@/lib/stock/types";
 
 // Stock Orders reads three tables from migration 0068:
 //   stock_suppliers, stock_items (order_id empty = on the current list) and
@@ -27,8 +27,14 @@ function mapSupplier(r: any): StockSupplier {
   };
 }
 
-function mapItem(r: any, names: Map<string, { full_name: string }>): StockItem {
+type ProductInfo = { supplier_product_name: string | null; product_code: string | null };
+
+function mapItem(r: any, names: Map<string, { full_name: string }>, products?: Map<string, ProductInfo>): StockItem {
+  const product = r.product_id ? products?.get(r.product_id) : undefined;
   return {
+    productId: r.product_id ?? null,
+    supplierProductName: product?.supplier_product_name ?? null,
+    productCode: product?.product_code ?? null,
     id: r.id,
     supplierId: r.supplier_id,
     orderId: r.order_id ?? null,
@@ -103,13 +109,16 @@ export async function getSupplierPage(supplierId: string): Promise<SupplierPageD
   if (isMissingTable(error)) return { setupNeeded: true };
   if (!supplierRow) return { setupNeeded: false, notFound: true };
 
-  const [items, orders, names] = await Promise.all([
+  const [items, orders, names, productRows] = await Promise.all([
     supabase.from("stock_items").select("*").eq("supplier_id", supplierId).order("created_at", { ascending: true }),
     supabase.from("stock_orders").select("*").eq("supplier_id", supplierId).order("placed_at", { ascending: false }),
     getProfilesMap(),
+    // Stock list (0079) — before it's run there are simply no product details.
+    supabase.from("stock_products").select("id, supplier_product_name, product_code").eq("supplier_id", supplierId),
   ]);
+  const products = new Map<string, ProductInfo>(((productRows.data ?? []) as any[]).map((p) => [p.id, p]));
 
-  const all = (items.data ?? []).map((r: any) => mapItem(r, names));
+  const all = (items.data ?? []).map((r: any) => mapItem(r, names, products));
   const byOrder = new Map<string, StockItem[]>();
   all.filter((i: StockItem) => i.orderId).forEach((i: StockItem) => byOrder.set(i.orderId!, [...(byOrder.get(i.orderId!) ?? []), i]));
 
@@ -133,5 +142,84 @@ export async function getSupplierPage(supplierId: string): Promise<SupplierPageD
     currentItems: all.filter((i: StockItem) => !i.orderId),
     orders: placed,
     error: items.error || orders.error ? "Part of this list couldn’t be loaded. Refresh the page to try again." : null,
+  };
+}
+
+// --- Order list and stock list (migration 0079) --------------------------------
+
+function mapProduct(r: any, supplierName: string): StockProduct {
+  return {
+    id: r.id,
+    supplierId: r.supplier_id,
+    supplierName,
+    name: r.name,
+    orderUnit: r.order_unit,
+    supplierProductName: r.supplier_product_name ?? null,
+    productCode: r.product_code ?? null,
+    notes: r.notes ?? null,
+    archivedAt: r.archived_at ?? null,
+  };
+}
+
+export type StockWorkspace =
+  | { setupNeeded: true }
+  | {
+      setupNeeded: false;
+      /** False until migration 0079 (the stock list) has been run. */
+      stockListReady: boolean;
+      /** Active suppliers, A–Z. */
+      suppliers: StockSupplier[];
+      /** Active stock items, A–Z. */
+      products: StockProduct[];
+      /** Stock items removed from the stock list (kept for history). */
+      archivedProducts: StockProduct[];
+      /** Everything on the shared order list (not yet ordered), for active suppliers. */
+      items: StockItem[];
+      error: string | null;
+    };
+
+/** The shared order list and the stock list, for every active supplier. */
+export async function getStockWorkspace(): Promise<StockWorkspace> {
+  const supabase = createClient();
+  const [suppliers, items, products, names] = await Promise.all([
+    supabase.from("stock_suppliers").select("*").order("name"),
+    supabase.from("stock_items").select("*").is("order_id", null).order("created_at", { ascending: true }),
+    supabase.from("stock_products").select("*").order("name"),
+    getProfilesMap(),
+  ]);
+  if (isMissingTable(suppliers.error) || isMissingTable(items.error)) return { setupNeeded: true };
+  const stockListReady = !isMissingTable(products.error);
+  if (suppliers.error || items.error || (stockListReady && products.error)) {
+    return {
+      setupNeeded: false,
+      stockListReady,
+      suppliers: [],
+      products: [],
+      archivedProducts: [],
+      items: [],
+      error: "Stock Orders couldn’t be loaded. Refresh the page to try again.",
+    };
+  }
+
+  const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, "en-NZ", { sensitivity: "base" });
+  const allSuppliers: StockSupplier[] = (suppliers.data ?? []).map(mapSupplier);
+  const supplierById = new Map<string, StockSupplier>(allSuppliers.map((x) => [x.id, x]));
+  const active = allSuppliers.filter((x: StockSupplier) => !x.archivedAt).sort(byName);
+  const productRows = stockListReady ? ((products.data ?? []) as any[]) : [];
+  const mapped = productRows
+    .filter((r) => supplierById.has(r.supplier_id))
+    .map((r) => mapProduct(r, supplierById.get(r.supplier_id)!.name));
+  const productInfo = new Map<string, ProductInfo>(productRows.map((r) => [r.id, r]));
+  const activeIds = new Set(active.map((x: StockSupplier) => x.id));
+
+  return {
+    setupNeeded: false,
+    stockListReady,
+    suppliers: active,
+    // A stock item whose supplier is archived can't be ordered until it's restored.
+    products: mapped.filter((p) => !p.archivedAt && activeIds.has(p.supplierId)).sort(byName),
+    archivedProducts: mapped.filter((p) => p.archivedAt || !activeIds.has(p.supplierId)).sort(byName),
+    items: ((items.data ?? []) as any[]).filter((r) => activeIds.has(r.supplier_id)).map((r) => mapItem(r, names, productInfo)),
+    error: null,
   };
 }

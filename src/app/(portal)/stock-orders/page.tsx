@@ -1,24 +1,26 @@
-import { getStockOverview, getSupplierNames } from "@/lib/data/stock-orders";
+import { redirect } from "next/navigation";
+import { getStockWorkspace } from "@/lib/data/stock-orders";
 import { isAuthorisedManagement } from "@/lib/data/profiles";
-import { nzTodayDateString } from "@/lib/utils";
-import { StockOverview } from "@/components/stock-orders/stock-overview";
+import { OrderList } from "@/components/stock-orders/order-list";
 import { StockSetupNeeded } from "@/components/stock-orders/setup-needed";
 
 export const dynamic = "force-dynamic";
 
+// The shared order list is the default Stock Orders screen. Suppliers (the
+// previous front page) now live on their own tab.
 export default async function StockOrdersPage({ searchParams }: { searchParams: { archived?: string } }) {
-  const [overview, canManage, names] = await Promise.all([getStockOverview(), isAuthorisedManagement(), getSupplierNames()]);
-  if (overview.setupNeeded) return <StockSetupNeeded />;
+  if (searchParams.archived === "1") redirect("/stock-orders/suppliers?archived=1");
+  const [data, canManage] = await Promise.all([getStockWorkspace(), isAuthorisedManagement()]);
+  if (data.setupNeeded) return <StockSetupNeeded />;
 
   return (
-    <StockOverview
-      active={overview.active}
-      archived={overview.archived}
-      error={overview.error}
+    <OrderList
+      suppliers={data.suppliers}
+      products={data.products}
+      items={data.items}
+      stockListReady={data.stockListReady}
       canManage={canManage}
-      existingNames={names}
-      todayNz={nzTodayDateString()}
-      showArchived={searchParams.archived === "1"}
+      loadError={data.error}
     />
   );
 }
