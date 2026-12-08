@@ -2,7 +2,8 @@ import Link from "next/link";
 import { getRosterRooms, getRosterWeekByStartDate } from "@/lib/data/roster";
 import { getStaffList } from "@/lib/data/staff";
 import { getRoomColorClasses } from "@/lib/constants";
-import { addDays, formatShortDate, formatTime, mondayOf } from "@/lib/utils";
+import { addDays, formatShortDate, formatTime } from "@/lib/utils";
+import { nzThisWeek, rosterHref, weekFromParam } from "@/lib/roster-links";
 import type { RosterShift } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -12,12 +13,15 @@ const WEEKDAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri"];
 export default async function RosterBoardPage({
   searchParams,
 }: {
-  searchParams: { week?: string };
+  searchParams: { week?: string; room?: string };
 }) {
   // Same "always snap to Monday" behaviour as the staff view, so a bad or
   // partial ?week= can't put the board out of step with its own header.
-  const requested = searchParams.week ? new Date(`${searchParams.week}T00:00:00Z`) : new Date();
-  const weekStartDate = Number.isNaN(requested.getTime()) ? mondayOf(new Date()) : mondayOf(requested);
+  // The board always shows every room; ?room= is only carried back to the
+  // staff view.
+  const thisWeek = nzThisWeek();
+  const weekStartDate = weekFromParam(searchParams.week, thisWeek);
+  const room = searchParams.room || null;
   const days = Array.from({ length: 5 }, (_, i) => addDays(weekStartDate, i));
 
   const [rooms, staff, week] = await Promise.all([
@@ -55,7 +59,7 @@ export default async function RosterBoardPage({
           </p>
         </div>
         <div className="flex gap-2">
-          <Link href={`/roster?week=${weekStartDate}`} className="btn-ghost">
+          <Link href={rosterHref("/roster", weekStartDate, room)} className="btn-ghost">
             ← Staff view
           </Link>
           <Link href="/roster/ratios" className="btn-ghost">
@@ -65,16 +69,16 @@ export default async function RosterBoardPage({
       </div>
 
       <div className="card flex flex-wrap items-center gap-1.5 px-4 py-3">
-        <Link href={`/roster/board?week=${addDays(weekStartDate, -7)}`} className="btn-ghost px-2.5">
+        <Link href={rosterHref("/roster/board", addDays(weekStartDate, -7), room)} className="btn-ghost px-2.5">
           ← Prev week
         </Link>
         <span className="px-2 font-display text-xl font-bold text-charcoal md:text-2xl">
           Week of {formatShortDate(weekStartDate)}
         </span>
-        <Link href={`/roster/board?week=${addDays(weekStartDate, 7)}`} className="btn-ghost px-2.5">
+        <Link href={rosterHref("/roster/board", addDays(weekStartDate, 7), room)} className="btn-ghost px-2.5">
           Next week →
         </Link>
-        <Link href={`/roster/board?week=${mondayOf(new Date())}`} className="btn-ghost px-2.5 text-xs">
+        <Link href={rosterHref("/roster/board", thisWeek, room)} className="btn-ghost px-2.5 text-xs">
           This week
         </Link>
       </div>

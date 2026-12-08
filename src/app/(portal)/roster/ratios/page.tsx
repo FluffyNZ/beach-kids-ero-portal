@@ -139,7 +139,11 @@ export default async function RosterRatiosPage({
           const colors = getRoomColorClasses(roll.room?.color);
           const roomName = roll.room?.name ?? "No room assigned";
           return (
-            <div key={roll.room?.id ?? "unassigned"} className="card overflow-hidden p-0">
+            <div
+              key={roll.room?.id ?? "unassigned"}
+              id={roll.room ? `room-${roll.room.id}` : undefined}
+              className="card scroll-mt-24 overflow-hidden p-0"
+            >
               <div className={`flex flex-wrap items-center justify-between gap-2 px-4 py-3 ${colors.bg}`}>
                 <div className="flex items-center gap-2">
                   <span className={`h-2.5 w-2.5 rounded-full ${colors.chip}`} />

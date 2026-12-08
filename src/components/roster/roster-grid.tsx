@@ -72,6 +72,7 @@ export function RosterGrid({
   rooms,
   leave,
   ratioRows,
+  roomId = null,
 }: {
   weekStartDate: string;
   shifts: RosterShift[];
@@ -79,6 +80,8 @@ export function RosterGrid({
   rooms: RosterRoom[];
   leave: StaffLeave[];
   ratioRows: RoomWeekRatioRow[];
+  /** One room's sections only (from ?room=), or null for All rooms. */
+  roomId?: string | null;
 }) {
   const [editing, setEditing] = useState<{
     staffId: string;
@@ -134,7 +137,8 @@ export function RosterGrid({
   // client-side via pinnedStaffIds) so their day cells can be clicked to
   // give them a first shift; once saved they show up normally on their own.
   const floatRoom = rooms.find((r) => r.name === "Float") ?? null;
-  const sections = rooms.flatMap((room) => {
+  const shownRooms = roomId ? rooms.filter((r) => r.id === roomId) : rooms;
+  const homeSections = shownRooms.flatMap((room) => {
     const everyoneInRoom = staff.filter((s) => (s.room_id ?? floatRoom?.id ?? null) === room.id);
     const isFloat = room.id === floatRoom?.id;
     const everyoneInSection = isFloat ? everyoneInRoom.filter((s) => !s.is_relief) : everyoneInRoom;
@@ -143,6 +147,7 @@ export function RosterGrid({
       room,
       headerLabel: room.name,
       isRelief: false,
+      isCovering: false,
       everyoneInSection,
       people: everyoneInSection.filter((s) => hasEngagementThisWeek(s.id) || pinnedStaffIds.has(s.id)),
     };
@@ -156,11 +161,35 @@ export function RosterGrid({
       room,
       headerLabel: "Relief",
       isRelief: true,
+      isCovering: false,
       everyoneInSection: reliefEveryone,
       people: reliefEveryone.filter((s) => hasEngagementThisWeek(s.id) || pinnedStaffIds.has(s.id)),
     };
     return [floatGroup, reliefGroup];
   });
+
+  // With one room selected, anyone from another room who has a shift in it
+  // this week is listed underneath, so the filtered grid still shows
+  // everyone working in that room — not just the people based there.
+  const selectedRoom = roomId ? rooms.find((r) => r.id === roomId) ?? null : null;
+  const shownIds = new Set(homeSections.flatMap((s) => s.everyoneInSection.map((p) => p.id)));
+  const coveringPeople = selectedRoom
+    ? staff.filter((s) => !shownIds.has(s.id) && shifts.some((sh) => sh.staff_id === s.id && sh.room_id === selectedRoom.id && days.includes(sh.shift_date)))
+    : [];
+  const sections = selectedRoom && coveringPeople.length > 0
+    ? [
+        ...homeSections,
+        {
+          key: `${selectedRoom.id}-covering`,
+          room: selectedRoom,
+          headerLabel: `Also in ${selectedRoom.name} this week`,
+          isRelief: false,
+          isCovering: true,
+          everyoneInSection: coveringPeople,
+          people: coveringPeople,
+        },
+      ]
+    : homeSections;
 
   if (staff.length === 0) {
     return (
@@ -188,11 +217,12 @@ export function RosterGrid({
               ))}
             </tr>
           </thead>
-          {sections.map(({ key, room, headerLabel, isRelief, people, everyoneInSection }) => {
+          {sections.map(({ key, room, headerLabel, isRelief, isCovering, people, everyoneInSection }) => {
               // Relief isn't a real room, so it gets a neutral header
               // instead of borrowing Float's colour — the app's colour
               // discipline reserves colour for actual room identification.
-              const colors = isRelief
+              // The same goes for the "Also in …" list under a room filter.
+              const colors = isRelief || isCovering
                 ? { bg: "bg-sand-100", text: "text-charcoal/70", chip: "bg-charcoal/30" }
                 : getRoomColorClasses(room.color);
               const ratioRow = ratioByRoomId.get(room.id);
@@ -206,12 +236,15 @@ export function RosterGrid({
                       className={`sticky left-0 z-10 px-4 py-2 text-left text-xs font-semibold uppercase tracking-wide ${colors.text} ${colors.bg}`}
                     >
                       {headerLabel}
-                      {!isRelief && (
+                      {!isRelief && !isCovering && (
                         <span className="block text-[11px] font-normal normal-case opacity-70">Booked children</span>
+                      )}
+                      {isCovering && (
+                        <span className="block text-[11px] font-normal normal-case opacity-70">Based in another room</span>
                       )}
                     </th>
                     {WEEKDAY_KEYS.map((wd) => {
-                      const cell = isRelief ? undefined : ratioRow?.cells[wd];
+                      const cell = isRelief || isCovering ? undefined : ratioRow?.cells[wd];
                       return (
                         <td key={wd} className={`px-3 py-2 text-sm font-semibold ${colors.text}`}>
                           {cell && cell.enrolledTotal > 0 ? cell.enrolledTotal : <span className="opacity-40">—</span>}
@@ -294,7 +327,9 @@ export function RosterGrid({
                                         <span>
                                           {formatTime(shift.start_time)} – {formatTime(shift.end_time)}
                                         </span>
-                                        {coveringElsewhere && <span className="font-normal opacity-80">{shiftRoom!.name} cover</span>}
+                                        {coveringElsewhere && (
+                                          <span className="font-normal opacity-80">{isCovering ? shiftRoom!.name : `${shiftRoom!.name} cover`}</span>
+                                        )}
                                       </>
                                     ) : approvedLeave ? (
                                       "Arrange cover"

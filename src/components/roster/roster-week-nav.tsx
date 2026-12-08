@@ -2,7 +2,8 @@
 
 import { useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { addDays, formatShortDate, mondayOf, formatDateTime } from "@/lib/utils";
+import { addDays, formatShortDate, formatDateTime } from "@/lib/utils";
+import { rosterHref } from "@/lib/roster-links";
 import { duplicateRosterWeek, approveRosterWeek, revertRosterWeekToDraft } from "@/lib/actions/roster";
 import { PrintButton } from "@/components/audit-pack/print-button";
 import type { RosterWeekStatus } from "@/lib/supabase/database.types";
@@ -14,6 +15,9 @@ import type { RosterWeekStatus } from "@/lib/supabase/database.types";
  * date heading — see the print:hidden/print:block split below). */
 export function RosterWeekNav({
   weekStartDate,
+  thisWeek,
+  roomId,
+  rooms,
   weekId,
   hasWeekData,
   status,
@@ -25,6 +29,11 @@ export function RosterWeekNav({
   duplicateFromLabel,
 }: {
   weekStartDate: string;
+  /** Monday of the current NZ week, worked out on the server. */
+  thisWeek: string;
+  /** Selected room, or null for All rooms. */
+  roomId: string | null;
+  rooms: { id: string; name: string }[];
   weekId: string | null;
   hasWeekData: boolean;
   status: RosterWeekStatus | null;
@@ -38,8 +47,14 @@ export function RosterWeekNav({
   const router = useRouter();
   const [pending, startTransition] = useTransition();
 
+  // Week and room both live in the URL, so refresh and Back/Forward always
+  // show the same room and week as the heading and the grid.
   function goToWeek(date: string) {
-    router.push(`/roster?week=${date}`);
+    router.push(rosterHref("/roster", date, roomId));
+  }
+
+  function goToRoom(id: string) {
+    router.push(rosterHref("/roster", weekStartDate, id || null));
   }
 
   function handleDuplicate() {
@@ -69,7 +84,7 @@ export function RosterWeekNav({
   return (
     <div className="flex flex-col gap-2">
       <div className="card flex flex-wrap items-center justify-between gap-3 px-4 py-3 print:hidden">
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button type="button" onClick={() => goToWeek(addDays(weekStartDate, -7))} className="btn-ghost px-2.5">
             ← Prev week
           </button>
@@ -79,9 +94,20 @@ export function RosterWeekNav({
           <button type="button" onClick={() => goToWeek(addDays(weekStartDate, 7))} className="btn-ghost px-2.5">
             Next week →
           </button>
-          <button type="button" onClick={() => goToWeek(mondayOf(new Date()))} className="btn-ghost px-2.5 text-xs">
+          <button type="button" onClick={() => goToWeek(thisWeek)} className="btn-ghost px-2.5 text-xs">
             This week
           </button>
+          <label className="ml-1 flex items-center gap-2 text-sm text-charcoal">
+            Room
+            <select value={roomId ?? ""} onChange={(e) => goToRoom(e.target.value)} className="input w-auto py-1.5">
+              <option value="">All rooms</option>
+              {rooms.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

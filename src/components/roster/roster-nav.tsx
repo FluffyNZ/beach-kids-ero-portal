@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { cn } from "@/lib/utils";
+import { rosterHref } from "@/lib/roster-links";
 
 const ROSTER_TABS = [
   { label: "Weekly roster", href: "/roster" },
@@ -23,10 +24,14 @@ function isActive(pathname: string, href: string): boolean {
  * Room Board, Room Ratios and Attendance Roll predate this redesign and
  * aren't part of the brief's three tabs, but stay reachable (never remove
  * existing routes/functionality) as small secondary links on the right. */
-export function RosterNav({ weekStartDate }: { weekStartDate: string }) {
+export function RosterNav({ weekStartDate, roomId }: { weekStartDate: string; roomId?: string | null }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const week = searchParams?.get("week") ?? weekStartDate;
+  // The page's own (already snapped, NZ) week, and the selected room — from
+  // the page when it checks rooms itself, otherwise passed straight through
+  // from the URL so it survives a visit to a tab that doesn't filter by room.
+  const week = weekStartDate;
+  const room = roomId !== undefined ? roomId : searchParams?.get("room") || null;
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-charcoal/10">
@@ -36,7 +41,7 @@ export function RosterNav({ weekStartDate }: { weekStartDate: string }) {
           return (
             <Link
               key={tab.href}
-              href={`${tab.href}?week=${week}`}
+              href={rosterHref(tab.href, week, room)}
               role="tab"
               aria-selected={active}
               className={cn(
@@ -50,13 +55,13 @@ export function RosterNav({ weekStartDate }: { weekStartDate: string }) {
         })}
       </nav>
       <div className="mb-1 flex shrink-0 flex-wrap gap-3 text-xs font-medium text-charcoal/40">
-        <Link href={`/roster/board?week=${week}`} className="hover:text-charcoal">
+        <Link href={rosterHref("/roster/board", week, room)} className="hover:text-charcoal">
           Room board
         </Link>
         <Link href="/roster/ratios" className="hover:text-charcoal">
           Room ratios
         </Link>
-        <Link href="/roster/attendance-roll" className="hover:text-charcoal">
+        <Link href={rosterHref("/roster/attendance-roll", week, room)} className="hover:text-charcoal">
           Attendance roll
         </Link>
       </div>

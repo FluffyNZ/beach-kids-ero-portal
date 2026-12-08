@@ -4,7 +4,8 @@ import { BookingTimesNotice } from "@/components/children/booking-times-notice";
 import { getStaffList } from "@/lib/data/staff";
 import { getWeekRoomRatioSummary } from "@/lib/data/roster-ratios";
 import { getStaffLeaveForRange } from "@/lib/data/calendar";
-import { mondayOf, addDays } from "@/lib/utils";
+import { addDays } from "@/lib/utils";
+import { nzThisWeek, weekFromParam } from "@/lib/roster-links";
 import { RosterGrid } from "@/components/roster/roster-grid";
 import { RosterWeekNav } from "@/components/roster/roster-week-nav";
 import { RosterNav } from "@/components/roster/roster-nav";
@@ -20,13 +21,14 @@ const STATUS_CLASS = {
 export default async function RosterPage({
   searchParams,
 }: {
-  searchParams: { week?: string };
+  searchParams: { week?: string; room?: string };
 }) {
-  // Always snap to the Monday of whatever date is requested (or today), so
-  // a bad/partial query param can't put the grid out of step with its own
-  // "Monday" header.
-  const requested = searchParams.week ? new Date(`${searchParams.week}T00:00:00Z`) : new Date();
-  const weekStartDate = Number.isNaN(requested.getTime()) ? mondayOf(new Date()) : mondayOf(requested);
+  // Always snap to the Monday of whatever date is requested (or this NZ
+  // week), so a bad/partial query param can't put the grid out of step with
+  // its own "Monday" header. ?room= narrows the grid to one room; anything
+  // that isn't a real room id means All rooms.
+  const thisWeek = nzThisWeek();
+  const weekStartDate = weekFromParam(searchParams.week, thisWeek);
 
   const [rooms, staff, week, recentWeeks, ratioSummary, leave] = await Promise.all([
     getRosterRooms(),
@@ -37,6 +39,8 @@ export default async function RosterPage({
     getStaffLeaveForRange(weekStartDate, addDays(weekStartDate, 5)),
   ]);
   const toCheck = await getBookingTimesToCheck();
+  const selectedRoom = rooms.find((r) => r.id === searchParams.room) ?? null;
+  const roomId = selectedRoom?.id ?? null;
 
   const hasWeekData = Boolean(week && week.shifts.length > 0);
   const priorWeekWithShifts = recentWeeks.find(
@@ -55,7 +59,10 @@ export default async function RosterPage({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold tracking-tight text-charcoal md:text-3xl">Roster</h1>
+            <h1 className="text-2xl font-bold tracking-tight text-charcoal md:text-3xl">
+              Roster
+              {selectedRoom && <span className="font-semibold text-charcoal/60"> · {selectedRoom.name}</span>}
+            </h1>
             {hasWeekData && (
               <span className={`badge ${STATUS_CLASS[status]}`}>{STATUS_LABEL[status]}</span>
             )}
@@ -66,12 +73,15 @@ export default async function RosterPage({
         </div>
       </div>
 
-      <RosterNav weekStartDate={weekStartDate} />
+      <RosterNav weekStartDate={weekStartDate} roomId={roomId} />
 
       <BookingTimesNotice items={toCheck} context="roster" />
 
       <RosterWeekNav
         weekStartDate={weekStartDate}
+        thisWeek={thisWeek}
+        roomId={roomId}
+        rooms={rooms.map((r) => ({ id: r.id, name: r.name }))}
         weekId={week?.id ?? null}
         hasWeekData={hasWeekData}
         status={week?.status ?? null}
@@ -90,6 +100,7 @@ export default async function RosterPage({
         rooms={rooms}
         leave={leave}
         ratioRows={ratioSummary.rows}
+        roomId={roomId}
       />
     </div>
   );

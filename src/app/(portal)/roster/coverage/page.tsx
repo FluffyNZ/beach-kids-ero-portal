@@ -2,7 +2,8 @@ import Link from "next/link";
 import { getRosterRooms, getRosterWeekByStartDate } from "@/lib/data/roster";
 import { getWeekRoomRatioSummary, WEEKDAYS } from "@/lib/data/roster-ratios";
 import { getRoomColorClasses } from "@/lib/constants";
-import { addDays, mondayOf, formatShortDate } from "@/lib/utils";
+import { addDays, formatShortDate } from "@/lib/utils";
+import { rosterHref, weekFromParam } from "@/lib/roster-links";
 import { RosterNav } from "@/components/roster/roster-nav";
 
 export const dynamic = "force-dynamic";
@@ -20,16 +21,20 @@ export const dynamic = "force-dynamic";
 export default async function RosterCoveragePage({
   searchParams,
 }: {
-  searchParams: { week?: string };
+  searchParams: { week?: string; room?: string };
 }) {
-  const requested = searchParams.week ? new Date(`${searchParams.week}T00:00:00Z`) : new Date();
-  const weekStartDate = Number.isNaN(requested.getTime()) ? mondayOf(new Date()) : mondayOf(requested);
+  const weekStartDate = weekFromParam(searchParams.week);
 
-  const [rooms, week, ratioSummary] = await Promise.all([
+  const [allRooms, week, ratioSummary] = await Promise.all([
     getRosterRooms(),
     getRosterWeekByStartDate(weekStartDate),
     getWeekRoomRatioSummary(),
   ]);
+
+  // ?room= shows just that room's row; no (or an unknown) room means All rooms.
+  const selectedRoom = allRooms.find((r) => r.id === searchParams.room) ?? null;
+  const roomId = selectedRoom?.id ?? null;
+  const rooms = selectedRoom ? [selectedRoom] : allRooms;
 
   const hasWeekData = Boolean(week && week.shifts.length > 0);
   const ratioByRoomId = new Map(ratioSummary.rows.filter((r) => r.room).map((r) => [r.room!.id, r]));
@@ -46,26 +51,37 @@ export default async function RosterCoveragePage({
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-charcoal md:text-3xl">Roster</h1>
+        <h1 className="text-2xl font-bold tracking-tight text-charcoal md:text-3xl">
+          Roster
+          {selectedRoom && <span className="font-semibold text-charcoal/60"> · {selectedRoom.name}</span>}
+        </h1>
         <p className="mt-1 text-sm text-charcoal/60">
           Rostered headcount against the day&apos;s peak ratio requirement — a first pass (see note below).
         </p>
       </div>
 
-      <RosterNav weekStartDate={weekStartDate} />
+      <RosterNav weekStartDate={weekStartDate} roomId={roomId} />
 
       <div className="card flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-        <div className="flex items-center gap-1.5">
-          <Link href={`/roster/coverage?week=${addDays(weekStartDate, -7)}`} className="btn-ghost px-2.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Link href={rosterHref("/roster/coverage", addDays(weekStartDate, -7), roomId)} className="btn-ghost px-2.5">
             ← Prev week
           </Link>
           <span className="px-2 text-sm font-semibold text-charcoal">
             {formatShortDate(weekStartDate)} – {formatShortDate(addDays(weekStartDate, 4))}
           </span>
-          <Link href={`/roster/coverage?week=${addDays(weekStartDate, 7)}`} className="btn-ghost px-2.5">
+          <Link href={rosterHref("/roster/coverage", addDays(weekStartDate, 7), roomId)} className="btn-ghost px-2.5">
             Next week →
           </Link>
         </div>
+        {selectedRoom && (
+          <p className="text-sm text-charcoal/70">
+            Showing {selectedRoom.name} only ·{" "}
+            <Link href={rosterHref("/roster/coverage", weekStartDate, null)} className="font-medium text-lilac-700 underline-offset-4 hover:underline">
+              All rooms
+            </Link>
+          </p>
+        )}
       </div>
 
       {!hasWeekData ? (

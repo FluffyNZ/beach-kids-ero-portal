@@ -4,6 +4,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { StatusPill, type PillTone } from "@/components/ui/status-pill";
 import { getRoomColorClasses } from "@/lib/constants";
 import type { DashboardRoom, RoomCoverage } from "@/lib/data/home-dashboard";
+import { rosterHref } from "@/lib/roster-links";
 
 function coverageLabel(c: RoomCoverage): { tone: PillTone; text: string; detail: string | null } {
   switch (c.kind) {
@@ -33,10 +34,13 @@ function coverageLabel(c: RoomCoverage): { tone: PillTone; text: string; detail:
   }
 }
 
+// Each room's shortcut opens its page on that room and on the week Home is
+// showing (worked out in NZ time in getHomeDashboard).
 function roomLink(room: DashboardRoom, weekStart: string): { label: string; href: string } {
-  if (room.coverage.kind === "no_roster") return { label: "Enter roster", href: `/roster?week=${weekStart}` };
-  if (room.coverage.kind === "check_ages") return { label: "View ratios", href: "/roster/ratios" };
-  return { label: "View coverage", href: `/roster/coverage?week=${weekStart}` };
+  if (room.coverage.kind === "no_roster") return { label: "Enter roster", href: rosterHref("/roster", weekStart, room.id) };
+  // Ratios are worked out per weekday, not per week, so this jumps to the room's own section.
+  if (room.coverage.kind === "check_ages") return { label: "View ratios", href: `/roster/ratios#room-${room.id}` };
+  return { label: "View coverage", href: rosterHref("/roster/coverage", weekStart, room.id) };
 }
 
 function staffText(room: DashboardRoom, rosterEntered: boolean): string {
@@ -64,7 +68,7 @@ export function RoomOverview({
       id="rooms-today"
       title="Rooms today"
       description="Coverage compares staff on the roster with the ratio needed at each room's busiest time."
-      action={{ label: "Open roster", href: `/roster?week=${weekStart}` }}
+      action={{ label: "Open roster", href: rosterHref("/roster", weekStart, null) }}
     >
       {closedReason ? (
         <EmptyState title={closedReason} description="Room coverage shows on days the centre is open." />
