@@ -4,7 +4,9 @@ import { getRosterRooms, getRosterWeekByStartDate } from "@/lib/data/roster";
 import { getWeekdayRoomRoll, minStaffRequired } from "@/lib/data/roster-ratios";
 import { getCalendarMonth, getStaffLeaveForRange } from "@/lib/data/calendar";
 import { getUpcomingFamilyReminders } from "@/lib/data/email";
-import { getHazardRegister, getThisWeeksHazardCheckStatus, type RoomWeekStatus } from "@/lib/data/hazard-checks";
+import { getThisWeeksHazardCheckStatus, type RoomWeekStatus } from "@/lib/data/hazard-checks";
+import { getOpenHazards } from "@/lib/data/health-safety";
+import { hazardDateLabel, hazardDateSummary, openSinceLabel, statusReviewText, statusReviewWord } from "@/lib/health-safety/hazard-labels";
 import { HOME_ROOM_NAMES } from "@/lib/data/home";
 import { EMAIL_REMINDER_TEMPLATE_KEY, HAZARD_RISK_LABEL, STAFF_DOCUMENT_CATEGORY_LABEL, STAFF_LEAVE_TYPE_LABEL } from "@/lib/constants";
 import { addDays, formatShortDate, mondayOfDateString, nzTodayDateString, weekdayKeyOfDateString } from "@/lib/utils";
@@ -254,22 +256,6 @@ export type AttentionItem = {
   sortKey: number;
 };
 
-/** Groups hazard notes that are really the same observation: same weekly
- * check (room + week) and the same wording once case, punctuation, filler
- * words and bracketed asides are ignored. e.g. "Reminder of rip on sail
- * over blue box" and "Reminder of rip in sail over blue box (shade
- * structure)" become one item. The underlying notes are untouched. */
-function hazardGroupKey(checkId: string, description: string): string {
-  const normalised = description
-    .toLowerCase()
-    .replace(/\([^)]*\)/g, " ")
-    .replace(/[^a-z0-9\s]/g, " ")
-    .split(/\s+/)
-    .filter((w) => w && !["a", "an", "the", "of", "on", "in", "at", "to", "reminder", "re"].includes(w))
-    .join(" ");
-  return `${checkId}|${normalised}`;
-}
-
 /** Hazard notes older than this are summarised into one line pointing at
  * the register, so months-old notes don't permanently crowd the dashboard. */
 const HAZARD_RECENT_DAYS = 28;
@@ -356,7 +342,7 @@ export async function getAttentionItems(overview: TodayOverview): Promise<Attent
     supabase.from("staff_documents").select("id, staff_id, category, expiry_date").not("expiry_date", "is", null),
     supabase.from("staff_qualifications").select("staff_id, next_review_date").not("next_review_date", "is", null),
     supabase.from("emergency_drills").select("drill_date, next_due_date").order("drill_date", { ascending: false }).limit(1),
-    getHazardRegister({ resolved: false }),
+    getOpenHazards(),
   ]);
 
   const criterionById = new Map((criteria ?? []).map((c) => [c.id as string, c]));
@@ -383,73 +369,50 @@ export async function getAttentionItems(overview: TodayOverview): Promise<Attent
   });
 
   // --- Hazards ---------------------------------------------------------------
-  type HazardGroup = {
-    key: string;
-    checkId: string;
-    room: string;
-    description: string;
-    risk: "low" | "medium" | "high";
-    count: number;
-    weekStart: string;
-    firstLogged: string;
-  };
-  const groups = new Map<string, HazardGroup>();
+  // One item per open hazard ENTRY (a recorded observation). Entries are
+  // never merged because their wording looks alike — nothing in the data
+  // links them — so counts here are entries, and each one is still listed
+  // in the hazard register. Dates say what they are (check week / logged /
+  // found), using the same wording as Health & Safety.
+  const openEntries = openHazards ?? [];
+  const recentEntries: typeof openEntries = [];
+  const olderEntries: typeof openEntries = [];
+  openEntries.forEach((h) => {
+    const ref = h.foundOn ?? (h.weekStart || nzDateOf(h.createdAt));
+    (daysBetween(ref, today) <= HAZARD_RECENT_DAYS ? recentEntries : olderEntries).push(h);
+  });
   const riskRank = { high: 0, medium: 1, low: 2 } as const;
-  openHazards.forEach((h) => {
-    const key = hazardGroupKey(h.check_id, h.hazard_description);
-    const loggedOn = nzDateOf(h.created_at);
-    const existing = groups.get(key);
-    if (existing) {
-      existing.count += 1;
-      if (riskRank[h.risk_level] < riskRank[existing.risk]) existing.risk = h.risk_level;
-      if (loggedOn < existing.firstLogged) existing.firstLogged = loggedOn;
-    } else {
-      groups.set(key, {
-        key,
-        checkId: h.check_id,
-        room: h.room_name,
-        description: h.hazard_description.trim(),
-        risk: h.risk_level,
-        count: 1,
-        weekStart: h.week_start_date,
-        firstLogged: loggedOn,
-      });
-    }
-  });
 
-  const recentGroups: HazardGroup[] = [];
-  const olderGroups: HazardGroup[] = [];
-  groups.forEach((g) => {
-    const ageDays = daysBetween(g.weekStart || g.firstLogged, today);
-    (ageDays <= HAZARD_RECENT_DAYS ? recentGroups : olderGroups).push(g);
-  });
-
-  recentGroups.forEach((g) => {
+  recentEntries.forEach((h) => {
+    const review = statusReviewWord(h);
     items.push({
-      id: `hazard-${g.key}`,
+      id: `hazard-${h.id}`,
       category: "Hazard",
-      title: g.description,
-      context: `${g.room} · ${HAZARD_RISK_LABEL[g.risk]} risk${g.count > 1 ? ` · noted ${g.count} times` : ""}`,
-      when: `Week of ${formatShortDate(g.weekStart)}`,
-      urgency: g.risk === "high" ? "high" : "medium",
+      title: h.description,
+      context: [h.roomName, `${HAZARD_RISK_LABEL[h.risk]} risk`, review ? statusReviewText(review) : null].filter(Boolean).join(" · "),
+      when: openSinceLabel(h, today) ?? hazardDateLabel(h, today),
+      urgency: h.risk === "high" ? "high" : "medium",
       actionLabel: "Review hazard",
-      href: `/records/hazards/${g.checkId}`,
-      sortKey: 5 + riskRank[g.risk],
+      href: h.href,
+      sortKey: 5 + riskRank[h.risk],
     });
   });
 
-  if (olderGroups.length > 0) {
-    const notes = olderGroups.reduce((sum, g) => sum + g.count, 0);
-    const rooms = Array.from(new Set(olderGroups.map((g) => g.room))).sort();
-    const earliest = olderGroups.map((g) => g.weekStart || g.firstLogged).sort()[0];
+  if (olderEntries.length > 0) {
+    const rooms = Array.from(new Set(olderEntries.map((h) => h.roomName))).sort();
+    const toReview = olderEntries.filter((h) => statusReviewWord(h)).length;
     items.push({
       id: "hazard-older",
       category: "Hazard",
-      title: `${plural(olderGroups.length, "older hazard is", "older hazards are")} still marked open`,
-      context: `${rooms.join(", ")} · ${plural(notes, "note", "notes")} since ${formatShortDate(earliest)}${
-        olderGroups.length < notes ? " (repeat notes grouped)" : ""
-      }`,
-      when: `Open since ${formatShortDate(earliest)}`,
+      title: `${plural(olderEntries.length, "hazard entry", "hazard entries")} from earlier weeks still marked open`,
+      context: [
+        rooms.join(", "),
+        olderEntries.length > 1 ? "each entry counted separately" : null,
+        toReview > 0 ? `${plural(toReview, "entry says", "entries say")} it was dealt with — manager to review status` : null,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      when: hazardDateSummary(olderEntries, today),
       urgency: "low",
       actionLabel: "Review hazard register",
       href: "/records/hazards/register",

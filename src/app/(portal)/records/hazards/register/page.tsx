@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { getHazardRegisterView } from "@/lib/data/health-safety";
-import { RISK_LABEL, nzDateOf, nzStamp, shortDay, type RiskLevel } from "@/lib/health-safety/dates";
+import { RISK_LABEL, nzStamp, shortDay, type RiskLevel } from "@/lib/health-safety/dates";
+import { hazardDateLabel, statusReviewText, statusReviewWord } from "@/lib/health-safety/hazard-labels";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/ui/page-header";
 import { ChevronRightIcon } from "@/components/icons";
@@ -64,6 +65,10 @@ export default async function HazardRegisterPage({ searchParams }: { searchParam
             </Link>
           ))}
         </nav>
+        <p className="text-sm text-charcoal/70">
+          Counts are hazard entries. Each entry is one recorded observation and keeps its own row — entries with similar wording
+          aren&apos;t combined, because nothing records them as the same hazard.
+        </p>
       </div>
 
       {hazards.length === 0 ? (
@@ -72,15 +77,17 @@ export default async function HazardRegisterPage({ searchParams }: { searchParam
         </p>
       ) : (
         <ul aria-label="Hazards" className="card divide-y divide-charcoal/10 overflow-hidden">
-          {hazards.map((h) => (
-            <li key={h.id}>
+          {hazards.map((h) => {
+            const review = statusReviewWord(h);
+            return (
+            <li key={h.id} data-hazard-entry={h.id}>
               <Link href={h.href} className="flex items-start gap-3 px-4 py-3 transition-colors hover:bg-lilac-50/60 focus-visible:bg-lilac-50 focus-visible:outline-none sm:px-5">
                 <span className="min-w-0 flex-1">
                   <span className="block break-words text-sm font-semibold text-charcoal">{h.description}</span>
                   <span className="mt-0.5 block text-sm text-charcoal/70">
                     {[
                       h.roomName,
-                      `Found ${shortDay(h.foundOn ?? nzDateOf(h.createdAt), today)}`,
+                      hazardDateLabel(h, today),
                       schemaReady ? (h.owner ? `Owner: ${h.owner}` : "No owner recorded") : null,
                     ]
                       .filter(Boolean)
@@ -89,6 +96,7 @@ export default async function HazardRegisterPage({ searchParams }: { searchParam
                   <span className="mt-1.5 flex flex-wrap gap-1.5">
                     <Tag tone={h.resolved ? "ready" : "action"}>{h.resolved ? `Resolved${h.resolvedAt ? ` ${nzStamp(h.resolvedAt)}` : ""}` : "Open"}</Tag>
                     <RiskTag risk={h.risk} />
+                    {review && <Tag tone="attention">{statusReviewText(review)}</Tag>}
                     {!h.resolved && schemaReady && (h.dueDate ? <Tag tone={h.dueDate < today ? "action" : "neutral"}>{h.dueDate < today ? `Overdue · due ${shortDay(h.dueDate, today)}` : `Due ${shortDay(h.dueDate, today)}`}</Tag> : <Tag>No due date</Tag>)}
                   </span>
                   {h.resolved && h.actionTaken && <span className="mt-1 block break-words text-sm text-charcoal">{h.actionTaken}</span>}
@@ -96,7 +104,8 @@ export default async function HazardRegisterPage({ searchParams }: { searchParam
                 <ChevronRightIcon className="mt-1 h-4 w-4 shrink-0 text-charcoal/40" />
               </Link>
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
     </div>

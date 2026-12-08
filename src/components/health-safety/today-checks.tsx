@@ -2,6 +2,7 @@ import Link from "next/link";
 import { cn } from "@/lib/utils";
 import { DAY_STATE_ACTION, isWeekday, nzStamp, shortDay, timeLabel, weekdayShort } from "@/lib/health-safety/dates";
 import type { AttentionItem, TodayRoomCheck, WeekSignoffStatus } from "@/lib/data/health-safety";
+import { statusReviewText } from "@/lib/health-safety/hazard-labels";
 import { DayStatePill, RiskTag, RoomBadge, Tag } from "./hs-ui";
 
 /** One row per room with a checklist: its check for today and Start /
@@ -85,7 +86,7 @@ export function NeedsAttention({ items, today, limit }: { items: AttentionItem[]
               <span className="mt-0.5 block text-sm text-charcoal/70">
                 {[
                   item.kind === "hazard" ? item.roomName : item.detail,
-                  item.kind === "hazard" && item.foundOn ? `Found ${shortDay(item.foundOn, today)}` : null,
+                  item.kind === "hazard" ? item.detail : null,
                   item.kind === "accident" && item.foundOn ? `Incident ${shortDay(item.foundOn, today)}` : null,
                   item.kind === "hazard" ? (item.owner ? `Owner: ${item.owner}` : "No owner recorded") : null,
                 ]
@@ -95,6 +96,7 @@ export function NeedsAttention({ items, today, limit }: { items: AttentionItem[]
               <span className="mt-1.5 flex flex-wrap gap-1.5">
                 {item.risk && <RiskTag risk={item.risk} />}
                 {item.kind === "hazard" && <Tag tone="action">Open</Tag>}
+                {item.kind === "hazard" && item.statusReview && <Tag tone="attention">{statusReviewText(item.statusReview)}</Tag>}
                 {item.dueDate ? (
                   <Tag tone={item.overdue ? "action" : "neutral"}>{item.overdue ? `Overdue · due ${shortDay(item.dueDate, today)}` : `Due ${shortDay(item.dueDate, today)}`}</Tag>
                 ) : item.kind === "hazard" ? (

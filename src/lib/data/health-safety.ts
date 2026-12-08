@@ -7,7 +7,6 @@ import {
   dayStateOf,
   fridayOf,
   isWeekday,
-  nzDateOf,
   nzToday,
   weekDates,
   weekStartOf,
@@ -15,6 +14,7 @@ import {
   type ItemCategory,
   type RiskLevel,
 } from "@/lib/health-safety/dates";
+import { hazardDateLabel, statusReviewWord } from "@/lib/health-safety/hazard-labels";
 
 // ---------------------------------------------------------------------------
 // Types shared with the Health & Safety components
@@ -45,6 +45,8 @@ export type AttentionItem = {
   foundOn: string | null;
   overdue: boolean;
   detail: string | null;
+  /** Open hazard whose wording says it was dealt with ("removed"), or null. */
+  statusReview?: string | null;
   href: string;
 };
 
@@ -349,9 +351,12 @@ export async function getHealthSafetyOverview(): Promise<HealthSafetyOverview> {
     risk: h.risk,
     owner: h.owner,
     dueDate: h.dueDate,
-    foundOn: h.foundOn ?? (h.createdAt ? nzDateOf(h.createdAt) : null),
+    // Only the recorded found_on counts as "found"; otherwise the label
+    // gives the check week and the day it was logged (hazard-labels.ts).
+    foundOn: h.foundOn,
     overdue: Boolean(h.dueDate && h.dueDate < today),
-    detail: h.foundOn ? null : `Logged on the week of ${h.weekStart}`,
+    detail: hazardDateLabel(h, today),
+    statusReview: statusReviewWord(h),
     href: h.href,
   }));
 

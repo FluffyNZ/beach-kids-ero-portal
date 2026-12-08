@@ -6,7 +6,8 @@ import { Modal } from "@/components/ui/modal";
 import { PlusIcon } from "@/components/icons";
 import { cn } from "@/lib/utils";
 import { addHazardFromCheck, completeHazardFollowUp, deleteHazardEntry, reopenHazard, updateHazardDetails } from "@/lib/actions/health-safety";
-import { nzDateOf, nzStamp, shortDay, type RiskLevel } from "@/lib/health-safety/dates";
+import { nzStamp, shortDay, type RiskLevel } from "@/lib/health-safety/dates";
+import { hazardDateLabel, statusReviewText, statusReviewWord } from "@/lib/health-safety/hazard-labels";
 import type { HazardView } from "@/lib/data/health-safety";
 import { RiskTag, Tag } from "./hs-ui";
 
@@ -126,12 +127,13 @@ export function HazardList({
               <div className="flex flex-wrap gap-1.5">
                 <Tag tone={h.resolved ? "ready" : "action"}>{h.resolved ? "Resolved" : "Open"}</Tag>
                 <RiskTag risk={h.risk} />
+                {statusReviewWord(h) && <Tag tone="attention">{statusReviewText(statusReviewWord(h)!)}</Tag>}
                 {!h.resolved && h.dueDate && <Tag tone={h.dueDate < today ? "action" : "neutral"}>{h.dueDate < today ? `Overdue · due ${shortDay(h.dueDate, today)}` : `Due ${shortDay(h.dueDate, today)}`}</Tag>}
               </div>
               <p className="mt-2 break-words text-sm font-medium text-charcoal">{h.description}</p>
               <p className="mt-1 text-sm text-charcoal/70">
                 {[
-                  `Found ${shortDay(h.foundOn ?? nzDateOf(h.createdAt), today)}`,
+                  hazardDateLabel(h, today),
                   schemaReady ? (h.owner ? `Owner: ${h.owner}` : "No owner recorded") : null,
                 ]
                   .filter(Boolean)
