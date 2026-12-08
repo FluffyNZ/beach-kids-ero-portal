@@ -26,17 +26,22 @@ export function EvidenceSearchBar() {
   }
 
   return (
-    <div className="flex flex-col gap-3 sm:flex-row">
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
       <form
+        role="search"
         className="relative flex-1"
         onSubmit={(e) => {
           e.preventDefault();
           pushParams({ q: query });
         }}
       >
-        <SearchIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ocean-400" />
+        <label htmlFor="evidence-search" className="label">
+          Search evidence
+        </label>
+        <SearchIcon className="pointer-events-none absolute bottom-2.5 left-3 h-4 w-4 text-charcoal/50" />
         <input
-          type="text"
+          id="evidence-search"
+          type="search"
           className="input pl-9"
           placeholder="Search by title, category, HS7, Police Vet…"
           value={query}
@@ -44,8 +49,13 @@ export function EvidenceSearchBar() {
         />
       </form>
 
+      <div className="sm:w-56">
+      <label htmlFor="evidence-category" className="label">
+        Category
+      </label>
       <select
-        className="input sm:w-56"
+        id="evidence-category"
+        className="input"
         value={searchParams.get("category") ?? ""}
         onChange={(e) => pushParams({ category: e.target.value })}
       >
@@ -56,6 +66,7 @@ export function EvidenceSearchBar() {
           </option>
         ))}
       </select>
+      </div>
     </div>
   );
 }

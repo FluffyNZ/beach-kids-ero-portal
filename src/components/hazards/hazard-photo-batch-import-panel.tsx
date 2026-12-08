@@ -82,14 +82,14 @@ export function HazardPhotoBatchImportPanel({
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="card flex flex-col gap-3 border-burgundy-100 bg-burgundy-50/40 p-4">
+      <div className="card flex flex-col gap-3 border-lilac-200 bg-lilac-50 p-4 sm:p-5">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="font-display text-sm font-semibold text-charcoal">✨ Fill from photos</h2>
-          <button type="button" className="btn-ghost" onClick={() => inputRef.current?.click()}>
+          <h2 className="text-base font-semibold text-charcoal">Fill in from photos</h2>
+          <button type="button" className="btn-primary" onClick={() => inputRef.current?.click()}>
             Choose photo{items.length > 0 ? "s" : ""}
           </button>
         </div>
-        <p className="text-xs text-charcoal/50">
+        <p className="text-sm text-charcoal/70">
           Take photos of completed, signed Daily Hazard Checklists — one photo per room's checklist. Choose several
           at once for a stack of different rooms/days; each one gets read into its own draft below, including which
           room and date it&apos;s for, for you to check, confirm and save separately. Each photo is kept as that
@@ -104,7 +104,7 @@ export function HazardPhotoBatchImportPanel({
           onChange={handleFilesSelected}
         />
         {pendingOrExtracting.length > 0 && (
-          <p className="text-xs text-charcoal/50">
+          <p className="text-sm text-charcoal/70">
             Reading {pendingOrExtracting.length} photo{pendingOrExtracting.length > 1 ? "s" : ""}…
           </p>
         )}
@@ -117,10 +117,10 @@ export function HazardPhotoBatchImportPanel({
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={item.previewUrl} alt="" className="h-12 w-12 shrink-0 rounded-lg border border-charcoal/10 object-cover" />
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium text-charcoal">{item.file.name}</p>
-                <p className="text-xs text-charcoal/50">{item.status === "extracting" ? "Reading…" : "Waiting…"}</p>
+                <p className="text-sm font-medium text-charcoal [overflow-wrap:anywhere]">{item.file.name}</p>
+                <p className="text-sm text-charcoal/70">{item.status === "extracting" ? "Reading…" : "Waiting…"}</p>
               </div>
-              <button type="button" onClick={() => removeItem(item.id)} className="btn-ghost text-xs text-charcoal/50">
+              <button type="button" onClick={() => removeItem(item.id)} className="btn-ghost px-3 text-sm">
                 Remove
               </button>
             </div>
@@ -129,17 +129,17 @@ export function HazardPhotoBatchImportPanel({
 
         if (item.status === "error") {
           return (
-            <div key={item.id} className="card flex items-center gap-3 border-status-action/20 p-3">
+            <div key={item.id} className="card flex items-center gap-3 border-status-action/30 bg-status-actionBg p-3">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={item.previewUrl} alt="" className="h-12 w-12 shrink-0 rounded-lg border border-charcoal/10 object-cover" />
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium text-charcoal">{item.file.name}</p>
-                <p className="text-xs text-status-action">
+                <p className="text-sm font-medium text-charcoal [overflow-wrap:anywhere]">{item.file.name}</p>
+                <p role="alert" className="text-sm text-status-action">
                   {item.error}
                   {!item.notConfigured && " You can still fill this one in by hand below."}
                 </p>
               </div>
-              <button type="button" onClick={() => removeItem(item.id)} className="btn-ghost text-xs text-charcoal/50">
+              <button type="button" onClick={() => removeItem(item.id)} className="btn-ghost px-3 text-sm">
                 Remove
               </button>
             </div>

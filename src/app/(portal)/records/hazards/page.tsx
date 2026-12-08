@@ -87,7 +87,9 @@ export default async function DailyChecksPage() {
 
       <details id="import" className="card scroll-mt-24 p-4 sm:p-5">
         <summary className="cursor-pointer text-base font-semibold text-charcoal">Import from photos or add a past week</summary>
-        <p className="mt-2 text-sm text-charcoal/70">For signed paper checklists. Nothing is saved until you review it.</p>
+        <p className="mt-2 text-sm text-charcoal/70">
+          For signed paper checklists from earlier days. Each one is saved against the week it&apos;s for — today&apos;s room checks stay at the top of this page. Nothing is saved until you review it.
+        </p>
         <div className="mt-4 flex flex-col gap-5">
           <HazardPhotoBatchImportPanel rooms={rooms} templatesByRoom={templatesByRoom} staff={staff} />
           <BackfillCheckForm rooms={rooms} today={today} />

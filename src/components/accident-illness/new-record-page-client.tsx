@@ -21,9 +21,9 @@ export function NewRecordPageClient({
       <PhotoBatchImportPanel allChildren={allChildren} rooms={rooms} staff={staff} />
 
       {showManualForm ? (
-        <section className="card p-5">
-          <h2 className="mb-3 text-xs font-semibold uppercase tracking-wide text-charcoal/50">
-            New record (filled in by hand)
+        <section aria-labelledby="ai-manual" className="card p-4 sm:p-5">
+          <h2 id="ai-manual" className="mb-3 text-base font-semibold text-charcoal">
+            Fill in by hand
           </h2>
           <RecordForm allChildren={allChildren} rooms={rooms} staff={staff} />
         </section>
@@ -31,7 +31,7 @@ export function NewRecordPageClient({
         <button
           type="button"
           onClick={() => setShowManualForm(true)}
-          className="btn-ghost self-start text-sm"
+          className="btn-secondary self-start"
         >
           Or fill one in by hand instead
         </button>

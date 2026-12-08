@@ -11,14 +11,21 @@
   --focus-ring: 0 0 0 2px theme("colors.charcoal");
 }
 
+/* Stop sideways page scrolling without turning <html>/<body> into scroll
+   containers: "hidden" did that, which silently stopped every
+   position: sticky element (the phone top bar, sticky toolbars) from
+   sticking. "clip" keeps the same no-sideways-scroll behaviour; browsers
+   that don't know "clip" keep using the "hidden" line above it. */
 html {
   scroll-behavior: smooth;
   overflow-x: hidden;
+  overflow-x: clip;
 }
 
 body {
   @apply bg-canvas text-charcoal antialiased;
   overflow-x: hidden;
+  overflow-x: clip;
 }
 
 * {

@@ -3,8 +3,9 @@ import { notFound } from "next/navigation";
 import { getEmergencyDrillRecord } from "@/lib/data/emergency-drills";
 import { PrintButton } from "@/components/audit-pack/print-button";
 import { AttachEvidenceForm } from "@/components/emergency-drills/attach-evidence-form";
-import { StatusBadge } from "@/components/status-badge";
-import { ChevronRightIcon } from "@/components/icons";
+import { StatusPill } from "@/components/ui/status-pill";
+import { PageHeader } from "@/components/ui/page-header";
+import { Breadcrumb } from "@/components/health-safety/hs-ui";
 import { EMERGENCY_DRILL_TYPE_LABEL } from "@/lib/constants";
 import { formatDate, formatDateTime } from "@/lib/utils";
 
@@ -13,8 +14,8 @@ export const dynamic = "force-dynamic";
 function Field({ label, value }: { label: string; value: string | number | null }) {
   return (
     <div>
-      <p className="text-xs font-semibold uppercase tracking-wide text-ocean-500">{label}</p>
-      <p className="mt-0.5 whitespace-pre-line text-sm text-ocean-900">{value ?? "—"}</p>
+      <p className="text-xs font-medium uppercase tracking-wide text-charcoal/70">{label}</p>
+      <p className="mt-0.5 whitespace-pre-line text-sm text-charcoal">{value ?? "—"}</p>
     </div>
   );
 }
@@ -26,11 +27,7 @@ export default async function EmergencyDrillDetailPage({ params }: { params: { i
   if (result.status === "error") {
     return (
       <div className="mx-auto flex max-w-3xl flex-col gap-6">
-        <nav className="flex flex-wrap items-center gap-1.5 text-sm text-ocean-500">
-          <Link href="/emergency-drills" className="hover:text-ocean-700">
-            Emergency Drill Register
-          </Link>
-        </nav>
+        <Breadcrumb items={[{ href: "/emergency-drills", label: "Emergency Drill Register" }, { label: "Drill record" }]} />
         <div role="alert" className="card flex flex-col gap-1 border-status-action/40 bg-status-actionBg p-5">
           <h1 className="text-base font-semibold text-charcoal">This drill record couldn&apos;t be loaded</h1>
           <p className="text-sm text-charcoal">{result.error.message} Refresh the page to try again.</p>
@@ -42,30 +39,25 @@ export default async function EmergencyDrillDetailPage({ params }: { params: { i
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-6 print:max-w-none">
-      <nav className="flex flex-wrap items-center gap-1.5 text-sm text-ocean-500 print:hidden">
-        <Link href="/emergency-drills" className="hover:text-ocean-700">
-          Emergency Drill Register
-        </Link>
-        <ChevronRightIcon className="h-3.5 w-3.5" />
-        <span className="font-medium text-ocean-800">
-          {EMERGENCY_DRILL_TYPE_LABEL[drill.drill_type]} — {formatDate(drill.drill_date)}
-        </span>
-      </nav>
-
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="font-display text-2xl font-semibold text-ocean-950 md:text-3xl">
-            Emergency Drill Record
-          </h1>
-          <p className="mt-1 text-sm text-ocean-500">
-            Beach Kids · {EMERGENCY_DRILL_TYPE_LABEL[drill.drill_type]} · {formatDate(drill.drill_date)}
-          </p>
-        </div>
-        <div className="flex items-center gap-2 print:hidden">
-          {drill.evidence_id && <StatusBadge tone="ready">Filed as evidence</StatusBadge>}
-          <PrintButton />
-        </div>
+      <div className="print:hidden">
+        <Breadcrumb
+          items={[
+            { href: "/emergency-drills", label: "Emergency Drill Register" },
+            { label: `${EMERGENCY_DRILL_TYPE_LABEL[drill.drill_type]} — ${formatDate(drill.drill_date)}` },
+          ]}
+        />
       </div>
+
+      <PageHeader
+        title="Emergency Drill Record"
+        description={`Beach Kids · ${EMERGENCY_DRILL_TYPE_LABEL[drill.drill_type]} · ${formatDate(drill.drill_date)}`}
+        actions={
+          <span className="flex flex-wrap items-center gap-2 print:hidden">
+            {drill.evidence_id && <StatusPill tone="ready">Filed as evidence</StatusPill>}
+            <PrintButton />
+          </span>
+        }
+      />
 
       <section className="card grid grid-cols-1 gap-5 p-6 sm:grid-cols-2 print:border print:shadow-none">
         <Field label="Drill type" value={EMERGENCY_DRILL_TYPE_LABEL[drill.drill_type]} />
@@ -88,7 +80,7 @@ export default async function EmergencyDrillDetailPage({ params }: { params: { i
         />
       </section>
 
-      <section className="card p-6 text-xs text-ocean-500 print:border print:shadow-none">
+      <section className="card p-6 text-xs text-charcoal/70 print:border print:shadow-none">
         <p>
           Recorded by {drill.recorded_by_name ?? "—"} on {formatDateTime(drill.created_at)}. Next drill due{" "}
           {formatDate(drill.next_due_date)}.
@@ -96,18 +88,18 @@ export default async function EmergencyDrillDetailPage({ params }: { params: { i
       </section>
 
       <section className="card p-5 print:hidden">
-        <h2 className="mb-1 text-xs font-semibold uppercase tracking-wide text-ocean-500">File as evidence</h2>
+        <h2 className="mb-1 text-base font-semibold text-charcoal">File as evidence</h2>
         {drill.evidence_id ? (
-          <p className="text-sm text-ocean-700">
+          <p className="text-sm text-charcoal/80">
             This drill has been filed as evidence for HS8. You can find it in the{" "}
-            <Link href="/evidence" className="font-medium text-ocean-800 underline">
+            <Link href="/evidence" className="font-medium text-lilac-700 underline">
               Evidence Library
             </Link>
             .
           </p>
         ) : (
           <>
-            <p className="mb-3 text-sm text-ocean-500">
+            <p className="mb-3 text-sm text-charcoal/70">
               Browsers can&apos;t hand a page the PDF it just saved, so there&apos;s one small manual step: click{" "}
               <strong>Print / Save as PDF</strong> above, save it anywhere on your computer, then choose that same
               file below. It&apos;ll be filed as evidence and linked to HS8 automatically — the compliance

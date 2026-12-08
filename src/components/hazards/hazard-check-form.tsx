@@ -59,7 +59,7 @@ export function HazardCheckForm({ check }: { check: HazardCheck }) {
   return (
     <form ref={formRef} onSubmit={handleSubmit} className="flex flex-col gap-6">
       <div className="-mb-2 flex justify-end gap-3">
-        <button type="button" onClick={() => setAllChecked(true)} className="text-xs font-medium text-burgundy-600 hover:underline">
+        <button type="button" onClick={() => setAllChecked(true)} className="text-xs font-medium text-lilac-700 hover:underline">
           Tick all
         </button>
         <button type="button" onClick={() => setAllChecked(false)} className="text-xs font-medium text-charcoal/50 hover:underline">
@@ -76,7 +76,7 @@ export function HazardCheckForm({ check }: { check: HazardCheck }) {
             {(itemsByCategory.get(category) ?? []).map((item) => (
               <label
                 key={item.id}
-                className="flex items-start gap-2.5 rounded-lg border border-transparent px-2 py-1.5 text-sm text-charcoal hover:bg-sand-50"
+                className="flex items-start gap-2.5 rounded-lg border border-transparent px-2 py-1.5 text-sm text-charcoal hover:bg-lilac-50"
               >
                 <input type="hidden" name="item_id" value={item.id} />
                 <input

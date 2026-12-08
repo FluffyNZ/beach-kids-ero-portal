@@ -1,5 +1,6 @@
 import { getAuditPackData } from "@/lib/data/audit-pack";
-import { StatusBadge } from "@/components/status-badge";
+import { StatusPill } from "@/components/ui/status-pill";
+import { PageHeader } from "@/components/ui/page-header";
 import { PrintButton } from "@/components/audit-pack/print-button";
 import {
   COMPLIANCE_LABEL,
@@ -13,41 +14,82 @@ import { formatDate, formatDateTime } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
+const H2 = "mb-3 text-lg font-semibold text-charcoal";
+const EMPTY = "text-sm text-charcoal/70";
+
 export default async function AuditPackPage() {
   const data = await getAuditPackData();
   const allCriteria = data.sections.flatMap((s) => s.criteria);
 
+  // What the printed pack contains, in the order it's printed — each line
+  // jumps to that part of the preview below.
+  const contents = [
+    ...data.sections.map((s) => ({ href: `#pack-${s.id}`, label: `${s.code} — ${s.name}`, detail: `${s.criteria.length} ${s.criteria.length === 1 ? "criterion" : "criteria"}` })),
+    { href: "#pack-non-compliance", label: "Areas of self-identified non-compliance", detail: `${data.nonCompliant.length}` },
+    { href: "#pack-actions", label: "Corrective actions underway", detail: `${data.actionsUnderway.length}` },
+    { href: "#pack-unsure", label: "Items marked unsure", detail: `${data.unsure.length}` },
+    { href: "#pack-evidence", label: "Evidence index", detail: `${data.evidenceIndex.length} documents` },
+  ];
+
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-8 print:max-w-none">
-      <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
-        <div>
-          <h1 className="font-display text-2xl font-semibold text-ocean-950 md:text-3xl">
-            Beach Kids ERO Self-Audit Summary
-          </h1>
-          <p className="mt-1 text-sm text-ocean-500">Generated {formatDateTime(data.generatedAt)}</p>
-        </div>
-        <PrintButton />
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-8 print:max-w-none">
+      <div className="flex flex-col gap-5 print:hidden">
+        <PageHeader
+          title="Audit Pack"
+          description="A summary of the ERO self-audit, ready to print or save as a PDF for the review team."
+          actions={<PrintButton variant="primary" />}
+        />
+
+        <section aria-labelledby="pack-contents" className="card p-4 sm:p-5">
+          <h2 id="pack-contents" className="text-base font-semibold text-charcoal">
+            What this pack includes
+          </h2>
+          <p className="mt-1 text-sm text-charcoal/70">
+            Below is a preview of exactly what prints. To export it, choose <span className="font-medium text-charcoal">Print / Save as PDF</span> and
+            pick &ldquo;Save as PDF&rdquo; as the printer. It&apos;s built from current records each time you open this page.
+          </p>
+          <ol className="mt-3 grid grid-cols-1 gap-x-6 gap-y-1.5 text-sm sm:grid-cols-2">
+            {contents.map((c) => (
+              <li key={c.href} className="flex min-w-0 items-baseline justify-between gap-3">
+                <a href={c.href} className="min-w-0 font-medium text-lilac-700 [overflow-wrap:anywhere] underline-offset-4 hover:underline">
+                  {c.label}
+                </a>
+                <span className="shrink-0 tabular-nums text-charcoal/70">{c.detail}</span>
+              </li>
+            ))}
+          </ol>
+        </section>
+
+        <h2 className="text-sm font-semibold uppercase tracking-wide text-charcoal/70">Preview</h2>
+      </div>
+
+      {/* The printed pack starts here: its title and generated time print exactly as before. */}
+      <div>
+        <p className="text-2xl font-bold tracking-tight text-charcoal md:text-3xl" role="heading" aria-level={2}>
+          Beach Kids ERO Self-Audit Summary
+        </p>
+        <p className="mt-1 text-sm text-charcoal/70">Generated {formatDateTime(data.generatedAt)}</p>
       </div>
 
       {allCriteria.length === 0 && (
-        <div className="card border-ocean-200 bg-ocean-50/60 p-5 text-sm text-ocean-700">
+        <div className="card bg-lilac-50 p-5 text-sm text-charcoal">
           No ERO criteria are loaded yet — this pack will populate automatically once the official checklist has
           been seeded.
         </div>
       )}
 
       {data.sections.map((section) => (
-        <section key={section.id} className="break-inside-avoid">
-          <h2 className="mb-3 font-display text-lg font-semibold text-ocean-950">
+        <section key={section.id} id={`pack-${section.id}`} className="scroll-mt-24 break-inside-avoid">
+          <h2 className={H2}>
             {section.code} — {section.name}
           </h2>
           {section.criteria.length === 0 ? (
-            <p className="text-sm text-ocean-500">No criteria in this section.</p>
+            <p className={EMPTY}>No criteria in this section.</p>
           ) : (
             <div className="card overflow-x-auto">
               <table className="w-full min-w-[700px] text-left text-sm">
                 <thead>
-                  <tr className="border-b border-ocean-50 text-xs uppercase tracking-wide text-ocean-500">
+                  <tr className="border-b border-charcoal/10 text-xs uppercase tracking-wide text-charcoal/70">
                     <th className="px-4 py-3 font-medium">Criterion</th>
                     <th className="px-4 py-3 font-medium">Official requirement</th>
                     <th className="px-4 py-3 font-medium">Compliance</th>
@@ -56,23 +98,23 @@ export default async function AuditPackPage() {
                     <th className="px-4 py-3 font-medium">Open actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-ocean-50">
+                <tbody className="divide-y divide-charcoal/10">
                   {section.criteria.map((c) => (
                     <tr key={c.id}>
-                      <td className="px-4 py-3 font-medium text-ocean-900">{c.code}</td>
-                      <td className="max-w-md px-4 py-3 text-ocean-700">{c.official_requirement}</td>
+                      <td className="px-4 py-3 font-medium text-charcoal">{c.code}</td>
+                      <td className="max-w-md px-4 py-3 text-charcoal/80">{c.official_requirement}</td>
                       <td className="px-4 py-3">
-                        <StatusBadge tone={complianceTone(c.assessment.compliance_status)}>
+                        <StatusPill tone={complianceTone(c.assessment.compliance_status)}>
                           {COMPLIANCE_LABEL[c.assessment.compliance_status]}
-                        </StatusBadge>
+                        </StatusPill>
                       </td>
                       <td className="px-4 py-3">
-                        <StatusBadge tone={evidenceTone(c.assessment.evidence_status)}>
+                        <StatusPill tone={evidenceTone(c.assessment.evidence_status)}>
                           {EVIDENCE_STATUS_LABEL[c.assessment.evidence_status]}
-                        </StatusBadge>
+                        </StatusPill>
                       </td>
-                      <td className="px-4 py-3 text-ocean-700">{c.evidence_count}</td>
-                      <td className="px-4 py-3 text-ocean-700">{c.open_actions_count}</td>
+                      <td className="px-4 py-3 tabular-nums text-charcoal/80">{c.evidence_count}</td>
+                      <td className="px-4 py-3 tabular-nums text-charcoal/80">{c.open_actions_count}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -82,19 +124,17 @@ export default async function AuditPackPage() {
         </section>
       ))}
 
-      <section className="break-inside-avoid">
-        <h2 className="mb-3 font-display text-lg font-semibold text-ocean-950">
-          Areas of Self-Identified Non-Compliance
-        </h2>
+      <section id="pack-non-compliance" className="scroll-mt-24 break-inside-avoid">
+        <h2 className={H2}>Areas of Self-Identified Non-Compliance</h2>
         {data.nonCompliant.length === 0 ? (
-          <p className="text-sm text-ocean-500">None recorded.</p>
+          <p className={EMPTY}>None recorded.</p>
         ) : (
-          <ul className="card divide-y divide-ocean-50">
+          <ul className="card divide-y divide-charcoal/10">
             {data.nonCompliant.map((c) => (
               <li key={c.id} className="px-5 py-3">
-                <p className="text-sm font-medium text-ocean-950">{c.code} — {c.title}</p>
+                <p className="text-sm font-medium text-charcoal">{c.code} — {c.title}</p>
                 {c.assessment.management_notes && (
-                  <p className="mt-0.5 text-xs text-ocean-500">{c.assessment.management_notes}</p>
+                  <p className="mt-0.5 text-xs text-charcoal/70">{c.assessment.management_notes}</p>
                 )}
               </li>
             ))}
@@ -102,37 +142,37 @@ export default async function AuditPackPage() {
         )}
       </section>
 
-      <section className="break-inside-avoid">
-        <h2 className="mb-3 font-display text-lg font-semibold text-ocean-950">Corrective Actions Underway</h2>
+      <section id="pack-actions" className="scroll-mt-24 break-inside-avoid">
+        <h2 className={H2}>Corrective Actions Underway</h2>
         {data.actionsUnderway.length === 0 ? (
-          <p className="text-sm text-ocean-500">No open actions.</p>
+          <p className={EMPTY}>No open actions.</p>
         ) : (
-          <ul className="card divide-y divide-ocean-50">
+          <ul className="card divide-y divide-charcoal/10">
             {data.actionsUnderway.map((a) => (
               <li key={a.id} className="flex items-center justify-between gap-3 px-5 py-3">
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-medium text-ocean-950">
+                  <p className="text-sm font-medium text-charcoal">
                     {a.criterion_code} — {a.description}
                   </p>
-                  <p className="text-xs text-ocean-500">
+                  <p className="text-xs text-charcoal/70">
                     {a.responsible_person} · due {formatDate(a.due_date)}
                   </p>
                 </div>
-                <StatusBadge tone={priorityTone(a.priority)}>{ACTION_PRIORITY_LABEL[a.priority]}</StatusBadge>
+                <StatusPill tone={priorityTone(a.priority)}>{ACTION_PRIORITY_LABEL[a.priority]}</StatusPill>
               </li>
             ))}
           </ul>
         )}
       </section>
 
-      <section className="break-inside-avoid">
-        <h2 className="mb-3 font-display text-lg font-semibold text-ocean-950">Items Marked Unsure</h2>
+      <section id="pack-unsure" className="scroll-mt-24 break-inside-avoid">
+        <h2 className={H2}>Items Marked Unsure</h2>
         {data.unsure.length === 0 ? (
-          <p className="text-sm text-ocean-500">None recorded.</p>
+          <p className={EMPTY}>None recorded.</p>
         ) : (
-          <ul className="card divide-y divide-ocean-50">
+          <ul className="card divide-y divide-charcoal/10">
             {data.unsure.map((c) => (
-              <li key={c.id} className="px-5 py-3 text-sm font-medium text-ocean-950">
+              <li key={c.id} className="px-5 py-3 text-sm font-medium text-charcoal">
                 {c.code} — {c.title}
               </li>
             ))}
@@ -140,30 +180,30 @@ export default async function AuditPackPage() {
         )}
       </section>
 
-      <section className="break-inside-avoid">
-        <h2 className="mb-3 font-display text-lg font-semibold text-ocean-950">Evidence Index</h2>
+      <section id="pack-evidence" className="scroll-mt-24 break-inside-avoid">
+        <h2 className={H2}>Evidence Index</h2>
         {data.evidenceIndex.length === 0 ? (
-          <p className="text-sm text-ocean-500">No evidence uploaded yet.</p>
+          <p className={EMPTY}>No evidence uploaded yet.</p>
         ) : (
           <div className="card overflow-x-auto">
             <table className="w-full min-w-[600px] text-left text-sm">
               <thead>
-                <tr className="border-b border-ocean-50 text-xs uppercase tracking-wide text-ocean-500">
+                <tr className="border-b border-charcoal/10 text-xs uppercase tracking-wide text-charcoal/70">
                   <th className="px-4 py-3 font-medium">Title</th>
                   <th className="px-4 py-3 font-medium">Category</th>
                   <th className="px-4 py-3 font-medium">Linked criteria</th>
                   <th className="px-4 py-3 font-medium">Uploaded</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-ocean-50">
+              <tbody className="divide-y divide-charcoal/10">
                 {data.evidenceIndex.map((e) => (
                   <tr key={e.id}>
-                    <td className="px-4 py-3 text-ocean-900">{e.title}</td>
-                    <td className="px-4 py-3 text-ocean-700">{e.category ?? "—"}</td>
-                    <td className="px-4 py-3 text-ocean-700">
+                    <td className="px-4 py-3 text-charcoal [overflow-wrap:anywhere]">{e.title}</td>
+                    <td className="px-4 py-3 text-charcoal/80">{e.category ?? "—"}</td>
+                    <td className="px-4 py-3 text-charcoal/80">
                       {e.linked_criteria.map((l) => l.code).join(", ") || "—"}
                     </td>
-                    <td className="px-4 py-3 text-ocean-700">{formatDate(e.uploaded_at)}</td>
+                    <td className="px-4 py-3 text-charcoal/80">{formatDate(e.uploaded_at)}</td>
                   </tr>
                 ))}
               </tbody>

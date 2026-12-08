@@ -17,8 +17,8 @@ export function YesNoField({
 
   return (
     <div>
-      <label className="label">{label}</label>
-      <div className="flex gap-1.5">
+      <p className="label" id={`${name}-label`}>{label}</p>
+      <div role="radiogroup" aria-labelledby={`${name}-label`} className="flex gap-1.5">
         {[
           { value: "", text: "Not recorded" },
           { value: "yes", text: "Yes" },
@@ -26,7 +26,7 @@ export function YesNoField({
         ].map((opt) => (
           <label
             key={opt.value || "blank"}
-            className="flex-1 cursor-pointer rounded-lg border border-charcoal/10 px-2 py-1.5 text-center text-xs font-medium text-charcoal/60 transition-colors has-[:checked]:border-burgundy-300 has-[:checked]:bg-burgundy-50 has-[:checked]:text-burgundy-700"
+            className="flex min-h-[40px] flex-1 cursor-pointer items-center justify-center rounded-xl border border-charcoal/15 bg-white px-2 text-center text-sm font-medium text-charcoal/70 transition-colors has-[:checked]:border-charcoal has-[:checked]:bg-lilac-100 has-[:checked]:text-charcoal has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-charcoal/30"
           >
             <input type="radio" name={name} value={opt.value} defaultChecked={defaultOption === opt.value} className="sr-only" />
             {opt.text}

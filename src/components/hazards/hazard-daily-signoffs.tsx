@@ -3,7 +3,7 @@
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { updateHazardCheckDailySignoff } from "@/lib/actions/hazard-checks";
-import { StatusBadge } from "@/components/status-badge";
+import { StatusPill } from "@/components/ui/status-pill";
 import type { HazardCheckDailySignoff, StaffMember } from "@/lib/types";
 
 function weekdayLabel(dateStr: string): string {
@@ -51,7 +51,7 @@ function DailySignoffRow({ signoff, staff }: { signoff: HazardCheckDailySignoff;
       id={`day-${signoff.check_date}`}
       data-signoff-form
       onSubmit={handleSubmit}
-      className="flex scroll-mt-20 flex-col gap-3 rounded-lg border border-charcoal/10 p-3 sm:flex-row sm:items-end sm:justify-between target:border-burgundy-300 target:ring-2 target:ring-burgundy-200"
+      className="flex scroll-mt-20 flex-col gap-3 rounded-lg border border-charcoal/10 p-3 sm:flex-row sm:items-end sm:justify-between target:border-lilac-400 target:ring-2 target:ring-lilac-200"
     >
       <div className="shrink-0 sm:w-32">
         <p className="text-sm font-medium text-charcoal">{weekdayLabel(signoff.check_date)}</p>
@@ -93,7 +93,7 @@ function DailySignoffRow({ signoff, staff }: { signoff: HazardCheckDailySignoff;
           Signed off
         </label>
         <div className="flex items-center gap-2">
-          {saved && !error && <StatusBadge tone="ready">Saved</StatusBadge>}
+          {saved && !error && <StatusPill tone="ready">Saved</StatusPill>}
           <button type="submit" disabled={pending} className="btn-secondary text-xs">
             {pending ? "Saving…" : "Save"}
           </button>
@@ -130,7 +130,7 @@ export function HazardDailySignoffs({ signoffs, staff }: { signoffs: HazardCheck
   return (
     <div className="flex flex-col gap-2">
       <div className="-mb-1 flex justify-end">
-        <button type="button" onClick={tickAllSignedOff} className="text-xs font-medium text-burgundy-600 hover:underline">
+        <button type="button" onClick={tickAllSignedOff} className="text-xs font-medium text-lilac-700 hover:underline">
           Tick all days as signed off
         </button>
       </div>

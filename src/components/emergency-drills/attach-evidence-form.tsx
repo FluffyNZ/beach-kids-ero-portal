@@ -41,10 +41,10 @@ export function AttachEvidenceForm({ drillId }: { drillId: string }) {
           type="file"
           required
           accept=".pdf"
-          className="input file:mr-3 file:rounded-lg file:border-0 file:bg-ocean-100 file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-ocean-700"
+          className="input file:mr-3 file:rounded-lg file:border-0 file:bg-lilac-100 file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-charcoal"
         />
       </div>
-      {error && <p className="rounded-lg bg-status-actionBg px-3 py-2 text-sm text-status-action">{error}</p>}
+      {error && <p role="alert" className="rounded-xl bg-status-actionBg px-3.5 py-2.5 text-sm text-charcoal">{error}</p>}
       <div className="flex justify-end">
         <button type="submit" disabled={pending} className="btn-primary">
           {pending ? "Filing…" : "File as evidence"}

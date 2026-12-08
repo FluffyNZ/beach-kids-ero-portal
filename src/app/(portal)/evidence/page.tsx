@@ -3,7 +3,8 @@ import { getDeadlineAlert } from "@/lib/evidence-deadline";
 import { EvidenceSearchBar } from "@/components/evidence/search-bar";
 import { EvidenceTable } from "@/components/evidence/evidence-table";
 import { UploadEvidenceButton } from "@/components/evidence/upload-button";
-import { StatTile } from "@/components/dashboard/stat-tile";
+import { PageHeader } from "@/components/ui/page-header";
+import { cn } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -28,28 +29,43 @@ export default async function EvidenceLibraryPage({
     return d !== undefined && d > 60 && d <= 90;
   }).length;
 
-  return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-6">
-      <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
-        <div>
-          <h1 className="font-display text-2xl font-semibold text-ocean-950 md:text-3xl">Evidence Library</h1>
-          <p className="mt-1 text-sm text-ocean-500">
-            Uploaded once, linked to as many ERO criteria as needed.
-          </p>
-        </div>
-        <UploadEvidenceButton />
-      </div>
+  const figures = [
+    { label: "Expired", value: expired, dot: "bg-status-action" },
+    { label: "Due within 30 days", value: due30, dot: "bg-status-action" },
+    { label: "Due in 31–60 days", value: due60, dot: "bg-status-attention" },
+    { label: "Due in 61–90 days", value: due90, dot: "bg-status-attention" },
+  ];
+  const filtered = Boolean(searchParams.q || searchParams.category);
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <StatTile label="Expired" value={expired} tone="action" />
-        <StatTile label="Due within 30 days" value={due30} tone="action" />
-        <StatTile label="Due within 60 days" value={due60} tone="attention" />
-        <StatTile label="Due within 90 days" value={due90} tone="attention" />
-      </div>
+  return (
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
+      <PageHeader
+        title="Evidence Library"
+        description="Uploaded once, linked to as many ERO criteria as needed."
+        actions={<UploadEvidenceButton />}
+      />
+
+      <section aria-labelledby="evidence-dates" className="card p-4 sm:p-5">
+        <h2 id="evidence-dates" className="text-sm font-semibold text-charcoal">
+          Review and expiry dates
+          {filtered && <span className="font-normal text-charcoal/70"> · in these results</span>}
+        </h2>
+        <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
+          {figures.map((f) => (
+            <div key={f.label} className="min-w-0">
+              <dt className="flex items-center gap-1.5 text-xs text-charcoal/70">
+                <span aria-hidden="true" className={cn("h-1.5 w-1.5 shrink-0 rounded-full", f.value > 0 ? f.dot : "bg-charcoal/25")} />
+                {f.label}
+              </dt>
+              <dd className="mt-0.5 text-2xl font-bold tabular-nums tracking-tight text-charcoal">{f.value}</dd>
+            </div>
+          ))}
+        </dl>
+      </section>
 
       <EvidenceSearchBar />
 
-      <EvidenceTable evidence={evidence} />
+      <EvidenceTable evidence={evidence} filtered={filtered} />
     </div>
   );
 }

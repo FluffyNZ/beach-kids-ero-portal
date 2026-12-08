@@ -12,6 +12,7 @@ import { HazardEvidencePhoto } from "@/components/hazards/hazard-evidence-photo"
 import { Breadcrumb, DayStatePill, SectionHeading } from "@/components/health-safety/hs-ui";
 import { HazardList } from "@/components/health-safety/hazard-list";
 import { WeekSignoff } from "@/components/health-safety/week-signoff";
+import { WeekBeingViewed } from "@/components/health-safety/week-being-viewed";
 
 export const dynamic = "force-dynamic";
 
@@ -32,7 +33,10 @@ export default async function WeeklyChartPage({ params }: { params: { id: string
           { label: `Week of ${shortDay(week.weekStart, week.today)}` },
         ]}
       />
-      <PageHeader title={`${week.room.name} — week of ${shortDay(week.weekStart, week.today)}`} description={`Monday to Friday, ${shortDay(week.weekStart, week.today)} – ${shortDay(week.friday, week.today)}`} />
+      <div className="flex flex-col gap-2">
+        <PageHeader title={`${week.room.name} — week of ${shortDay(week.weekStart, week.today)}`} description={`Monday to Friday, ${shortDay(week.weekStart, week.today)} – ${shortDay(week.friday, week.today)}`} />
+        <WeekBeingViewed date={week.weekStart} today={week.today} />
+      </div>
 
       <section aria-labelledby="days" className="flex flex-col gap-2.5">
         <SectionHeading id="days">Daily checks</SectionHeading>

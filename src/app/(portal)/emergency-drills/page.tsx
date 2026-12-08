@@ -1,6 +1,9 @@
 import Link from "next/link";
 import { getDrillRegister } from "@/lib/data/emergency-drills";
-import { StatusBadge } from "@/components/status-badge";
+import { StatusPill } from "@/components/ui/status-pill";
+import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Breadcrumb } from "@/components/health-safety/hs-ui";
 import { PlusIcon, ChevronRightIcon } from "@/components/icons";
 import { EMERGENCY_DRILL_TYPE_LABEL } from "@/lib/constants";
 import { getDeadlineAlert } from "@/lib/evidence-deadline";
@@ -16,35 +19,25 @@ export default async function EmergencyDrillsPage() {
   const canLog = register.ok || register.error.kind !== "not_set_up";
 
   return (
-    <div className="mx-auto flex max-w-4xl flex-col gap-6">
-      <nav className="flex flex-wrap items-center gap-1.5 text-sm text-ocean-500">
-        <Link href="/checklist/HS8" className="hover:text-ocean-700">
-          HS8 — Emergency Drills
-        </Link>
-        <ChevronRightIcon className="h-3.5 w-3.5" />
-        <span className="font-medium text-ocean-800">Emergency Drill Register</span>
-      </nav>
+    <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
+      <Breadcrumb items={[{ href: "/checklist/HS8", label: "HS8 — Emergency Drills" }, { label: "Emergency Drill Register" }]} />
 
-      <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
-        <div>
-          <h1 className="font-display text-2xl font-semibold text-ocean-950 md:text-3xl">
-            Emergency Drill Register
-          </h1>
-          <p className="mt-1 text-sm text-ocean-500">
-            A running record of every drill carried out, kept every 3 months. Each one can be printed and filed
-            as evidence against HS8.
-          </p>
-        </div>
-        {canLog && (
-          <Link href="/emergency-drills/new" className="btn-primary">
-            <PlusIcon className="h-4 w-4" />
-            Log a drill
-          </Link>
-        )}
-      </div>
+      <PageHeader
+        title="Emergency Drill Register"
+        description="A running record of every drill carried out, kept every 3 months. Each one can be printed and filed as evidence against HS8."
+        actions={
+          canLog ? (
+            <Link href="/emergency-drills/new" className="btn-primary">
+              <PlusIcon className="h-4 w-4" />
+              Log a drill
+            </Link>
+          ) : undefined
+        }
+      />
 
+      {/* A failed load is shown as an error, never as an empty register. */}
       {!register.ok && (
-        <div role="alert" className="card flex flex-col gap-1 border-status-action/40 bg-status-actionBg p-5">
+        <div role="alert" data-drills-state="error" className="card flex flex-col gap-1 border-status-action/40 bg-status-actionBg p-5">
           <h2 className="text-sm font-semibold text-charcoal">{register.error.message}</h2>
           <p className="text-sm text-charcoal">
             {register.error.kind === "not_set_up"
@@ -55,51 +48,61 @@ export default async function EmergencyDrillsPage() {
       )}
 
       {nextDue && (
-      <div className="card flex flex-col gap-1 p-5">
-        <h2 className="text-xs font-semibold uppercase tracking-wide text-ocean-500">Next drill due</h2>
-        {nextDue.lastDrillDate ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <p className="text-sm text-ocean-700">
-              Last drill {formatDate(nextDue.lastDrillDate)} · next due {formatDate(nextDue.nextDueDate)}
-            </p>
-            {dueAlert && <StatusBadge tone={dueAlert.tone}>{dueAlert.label}</StatusBadge>}
-          </div>
-        ) : (
-          <p className="text-sm text-ocean-500">No drills logged yet — one is due now.</p>
-        )}
-      </div>
+        <section aria-labelledby="next-due" className="card flex flex-col gap-1.5 p-4 sm:p-5">
+          <h2 id="next-due" className="text-base font-semibold text-charcoal">
+            Next drill due
+          </h2>
+          {nextDue.lastDrillDate ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-sm text-charcoal/80">
+                Last drill {formatDate(nextDue.lastDrillDate)} · next due {formatDate(nextDue.nextDueDate)}
+              </p>
+              {dueAlert && <StatusPill tone={dueAlert.tone}>{dueAlert.label}</StatusPill>}
+            </div>
+          ) : (
+            <p className="text-sm text-charcoal/80">No drills logged yet — one is due now.</p>
+          )}
+        </section>
       )}
 
-      {!register.ok ? null : drills.length === 0 ? (
-        <div className="card p-6 text-center text-sm text-ocean-500">
-          No drills logged yet. Use &quot;Log a drill&quot; after your next one to start the register.
-        </div>
-      ) : (
-        <ul className="card divide-y divide-ocean-50">
-          {drills.map((d) => (
-            <li key={d.id}>
-              <Link
-                href={`/emergency-drills/${d.id}`}
-                className="flex items-center justify-between gap-3 px-5 py-3.5 transition-colors hover:bg-ocean-50/60"
-              >
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium text-ocean-950">
-                    {EMERGENCY_DRILL_TYPE_LABEL[d.drill_type]} — {formatDate(d.drill_date)}
-                  </p>
-                  <p className="truncate text-xs text-ocean-500">
-                    {d.conducted_by ? `Conducted by ${d.conducted_by}` : "Conducted by —"}
-                  </p>
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  <StatusBadge tone={d.evidence_id ? "ready" : "attention"}>
-                    {d.evidence_id ? "Filed as evidence" : "Not yet filed"}
-                  </StatusBadge>
-                  <ChevronRightIcon className="h-4 w-4 text-ocean-300" />
-                </div>
-              </Link>
-            </li>
-          ))}
-        </ul>
+      {register.ok && (
+        <section aria-labelledby="drill-history" className="flex flex-col gap-2.5">
+          <h2 id="drill-history" className="text-lg font-semibold text-charcoal">
+            Drill history
+            {drills.length > 0 && <span className="ml-2 text-sm font-normal text-charcoal/70">{drills.length} logged</span>}
+          </h2>
+          {drills.length === 0 ? (
+            <div className="card" data-drills-state="empty">
+              <EmptyState title="No drills logged yet" description="Use Log a drill after your next one to start the register." />
+            </div>
+          ) : (
+            <ul aria-label="Drills" className="card divide-y divide-charcoal/10 overflow-hidden">
+              {drills.map((d) => (
+                <li key={d.id}>
+                  <Link
+                    href={`/emergency-drills/${d.id}`}
+                    className="flex items-center gap-3 px-4 py-3.5 transition-colors hover:bg-lilac-50/60 focus-visible:bg-lilac-50 focus-visible:outline-none sm:px-5"
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-semibold text-charcoal">
+                        {EMERGENCY_DRILL_TYPE_LABEL[d.drill_type]} — {formatDate(d.drill_date)}
+                      </span>
+                      <span className="mt-0.5 block text-sm text-charcoal/70">
+                        {d.conducted_by ? `Conducted by ${d.conducted_by}` : "Conducted by —"}
+                      </span>
+                      <span className="mt-1.5 flex">
+                        <StatusPill tone={d.evidence_id ? "ready" : "attention"}>
+                          {d.evidence_id ? "Filed as evidence" : "Not yet filed"}
+                        </StatusPill>
+                      </span>
+                    </span>
+                    <ChevronRightIcon className="h-4 w-4 shrink-0 text-charcoal/40" />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       )}
     </div>
   );

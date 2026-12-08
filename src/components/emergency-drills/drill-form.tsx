@@ -32,7 +32,9 @@ export function DrillForm() {
   }
 
   return (
-    <form ref={formRef} onSubmit={handleSubmit} className="flex flex-col gap-5">
+    <form ref={formRef} onSubmit={handleSubmit} className="flex flex-col gap-6">
+      <fieldset className="flex flex-col gap-4">
+      <legend className="mb-3 text-base font-semibold text-charcoal">The drill</legend>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div>
           <label className="label" htmlFor="drill_type">
@@ -57,6 +59,10 @@ export function DrillForm() {
         </div>
       </div>
 
+      </fieldset>
+
+      <fieldset className="flex flex-col gap-4 border-t border-charcoal/10 pt-5">
+      <legend className="mb-3 text-base font-semibold text-charcoal">Who took part</legend>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <div>
           <label className="label" htmlFor="duration_minutes">
@@ -78,18 +84,18 @@ export function DrillForm() {
         </div>
       </div>
 
-      <label className="flex w-fit items-center gap-2 text-sm font-medium text-ocean-900">
+      <label className="flex min-h-[44px] w-fit cursor-pointer items-center gap-2.5 rounded-xl border border-charcoal/15 px-3.5 text-sm font-medium text-charcoal has-[:checked]:border-charcoal has-[:checked]:bg-lilac-100">
         <input
           type="checkbox"
           name="children_involved"
-          className="h-4 w-4 rounded border-ocean-300 text-ocean-600 focus:ring-ocean-500"
+          className="h-4 w-4 rounded border-charcoal/30 accent-charcoal"
           checked={childrenInvolved}
           onChange={(e) => setChildrenInvolved(e.target.checked)}
         />
         Children took part in this drill
       </label>
       {!childrenInvolved && (
-        <p className="-mt-3 text-xs text-ocean-500">
+        <p className="-mt-2 text-sm text-charcoal/70">
           Lockdown drills are often practised by staff only, without children present — that&apos;s expected and
           doesn&apos;t need an explanation here.
         </p>
@@ -110,6 +116,10 @@ export function DrillForm() {
         </div>
       </div>
 
+      </fieldset>
+
+      <fieldset className="flex flex-col gap-4 border-t border-charcoal/10 pt-5">
+      <legend className="mb-3 text-base font-semibold text-charcoal">How it went</legend>
       <div>
         <label className="label" htmlFor="what_happened">
           What happened
@@ -149,10 +159,12 @@ export function DrillForm() {
         />
       </div>
 
-      {error && <p className="rounded-lg bg-status-actionBg px-3 py-2 text-sm text-status-action">{error}</p>}
+      </fieldset>
 
-      <div className="flex justify-end gap-2 pt-1">
-        <button type="button" onClick={() => router.push("/emergency-drills")} className="btn-ghost">
+      {error && <p role="alert" className="rounded-xl bg-status-actionBg px-3.5 py-2.5 text-sm text-charcoal">{error}</p>}
+
+      <div className="flex flex-wrap justify-end gap-2 border-t border-charcoal/10 pt-4">
+        <button type="button" onClick={() => router.push("/emergency-drills")} className="btn-secondary">
           Cancel
         </button>
         <button type="submit" disabled={pending} className="btn-primary">

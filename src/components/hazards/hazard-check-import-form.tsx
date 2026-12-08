@@ -8,6 +8,8 @@ import {
 import { createMinimalStaffProfile } from "@/lib/actions/staff";
 import { HAZARD_CATEGORY_LABEL } from "@/lib/constants";
 import { randomId } from "@/lib/utils";
+import { nzToday } from "@/lib/health-safety/dates";
+import { WeekBeingViewed } from "@/components/health-safety/week-being-viewed";
 import { DEFAULT_STAFF_QUALIFICATION } from "@/lib/types";
 import type {
   HazardCheckCategory,
@@ -296,6 +298,7 @@ export function HazardCheckImportForm({
             onChange={(e) => setCheckDate(e.target.value)}
             className="input"
           />
+          <WeekBeingViewed date={checkDate} today={nzToday()} className="mt-2" />
         </div>
       </div>
 
@@ -308,7 +311,7 @@ export function HazardCheckImportForm({
             </p>
           )}
           <div className="flex justify-end gap-3">
-            <button type="button" onClick={() => setAllChecked(true)} className="text-xs font-medium text-burgundy-600 hover:underline">
+            <button type="button" onClick={() => setAllChecked(true)} className="text-xs font-medium text-lilac-700 hover:underline">
               Tick all
             </button>
             <button type="button" onClick={() => setAllChecked(false)} className="text-xs font-medium text-charcoal/50 hover:underline">
@@ -324,7 +327,7 @@ export function HazardCheckImportForm({
                 {(itemsByCategory.get(category) ?? []).map((item) => (
                   <label
                     key={item.item_text}
-                    className="flex items-start gap-2.5 rounded-lg border border-transparent px-2 py-1.5 text-sm text-charcoal hover:bg-sand-50"
+                    className="flex items-start gap-2.5 rounded-lg border border-transparent px-2 py-1.5 text-sm text-charcoal hover:bg-lilac-50"
                   >
                     <input
                       type="checkbox"
@@ -378,7 +381,7 @@ export function HazardCheckImportForm({
           <button
             type="button"
             onClick={addLogEntry}
-            className="self-start text-sm font-medium text-burgundy-600 hover:underline"
+            className="self-start text-sm font-medium text-lilac-700 hover:underline"
           >
             + Log a hazard
           </button>
@@ -415,7 +418,7 @@ export function HazardCheckImportForm({
                       <button
                         key={m.id}
                         type="button"
-                        className="badge bg-sand-100 hover:bg-sand-200"
+                        className="badge bg-lilac-100 text-charcoal hover:bg-lilac-200"
                         onClick={() => setStaffId(m.id)}
                       >
                         {m.full_name}
@@ -441,7 +444,7 @@ export function HazardCheckImportForm({
                     <button
                       type="button"
                       disabled={creatingStaff || !staffNameInput.trim()}
-                      className="font-medium text-burgundy-600 hover:underline disabled:opacity-50"
+                      className="font-medium text-lilac-700 hover:underline disabled:opacity-50"
                       onClick={handleCreateStaff}
                     >
                       {creatingStaff ? "Creating…" : `Create a profile for "${staffNameInput.trim() || "…"}"?`}

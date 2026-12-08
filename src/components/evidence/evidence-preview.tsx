@@ -32,7 +32,7 @@ export function EvidencePreview({
 
   if (loading) {
     return (
-      <div className="flex h-56 items-center justify-center rounded-xl border border-ocean-100 bg-ocean-50/40 text-sm text-ocean-400">
+      <div className="flex h-56 items-center justify-center rounded-xl border border-charcoal/10 bg-canvas text-sm text-charcoal/70">
         Loading preview…
       </div>
     );
@@ -40,7 +40,7 @@ export function EvidencePreview({
 
   if (!url) {
     return (
-      <div className="flex h-32 items-center justify-center rounded-xl border border-ocean-100 bg-ocean-50/40 text-sm text-ocean-400">
+      <div className="flex h-32 items-center justify-center rounded-xl border border-charcoal/10 bg-canvas text-sm text-charcoal/70">
         Preview not available.
       </div>
     );
@@ -51,7 +51,7 @@ export function EvidencePreview({
 
   if (isImage) {
     return (
-      <div className="flex items-center justify-center overflow-hidden rounded-xl border border-ocean-100 bg-ocean-50/40">
+      <div className="flex items-center justify-center overflow-hidden rounded-xl border border-charcoal/10 bg-canvas">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={url} alt={filename} className="max-h-[420px] w-full object-contain" />
       </div>
@@ -59,13 +59,13 @@ export function EvidencePreview({
   }
 
   if (isPdf) {
-    return <iframe src={url} title={filename} className="h-[480px] w-full rounded-xl border border-ocean-100" />;
+    return <iframe src={url} title={filename} className="h-[480px] w-full rounded-xl border border-charcoal/10" />;
   }
 
   return (
-    <div className="flex flex-col items-center gap-2 rounded-xl border border-ocean-100 bg-ocean-50/40 p-6 text-center text-sm text-ocean-500">
-      <p>This file type can&apos;t be shown inline here — {filename}</p>
-      <a href={url} target="_blank" rel="noopener noreferrer" className="font-medium text-ocean-700 underline">
+    <div className="flex flex-col items-center gap-2 rounded-xl border border-charcoal/10 bg-canvas p-6 text-center text-sm text-charcoal/70">
+      <p className="[overflow-wrap:anywhere]">This file type can&apos;t be shown inline here — {filename}</p>
+      <a href={url} target="_blank" rel="noopener noreferrer" className="font-medium text-lilac-700 underline">
         Open in a new tab instead
       </a>
     </div>

@@ -34,10 +34,10 @@ export function ChildSelect({
   return (
     <div className="flex flex-col gap-3">
       {selected && (
-        <div className="flex items-center gap-2 rounded-lg border border-burgundy-200 bg-burgundy-50 p-2">
+        <div className="flex items-center gap-2 rounded-lg border border-charcoal bg-lilac-100 p-2">
           <ChildAvatar fullName={selected.full_name} roomColor={selected.room_color} photoUrl={selected.photo_url} size="md" />
           <span className="text-sm font-medium text-charcoal">{selected.full_name}</span>
-          {selected.status === "left" && <span className="badge bg-sand-100 text-charcoal/50">Left</span>}
+          {selected.status === "left" && <span className="badge bg-charcoal/[0.06] text-charcoal/70">Left</span>}
         </div>
       )}
 
@@ -50,7 +50,7 @@ export function ChildSelect({
               key={key}
               type="button"
               onClick={() => setRoomFilter(key)}
-              className={active ? "badge bg-charcoal text-white" : "badge bg-sand-100 text-charcoal/60 hover:bg-sand-200"}
+              className={active ? "badge bg-charcoal text-white" : "badge bg-charcoal/[0.06] text-charcoal/70 hover:bg-lilac-100"}
             >
               {room ? room.name : "All Children"}
             </button>
@@ -76,7 +76,7 @@ export function ChildSelect({
               type="button"
               onClick={() => onChange(c.id)}
               className={`flex items-center gap-2 rounded-lg border p-2 text-left transition-colors ${
-                isSelected ? "border-burgundy-300 bg-burgundy-50" : "border-transparent hover:bg-sand-50"
+                isSelected ? "border-charcoal bg-lilac-100" : "border-transparent hover:bg-lilac-50"
               }`}
             >
               <ChildAvatar fullName={c.full_name} roomColor={c.room_color} photoUrl={c.photo_url} size="md" />

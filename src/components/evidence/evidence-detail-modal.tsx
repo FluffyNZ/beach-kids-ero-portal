@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import Link from "next/link";
 import { Modal } from "@/components/ui/modal";
-import { StatusBadge } from "@/components/status-badge";
+import { StatusPill } from "@/components/ui/status-pill";
 import { EyeIcon, DownloadIcon, TrashIcon } from "@/components/icons";
 import { updateEvidenceDetails, unlinkEvidenceFromCriterion, getSignedUrlForEvidence } from "@/lib/actions/evidence";
 import { getDeadlineAlert } from "@/lib/evidence-deadline";
@@ -59,14 +59,18 @@ export function EvidenceDetailModal({
   return (
     <Modal open={open} onClose={onClose} title="Evidence details" size="lg">
       <div className="flex flex-col gap-4">
-        <div className="flex items-center justify-between gap-3">
-          <p className="truncate text-xs text-ocean-500">{evidence.original_filename} · {formatFileSize(evidence.file_size_bytes)}</p>
-          <div className="flex shrink-0 gap-1">
-            <button type="button" className="rounded-lg p-2 text-ocean-500 hover:bg-ocean-50" title="Open in new tab" onClick={() => openFile(false)}>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+          <p className="min-w-0 text-sm text-charcoal/70 [overflow-wrap:anywhere]">
+            <span className="font-medium text-charcoal">{evidence.original_filename}</span> · {formatFileSize(evidence.file_size_bytes)}
+          </p>
+          <div className="flex shrink-0 flex-wrap gap-2">
+            <button type="button" className="btn-secondary min-h-[40px] px-3 py-1.5" onClick={() => openFile(false)}>
               <EyeIcon className="h-4 w-4" />
+              Open in new tab
             </button>
-            <button type="button" className="rounded-lg p-2 text-ocean-500 hover:bg-ocean-50" title="Download" onClick={() => openFile(true)}>
+            <button type="button" className="btn-secondary min-h-[40px] px-3 py-1.5" onClick={() => openFile(true)}>
               <DownloadIcon className="h-4 w-4" />
+              Download
             </button>
           </div>
         </div>
@@ -77,7 +81,7 @@ export function EvidenceDetailModal({
           filename={evidence.original_filename}
         />
 
-        {alert && <StatusBadge tone={alert.tone}>{alert.label}</StatusBadge>}
+        {alert && <StatusPill tone={alert.tone} className="self-start">{alert.label}</StatusPill>}
 
         <div>
           <label className="label">Title</label>
@@ -99,7 +103,7 @@ export function EvidenceDetailModal({
           <textarea className="input min-h-[60px]" value={description} onChange={(e) => { setDescription(e.target.value); setSaved(false); }} />
         </div>
 
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div>
             <label className="label">Document date</label>
             <input type="date" className="input" value={documentDate} onChange={(e) => { setDocumentDate(e.target.value); setSaved(false); }} />
@@ -144,20 +148,21 @@ export function EvidenceDetailModal({
         </div>
 
         <div>
-          <h3 className="label mb-2">Linked ERO criteria</h3>
+          <h3 className="mb-2 text-sm font-semibold text-charcoal">Linked ERO criteria</h3>
           {evidence.linked_criteria.length === 0 ? (
-            <p className="text-sm text-ocean-500">Not linked to any criterion yet.</p>
+            <p className="text-sm text-charcoal/70">Not linked to any criterion yet.</p>
           ) : (
             <ul className="flex flex-col gap-1.5">
               {evidence.linked_criteria.map((l) => (
-                <li key={l.link_id} className="flex items-center justify-between gap-2 rounded-lg border border-ocean-100 px-3 py-2">
-                  <Link href={`/checklist/${l.code}`} className="truncate text-sm text-ocean-800 hover:underline">
+                <li key={l.link_id} className="flex items-center justify-between gap-2 rounded-xl border border-charcoal/10 px-3 py-2">
+                  <Link href={`/checklist/${l.code}`} className="min-w-0 text-sm text-charcoal [overflow-wrap:anywhere] hover:underline">
                     {l.code} — {l.title}
                   </Link>
                   <button
                     type="button"
-                    className="shrink-0 rounded p-1 text-ocean-300 hover:text-status-action"
+                    className="shrink-0 rounded-lg p-2 text-charcoal/50 hover:bg-charcoal/5 hover:text-status-action"
                     title="Remove link (keeps the original evidence)"
+                    aria-label={`Remove link to ${l.code} (keeps the original evidence)`}
                     onClick={() => startTransition(() => unlinkEvidenceFromCriterion(l.link_id, l.code))}
                   >
                     <TrashIcon className="h-4 w-4" />
@@ -168,7 +173,7 @@ export function EvidenceDetailModal({
           )}
         </div>
 
-        <p className="text-xs text-ocean-400">
+        <p className="text-xs text-charcoal/70">
           Uploaded {formatDate(evidence.uploaded_at)}{evidence.uploaded_by_name ? ` by ${evidence.uploaded_by_name}` : ""}
         </p>
       </div>

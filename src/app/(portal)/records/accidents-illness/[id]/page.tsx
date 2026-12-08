@@ -6,7 +6,8 @@ import { getRosterRooms } from "@/lib/data/roster";
 import { getStaffList } from "@/lib/data/staff";
 import { RecordForm } from "@/components/accident-illness/record-form";
 import { EvidencePhoto } from "@/components/accident-illness/evidence-photo";
-import { ChevronRightIcon } from "@/components/icons";
+import { PageHeader } from "@/components/ui/page-header";
+import { Breadcrumb } from "@/components/health-safety/hs-ui";
 import { formatShortDate } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -23,33 +24,35 @@ export default async function AccidentIllnessRecordPage({ params }: { params: { 
 
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-6">
-      <nav className="flex flex-wrap items-center gap-1.5 text-sm text-charcoal/50">
-        <Link href="/records/accidents-illness" className="hover:text-charcoal">
-          Accident &amp; Illness Records
-        </Link>
-        <ChevronRightIcon className="h-3.5 w-3.5" />
-        <span className="font-medium text-charcoal">{record.child_name}</span>
-      </nav>
+      <Breadcrumb
+        items={[
+          { href: "/records", label: "Health & Safety" },
+          { href: "/records/accidents-illness", label: "Accidents & illness" },
+          { label: record.child_name },
+        ]}
+      />
 
-      <div>
-        <h1 className="font-display text-2xl font-bold text-charcoal md:text-3xl">{record.child_name}</h1>
-        <p className="mt-1 text-sm text-charcoal/60">
-          {formatShortDate(record.incident_date)} ·{" "}
-          <Link href={`/children/${record.child_id}`} className="text-burgundy-600 hover:underline">
+      <PageHeader
+        title={record.child_name}
+        description={`Accident & illness record · ${formatShortDate(record.incident_date)}`}
+        actions={
+          <Link href={`/children/${record.child_id}`} className="btn-secondary">
             View child profile
           </Link>
-        </p>
-      </div>
+        }
+      />
 
-      <section className="card p-5">
-        <h2 className="mb-3 text-xs font-semibold uppercase tracking-wide text-charcoal/50">
+      <section aria-labelledby="ai-form-photo" className="card p-4 sm:p-5">
+        <h2 id="ai-form-photo" className="mb-3 text-base font-semibold text-charcoal">
           Signed paper form
         </h2>
         <EvidencePhoto recordId={record.id} photoUrl={record.evidencePhotoUrl} />
       </section>
 
-      <section className="card p-5">
-        <h2 className="mb-3 text-xs font-semibold uppercase tracking-wide text-charcoal/50">Record details</h2>
+      <section aria-labelledby="ai-details" className="card p-4 sm:p-5">
+        <h2 id="ai-details" className="mb-3 text-base font-semibold text-charcoal">
+          Record details
+        </h2>
         <RecordForm record={record} allChildren={allChildren} rooms={rooms} staff={staff} />
       </section>
     </div>

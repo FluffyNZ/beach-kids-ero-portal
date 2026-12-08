@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { StatusBadge } from "@/components/status-badge";
+import { StatusPill } from "@/components/ui/status-pill";
+import { EmptyState } from "@/components/ui/empty-state";
 import { EyeIcon, DownloadIcon } from "@/components/icons";
 import { getSignedUrlForEvidence } from "@/lib/actions/evidence";
 import { getDeadlineAlert } from "@/lib/evidence-deadline";
@@ -9,86 +10,86 @@ import { formatDate, formatFileSize } from "@/lib/utils";
 import { EvidenceDetailModal } from "./evidence-detail-modal";
 import type { EvidenceItem } from "@/lib/types";
 
-export function EvidenceTable({ evidence }: { evidence: EvidenceItem[] }) {
+/** The library list: each document's title first (wrapping rather than
+ * cut off, so long filenames stay readable on a phone), then the criteria
+ * it's linked to, then its Preview / Download / Details actions as labelled
+ * buttons. Details opens the same editor as before. */
+export function EvidenceTable({ evidence, filtered = false }: { evidence: EvidenceItem[]; filtered?: boolean }) {
   const [selected, setSelected] = useState<EvidenceItem | null>(null);
 
-  async function openFile(e: React.MouseEvent, storagePath: string, download: boolean) {
-    e.stopPropagation();
+  async function openFile(storagePath: string, download: boolean) {
     const url = await getSignedUrlForEvidence(storagePath, download);
     if (url) window.open(url, "_blank", "noopener,noreferrer");
   }
 
   if (evidence.length === 0) {
     return (
-      <div className="card p-10 text-center text-sm text-ocean-500">
-        No evidence found. Try a different search, or upload a new document.
+      <div className="card">
+        <EmptyState
+          title={filtered ? "No evidence matches" : "No evidence uploaded yet"}
+          description={filtered ? "Try a different search or category." : "Use Upload evidence to add the first document."}
+        />
       </div>
     );
   }
 
   return (
     <>
-      <div className="card divide-y divide-ocean-50">
+      <p className="-mb-3 text-sm text-charcoal/70">
+        {evidence.length} document{evidence.length === 1 ? "" : "s"}
+      </p>
+      <ul aria-label="Evidence" className="card divide-y divide-charcoal/10 overflow-hidden">
         {evidence.map((e) => {
           const alert = getDeadlineAlert(e.review_date, e.expiry_date);
           return (
-            <div
-              key={e.id}
-              role="button"
-              tabIndex={0}
-              onClick={() => setSelected(e)}
-              onKeyDown={(ev) => {
-                if (ev.key === "Enter" || ev.key === " ") {
-                  ev.preventDefault();
-                  setSelected(e);
-                }
-              }}
-              className="flex w-full cursor-pointer items-center justify-between gap-4 px-5 py-3.5 text-left transition-colors hover:bg-ocean-50/60"
-            >
+            <li key={e.id} data-evidence={e.id} className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-start sm:gap-4 sm:px-5">
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium text-ocean-950">{e.title}</p>
-                <p className="mt-0.5 truncate text-xs text-ocean-500">
-                  {e.category ?? "Uncategorised"} · {formatFileSize(e.file_size_bytes)} · uploaded{" "}
-                  {formatDate(e.uploaded_at)}
+                <button
+                  type="button"
+                  onClick={() => setSelected(e)}
+                  className="text-left text-sm font-semibold text-charcoal [overflow-wrap:anywhere] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-charcoal/30"
+                >
+                  {e.title}
+                </button>
+                <p className="mt-0.5 text-xs text-charcoal/70 [overflow-wrap:anywhere]">
+                  {e.category ?? "Uncategorised"} · {formatFileSize(e.file_size_bytes)} · uploaded {formatDate(e.uploaded_at)}
                   {e.uploaded_by_name ? ` by ${e.uploaded_by_name}` : ""}
                 </p>
-                {e.linked_criteria.length > 0 && (
-                  <div className="mt-1.5 flex flex-wrap gap-1">
-                    {e.linked_criteria.slice(0, 6).map((l) => (
-                      <span key={l.link_id} className="rounded-full bg-ocean-50 px-2 py-0.5 text-[11px] font-medium text-ocean-700">
-                        {l.code}
-                      </span>
-                    ))}
-                    {e.linked_criteria.length > 6 && (
-                      <span className="text-[11px] text-ocean-400">+{e.linked_criteria.length - 6} more</span>
-                    )}
-                  </div>
-                )}
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  {e.linked_criteria.length === 0 ? (
+                    <span className="text-xs text-charcoal/70">Not linked to a criterion yet</span>
+                  ) : (
+                    <>
+                      <span className="text-xs text-charcoal/70">Linked to</span>
+                      {e.linked_criteria.slice(0, 6).map((l) => (
+                        <span key={l.link_id} className="rounded-md bg-lilac-100 px-1.5 py-0.5 text-xs font-medium text-charcoal" title={l.title}>
+                          {l.code}
+                        </span>
+                      ))}
+                      {e.linked_criteria.length > 6 && <span className="text-xs text-charcoal/70">+{e.linked_criteria.length - 6} more</span>}
+                    </>
+                  )}
+                  {alert && <StatusPill tone={alert.tone}>{alert.label}</StatusPill>}
+                </div>
               </div>
 
-              <div className="flex shrink-0 items-center gap-2">
-                {alert && <StatusBadge tone={alert.tone}>{alert.label}</StatusBadge>}
-                <button
-                  type="button"
-                  className="rounded-lg p-2 text-ocean-500 hover:bg-white"
-                  title="Preview"
-                  onClick={(ev) => openFile(ev, e.storage_path, false)}
-                >
+              <div className="flex shrink-0 flex-wrap items-center gap-2" aria-label={`Actions for ${e.title}`} role="group">
+                <button type="button" className="btn-secondary min-h-[40px] px-3 py-1.5" onClick={() => openFile(e.storage_path, false)}>
                   <EyeIcon className="h-4 w-4" />
+                  Preview
                 </button>
-                <button
-                  type="button"
-                  className="rounded-lg p-2 text-ocean-500 hover:bg-white"
-                  title="Download"
-                  onClick={(ev) => openFile(ev, e.storage_path, true)}
-                >
+                <button type="button" className="btn-secondary min-h-[40px] px-3 py-1.5" onClick={() => openFile(e.storage_path, true)}>
                   <DownloadIcon className="h-4 w-4" />
+                  Download
+                </button>
+                <button type="button" className="btn-ghost min-h-[40px] px-3 py-1.5" onClick={() => setSelected(e)}>
+                  Details
                 </button>
               </div>
-            </div>
+            </li>
           );
         })}
-      </div>
+      </ul>
 
       <EvidenceDetailModal evidence={selected} open={selected !== null} onClose={() => setSelected(null)} />
     </>

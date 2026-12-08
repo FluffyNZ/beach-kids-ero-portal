@@ -262,7 +262,7 @@ export function RecordForm({
       <div>
         <label className="label">Child</label>
         {record ? (
-          <input className="input bg-sand-50" value={record.child_name} disabled />
+          <input className="input bg-canvas" value={record.child_name} disabled />
         ) : (
           <>
             {prefill?.child_name_guess && (
@@ -284,7 +284,7 @@ export function RecordForm({
                         <button
                           key={m.id}
                           type="button"
-                          className="badge bg-sand-100 hover:bg-sand-200"
+                          className="badge bg-lilac-100 text-charcoal hover:bg-lilac-200"
                           onClick={() => setChildId(m.id)}
                         >
                           {m.full_name}
@@ -311,7 +311,7 @@ export function RecordForm({
                       <button
                         type="button"
                         disabled={creatingChild || !childNameInput.trim()}
-                        className="font-medium text-burgundy-600 hover:underline disabled:opacity-50"
+                        className="font-medium text-lilac-700 hover:underline disabled:opacity-50"
                         onClick={handleCreateChild}
                       >
                         {creatingChild ? "Creating…" : `Create a profile for "${childNameInput.trim() || "…"}"?`}
@@ -449,7 +449,7 @@ export function RecordForm({
                     <button
                       key={m.id}
                       type="button"
-                      className="badge bg-sand-100 hover:bg-sand-200"
+                      className="badge bg-lilac-100 text-charcoal hover:bg-lilac-200"
                       onClick={() => setStaffId(m.id)}
                     >
                       {m.full_name}
@@ -475,7 +475,7 @@ export function RecordForm({
                   <button
                     type="button"
                     disabled={creatingStaff || !staffNameInput.trim()}
-                    className="font-medium text-burgundy-600 hover:underline disabled:opacity-50"
+                    className="font-medium text-lilac-700 hover:underline disabled:opacity-50"
                     onClick={handleCreateStaff}
                   >
                     {creatingStaff ? "Creating…" : `Create a profile for "${staffNameInput.trim() || "…"}"?`}

@@ -4,7 +4,10 @@ import { getChildrenList } from "@/lib/data/children";
 import { monthLabel } from "@/lib/data/learning-stories";
 import { RecordCard } from "@/components/accident-illness/record-card";
 import { RecordFiltersBar } from "@/components/accident-illness/record-filters-bar";
-import { ChevronRightIcon } from "@/components/icons";
+import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Breadcrumb } from "@/components/health-safety/hs-ui";
+import { PlusIcon } from "@/components/icons";
 
 export const dynamic = "force-dynamic";
 
@@ -21,44 +24,55 @@ export default async function AccidentIllnessListPage({
   ]);
 
   const childById = new Map(allChildren.map((c) => [c.id, c]));
+  const filtered = Boolean(searchParams.child || searchParams.month);
 
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
-      <nav className="flex flex-wrap items-center gap-1.5 text-sm text-charcoal/50">
-        <Link href="/records" className="hover:text-charcoal">
-          Health &amp; Safety
-        </Link>
-        <ChevronRightIcon className="h-3.5 w-3.5" />
-        <span className="font-medium text-charcoal">Accidents &amp; illness</span>
-      </nav>
+      <Breadcrumb items={[{ href: "/records", label: "Health & Safety" }, { label: "Accidents & illness" }]} />
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-charcoal md:text-3xl">Accident &amp; Illness Records</h1>
-          <p className="mt-1 text-sm text-charcoal/60">
-            One record per completed Accident &amp; Illness Form — for moderate to serious injuries where a parent
-            was contacted.
-          </p>
+      <PageHeader
+        title="Accident & Illness Records"
+        description="One record per completed Accident & Illness Form — for moderate to serious injuries where a parent was contacted."
+      />
+
+      {/* Filters and New record stay at the top of the screen on a phone
+          while the list scrolls underneath. */}
+      <div
+        data-ai-toolbar
+        className="sticky top-[3.6rem] z-[5] -mx-4 flex flex-col gap-2 border-b border-charcoal/10 bg-canvas/95 px-4 py-2.5 backdrop-blur md:static md:mx-0 md:border-0 md:bg-transparent md:p-0 md:backdrop-blur-none"
+      >
+        <div className="flex flex-wrap items-end gap-2">
+          <RecordFiltersBar allChildren={allChildren} />
+          <Link href="/records/accidents-illness/new" className="btn-primary ml-auto min-h-[44px]">
+            <PlusIcon className="h-4 w-4" />
+            New record
+          </Link>
         </div>
-        <Link href="/records/accidents-illness/new" className="btn-primary">
-          New record
-        </Link>
       </div>
 
-      <RecordFiltersBar allChildren={allChildren} />
-
-      <div className="flex flex-col gap-3">
-        {records.length === 0 && (
-          <p className="card p-6 text-center text-sm text-charcoal/50">
-            No accident or illness records found
-            {searchParams.month ? ` for ${monthLabel(searchParams.month)}` : ""}
-            {searchParams.child ? " for this child" : ""}.
-          </p>
+      <section aria-labelledby="ai-records" className="flex flex-col gap-2.5">
+        <h2 id="ai-records" className="text-sm text-charcoal/70">
+          {records.length} record{records.length === 1 ? "" : "s"}
+          {searchParams.month ? ` in ${monthLabel(searchParams.month)}` : ""}
+          {searchParams.child ? " for this child" : ""}
+        </h2>
+        {records.length === 0 ? (
+          <div className="card">
+            <EmptyState
+              title={filtered ? "No records match these filters" : "No accident or illness records yet"}
+              description={filtered ? "Try another child or month, or clear the filters." : "Use New record to add one from a signed paper form."}
+            />
+          </div>
+        ) : (
+          <ul aria-label="Accident and illness records" className="card divide-y divide-charcoal/10 overflow-hidden">
+            {records.map((r) => (
+              <li key={r.id}>
+                <RecordCard record={r} child={childById.get(r.child_id)} />
+              </li>
+            ))}
+          </ul>
         )}
-        {records.map((r) => (
-          <RecordCard key={r.id} record={r} child={childById.get(r.child_id)} />
-        ))}
-      </div>
+      </section>
     </div>
   );
 }
