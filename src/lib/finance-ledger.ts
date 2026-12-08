@@ -1,5 +1,5 @@
 import type { Invoice } from "@/lib/types";
-import { fmtWeek, nzDateOf, sentAsTest } from "@/lib/finance-format";
+import { fmtWeek, invoiceBalance, isOverdueInvoice, isUnpaidInvoice, nzDateOf, sentAsTest } from "@/lib/finance-format";
 
 // A family account's ledger, built only from its invoices:
 // - a charge on each invoice's issue date, once it has been sent (status
@@ -92,12 +92,14 @@ export function accountBalances(invoices: Invoice[], today: string) {
   let overdue = 0;
   let unpaidCount = 0;
   let overdueCount = 0;
+  // Same rules as the invoice list's Unpaid and Overdue filters.
   for (const inv of invoices) {
-    if (inv.status !== "sent") continue;
-    outstanding += inv.total_due;
+    const balance = invoiceBalance(inv);
+    if (!isUnpaidInvoice(inv, balance)) continue;
+    outstanding += balance ?? 0;
     unpaidCount += 1;
-    if (inv.due_date && inv.due_date < today) {
-      overdue += inv.total_due;
+    if (isOverdueInvoice(inv, today, balance)) {
+      overdue += balance ?? 0;
       overdueCount += 1;
     }
   }

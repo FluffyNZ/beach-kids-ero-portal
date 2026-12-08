@@ -155,7 +155,7 @@ export function InvoiceDetailBody({ invoice, today, result }: { invoice: Invoice
               detail={paymentMethodLabel(invoice)}
             />
           )}
-          {invoice.status === "void" && <HistoryItem when="Date not recorded" title="Voided" />}
+          {invoice.status === "void" && <HistoryItem when="Date not recorded" title="Voided" detail={invoice.notes ?? undefined} />}
         </ol>
         {invoice.status === "sent" && <p className="mt-3 text-sm text-charcoal/70">No payment recorded yet.</p>}
       </section>

@@ -7,10 +7,19 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { FilterChips, SearchField } from "@/components/finances/finance-page";
 import { InvoiceActions, InvoiceDetailBody } from "@/components/finances/invoice-detail";
 import { formatCurrency, cn } from "@/lib/utils";
-import { INVOICE_STATE_LABEL, INVOICE_STATE_TONE, fmtDate, invoiceBalance, invoiceState, type InvoiceStateKey } from "@/lib/finance-format";
+import {
+  INVOICE_STATE_LABEL,
+  INVOICE_STATE_TONE,
+  fmtDate,
+  invoiceBalance,
+  invoiceMatchesFilter,
+  invoiceState,
+  type InvoiceFilterKey,
+} from "@/lib/finance-format";
 import type { Invoice } from "@/lib/types";
 
-export type InvoiceFilter = "all" | InvoiceStateKey;
+export type InvoiceFilter = InvoiceFilterKey;
+const FILTER_KEYS: InvoiceFilter[] = ["all", "draft", "unpaid", "overdue", "paid", "void"];
 type Issued = "all" | "month" | "3months";
 const PAGE_SIZE = 25;
 
@@ -43,12 +52,6 @@ export function InvoiceList({
 
   const stateById = useMemo(() => new Map(invoices.map((i) => [i.id, invoiceState(i, today)])), [invoices, today]);
 
-  const counts = useMemo(() => {
-    const c: Record<InvoiceFilter, number> = { all: invoices.length, draft: 0, unpaid: 0, overdue: 0, paid: 0, void: 0 };
-    invoices.forEach((i) => (c[stateById.get(i.id)!] += 1));
-    return c;
-  }, [invoices, stateById]);
-
   const issuedFrom = useMemo(() => {
     if (issued === "all") return null;
     const [y, m] = today.split("-").map(Number);
@@ -56,9 +59,11 @@ export function InvoiceList({
     return d.toISOString().slice(0, 10);
   }, [issued, today]);
 
+  // Search and the issued-date range apply first; the status counts and
+  // the rows are then worked out from that same set with the same rule
+  // (invoiceMatchesFilter), so each count matches what its filter shows.
   const q = query.trim().toLowerCase();
-  const filtered = invoices.filter((i) => {
-    if (filter !== "all" && stateById.get(i.id) !== filter) return false;
+  const inScope = invoices.filter((i) => {
     if (issuedFrom && i.issued_date < issuedFrom) return false;
     if (!q) return true;
     return (
@@ -67,6 +72,10 @@ export function InvoiceList({
       i.line_items.some((li) => li.child_name.toLowerCase().includes(q))
     );
   });
+  const counts = Object.fromEntries(
+    FILTER_KEYS.map((k) => [k, inScope.filter((i) => invoiceMatchesFilter(i, k, today)).length])
+  ) as Record<InvoiceFilter, number>;
+  const filtered = inScope.filter((i) => invoiceMatchesFilter(i, filter, today));
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(page, pages - 1);
   const rows = filtered.slice(safePage * PAGE_SIZE, safePage * PAGE_SIZE + PAGE_SIZE);

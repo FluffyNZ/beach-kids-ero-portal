@@ -98,6 +98,50 @@ export function invoiceBalance(invoice: Pick<Invoice, "status" | "total_due">): 
   return null;
 }
 
+// ---------------------------------------------------------------------------
+// Invoice list filters. The status pill shows ONE state per invoice (an
+// overdue invoice shows "Overdue"), but the filters overlap on purpose:
+// - Unpaid: issued (not a draft), not void, with something still owed —
+//   overdue invoices included, and any part-paid invoice once part
+//   payments are recorded (today Earlydesk only records whole payments, so
+//   the remaining balance comes from invoiceBalance).
+// - Overdue: the Unpaid invoices that are past their due date (NZ date).
+// The list's counts and its rows both use invoiceMatchesFilter, so a
+// count always equals the rows that filter shows.
+// ---------------------------------------------------------------------------
+
+export type InvoiceFilterKey = "all" | InvoiceStateKey;
+
+type FilterableInvoice = Pick<Invoice, "status" | "due_date" | "total_due">;
+
+/** Issued, not void, and still owes something. */
+export function isUnpaidInvoice(invoice: FilterableInvoice, balance: number | null = invoiceBalance(invoice)): boolean {
+  if (invoice.status === "draft" || invoice.status === "void") return false;
+  return (balance ?? 0) > 0;
+}
+
+/** Unpaid and past its due date. */
+export function isOverdueInvoice(invoice: FilterableInvoice, today: string, balance: number | null = invoiceBalance(invoice)): boolean {
+  return isUnpaidInvoice(invoice, balance) && Boolean(invoice.due_date && invoice.due_date < today);
+}
+
+export function invoiceMatchesFilter(invoice: FilterableInvoice, filter: InvoiceFilterKey, today: string, balance: number | null = invoiceBalance(invoice)): boolean {
+  switch (filter) {
+    case "all":
+      return true;
+    case "draft":
+      return invoice.status === "draft";
+    case "unpaid":
+      return isUnpaidInvoice(invoice, balance);
+    case "overdue":
+      return isOverdueInvoice(invoice, today, balance);
+    case "paid":
+      return invoice.status === "paid";
+    case "void":
+      return invoice.status === "void";
+  }
+}
+
 /** Sent with "Send test email" rather than to the family. */
 export function sentAsTest(invoice: Pick<Invoice, "sent_to_email">): boolean {
   return Boolean(invoice.sent_to_email?.startsWith("TEST"));
