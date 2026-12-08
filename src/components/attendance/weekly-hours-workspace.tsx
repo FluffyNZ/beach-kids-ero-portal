@@ -305,7 +305,7 @@ export function WeeklyHoursWorkspace({
               This week
             </button>
           </div>
-          <h2 className="min-w-0 flex-1 text-base font-semibold text-charcoal sm:text-lg" aria-live="polite">
+          <h2 className="min-w-0 basis-full text-base font-semibold text-charcoal sm:basis-auto sm:flex-1 sm:text-lg" aria-live="polite">
             {weekLabel}
             {weekStartDate === thisWeek && <span className="ml-2 text-sm font-normal text-charcoal/70">This week</span>}
           </h2>
@@ -421,7 +421,7 @@ export function WeeklyHoursWorkspace({
               <tr>
                 <th
                   scope="col"
-                  className="sticky left-0 top-0 z-30 w-44 border-b border-r border-charcoal/10 bg-canvas px-3 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-charcoal/70 sm:w-56 sm:px-4"
+                  className="sticky left-0 top-0 z-30 w-28 border-b border-r border-charcoal/10 bg-canvas px-3 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-charcoal/70 sm:w-56 sm:px-4"
                 >
                   Child
                 </th>

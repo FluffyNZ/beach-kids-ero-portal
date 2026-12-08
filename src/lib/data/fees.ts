@@ -12,12 +12,19 @@ import type {
   WeeklyFeesSummary,
 } from "@/lib/types";
 
+/** The client these reads run with. Pages leave it out and get the
+ * signed-in user's own session (RLS applies as normal). Only the
+ * weekly-invoices cron passes one: it has no session, so it passes its
+ * service-role client — without that, RLS hides every child and the cron
+ * silently drafts nothing (what happened on Tuesday 8 December 2026). */
+export type FeesReadClient = ReturnType<typeof createClient>;
+
 /** The one fee_settings row — seeded with the real numbers from the
  * uploaded fees report (Assumptions tab), editable from Settings. Falls
  * back to those same defaults if the row is somehow missing so the fee
  * calculator never throws over a missing settings row. */
-export async function getFeeSettings(): Promise<FeeSettings> {
-  const supabase = createClient();
+export async function getFeeSettings(client?: FeesReadClient): Promise<FeeSettings> {
+  const supabase = client ?? createClient();
   const { data } = await supabase.from("fee_settings").select("*").eq("id", true).maybeSingle();
 
   return {
@@ -37,12 +44,12 @@ export async function getFeeSettings(): Promise<FeeSettings> {
  * been confirmed — each such child is flagged `is_estimated`.
  * `hasAnyHoursEntered` tells the page whether ANY child has confirmed
  * actual hours for this week yet. */
-export async function getWeeklyFeesSummary(weekStartDate: string): Promise<WeeklyFeesSummary> {
-  const supabase = createClient();
+export async function getWeeklyFeesSummary(weekStartDate: string, client?: FeesReadClient): Promise<WeeklyFeesSummary> {
+  const supabase = client ?? createClient();
 
   const [children, settings, { data: week }] = await Promise.all([
-    getChildrenList({ status: "active" }),
-    getFeeSettings(),
+    getChildrenList({ status: "active" }, client),
+    getFeeSettings(client),
     supabase.from("fee_weeks").select("id").eq("week_start_date", weekStartDate).maybeSingle(),
   ]);
 
@@ -148,10 +155,10 @@ export async function getWeeklyFeesSummary(weekStartDate: string): Promise<Weekl
  * approach already used for the attendance roll. Children with no bill
  * payer set are returned separately under unassignedChildren rather than
  * silently folded into a family or dropped from the totals. */
-export async function getWeeklyFeesByFamily(weekStartDate: string): Promise<WeeklyFeesByFamily> {
+export async function getWeeklyFeesByFamily(weekStartDate: string, client?: FeesReadClient): Promise<WeeklyFeesByFamily> {
   const [summary, children] = await Promise.all([
-    getWeeklyFeesSummary(weekStartDate),
-    getChildrenList({ status: "active" }),
+    getWeeklyFeesSummary(weekStartDate, client),
+    getChildrenList({ status: "active" }, client),
   ]);
 
   const billPayerByChildId = new Map(
@@ -204,7 +211,7 @@ export async function getWeeklyFeesByFamily(weekStartDate: string): Promise<Week
   // WINZ-payment batch above — avoids a query per family.
   const billPayerIds = Array.from(familiesById.keys());
   if (billPayerIds.length > 0) {
-    const supabase = createClient();
+    const supabase = client ?? createClient();
     const { data: billPayerRows } = await supabase.from("bill_payers").select("id, email").in("id", billPayerIds);
     (billPayerRows ?? []).forEach((row) => {
       const family = familiesById.get(row.id);

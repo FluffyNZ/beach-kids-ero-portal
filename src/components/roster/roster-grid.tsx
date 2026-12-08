@@ -177,7 +177,7 @@ export function RosterGrid({
         <table className="w-full min-w-[820px] border-collapse text-sm">
           <thead>
             <tr className="border-b border-charcoal/10 bg-sand-50">
-              <th className="sticky left-0 top-0 z-20 min-w-[180px] bg-sand-50 px-4 py-3 text-left text-sm font-semibold text-charcoal">
+              <th className="sticky left-0 top-0 z-20 w-[7.5rem] min-w-[7.5rem] bg-sand-50 px-3 py-3 sm:w-auto sm:min-w-[180px] sm:px-4 text-left text-sm font-semibold text-charcoal">
                 Staff
               </th>
               {days.map((d, i) => (
@@ -242,7 +242,7 @@ export function RosterGrid({
 
                       return (
                         <tr key={person.id} className="border-b border-charcoal/5 last:border-0">
-                          <td className="sticky left-0 z-10 min-w-[180px] bg-white px-4 py-2.5 align-top font-medium text-charcoal">
+                          <td className="sticky left-0 z-10 w-[7.5rem] min-w-[7.5rem] break-words bg-white px-3 py-2.5 align-top font-medium text-charcoal sm:w-auto sm:min-w-[180px] sm:px-4">
                             {person.full_name}
                             <span className="block text-[11px] font-normal text-charcoal/40">
                               {hours > 0 ? `${hours}h worked` : "—"}

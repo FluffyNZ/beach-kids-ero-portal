@@ -114,12 +114,19 @@ function mapWinz(row: {
  * discount flag: a bill payer with more than one *active* child qualifies
  * — same rule the source fees report uses, computed here rather than
  * stored so it can never drift out of date. */
-export async function getChildrenList(options?: {
-  search?: string;
-  status?: string;
-  roomId?: string;
-}): Promise<ChildMember[]> {
-  const supabase = createClient();
+export async function getChildrenList(
+  options?: {
+    search?: string;
+    status?: string;
+    roomId?: string;
+  },
+  // Optional — only the weekly-invoices cron passes one (its service-role
+  // client), because a cron request has no signed-in session and RLS would
+  // otherwise return no children at all. Every page keeps using the
+  // caller's own session.
+  client?: ReturnType<typeof createClient>
+): Promise<ChildMember[]> {
+  const supabase = client ?? createClient();
 
   let query = supabase.from("children").select("*").order("full_name", { ascending: true });
 

@@ -1,6 +1,6 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { getWeeklyFeesByFamily } from "@/lib/data/fees";
+import { getWeeklyFeesByFamily, type FeesReadClient } from "@/lib/data/fees";
 import { mondayOf } from "@/lib/utils";
 
 // Same billing terms as the manual draft flow (src/lib/actions/invoices.ts)
@@ -27,8 +27,21 @@ export type WeeklyAutoDraftResult = {
  * ordinary RLS-protected writes to authenticate as. */
 export async function createWeeklyDraftInvoices(): Promise<WeeklyAutoDraftResult> {
   const weekStartDate = mondayOf(new Date());
-  const summary = await getWeeklyFeesByFamily(weekStartDate);
   const supabase = createAdminClient();
+  // The fee reads must use the service-role client too. With the default
+  // (session) client a cron request is anonymous, RLS returns no children,
+  // and the run "succeeds" having drafted nothing. Both clients are the same
+  // untyped Supabase client underneath; the cast only bridges the two
+  // packages' declared types.
+  const summary = await getWeeklyFeesByFamily(weekStartDate, supabase as unknown as FeesReadClient);
+
+  // Never report success for a run that could not see any children — that
+  // is always a setup problem (key or RLS), not a quiet week.
+  if (summary.families.length === 0 && summary.unassignedChildren.length === 0) {
+    throw new Error(
+      "No active children could be read, so no invoices were drafted. Check SUPABASE_SERVICE_ROLE_KEY in Vercel."
+    );
+  }
 
   const result: WeeklyAutoDraftResult = {
     weekStartDate,
