@@ -172,6 +172,11 @@ export function EventForm({
             </Field>
           </div>
         )}
+        {category === "closure" && !allDay && (
+          <p className="-mt-1 text-sm text-charcoal/70">
+            Reduced hours: the times are when the centre is <span className="font-medium">closed</span>. Start time is when it closes; add an end time if it reopens later that day. Sunblock charts use these hours.
+          </p>
+        )}
         <p className="-mt-1 text-sm text-charcoal/70">Dates and times are New Zealand time.</p>
 
         <Field id="ev-location" label="Location (optional)" error={errors.location}>

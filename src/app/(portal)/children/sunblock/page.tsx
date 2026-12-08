@@ -7,7 +7,7 @@ import { SunblockChartsWorkspace, type SunblockChartPage } from "@/components/ch
 import type { SunblockDetailsChild } from "@/components/children/sunblock-details-drawer";
 import { AutoPrint } from "@/components/attendance-roll/auto-print";
 import { addDays, addMonths, mondayOfDateString, nzTodayDateString } from "@/lib/utils";
-import { getNzPublicHolidaysInRange } from "@/lib/nz-public-holidays";
+import { getCentreDays } from "@/lib/data/centre-days";
 
 export const dynamic = "force-dynamic";
 
@@ -87,10 +87,10 @@ export default async function SunblockChartsPage({
   const firstDay = weekStarts[0];
   const lastDay = addDays(weekStarts[weekStarts.length - 1], 4);
 
-  // Public holidays across every printed weekday (including the edges of
-  // weeks that spill outside the chosen months).
-  const closedDays: Record<string, string> = {};
-  for (const h of getNzPublicHolidaysInRange(firstDay, addDays(lastDay, 1))) closedDays[h.date] = h.name;
+  // Closures and reduced hours across every printed weekday (including the
+  // edges of weeks that spill outside the chosen months), from the same
+  // records the Calendar shows.
+  const centre = await getCentreDays(firstDay, lastDay);
 
   // Week-major order (all rooms for week 1, then week 2…), each room-week once.
   const pages: SunblockChartPage[] = [];
@@ -105,8 +105,8 @@ export default async function SunblockChartsPage({
         room: { id: room.id, name: room.name, color: room.color },
         weekStartDate,
         children: room.children.filter((c) => isEnrolledInWeek(c, weekStartDate)),
-        closedDays: Object.fromEntries(
-          [0, 1, 2, 3, 4].map((i) => addDays(weekStartDate, i)).filter((d) => closedDays[d]).map((d) => [d, closedDays[d]])
+        centreDays: Object.fromEntries(
+          [0, 1, 2, 3, 4].map((i) => addDays(weekStartDate, i)).filter((d) => centre.days[d]).map((d) => [d, centre.days[d]])
         ),
       });
     }
@@ -133,6 +133,7 @@ export default async function SunblockChartsPage({
       <SunblockChartsWorkspace
         notice={<BookingTimesNotice items={roomId ? allToCheck.filter((c) => c.roomId === roomId) : allToCheck} context="sunblock" />}
         pages={pages}
+        closuresComplete={centre.complete}
         printedOn={printedFmt.format(utc(today))}
         rangeLabel={rangeLabel}
         detailsChildren={detailsChildren}

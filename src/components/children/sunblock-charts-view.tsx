@@ -13,22 +13,25 @@ import { SunblockDetailsDrawer, type SunblockDetailsChild } from "@/components/c
 import { getRoomColorClasses } from "@/lib/constants";
 import { addDays, formatShortDate } from "@/lib/utils";
 import type { SunblockChartChild } from "@/lib/data/sunblock-charts";
+import type { CentreDay } from "@/lib/centre-days";
 
 export type SunblockChartPage = {
   key: string; // unique per room + week
   room: { id: string; name: string; color: string };
   weekStartDate: string;
   children: SunblockChartChild[];
-  /** date → public holiday name */
-  closedDays: Record<string, string>;
+  /** date → how the centre is operating (closed or reduced hours); normal days are absent */
+  centreDays: Record<string, CentreDay>;
 };
 
 // A4 landscape in CSS pixels (96 per inch).
 const PAPER_W_PX = (297 / 25.4) * 96;
 
+// 6mm page margins: inside most printers' unprintable edge, and 2mm more
+// usable paper on every side than before.
 const PRINT_CSS = `
-@media print { @page { size: A4 landscape; margin: 8mm; } }
-.sb-paper { width: 297mm; height: 210mm; padding: 8mm; transform: scale(var(--sb-scale, 1)); transform-origin: top left; }
+@media print { @page { size: A4 landscape; margin: 6mm; } }
+.sb-paper { width: 297mm; height: 210mm; padding: 6mm; transform: scale(var(--sb-scale, 1)); transform-origin: top left; }
 .sb-frame { height: calc(210mm * var(--sb-scale, 1)); contain: inline-size; }
 @media print {
   .sb-frame { height: auto !important; overflow: visible !important; contain: none; }
@@ -42,6 +45,7 @@ const PRINT_CSS = `
 export function SunblockChartsWorkspace({
   notice,
   pages,
+  closuresComplete = true,
   printedOn,
   rangeLabel,
   detailsChildren,
@@ -49,6 +53,8 @@ export function SunblockChartsWorkspace({
 }: {
   notice?: React.ReactNode;
   pages: SunblockChartPage[];
+  /** False when the Calendar's closures couldn't be read. */
+  closuresComplete?: boolean;
   printedOn: string;
   rangeLabel: string;
   detailsChildren: SunblockDetailsChild[];
@@ -133,6 +139,13 @@ export function SunblockChartsWorkspace({
         summary={{ rooms: roomCount, weeks: weeks.length, pages: pages.length, rangeLabel }}
         onPrint={() => window.print()}
       />
+
+      {!closuresComplete && (
+        <div role="alert" className="rounded-xl border border-status-action/40 bg-status-actionBg px-4 py-3 text-sm text-charcoal print:hidden">
+          <p className="font-medium">Centre closures couldn&apos;t be loaded.</p>
+          <p className="mt-0.5">Public holidays are shown, but other closures and reduced-hours days may be missing. Refresh the page, or check the Calendar before printing.</p>
+        </div>
+      )}
 
       {unclear.length > 0 && (
         <div role="note" className="rounded-xl border border-status-attention/40 bg-status-attentionBg px-4 py-3 text-sm text-charcoal print:hidden">
@@ -249,7 +262,7 @@ export function SunblockChartsWorkspace({
                     room={p.room}
                     weekStartDate={p.weekStartDate}
                     children={p.children}
-                    closedDays={p.closedDays}
+                    centreDays={p.centreDays}
                     printedOn={printedOn}
                     onSelectChild={i === index ? (c) => openDetails(c.id) : undefined}
                   />
@@ -259,6 +272,16 @@ export function SunblockChartsWorkspace({
           </div>
         </section>
       )}
+
+      <p className="text-sm text-charcoal/70 print:hidden">
+        <span className="font-medium text-charcoal">Printing:</span> choose A4, Landscape and 100% (Default) scale. If
+        names print small, turn off &ldquo;Fit to page&rdquo; or &ldquo;Scale to fit&rdquo; in the print settings.
+      </p>
+
+      <p className="text-sm text-charcoal/70 print:hidden">
+        White boxes are spaces staff can use. Striped days are closures and dotted spaces are outside reduced opening
+        hours, both from Calendar → Centre closure (and the Christmas closure in Settings) plus public holidays.
+      </p>
 
       <p className="text-sm text-charcoal/70 print:hidden">
         Shading comes from each child&apos;s regular booked days on file — a one-off extra day or absence won&apos;t show,

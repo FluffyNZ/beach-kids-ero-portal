@@ -19,7 +19,7 @@ export type CentreEventCategory = "event" | "closure" | "excursion" | "meeting" 
 
 export const CENTRE_EVENT_CATEGORIES: { value: CentreEventCategory; label: string; hint: string }[] = [
   { value: "event", label: "Centre event", hint: "Something happening at the centre, e.g. a family morning or celebration." },
-  { value: "closure", label: "Centre closure", hint: "A confirmed day or period when Beach Kids is closed." },
+  { value: "closure", label: "Centre closure", hint: "A confirmed day or period when Beach Kids is closed. For reduced hours, untick All day and enter the time the centre closes." },
   { value: "excursion", label: "Excursion", hint: "An outing with tamariki away from the centre." },
   { value: "meeting", label: "Staff meeting or training", hint: "Staff-only. Never suggested for social posts." },
   { value: "other", label: "Other", hint: "Anything else. Staff-only — never suggested for social posts." },

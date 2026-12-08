@@ -21,6 +21,9 @@ export type SunblockChartChild = {
    * only. Times that don't make sense (end before start) count as a full
    * day, so a data-entry slip never hides a writing space. */
   sessions: Record<Weekday, { am: boolean; pm: boolean }>;
+  /** The booked session's times each weekday ("HH:MM"), or null when not
+   * booked that day — used to tell which spaces fall in a reduced-hours day. */
+  times: Record<Weekday, { start: string; end: string } | null>;
   start_date: string | null;
   leaving_date: string | null;
   uses_own_sunblock: boolean;
@@ -126,6 +129,13 @@ export async function getSunblockChartRooms(roomId?: string): Promise<SunblockCh
               ),
             ])
           ) as Record<Weekday, { am: boolean; pm: boolean }>;
+          const times = Object.fromEntries(
+            WEEKDAYS.map((d) => {
+              const st = schedule?.[`${d.key}_start` as keyof ScheduleRow] as string | null | undefined;
+              const en = schedule?.[`${d.key}_end` as keyof ScheduleRow] as string | null | undefined;
+              return [d.key, st && en ? { start: st.slice(0, 5), end: en.slice(0, 5) } : null];
+            })
+          ) as Record<Weekday, { start: string; end: string } | null>;
           const tbc = schedule?.tbc ?? false;
           const anyBooked = WEEKDAYS.some((d) => bookedDays[d.key]);
           return {
@@ -135,6 +145,7 @@ export async function getSunblockChartRooms(roomId?: string): Promise<SunblockCh
             bookingStatus: (tbc ? "tbc" : anyBooked ? "booked" : "missing") as SunblockBookingStatus,
             bookedDays,
             sessions,
+            times,
             start_date: c.start_date,
             leaving_date: c.leaving_date,
             uses_own_sunblock: c.uses_own_sunblock,
