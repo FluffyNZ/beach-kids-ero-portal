@@ -263,8 +263,12 @@ export type CentreEventsResult = { ok: true; events: CentreEvent[] } | { ok: fal
  * signed-in user's own session (so the table's access rules apply), and
  * saying whether the read worked — Home tells "none" and "couldn't load"
  * apart. */
-export async function loadCentreEvents(start: string, endExclusive: string): Promise<CentreEventsResult> {
-  const supabase = createClient();
+export async function loadCentreEvents(
+  start: string,
+  endExclusive: string,
+  client?: ReturnType<typeof createClient>
+): Promise<CentreEventsResult> {
+  const supabase = client ?? createClient();
   const { data, error } = await supabase
     .from("centre_events")
     .select("id, title, category, start_date, end_date, all_day, start_time, end_time, location, notes, created_at, updated_at")

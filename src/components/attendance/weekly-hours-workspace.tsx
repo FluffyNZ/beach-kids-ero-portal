@@ -11,6 +11,7 @@ import { saveWeeklyHours } from "@/lib/actions/fees";
 import { getRoomColorClasses } from "@/lib/constants";
 import { addDays, cn, formatCurrency, mondayOfDateString } from "@/lib/utils";
 import type { WeekdayHours } from "@/lib/types";
+import { reducedHoursLabel, type CentreWeek } from "@/lib/centre-days";
 
 export type HoursRow = {
   childId: string;
@@ -23,6 +24,8 @@ export type HoursRow = {
   tbc: boolean;
   /** Days whose booked times can't be counted (e.g. finish before start). */
   timesToCheck?: string[];
+  /** Days ("mon"…"fri") booked but entirely while the centre is shut. */
+  closedOut?: string[];
   /** Hours saved (confirmed) for this week; null = not confirmed yet. */
   confirmed: WeekdayHours | null;
   /** Fee figures from Finance's existing calculation (estimated while unconfirmed). */
@@ -87,6 +90,8 @@ export function WeeklyHoursWorkspace({
   rows,
   rooms,
   issuedInvoices,
+  centreDays = {},
+  closuresComplete = true,
   initial,
 }: {
   weekStartDate: string;
@@ -95,6 +100,9 @@ export function WeeklyHoursWorkspace({
   rows: HoursRow[];
   rooms: Room[];
   issuedInvoices: number;
+  /** Closed and reduced-hours days this week; booked hours already leave them out. */
+  centreDays?: CentreWeek;
+  closuresComplete?: boolean;
   initial: { room: string; q: string; needsReview: boolean };
 }) {
   const router = useRouter();
@@ -359,6 +367,13 @@ export function WeeklyHoursWorkspace({
         </div>
       </div>
 
+      {!closuresComplete && (
+        <div role="alert" className="rounded-xl border border-status-action/40 bg-status-actionBg px-4 py-3 text-sm text-charcoal">
+          <p className="font-medium">Centre closures couldn&apos;t be loaded.</p>
+          <p className="mt-0.5">Public holidays are left out of booked hours, but other closures may not be. Refresh the page before confirming hours.</p>
+        </div>
+      )}
+
       {/* What this week is */}
       <div className="flex flex-col gap-2 rounded-2xl border border-charcoal/10 bg-white px-4 py-3 text-sm sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-6">
         <p className="text-charcoal">
@@ -431,6 +446,15 @@ export function WeeklyHoursWorkspace({
                       {dd.short}
                     </abbr>
                     <span className="block font-normal text-charcoal/70">{dayFmt.format(d(addDays(weekStartDate, i)))}</span>
+                    {(() => {
+                      const cd = centreDays[dd.key.slice(0, 3) as keyof CentreWeek];
+                      if (!cd) return null;
+                      return (
+                        <span className="mt-0.5 block whitespace-nowrap rounded bg-status-attentionBg px-1 text-[0.6875rem] font-medium text-charcoal" title={cd.reason}>
+                          {cd.state === "closed" ? "Centre closed" : reducedHoursLabel(cd)}
+                        </span>
+                      );
+                    })()}
                     <span className="sr-only"> hours</span>
                   </th>
                 ))}
@@ -504,6 +528,8 @@ export function WeeklyHoursWorkspace({
                           const value = shownValue(row, dd.key);
                           const bookedH = row.booked?.[dd.key] ?? 0;
                           const toCheck = (row.timesToCheck ?? []).includes(dd.key.slice(0, 3));
+                          const centreClosed =
+                            centreDays[dd.key.slice(0, 3) as keyof CentreWeek]?.state === "closed" || (row.closedOut ?? []).includes(dd.key.slice(0, 3));
                           const err = errors[dd.key];
                           const n = Number(value);
                           const caption =
@@ -511,7 +537,9 @@ export function WeeklyHoursWorkspace({
                               ? n === 0 && bookedH > 0 && !estimatedLook
                                 ? "absent"
                                 : n === 0 && bookedH === 0
-                                  ? toCheck
+                                  ? centreClosed
+                                    ? "centre closed"
+                                    : toCheck
                                     ? "check booking times"
                                     : "not booked"
                                   : !estimatedLook && n !== bookedH
@@ -680,7 +708,9 @@ export function WeeklyHoursWorkspace({
       <p className="text-xs text-charcoal/70">
         Booked hours come from each child&apos;s regular schedule (edit it on the child&apos;s Bookings tab). Earlydesk doesn&apos;t
         record daily sign-in and sign-out — confirmed hours are the attendance record. Until a child&apos;s week is confirmed,
-        Finance estimates their fee from booked hours.
+        Finance estimates their fee from booked hours. Booked hours leave out days the centre is closed and, on
+        reduced-hours days, the time it&apos;s shut (from Calendar → Centre closure, the Christmas closure in Settings and
+        public holidays).
       </p>
 
       <Modal open={pendingHref !== null} onClose={() => setPendingHref(null)} title="Leave without saving?">

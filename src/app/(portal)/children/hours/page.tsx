@@ -46,6 +46,7 @@ export default async function WeeklyHoursPage({
       booked: booking?.booked ?? null,
       tbc: booking?.tbc ?? false,
       timesToCheck: booking?.timesToCheck ?? [],
+      closedOut: booking?.closedOut ?? [],
       confirmed: c.is_estimated ? null : c.hours,
       feeTotal: c.fee_total,
       parentPays: c.parent_pays,
@@ -75,6 +76,8 @@ export default async function WeeklyHoursPage({
         rows={rows}
         rooms={rooms.filter((r) => rows.some((row) => row.roomId === r.id)).map((r) => ({ id: r.id, name: r.name, color: r.color }))}
         issuedInvoices={extras.issuedInvoices}
+        centreDays={extras.centre.days}
+        closuresComplete={extras.centre.complete}
         initial={{
           room: searchParams.room ?? "",
           q: searchParams.q ?? "",

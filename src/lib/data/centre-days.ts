@@ -17,13 +17,21 @@ export type CentreDaysResult = {
  * (NZ calendar dates): closed, reduced hours, or (absent) a normal day.
  * The one place closures and reduced hours are read from — the Calendar's
  * "Centre closure" events and the Christmas closure in Settings — so
- * every page that needs them agrees with the Calendar. Read with the
- * signed-in user's session. */
-export async function getCentreDays(start: string, endInclusive: string): Promise<CentreDaysResult> {
-  const supabase = createClient();
+ * every page that needs them — and expected fees — agree with the
+ * Calendar. Read with the signed-in user's session unless a client is
+ * passed. */
+export async function getCentreDays(
+  start: string,
+  endInclusive: string,
+  /** Only the weekly-invoices job passes one (its service-role client). */
+  client?: ReturnType<typeof createClient>
+): Promise<CentreDaysResult> {
+  const supabase = client ?? createClient();
   const [events, settings] = await Promise.all([
-    loadCentreEvents(start, addDays(endInclusive, 1)).catch(() => ({ ok: false as const })),
-    supabase.from("marketing_settings").select("christmas_closure_start, christmas_reopening_date").eq("id", "default").maybeSingle(),
+    loadCentreEvents(start, addDays(endInclusive, 1), supabase).catch(() => ({ ok: false as const })),
+    Promise.resolve(
+      supabase.from("marketing_settings").select("christmas_closure_start, christmas_reopening_date").eq("id", "default").maybeSingle()
+    ).catch((e: unknown) => ({ data: null, error: e })),
   ]);
   const s = settings.data as { christmas_closure_start: string | null; christmas_reopening_date: string | null } | null;
   const days = buildCentreDays({

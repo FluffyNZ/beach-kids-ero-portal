@@ -4,11 +4,14 @@ import { FinanceWeekPicker } from "@/components/finances/finance-week-picker";
 import { FeeReviewTable } from "@/components/finances/fee-review-table";
 import { getFeeReview } from "@/lib/data/finance-hub";
 import { fmtWeek, plural } from "@/lib/finance-format";
-import { formatCurrency, mondayOfDateString, nzTodayDateString } from "@/lib/utils";
+import { addDays, formatCurrency, mondayOfDateString, nzTodayDateString } from "@/lib/utils";
+import { reducedHoursLabel } from "@/lib/centre-days";
 
 export const dynamic = "force-dynamic";
 
 const FILTERS = ["estimated", "ready", "invoiced", "changed", "unlinked"] as const;
+const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri"] as const;
+const dayFmt = new Intl.DateTimeFormat("en-NZ", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 
 export default async function FeesPage({ searchParams }: { searchParams: { week?: string; status?: string } }) {
   const thisWeek = mondayOfDateString(nzTodayDateString());
@@ -16,6 +19,12 @@ export default async function FeesPage({ searchParams }: { searchParams: { week?
   const data = await getFeeReview(weekStart);
   const initialFilter = FILTERS.find((f) => f === searchParams.status);
   const estimatedFamilies = data.rows.filter((r) => r.billPayerId && r.isEstimated).length;
+  const closureNotes = WEEKDAYS.flatMap((key, i) => {
+    const day = data.closures.days[key];
+    if (!day) return [];
+    const label = dayFmt.format(new Date(`${addDays(weekStart, i)}T00:00:00Z`)).replace(",", "");
+    return [`${label}: ${day.state === "closed" ? "closed" : reducedHoursLabel(day).replace(/^\w/, (c) => c.toLowerCase())} (${day.reason})`];
+  });
 
   return (
     <FinancePage title="Fees" description="Review each family account's fees for a billing week before invoicing.">
@@ -30,6 +39,27 @@ export default async function FeesPage({ searchParams }: { searchParams: { week?
               Confirm hours in Attendance
             </Link>
             .
+          </p>
+        </div>
+      )}
+
+      {!data.closures.complete && (
+        <div role="alert" className="rounded-xl border border-status-action/40 bg-status-actionBg px-4 py-3 text-sm text-charcoal">
+          <p className="font-medium">Centre closures couldn&apos;t be loaded.</p>
+          <p className="mt-0.5">
+            Estimates still leave out public holidays, but other closures and reduced-hours days may be charged. Refresh the page before drafting
+            invoices.
+          </p>
+        </div>
+      )}
+
+      {closureNotes.length > 0 && (
+        <div role="note" className="rounded-xl border border-charcoal/10 bg-white px-4 py-3 text-sm text-charcoal">
+          <p className="font-medium">Closures this week aren&apos;t charged in estimated fees</p>
+          <p className="mt-0.5 text-charcoal/80">{closureNotes.join(" · ")}</p>
+          <p className="mt-0.5 text-charcoal/70">
+            Closed days count as 0 booked hours; on reduced-hours days only the open part of each booked session is charged. Confirmed
+            hours, fixed weekly fees and invoices already drafted keep their amounts.
           </p>
         </div>
       )}

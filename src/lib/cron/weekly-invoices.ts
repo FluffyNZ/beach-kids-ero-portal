@@ -48,6 +48,15 @@ export async function createWeeklyDraftInvoices(weekStartDate = currentBillingWe
   // declared types.
   const summary = await getWeeklyFeesByFamily(weekStartDate, supabase as unknown as FeesReadClient);
 
+  // Estimates leave out the days the centre is closed. If the Calendar's
+  // closures couldn't be read, drafting now could charge families for a
+  // closed day — so draft nothing and record the run as failed instead.
+  if (!summary.closures.complete) {
+    throw new Error(
+      "Centre closures couldn't be read from the Calendar, so no invoices were drafted (fees could have included closed days). Draft this week's invoices from Finance → Fees once the Calendar loads."
+    );
+  }
+
   // Never report success for a run that could not see any children — that
   // is always a setup problem (key or RLS), not a quiet week.
   if (summary.families.length === 0 && summary.unassignedChildren.length === 0) {

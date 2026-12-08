@@ -601,6 +601,10 @@ export type ChildWeeklyFee = {
 export type WeeklyFeesSummary = {
   weekStartDate: string;
   hasAnyHoursEntered: boolean;
+  /** The week's closed and reduced-hours days, which estimates leave out.
+   * `complete` is false when the Calendar's closures couldn't be read
+   * (public holidays are still left out). */
+  closures: { days: import("@/lib/centre-days").CentreWeek; complete: boolean };
   children: ChildWeeklyFee[];
   totalFees: number;
   totalWinz: number;
@@ -639,6 +643,7 @@ export type FamilyWeeklyFee = {
 export type WeeklyFeesByFamily = {
   weekStartDate: string;
   hasAnyHoursEntered: boolean;
+  closures: WeeklyFeesSummary["closures"];
   families: FamilyWeeklyFee[];
   // Active children with no bill payer set yet — can't be billed until
   // one's assigned, so they're called out separately rather than silently

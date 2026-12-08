@@ -1,32 +1,29 @@
 import type { ChildEnrolledSchedule, ChildWeeklyFee, FeeSettings, WeekdayHours } from "@/lib/types";
-
-/** Hours between two Postgres "HH:MM:SS" time strings — 0 if either is
- * missing, so a day with no booked slot contributes nothing. */
-function timeRangeHours(start: string | null, end: string | null): number {
-  if (!start || !end) return 0;
-  const [startH, startM] = start.split(":").map(Number);
-  const [endH, endM] = end.split(":").map(Number);
-  const minutes = endH * 60 + endM - (startH * 60 + startM);
-  return minutes > 0 ? minutes / 60 : 0;
-}
+import { openSessionHours, type CentreWeek } from "@/lib/centre-days";
 
 /** Turns a child's enrolled (regular booked) schedule into the same
  * Mon-Fri hours shape actual attendance is recorded in, so it can feed
  * the same fee calculation as a stand-in for a week nobody has entered
- * real hours for yet. */
-export function scheduleToWeekdayHours(schedule: ChildEnrolledSchedule): WeekdayHours {
+ * real hours for yet.
+ *
+ * Pass the week's closures (`centre`) to leave out the time the centre is
+ * shut: a closed day counts as 0 hours, and a reduced-hours day counts
+ * only the part of the booked session while the centre is open. Without
+ * it, every booked hour counts (a missing or back-to-front time is 0). */
+export function scheduleToWeekdayHours(schedule: ChildEnrolledSchedule, centre: CentreWeek = {}): WeekdayHours {
   return {
-    mon_hours: timeRangeHours(schedule.mon_start, schedule.mon_end),
-    tue_hours: timeRangeHours(schedule.tue_start, schedule.tue_end),
-    wed_hours: timeRangeHours(schedule.wed_start, schedule.wed_end),
-    thu_hours: timeRangeHours(schedule.thu_start, schedule.thu_end),
-    fri_hours: timeRangeHours(schedule.fri_start, schedule.fri_end),
+    mon_hours: openSessionHours(centre.mon, schedule.mon_start, schedule.mon_end),
+    tue_hours: openSessionHours(centre.tue, schedule.tue_start, schedule.tue_end),
+    wed_hours: openSessionHours(centre.wed, schedule.wed_start, schedule.wed_end),
+    thu_hours: openSessionHours(centre.thu, schedule.thu_start, schedule.thu_end),
+    fri_hours: openSessionHours(centre.fri, schedule.fri_start, schedule.fri_end),
   };
 }
 
 /** The weekly fee calculation — same rules the uploaded fees report used:
  *
- * 1. A special weekly override, if set, replaces everything else.
+ * 1. A special weekly override, if set, replaces everything else — it
+ *    stays the agreed amount in a week with closures.
  * 2. Otherwise: chargeable hours = weekly hours minus 20 Hours ECE free
  *    hours (capped per day, then capped again per week), times the
  *    child's hourly rate (or the centre's standard rate if they don't

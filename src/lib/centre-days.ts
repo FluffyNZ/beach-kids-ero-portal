@@ -10,7 +10,10 @@
 //     same as on the Calendar.
 //   - NZ public holidays (calculated), which the charts already treated as
 //     closed.
-// Nothing here changes fees — see the Finance note in the Sunblock report.
+// Expected fees use the same rules: a closed day is not charged, and on a
+// reduced-hours day only the part of the booked session while the centre
+// is open is charged (see openSessionHours and lib/fees.ts). Confirmed
+// hours and issued invoices are never recalculated from these.
 
 import { addDays } from "@/lib/utils";
 
@@ -109,6 +112,43 @@ export function openIntervals(day: CentreDay | undefined): Array<{ from: string;
   }
   if (cursor < DAY_END) out.push({ from: cursor, to: DAY_END });
   return out;
+}
+
+const WEEKDAY_KEYS = ["mon", "tue", "wed", "thu", "fri"] as const;
+export type CentreWeek = Partial<Record<(typeof WEEKDAY_KEYS)[number], CentreDay>>;
+
+/** The closed / reduced days of one Mon–Fri week, keyed "mon"…"fri". */
+export function centreWeek(weekStartDate: string, days: Record<string, CentreDay>): CentreWeek {
+  const week: CentreWeek = {};
+  WEEKDAY_KEYS.forEach((key, i) => {
+    const day = days[addDays(weekStartDate, i)];
+    if (day) week[key] = day;
+  });
+  return week;
+}
+
+const minutes = (t: string) => {
+  const [h, m] = t.slice(0, 5).split(":").map(Number);
+  return h * 60 + m;
+};
+
+/** Hours of a booked session that fall while the centre is open: the whole
+ * session on a normal day, none on a closed day, and only the open part on
+ * a reduced-hours day (e.g. booked 8am–3pm, closing 12:30pm = 4.5). A
+ * missing time, or an end that isn't after the start, counts as 0 — the
+ * same as the fee calculation has always done. */
+export function openSessionHours(day: CentreDay | undefined, start: string | null, end: string | null): number {
+  if (!start || !end) return 0;
+  const s = minutes(start);
+  const e = minutes(end);
+  if (!(e > s)) return 0;
+  let total = 0;
+  for (const o of openIntervals(day)) {
+    const from = Math.max(s, minutes(o.from));
+    const to = Math.min(e, minutes(o.to));
+    if (to > from) total += to - from;
+  }
+  return total / 60;
 }
 
 /** "9:30am" from "09:30". */

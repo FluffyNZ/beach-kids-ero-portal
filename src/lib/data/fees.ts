@@ -3,6 +3,9 @@ import { createClient } from "@/lib/supabase/server";
 import { getChildrenList } from "@/lib/data/children";
 import { calculateChildWeeklyFee, scheduleToWeekdayHours } from "@/lib/fees";
 import { isEceEligible } from "@/lib/constants";
+import { getCentreDays } from "@/lib/data/centre-days";
+import { centreWeek } from "@/lib/centre-days";
+import { addDays } from "@/lib/utils";
 import type {
   ChildEnrolledSchedule,
   FamilyWeeklyFee,
@@ -39,7 +42,8 @@ export async function getFeeSettings(client?: FeesReadClient): Promise<FeeSettin
 /** Every active child's fees for the week starting `weekStartDate` (a
  * Monday). A child with an actual child_weekly_hours row for this week
  * uses those real hours; anyone else falls back to their enrolled
- * schedule (their usual booked days/times) so the totals reflect a
+ * schedule (their usual booked days/times, less any time the centre is
+ * closed that week) so the totals reflect a
  * sensible estimate of what's owed even before this week's attendance has
  * been confirmed — each such child is flagged `is_estimated`.
  * `hasAnyHoursEntered` tells the page whether ANY child has confirmed
@@ -47,11 +51,15 @@ export async function getFeeSettings(client?: FeesReadClient): Promise<FeeSettin
 export async function getWeeklyFeesSummary(weekStartDate: string, client?: FeesReadClient): Promise<WeeklyFeesSummary> {
   const supabase = client ?? createClient();
 
-  const [children, settings, { data: week }] = await Promise.all([
+  const [children, settings, { data: week }, centre] = await Promise.all([
     getChildrenList({ status: "active" }, client),
     getFeeSettings(client),
     supabase.from("fee_weeks").select("id").eq("week_start_date", weekStartDate).maybeSingle(),
+    // Closures and reduced hours from the Calendar, the Christmas break in
+    // Settings and public holidays — the same source as the Sunblock charts.
+    getCentreDays(weekStartDate, addDays(weekStartDate, 4), client),
   ]);
+  const closedThisWeek = centreWeek(weekStartDate, centre.days);
 
   const hoursByChildId = new Map<
     string,
@@ -92,7 +100,9 @@ export async function getWeeklyFeesSummary(weekStartDate: string, client?: FeesR
   const fees = children.map((child) => {
     const actualHours = hoursByChildId.get(child.id);
     const schedule = scheduleByChildId.get(child.id);
-    const hours = actualHours ?? (schedule ? scheduleToWeekdayHours(schedule) : zeroWeek);
+    // Confirmed hours are used exactly as saved. Only an estimate from
+    // booked hours leaves out the time the centre is closed.
+    const hours = actualHours ?? (schedule ? scheduleToWeekdayHours(schedule, closedThisWeek) : zeroWeek);
 
     return calculateChildWeeklyFee({
       childId: child.id,
@@ -139,6 +149,7 @@ export async function getWeeklyFeesSummary(weekStartDate: string, client?: FeesR
   return {
     weekStartDate,
     hasAnyHoursEntered,
+    closures: { days: closedThisWeek, complete: centre.complete },
     children: fees,
     totalFees: fees.reduce((sum, f) => sum + f.fee_total, 0),
     totalWinz: fees.reduce((sum, f) => sum + f.winz_payment, 0),
@@ -224,6 +235,7 @@ export async function getWeeklyFeesByFamily(weekStartDate: string, client?: Fees
   return {
     weekStartDate,
     hasAnyHoursEntered: summary.hasAnyHoursEntered,
+    closures: summary.closures,
     families,
     unassignedChildren,
     totalParentPays: families.reduce((sum, f) => sum + f.totalParentPays, 0) +

@@ -14,7 +14,7 @@ import { FINANCE_INCOME_SOURCE_LABEL } from "@/lib/constants";
 import { addDays, formatCurrency, mondayOfDateString, nzTodayDateString } from "@/lib/utils";
 import { fmtDate, fmtRange, fmtWeek, invoiceState, nzDateOf, plural, sentAsTest } from "@/lib/finance-format";
 import { accountBalances, buildStatement, ledgerEntries, round2, type LedgerEntry, type StatementSummary } from "@/lib/finance-ledger";
-import type { BillPayer, ChildWeeklyFee, FeeRevenueForPeriod, FinanceIncomeEntry, Invoice } from "@/lib/types";
+import type { BillPayer, ChildWeeklyFee, FeeRevenueForPeriod, FinanceIncomeEntry, Invoice, WeeklyFeesSummary } from "@/lib/types";
 import { displayName } from "@/lib/name-format";
 
 // Read-only views for the Finance area, built on the existing loaders
@@ -334,6 +334,8 @@ export type FeeReviewData = {
   today: string;
   weekStart: string;
   hoursConfirmed: boolean;
+  /** Closed / reduced-hours days this week, left out of estimated fees. */
+  closures: WeeklyFeesSummary["closures"];
   rows: FeeReviewRow[];
   totals: { families: number; parentPays: number; winz: number; feeTotal: number; unlinkedParentPays: number };
 };
@@ -389,6 +391,7 @@ export async function getFeeReview(weekStart: string): Promise<FeeReviewData> {
     today,
     weekStart,
     hoursConfirmed: summary.hasAnyHoursEntered,
+    closures: summary.closures,
     rows,
     totals: {
       families: linked.length,

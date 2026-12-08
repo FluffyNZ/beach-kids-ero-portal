@@ -2,6 +2,9 @@ import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import { getChildrenList } from "@/lib/data/children";
 import { scheduleToWeekdayHours } from "@/lib/fees";
+import { getCentreDays } from "@/lib/data/centre-days";
+import { centreWeek, type CentreWeek } from "@/lib/centre-days";
+import { addDays } from "@/lib/utils";
 import { sessionsToCheck, type BookingDay } from "@/lib/booking-times";
 import type { ChildEnrolledSchedule, WeekdayHours } from "@/lib/types";
 
@@ -19,10 +22,15 @@ export type ChildBooking = {
   tbc: boolean;
   /** Days whose saved times can't be counted (shown as "check times"). */
   timesToCheck: BookingDay[];
+  /** Days ("mon"…"fri") the child is booked but the centre is shut for the
+   * whole session, so their booked hours that day are 0. */
+  closedOut: string[];
 };
 
 export type WeeklyHoursExtras = {
   bookings: Map<string, ChildBooking>;
+  /** The week's closed and reduced-hours days (booked hours already leave them out). */
+  centre: { days: CentreWeek; complete: boolean };
   /** Invoices for this week already sent or paid (drafts and voided ones aren't counted). */
   issuedInvoices: number;
 };
@@ -32,7 +40,7 @@ export async function getWeeklyHoursExtras(weekStartDate: string): Promise<Weekl
   const children = await getChildrenList({ status: "active" });
   const ids = children.map((c) => c.id);
 
-  const [{ data: schedules }, { data: invoices }] = await Promise.all([
+  const [{ data: schedules }, { data: invoices }, centre] = await Promise.all([
     ids.length > 0
       ? supabase
           .from("child_enrolled_schedule")
@@ -40,15 +48,28 @@ export async function getWeeklyHoursExtras(weekStartDate: string): Promise<Weekl
           .in("child_id", ids)
       : Promise.resolve({ data: [] as (ChildEnrolledSchedule & { child_id: string })[] }),
     supabase.from("invoices").select("id, status").eq("week_start_date", weekStartDate),
+    getCentreDays(weekStartDate, addDays(weekStartDate, 4)),
   ]);
+  const closed = centreWeek(weekStartDate, centre.days);
 
-  const scheduleById = new Map((schedules ?? []).map((s) => [(s as { child_id: string }).child_id, s as ChildEnrolledSchedule & { child_id: string }]));
+  const scheduleById = new Map<string, ChildEnrolledSchedule & { child_id: string }>(
+    (schedules ?? []).map((s: unknown) => [(s as { child_id: string }).child_id, s as ChildEnrolledSchedule & { child_id: string }])
+  );
   const bookings = new Map<string, ChildBooking>();
   children.forEach((c) => {
     const s = scheduleById.get(c.id);
     bookings.set(c.id, {
       roomId: c.room_id,
-      booked: s ? scheduleToWeekdayHours(s) : null,
+      // Booked hours less any time the centre is closed, so "confirm as
+      // shown" never adds a closed day back in.
+      booked: s ? scheduleToWeekdayHours(s, closed) : null,
+      closedOut: s
+        ? (() => {
+            const raw = scheduleToWeekdayHours(s);
+            const open = scheduleToWeekdayHours(s, closed);
+            return (["mon", "tue", "wed", "thu", "fri"] as const).filter((k) => raw[`${k}_hours`] > 0 && open[`${k}_hours`] === 0);
+          })()
+        : [],
       tbc: s?.tbc ?? false,
       timesToCheck: sessionsToCheck(s as Parameters<typeof sessionsToCheck>[0]).map((x) => x.day),
     });
@@ -56,6 +77,7 @@ export async function getWeeklyHoursExtras(weekStartDate: string): Promise<Weekl
 
   return {
     bookings,
+    centre: { days: closed, complete: centre.complete },
     issuedInvoices: (invoices ?? []).filter((i) => ["sent", "paid"].includes((i as { status: string }).status)).length,
   };
 }
