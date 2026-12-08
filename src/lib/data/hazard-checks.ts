@@ -1,7 +1,7 @@
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import { getSignedEvidenceUrl } from "./evidence";
-import { addDays, addMonths, mondayOf, mondayOfDateString } from "@/lib/utils";
+import { addDays, addMonths, mondayOfDateString, nzTodayDateString } from "@/lib/utils";
 import type {
   HazardCheck,
   HazardCheckDailySignoff,
@@ -475,8 +475,9 @@ export async function getHighRiskOpenHazardCount(): Promise<number> {
  * Checklist signed off yet (including rooms whose week chart hasn't even
  * been started) — used for the "Checks due today" overview stat. */
 export async function getChecksDueTodayCount(): Promise<number> {
-  const today = new Date().toISOString().slice(0, 10);
-  const weekStart = mondayOf(new Date());
+  // The centre's own date (Pacific/Auckland), not the server's UTC date.
+  const today = nzTodayDateString();
+  const weekStart = mondayOfDateString(today);
   const statuses = await getThisWeeksHazardCheckStatus(weekStart, today);
   return statuses.filter((s) => !s.todaySignedOff).length;
 }

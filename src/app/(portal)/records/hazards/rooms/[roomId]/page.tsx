@@ -33,8 +33,12 @@ export default async function HazardRoomCalendarPage({
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
       <nav className="flex flex-wrap items-center gap-1.5 text-sm text-charcoal/50">
+        <Link href="/records" className="hover:text-charcoal">
+          Health &amp; Safety
+        </Link>
+        <ChevronRightIcon className="h-3.5 w-3.5" />
         <Link href="/records/hazards" className="hover:text-charcoal">
-          Daily Hazard Checks
+          Daily checks
         </Link>
         <ChevronRightIcon className="h-3.5 w-3.5" />
         <span className="font-medium text-charcoal">{room.name}</span>

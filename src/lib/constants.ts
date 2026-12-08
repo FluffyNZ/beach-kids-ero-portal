@@ -28,7 +28,7 @@ export const NAV_ITEMS = [
   { href: "/checklist", label: "ERO Checklist", icon: "checklist" },
   { href: "/evidence", label: "Evidence Library", icon: "library" },
   { href: "/policies", label: "Policies", icon: "policies" },
-  { href: "/records", label: "Records & Compliance", icon: "records" },
+  { href: "/records", label: "Health & Safety", icon: "records" },
   { href: "/staff", label: "Staff", icon: "staff" },
   { href: "/roster", label: "Roster", icon: "roster" },
   { href: "/children", label: "Children", icon: "children" },
@@ -178,7 +178,7 @@ export const NAV_GROUPS: ShellNavGroup[] = [
         ],
       },
       { href: "/policies", label: "Policies", icon: "policies", status: "active" },
-      { href: "/records", label: "Health & Safety", icon: "records", status: "active" },
+      { href: "/records", label: "Health & Safety", icon: "records", status: "active", alsoActiveFor: ["/emergency-drills"] },
     ],
   },
   {
@@ -207,6 +207,8 @@ const PAGE_TITLE_ENTRIES: PageTitleEntry[] = (() => {
   NAV_BOTTOM_ITEMS.forEach((item) => {
     if (item.href) entries.push({ href: item.href, label: item.label });
   });
+  // Emergency drills live at their own path but belong to Health & Safety.
+  entries.push({ href: "/emergency-drills", label: "Health & Safety" });
   return entries;
 })();
 

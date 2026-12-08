@@ -26,10 +26,10 @@ export default async function AccidentIllnessListPage({
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
       <nav className="flex flex-wrap items-center gap-1.5 text-sm text-charcoal/50">
         <Link href="/records" className="hover:text-charcoal">
-          Records &amp; Compliance
+          Health &amp; Safety
         </Link>
         <ChevronRightIcon className="h-3.5 w-3.5" />
-        <span className="font-medium text-charcoal">Accidents / Incidents &amp; Illness</span>
+        <span className="font-medium text-charcoal">Accidents &amp; illness</span>
       </nav>
 
       <div className="flex flex-wrap items-center justify-between gap-3">

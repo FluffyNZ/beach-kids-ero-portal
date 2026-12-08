@@ -56,7 +56,10 @@ const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
 const PRIMARY_HREFS = ["/dashboard", "/checklist", "/records", "/actions"];
 
 // Attendance also owns the printable booked roll under /roster.
-const ALSO_ACTIVE_FOR: Record<string, string[]> = { "/children/hours": ["/roster/attendance-roll"] };
+const ALSO_ACTIVE_FOR: Record<string, string[]> = { "/children/hours": ["/roster/attendance-roll"], "/records": ["/emergency-drills"] };
+
+// Bottom-bar labels that don't shorten well to their first word.
+const SHORT_LABELS: Record<string, string> = { "/records": "H&S" };
 
 export function MobileNav() {
   const pathname = usePathname();
@@ -87,7 +90,10 @@ export function MobileNav() {
               )}
             >
               <Icon className="h-6 w-6" />
-              <span className="truncate px-0.5">{item.label.split(" ")[0]}</span>
+              <span className="truncate px-0.5" aria-hidden={SHORT_LABELS[item.href] ? true : undefined}>
+                {SHORT_LABELS[item.href] ?? item.label.split(" ")[0]}
+              </span>
+              {SHORT_LABELS[item.href] && <span className="sr-only">{item.label}</span>}
             </Link>
           );
         })}
