@@ -1,4 +1,6 @@
 import { getSunblockChartRooms, isEnrolledInWeek } from "@/lib/data/sunblock-charts";
+import { getBookingTimesToCheck } from "@/lib/data/booking-checks";
+import { BookingTimesNotice } from "@/components/children/booking-times-notice";
 import type { SunblockPeriodType } from "@/components/children/sunblock-chart-controls";
 import { MAX_MONTH_SPAN } from "@/lib/sunblock-format";
 import { SunblockChartsWorkspace, type SunblockChartPage } from "@/components/children/sunblock-charts-view";
@@ -60,7 +62,7 @@ export default async function SunblockChartsPage({
 
   // One query for every room's current children, bookings and sunblock
   // details; a single-room selection is filtered here in memory.
-  const allRooms = await getSunblockChartRooms();
+  const [allRooms, allToCheck] = await Promise.all([getSunblockChartRooms(), getBookingTimesToCheck()]);
   const roomId = searchParams.room && allRooms.some((r) => r.id === searchParams.room) ? searchParams.room : "";
   const roomsToRender = roomId ? allRooms.filter((r) => r.id === roomId) : allRooms;
 
@@ -129,6 +131,7 @@ export default async function SunblockChartsPage({
     <>
       {searchParams.autoprint === "1" && <AutoPrint />}
       <SunblockChartsWorkspace
+        notice={<BookingTimesNotice items={roomId ? allToCheck.filter((c) => c.roomId === roomId) : allToCheck} context="sunblock" />}
         pages={pages}
         printedOn={printedFmt.format(utc(today))}
         rangeLabel={rangeLabel}

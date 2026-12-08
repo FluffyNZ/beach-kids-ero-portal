@@ -1,6 +1,8 @@
 import { getWeeklyFeesSummary } from "@/lib/data/fees";
 import { getWeeklyHoursExtras } from "@/lib/data/weekly-hours";
 import { getRosterRooms } from "@/lib/data/roster";
+import { getBookingTimesToCheck } from "@/lib/data/booking-checks";
+import { BookingTimesNotice } from "@/components/children/booking-times-notice";
 import { PageHeader } from "@/components/ui/page-header";
 import { WeeklyHoursWorkspace, type HoursRow } from "@/components/attendance/weekly-hours-workspace";
 import { addDays, mondayOfDateString, nzTodayDateString } from "@/lib/utils";
@@ -25,10 +27,11 @@ export default async function WeeklyHoursPage({
   const valid = searchParams.week && /^\d{4}-\d{2}-\d{2}$/.test(searchParams.week) && !Number.isNaN(Date.parse(searchParams.week));
   const weekStartDate = mondayOfDateString(valid ? searchParams.week! : today);
 
-  const [summary, extras, rooms] = await Promise.all([
+  const [summary, extras, rooms, toCheck] = await Promise.all([
     getWeeklyFeesSummary(weekStartDate),
     getWeeklyHoursExtras(weekStartDate),
     getRosterRooms(),
+    getBookingTimesToCheck(),
   ]);
 
   const roomOrder = new Map(rooms.map((r, i) => [r.id, i]));
@@ -42,6 +45,7 @@ export default async function WeeklyHoursPage({
       roomColor: c.room_color,
       booked: booking?.booked ?? null,
       tbc: booking?.tbc ?? false,
+      timesToCheck: booking?.timesToCheck ?? [],
       confirmed: c.is_estimated ? null : c.hours,
       feeTotal: c.fee_total,
       parentPays: c.parent_pays,
@@ -63,6 +67,7 @@ export default async function WeeklyHoursPage({
         title="Attendance"
         description="Review each child's hours for the week and confirm them. Booked sessions come from each child's regular schedule; only confirmed hours count as attendance."
       />
+      <BookingTimesNotice items={toCheck} context="attendance" />
       <WeeklyHoursWorkspace
         weekStartDate={weekStartDate}
         today={today}

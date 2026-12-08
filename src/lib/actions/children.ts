@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { validateBookingFields } from "@/lib/booking-times";
 import { randomUUID } from "crypto";
 import { createClient } from "@/lib/supabase/server";
 import type { ChildStatus } from "@/lib/supabase/database.types";
@@ -324,7 +325,15 @@ export async function updateChildEnrolledSchedule(
     fri_start?: string | null;
     fri_end?: string | null;
   }
-) {
+): Promise<{ error?: string }> {
+  // Same rule as the booking form: a session needs both times and must
+  // finish after it starts on the same day. Checked here too so nothing
+  // else can save a session like 8:30am–2:30am.
+  const problem = validateBookingFields(fields);
+  if (problem) {
+    return { error: problem };
+  }
+
   const supabase = createClient();
   const userId = await currentUserId();
 
@@ -339,7 +348,11 @@ export async function updateChildEnrolledSchedule(
   revalidatePath(`/children/${childId}`);
   revalidatePath("/children");
   revalidatePath("/children/hours");
+  revalidatePath("/children/sunblock");
+  revalidatePath("/roster", "layout");
   revalidatePath("/finances/fees");
+  revalidatePath("/dashboard");
+  return {};
 }
 
 /** Flags (or un-flags) a child's enrolled schedule as "to be confirmed" —

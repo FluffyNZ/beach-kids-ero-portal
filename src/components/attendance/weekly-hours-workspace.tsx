@@ -21,6 +21,8 @@ export type HoursRow = {
   /** Hours from the child's regular booked schedule; null = no booking on file. */
   booked: WeekdayHours | null;
   tbc: boolean;
+  /** Days whose booked times can't be counted (e.g. finish before start). */
+  timesToCheck?: string[];
   /** Hours saved (confirmed) for this week; null = not confirmed yet. */
   confirmed: WeekdayHours | null;
   /** Fee figures from Finance's existing calculation (estimated while unconfirmed). */
@@ -501,6 +503,7 @@ export function WeeklyHoursWorkspace({
                         {DAYS.map((dd) => {
                           const value = shownValue(row, dd.key);
                           const bookedH = row.booked?.[dd.key] ?? 0;
+                          const toCheck = (row.timesToCheck ?? []).includes(dd.key.slice(0, 3));
                           const err = errors[dd.key];
                           const n = Number(value);
                           const caption =
@@ -508,7 +511,9 @@ export function WeeklyHoursWorkspace({
                               ? n === 0 && bookedH > 0 && !estimatedLook
                                 ? "absent"
                                 : n === 0 && bookedH === 0
-                                  ? "not booked"
+                                  ? toCheck
+                                    ? "check booking times"
+                                    : "not booked"
                                   : !estimatedLook && n !== bookedH
                                     ? `booked ${fmtHours(bookedH)}`
                                     : null
@@ -540,13 +545,13 @@ export function WeeklyHoursWorkspace({
                                       {err}
                                     </span>
                                   ) : (
-                                    caption && <span className="mt-0.5 block text-[0.6875rem] text-charcoal/70">{caption}</span>
+                                    caption && <span data-to-check={toCheck || undefined} className={toCheck ? "mt-0.5 block rounded bg-status-attentionBg px-1 text-[0.6875rem] font-semibold text-charcoal" : "mt-0.5 block text-[0.6875rem] text-charcoal/70"}>{caption}</span>
                                   )}
                                 </>
                               ) : (
                                 <span className={cn("tabular-nums", estimatedLook ? "italic text-charcoal/70" : "text-charcoal")}>
                                   {n === 0 ? "–" : value}
-                                  {caption && <span className="block text-[0.6875rem] not-italic text-charcoal/70">{caption}</span>}
+                                  {caption && <span data-to-check={toCheck || undefined} className={toCheck ? "block rounded bg-status-attentionBg px-1 text-[0.6875rem] font-semibold not-italic text-charcoal" : "block text-[0.6875rem] not-italic text-charcoal/70"}>{caption}</span>}
                                 </span>
                               )}
                             </td>

@@ -49,7 +49,7 @@ export function AttendanceRollControls({
         <button type="button" disabled={weekStartDate === nextWeek} onClick={() => goTo(nextWeek, roomId)} className="btn-secondary px-3">
           Next week
         </button>
-        <p className="min-w-0 flex-1 text-base font-semibold text-charcoal" aria-live="polite">
+        <p className="min-w-0 basis-full text-base font-semibold text-charcoal sm:basis-auto sm:flex-1" aria-live="polite">
           {label(weekStartDate)} – {label(addDays(weekStartDate, 4))}
         </p>
       </div>

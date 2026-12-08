@@ -40,12 +40,14 @@ const PRINT_CSS = `
 /** The Sunblock Charts workspace: options and summary, a page-by-page
  * preview that is the printed sheet, and "Manage sunblock details". */
 export function SunblockChartsWorkspace({
+  notice,
   pages,
   printedOn,
   rangeLabel,
   detailsChildren,
   controls,
 }: {
+  notice?: React.ReactNode;
   pages: SunblockChartPage[];
   printedOn: string;
   rangeLabel: string;
@@ -123,6 +125,8 @@ export function SunblockChartsWorkspace({
           }
         />
       </div>
+
+      {notice}
 
       <SunblockChartControls
         {...controls}

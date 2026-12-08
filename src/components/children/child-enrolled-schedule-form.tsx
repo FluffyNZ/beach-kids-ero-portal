@@ -3,6 +3,7 @@
 import { useId, useMemo, useState, useTransition } from "react";
 import type { ChildEnrolledSchedule } from "@/lib/types";
 import { formatHours, formatNzDate, hoursBetween, WEEKDAYS } from "@/lib/child-format";
+import { sessionProblem, sessionProblemMessage, type SessionProblem } from "@/lib/booking-times";
 import { SaveStatus, FormError, useSaveState } from "@/components/ui/save-status";
 
 type ScheduleFields = {
@@ -37,7 +38,7 @@ export function ChildEnrolledScheduleForm({
   onToggleTbc,
 }: {
   schedule: ChildEnrolledSchedule | null;
-  onSave: (fields: ScheduleFields) => Promise<void>;
+  onSave: (fields: ScheduleFields) => Promise<{ error?: string } | void>;
   onToggleTbc: (tbc: boolean) => Promise<void>;
 }) {
   const id = useId();
@@ -65,6 +66,23 @@ export function ChildEnrolledScheduleForm({
     [times]
   );
 
+  // Per-day problems, shown as soon as the times don't make sense — a
+  // finish at or before the start, or only one of the two times. Saved
+  // sessions with a problem show it straight away when the form opens.
+  const [touched, setTouched] = useState<Record<string, boolean>>({});
+  const problems = useMemo(() => {
+    const out: Record<string, SessionProblem | null> = {};
+    for (const d of WEEKDAYS) out[d.key] = sessionProblem(times[d.key].start, times[d.key].end);
+    return out;
+  }, [times]);
+  const shownProblem = (day: string): SessionProblem | null => {
+    const p = problems[day];
+    if (!p) return null;
+    if (p === "finish_not_after_start") return p;
+    return touched[day] ? p : null;
+  };
+  const blocking = WEEKDAYS.some((d) => problems[d.key] === "finish_not_after_start");
+
   function setDay(day: string, field: "start" | "end", value: string) {
     save.markDirty();
     setTimes((prev) => ({ ...prev, [day]: { ...prev[day], [field]: value } }));
@@ -76,15 +94,11 @@ export function ChildEnrolledScheduleForm({
   }
 
   async function handleSave() {
+    setTouched(Object.fromEntries(WEEKDAYS.map((d) => [d.key, true])));
     for (const d of WEEKDAYS) {
-      const { start, end } = times[d.key];
-      if ((start && !end) || (!start && end)) {
-        setValidation(`${d.long} needs both a start and a finish time (or neither).`);
-        save.setState("error");
-        return;
-      }
-      if (start && end && end <= start) {
-        setValidation(`${d.long}'s finish time is before its start time.`);
+      const problem = problems[d.key];
+      if (problem) {
+        setValidation(`Not saved. ${sessionProblemMessage(d.long, problem)}`);
         save.setState("error");
         return;
       }
@@ -95,7 +109,10 @@ export function ChildEnrolledScheduleForm({
       fields[`${d.key}_start` as keyof ScheduleFields] = times[d.key].start || null;
       fields[`${d.key}_end` as keyof ScheduleFields] = times[d.key].end || null;
     }
-    await save.run(() => onSave(fields), "Something went wrong saving this schedule.");
+    await save.run(async () => {
+      const result = await onSave(fields);
+      if (result && result.error) throw new Error(`Not saved. ${result.error}`);
+    }, "Something went wrong saving this schedule.");
   }
 
   return (
@@ -147,6 +164,8 @@ export function ChildEnrolledScheduleForm({
           {WEEKDAYS.map((d) => {
             const dayHours = hoursBetween(times[d.key].start, times[d.key].end);
             const booked = Boolean(times[d.key].start || times[d.key].end);
+            const problem = shownProblem(d.key);
+            const errorId = `${id}-${d.key}-error`;
             return (
               <li
                 key={d.key}
@@ -165,6 +184,9 @@ export function ChildEnrolledScheduleForm({
                     type="time"
                     className="input"
                     value={times[d.key].start}
+                    aria-invalid={problem ? true : undefined}
+                    aria-describedby={problem ? errorId : undefined}
+                    onBlur={() => setTouched((t) => ({ ...t, [d.key]: true }))}
                     onChange={(e) => setDay(d.key, "start", e.target.value)}
                   />
                 </div>
@@ -177,6 +199,9 @@ export function ChildEnrolledScheduleForm({
                     type="time"
                     className="input"
                     value={times[d.key].end}
+                    aria-invalid={problem ? true : undefined}
+                    aria-describedby={problem ? errorId : undefined}
+                    onBlur={() => setTouched((t) => ({ ...t, [d.key]: true }))}
                     onChange={(e) => setDay(d.key, "end", e.target.value)}
                   />
                 </div>
@@ -194,6 +219,13 @@ export function ChildEnrolledScheduleForm({
                     </button>
                   )}
                 </span>
+                {problem && (
+                  <p id={errorId} role="alert" className="col-span-2 text-sm font-medium text-status-action sm:col-span-5">
+                    {problem === "finish_not_after_start"
+                      ? "Finish must be after the start on the same day — for example 2:30 pm, not 2:30 am. Not counted as booked until fixed."
+                      : sessionProblemMessage(d.long, problem)}
+                  </p>
+                )}
               </li>
             );
           })}
@@ -209,7 +241,7 @@ export function ChildEnrolledScheduleForm({
 
       <div className="flex flex-wrap items-center justify-end gap-3">
         <SaveStatus state={save.state} />
-        <button type="button" disabled={save.state === "saving"} className="btn-primary" onClick={handleSave}>
+        <button type="button" disabled={save.state === "saving" || blocking} className="btn-primary" onClick={handleSave}>
           {save.state === "saving" ? "Saving…" : "Save changes"}
         </button>
       </div>

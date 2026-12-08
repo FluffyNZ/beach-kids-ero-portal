@@ -5,8 +5,8 @@ import { ATTENDANCE_WEEKDAYS, type AttendanceRollRoom } from "@/lib/data/attenda
 const dayFmt = new Intl.DateTimeFormat("en-NZ", { day: "numeric", month: "short", timeZone: "UTC" });
 
 function cellLabel(day: { start: string | null; end: string | null }): string {
-  if (!day.start || !day.end) return "";
-  return `${formatTime(day.start)}–${formatTime(day.end)}`;
+  if (!day.start && !day.end) return "";
+  return `${day.start ? formatTime(day.start) : "?"}–${day.end ? formatTime(day.end) : "?"}`;
 }
 
 /** One room's booked sessions roll. Each printed page is clearly titled as
@@ -83,7 +83,16 @@ export function AttendanceRollTable({
                   </th>
                   {ATTENDANCE_WEEKDAYS.map((d) => (
                     <td key={d.key} className="whitespace-nowrap px-3 py-2.5 tabular-nums text-charcoal print:px-1 print:py-3">
-                      {c.tbc ? <span className="font-medium">TBC</span> : cellLabel(c.days[d.key]) || <span className="text-charcoal/50">—</span>}
+                      {c.tbc ? (
+                        <span className="font-medium">TBC</span>
+                      ) : c.days[d.key].toCheck ? (
+                        <span data-to-check className="inline-flex flex-col rounded-md bg-status-attentionBg px-1.5 py-0.5 print:bg-white">
+                          <span>{cellLabel(c.days[d.key])}</span>
+                          <span className="text-[11px] font-semibold not-italic text-charcoal">Check times · not counted</span>
+                        </span>
+                      ) : (
+                        cellLabel(c.days[d.key]) || <span className="text-charcoal/50">—</span>
+                      )}
                     </td>
                   ))}
                   <td className="px-3 py-2.5 text-charcoal print:px-1 print:py-3">{c.notes}</td>

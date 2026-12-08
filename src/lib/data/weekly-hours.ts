@@ -2,6 +2,7 @@ import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import { getChildrenList } from "@/lib/data/children";
 import { scheduleToWeekdayHours } from "@/lib/fees";
+import { sessionsToCheck, type BookingDay } from "@/lib/booking-times";
 import type { ChildEnrolledSchedule, WeekdayHours } from "@/lib/types";
 
 // Read-only extras for the Weekly Hours (Attendance) page that the fee
@@ -16,6 +17,8 @@ export type ChildBooking = {
   /** null when no booked schedule is on file at all. */
   booked: WeekdayHours | null;
   tbc: boolean;
+  /** Days whose saved times can't be counted (shown as "check times"). */
+  timesToCheck: BookingDay[];
 };
 
 export type WeeklyHoursExtras = {
@@ -47,6 +50,7 @@ export async function getWeeklyHoursExtras(weekStartDate: string): Promise<Weekl
       roomId: c.room_id,
       booked: s ? scheduleToWeekdayHours(s) : null,
       tbc: s?.tbc ?? false,
+      timesToCheck: sessionsToCheck(s as Parameters<typeof sessionsToCheck>[0]).map((x) => x.day),
     });
   });
 

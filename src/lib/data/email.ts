@@ -1,4 +1,5 @@
 import "server-only";
+import { sessionProblem } from "@/lib/booking-times";
 import { createClient } from "@/lib/supabase/server";
 import { getChildrenList, getChildById } from "@/lib/data/children";
 import { getStaffById } from "@/lib/data/staff";
@@ -205,7 +206,8 @@ export async function getTemplateTokenValues(
       const lines = ATTENDANCE_WEEKDAYS.map((d) => {
         const start = schedule[`${d.key}_start` as keyof typeof schedule] as string | null;
         const end = schedule[`${d.key}_end` as keyof typeof schedule] as string | null;
-        if (!start || !end) return null;
+        // Sessions with times to check aren't sent to families.
+        if (!start || !end || sessionProblem(start, end)) return null;
         return `${d.label}: ${formatTime(start)}–${formatTime(end)}`;
       }).filter((l): l is string => Boolean(l));
       bookedSessions = lines.length > 0 ? lines.join("\n") : null;

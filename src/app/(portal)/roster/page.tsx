@@ -1,4 +1,6 @@
 import { getRosterRooms, getRosterWeekByStartDate, listRosterWeeks } from "@/lib/data/roster";
+import { getBookingTimesToCheck } from "@/lib/data/booking-checks";
+import { BookingTimesNotice } from "@/components/children/booking-times-notice";
 import { getStaffList } from "@/lib/data/staff";
 import { getWeekRoomRatioSummary } from "@/lib/data/roster-ratios";
 import { getStaffLeaveForRange } from "@/lib/data/calendar";
@@ -34,6 +36,7 @@ export default async function RosterPage({
     getWeekRoomRatioSummary(),
     getStaffLeaveForRange(weekStartDate, addDays(weekStartDate, 5)),
   ]);
+  const toCheck = await getBookingTimesToCheck();
 
   const hasWeekData = Boolean(week && week.shifts.length > 0);
   const priorWeekWithShifts = recentWeeks.find(
@@ -64,6 +67,8 @@ export default async function RosterPage({
       </div>
 
       <RosterNav weekStartDate={weekStartDate} />
+
+      <BookingTimesNotice items={toCheck} context="roster" />
 
       <RosterWeekNav
         weekStartDate={weekStartDate}

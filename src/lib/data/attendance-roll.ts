@@ -1,4 +1,5 @@
 import "server-only";
+import { isBookedSession, sessionProblem } from "@/lib/booking-times";
 import { createClient } from "@/lib/supabase/server";
 import { getChildrenList } from "@/lib/data/children";
 import { getRosterRooms } from "@/lib/data/roster";
@@ -17,7 +18,9 @@ export const ATTENDANCE_WEEKDAYS = WEEKDAYS;
 export type AttendanceRollChild = {
   id: string;
   full_name: string;
-  days: Record<AttendanceWeekday, { start: string | null; end: string | null }>;
+  /** `toCheck` is set when the saved times can't be counted (e.g. a
+   * finish at or before the start) — shown on the roll, not counted. */
+  days: Record<AttendanceWeekday, { start: string | null; end: string | null; toCheck: boolean }>;
   notes: string | null;
   tbc: boolean;
 };
@@ -100,10 +103,11 @@ export async function getAttendanceRoll(roomId?: string): Promise<AttendanceRoll
           const days = Object.fromEntries(
             ATTENDANCE_WEEKDAYS.map((d) => [
               d.key,
-              {
-                start: (schedule?.[`${d.key}_start` as keyof ScheduleRow] as string | null | undefined) ?? null,
-                end: (schedule?.[`${d.key}_end` as keyof ScheduleRow] as string | null | undefined) ?? null,
-              },
+              (() => {
+                const start = (schedule?.[`${d.key}_start` as keyof ScheduleRow] as string | null | undefined) ?? null;
+                const end = (schedule?.[`${d.key}_end` as keyof ScheduleRow] as string | null | undefined) ?? null;
+                return { start, end, toCheck: sessionProblem(start, end) !== null };
+              })(),
             ])
           ) as AttendanceRollChild["days"];
           return {
@@ -120,7 +124,9 @@ export async function getAttendanceRoll(roomId?: string): Promise<AttendanceRoll
           d.key,
           // TBC children are left out of the booked total — their hours
           // aren't confirmed, so they shouldn't be counted as booked yet.
-          roomChildren.filter((c) => !c.tbc && c.days[d.key].start && c.days[d.key].end).length,
+          // Sessions with times to check aren't counted — the same rule as
+          // the Roster, Attendance and fee estimates.
+          roomChildren.filter((c) => !c.tbc && isBookedSession(c.days[d.key].start, c.days[d.key].end)).length,
         ])
       ) as Record<AttendanceWeekday, number>;
 

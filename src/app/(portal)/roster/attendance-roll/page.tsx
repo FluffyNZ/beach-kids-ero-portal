@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { getBookingTimesToCheck } from "@/lib/data/booking-checks";
+import { BookingTimesNotice } from "@/components/children/booking-times-notice";
 import { getAttendanceRoll } from "@/lib/data/attendance-roll";
 import { getRosterRooms } from "@/lib/data/roster";
 import { AttendanceRollTable } from "@/components/attendance-roll/attendance-roll-table";
@@ -32,7 +34,7 @@ export default async function AttendanceRollPage({
   const allRooms = (await getRosterRooms()).filter((r) => HOME_ROOM_NAMES.includes(r.name));
   const requestedRoomId = searchParams.room && allRooms.some((r) => r.id === searchParams.room) ? searchParams.room : "";
 
-  const rooms = await getAttendanceRoll(requestedRoomId || undefined);
+  const [rooms, toCheck] = await Promise.all([getAttendanceRoll(requestedRoomId || undefined), getBookingTimesToCheck(requestedRoomId || null)]);
   const selectedRoomName = requestedRoomId ? allRooms.find((r) => r.id === requestedRoomId)?.name : null;
   const weekLabel = `${fmt(weekStartDate)} – ${fmt(addDays(weekStartDate, 4))}`;
   const attendanceHref = `/children/hours?week=${weekStartDate}${requestedRoomId ? `&room=${requestedRoomId}` : ""}`;
@@ -52,6 +54,8 @@ export default async function AttendanceRollPage({
       </div>
 
       <AttendanceRollControls weekStartDate={weekStartDate} roomId={requestedRoomId} rooms={allRooms} today={today} />
+
+      <BookingTimesNotice items={toCheck} context="roll" />
 
       <div className="flex flex-wrap items-center justify-end gap-2 print:hidden">
         <PrintButton />
@@ -76,7 +80,7 @@ export default async function AttendanceRollPage({
           Booked times come from each child&apos;s regular schedule as it is today{selectedRoomName ? ` (${selectedRoomName} only)` : ""}.
           One-off changes for this week (an extra day, a known absence) aren&apos;t stored, so the Notes and changes column is left for
           staff to write in. A standing note from the child&apos;s schedule is printed there when one is set. Children whose times are
-          to be confirmed show “TBC” and aren&apos;t counted in the booked totals.
+          to be confirmed show “TBC”, and sessions marked “Check times” have a finish at or before their start; neither is counted in the booked totals.
         </p>
       </div>
     </div>

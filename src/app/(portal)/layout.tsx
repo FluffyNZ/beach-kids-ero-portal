@@ -24,9 +24,13 @@ export default async function PortalLayout({ children }: { children: React.React
         userEmail={profile?.email}
         badgeCounts={{ emailReminders: emailReminderCount }}
       />
-      <div className="flex min-h-screen flex-1 flex-col">
+      {/* min-w-0 lets this column shrink to the screen: without it, a wide
+          table (Roster, Attendance, the booked roll) stretched the whole
+          page past the phone's width and the edges were cut off, instead of
+          the table scrolling inside its own card. */}
+      <div className="flex min-h-screen min-w-0 flex-1 flex-col">
         <Topbar userName={userName} />
-        <main className="flex-1 px-4 pb-20 pt-6 md:px-8 md:pb-10 print:p-0">{children}</main>
+        <main className="min-w-0 flex-1 px-4 pb-20 pt-6 md:px-8 md:pb-10 print:p-0">{children}</main>
       </div>
       <MobileNav />
     </div>

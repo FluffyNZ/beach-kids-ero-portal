@@ -255,7 +255,7 @@ export function ChildOverview({
                 <li
                   key={d.key}
                   className={`flex flex-col items-center rounded-xl px-1 py-2.5 text-center ${
-                    d.hours > 0 ? "bg-lilac-100" : "border border-dashed border-charcoal/15"
+                    d.hours > 0 ? "bg-lilac-100" : d.start || d.end ? "bg-status-attentionBg" : "border border-dashed border-charcoal/15"
                   }`}
                 >
                   <span className="text-xs font-semibold uppercase tracking-wide text-charcoal">
@@ -274,6 +274,11 @@ export function ChildOverview({
                       </span>
                       <span className="mt-0.5 text-[0.6875rem] text-charcoal/70">{formatHours(d.hours)}</span>
                     </>
+                  ) : d.start || d.end ? (
+                    <span data-to-check className="mt-1 text-xs font-semibold leading-tight text-charcoal">
+                      {d.start ? formatTime(d.start) : "?"}–{d.end ? formatTime(d.end) : "?"}
+                      <span className="block font-normal">Check times</span>
+                    </span>
                   ) : (
                     <span className="mt-1 text-xs text-charcoal/70">Not booked</span>
                   )}
