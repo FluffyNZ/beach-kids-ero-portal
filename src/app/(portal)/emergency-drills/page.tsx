@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { getEmergencyDrills, getNextDrillDue } from "@/lib/data/emergency-drills";
+import { getDrillRegister } from "@/lib/data/emergency-drills";
 import { StatusBadge } from "@/components/status-badge";
 import { PlusIcon, ChevronRightIcon } from "@/components/icons";
 import { EMERGENCY_DRILL_TYPE_LABEL } from "@/lib/constants";
@@ -9,8 +9,11 @@ import { formatDate } from "@/lib/utils";
 export const dynamic = "force-dynamic";
 
 export default async function EmergencyDrillsPage() {
-  const [drills, nextDue] = await Promise.all([getEmergencyDrills(), getNextDrillDue()]);
-  const dueAlert = getDeadlineAlert(nextDue.nextDueDate, null);
+  const register = await getDrillRegister();
+  const drills = register.ok ? register.drills : [];
+  const nextDue = register.ok ? { lastDrillDate: register.lastDrillDate, nextDueDate: register.nextDueDate } : null;
+  const dueAlert = nextDue ? getDeadlineAlert(nextDue.nextDueDate, null) : null;
+  const canLog = register.ok || register.error.kind !== "not_set_up";
 
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-6">
@@ -32,12 +35,26 @@ export default async function EmergencyDrillsPage() {
             as evidence against HS8.
           </p>
         </div>
-        <Link href="/emergency-drills/new" className="btn-primary">
-          <PlusIcon className="h-4 w-4" />
-          Log a drill
-        </Link>
+        {canLog && (
+          <Link href="/emergency-drills/new" className="btn-primary">
+            <PlusIcon className="h-4 w-4" />
+            Log a drill
+          </Link>
+        )}
       </div>
 
+      {!register.ok && (
+        <div role="alert" className="card flex flex-col gap-1 border-status-action/40 bg-status-actionBg p-5">
+          <h2 className="text-sm font-semibold text-charcoal">{register.error.message}</h2>
+          <p className="text-sm text-charcoal">
+            {register.error.kind === "not_set_up"
+              ? "Drills can't be logged or listed until the database update for drill records has been applied. When the next drill is due is unknown until then."
+              : "When the next drill is due is unknown right now. Refresh the page to try again."}
+          </p>
+        </div>
+      )}
+
+      {nextDue && (
       <div className="card flex flex-col gap-1 p-5">
         <h2 className="text-xs font-semibold uppercase tracking-wide text-ocean-500">Next drill due</h2>
         {nextDue.lastDrillDate ? (
@@ -51,8 +68,9 @@ export default async function EmergencyDrillsPage() {
           <p className="text-sm text-ocean-500">No drills logged yet — one is due now.</p>
         )}
       </div>
+      )}
 
-      {drills.length === 0 ? (
+      {!register.ok ? null : drills.length === 0 ? (
         <div className="card p-6 text-center text-sm text-ocean-500">
           No drills logged yet. Use &quot;Log a drill&quot; after your next one to start the register.
         </div>

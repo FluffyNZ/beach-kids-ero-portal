@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getEmergencyDrillById } from "@/lib/data/emergency-drills";
+import { getEmergencyDrillRecord } from "@/lib/data/emergency-drills";
 import { PrintButton } from "@/components/audit-pack/print-button";
 import { AttachEvidenceForm } from "@/components/emergency-drills/attach-evidence-form";
 import { StatusBadge } from "@/components/status-badge";
@@ -20,8 +20,25 @@ function Field({ label, value }: { label: string; value: string | number | null 
 }
 
 export default async function EmergencyDrillDetailPage({ params }: { params: { id: string } }) {
-  const drill = await getEmergencyDrillById(params.id);
-  if (!drill) notFound();
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(params.id)) notFound();
+  const result = await getEmergencyDrillRecord(params.id);
+  if (result.status === "not_found") notFound();
+  if (result.status === "error") {
+    return (
+      <div className="mx-auto flex max-w-3xl flex-col gap-6">
+        <nav className="flex flex-wrap items-center gap-1.5 text-sm text-ocean-500">
+          <Link href="/emergency-drills" className="hover:text-ocean-700">
+            Emergency Drill Register
+          </Link>
+        </nav>
+        <div role="alert" className="card flex flex-col gap-1 border-status-action/40 bg-status-actionBg p-5">
+          <h1 className="text-base font-semibold text-charcoal">This drill record couldn&apos;t be loaded</h1>
+          <p className="text-sm text-charcoal">{result.error.message} Refresh the page to try again.</p>
+        </div>
+      </div>
+    );
+  }
+  const drill = result.drill;
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-6 print:max-w-none">

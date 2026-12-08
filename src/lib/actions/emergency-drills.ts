@@ -35,13 +35,29 @@ export async function createEmergencyDrill(formData: FormData): Promise<CreateDr
   if (!EMERGENCY_DRILL_TYPES.includes(drillType)) {
     return { success: false, error: "Choose a drill type." };
   }
-  if (!drillDate) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(drillDate)) {
     return { success: false, error: "Enter the date the drill was carried out." };
   }
+  // The centre's own date (Pacific/Auckland), so an evening entry isn't
+  // mistaken for a future date.
+  const centreToday = new Intl.DateTimeFormat("en-CA", { timeZone: "Pacific/Auckland" }).format(new Date());
+  if (drillDate > centreToday) {
+    return { success: false, error: "The drill date can't be in the future." };
+  }
 
-  const durationRaw = formData.get("duration_minutes");
-  const childrenPresentRaw = formData.get("children_present");
-  const staffPresentRaw = formData.get("staff_present");
+  const wholeNumber = (key: string, label: string): number | null | string => {
+    const raw = String(formData.get(key) ?? "").trim();
+    if (!raw) return null;
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 0 || n > 10000) return `${label} must be a whole number.`;
+    return n;
+  };
+  const duration = wholeNumber("duration_minutes", "Duration");
+  const childrenPresent = wholeNumber("children_present", "Children present");
+  const staffPresent = wholeNumber("staff_present", "Staff present");
+  for (const v of [duration, childrenPresent, staffPresent]) {
+    if (typeof v === "string") return { success: false, error: v };
+  }
 
   const userId = await currentUserId();
   const supabase = createClient();
@@ -51,10 +67,10 @@ export async function createEmergencyDrill(formData: FormData): Promise<CreateDr
     .insert({
       drill_type: drillType,
       drill_date: drillDate,
-      duration_minutes: durationRaw ? Number(durationRaw) : null,
+      duration_minutes: duration,
       children_involved: formData.get("children_involved") === "on",
-      children_present: childrenPresentRaw ? Number(childrenPresentRaw) : null,
-      staff_present: staffPresentRaw ? Number(staffPresentRaw) : null,
+      children_present: childrenPresent,
+      staff_present: staffPresent,
       assembly_point: String(formData.get("assembly_point") ?? "").trim() || null,
       conducted_by: String(formData.get("conducted_by") ?? "").trim() || null,
       what_happened: String(formData.get("what_happened") ?? "").trim() || null,
@@ -68,7 +84,13 @@ export async function createEmergencyDrill(formData: FormData): Promise<CreateDr
     .single<{ id: string }>();
 
   if (error || !row) {
-    return { success: false, error: `Could not save the drill record: ${error?.message ?? "unknown error"}` };
+    const notSetUp = error && (error.code === "42P01" || error.code === "PGRST205" || /emergency_drills|emergency_drill_type/.test(error.message ?? ""));
+    return {
+      success: false,
+      error: notSetUp
+        ? "This drill wasn't saved: drill records aren't set up in the database yet."
+        : `This drill wasn't saved: ${error?.message ?? "unknown error"}. Your entries are still in the form — try again.`,
+    };
   }
 
   revalidatePath("/emergency-drills");
