@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { saveRosterShift, deleteRosterShift } from "@/lib/actions/roster";
-import { formatShortDate } from "@/lib/utils";
+import { formatShortDate, formatTime } from "@/lib/utils";
 import { CloseIcon } from "@/components/icons";
 import type { RosterRoom, RosterShift } from "@/lib/types";
 import { floatRoomIdOf, shiftActivity, shiftRooms, type ShiftRole } from "@/lib/roster-activity";
@@ -27,6 +27,7 @@ export function RosterShiftPanel({
   existingShift,
   defaultKind = "room",
   defaultRoomId = null,
+  otherShiftsThatDay = [],
 }: {
   onClose: () => void;
   weekStartDate: string;
@@ -38,6 +39,9 @@ export function RosterShiftPanel({
   /** For a new shift: what the section it was added from is for. */
   defaultKind?: "room" | ShiftRole;
   defaultRoomId?: string | null;
+  /** This person's other shifts on the same day, shown so a second shift
+   * can be fitted around them (the server refuses any overlap). */
+  otherShiftsThatDay?: { start_time: string; end_time: string; label: string }[];
 }) {
   const floatRoomId = floatRoomIdOf(rooms);
   const roomChoices = shiftRooms(rooms);
@@ -50,8 +54,10 @@ export function RosterShiftPanel({
   const [coverRoomId, setCoverRoomId] = useState(existingShift?.cover_room_id ?? "");
   const [coverStart, setCoverStart] = useState(existingShift?.cover_start?.slice(0, 5) ?? "");
   const [coverEnd, setCoverEnd] = useState(existingShift?.cover_end?.slice(0, 5) ?? "");
-  const [startTime, setStartTime] = useState(existingShift?.start_time.slice(0, 5) ?? "08:30");
-  const [endTime, setEndTime] = useState(existingShift?.end_time.slice(0, 5) ?? "15:00");
+  // A second shift starts where the last one that day ended.
+  const lastEnd = otherShiftsThatDay.length ? otherShiftsThatDay.map((s) => s.end_time.slice(0, 5)).reduce((a, b) => (b > a ? b : a)) : null;
+  const [startTime, setStartTime] = useState(existingShift?.start_time.slice(0, 5) ?? lastEnd ?? "08:30");
+  const [endTime, setEndTime] = useState(existingShift?.end_time.slice(0, 5) ?? (lastEnd && lastEnd >= "15:00" ? "17:00" : "15:00"));
   const [notes, setNotes] = useState(existingShift?.notes ?? "");
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
@@ -85,6 +91,7 @@ export function RosterShiftPanel({
     startTransition(async () => {
       try {
         await saveRosterShift({
+          shiftId: existingShift?.id ?? null,
           weekStartDate,
           staffId,
           shiftDate,
@@ -120,7 +127,10 @@ export function RosterShiftPanel({
       <div className="flex items-start justify-between gap-3 border-b border-charcoal/10 px-5 py-4">
         <div>
           <h2 className="text-sm font-semibold text-charcoal">{staffName}</h2>
-          <p className="text-xs text-charcoal/50">{formatShortDate(shiftDate)}</p>
+          <p className="text-xs text-charcoal/50">
+            {formatShortDate(shiftDate)}
+            {!existingShift && otherShiftsThatDay.length > 0 ? " · another shift" : ""}
+          </p>
         </div>
         <button
           type="button"
@@ -133,6 +143,12 @@ export function RosterShiftPanel({
       </div>
 
       <form onSubmit={handleSave} className="flex flex-1 flex-col gap-4 overflow-y-auto px-5 py-4">
+        {otherShiftsThatDay.length > 0 && (
+          <div className="rounded-lg bg-sand-50 px-3 py-2 text-xs text-charcoal/70" data-other-shifts>
+            Also rostered that day:{" "}
+            {otherShiftsThatDay.map((s) => `${formatTime(s.start_time)}–${formatTime(s.end_time)} ${s.label}`).join(", ")}
+          </div>
+        )}
         <div>
           <label className="label" htmlFor="shift_kind">
             Shift type

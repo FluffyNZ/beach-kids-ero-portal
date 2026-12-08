@@ -63,8 +63,12 @@ export default async function RosterBoardPage({
     );
 
     const rows = staffIds.map((staffId) => {
-      const byDate = new Map<string, RosterShift>();
-      roomShifts.filter((s) => s.staff_id === staffId).forEach((s) => byDate.set(s.shift_date, s));
+      // More than one shift on a day is possible (migration 0077).
+      const byDate = new Map<string, RosterShift[]>();
+      roomShifts
+        .filter((s) => s.staff_id === staffId)
+        .sort((a, b) => a.start_time.localeCompare(b.start_time))
+        .forEach((s) => byDate.set(s.shift_date, [...(byDate.get(s.shift_date) ?? []), s]));
       return { staffId, name: staffNameById.get(staffId) ?? "Unknown staff", byDate };
     });
 
@@ -142,15 +146,21 @@ export default async function RosterBoardPage({
                         <tr key={row.staffId} className="border-b border-charcoal/5 last:border-0">
                           <td className="px-4 py-2.5 font-medium text-charcoal">{row.name}</td>
                           {days.map((d) => {
-                            const shift = row.byDate.get(d);
+                            const dayShifts = row.byDate.get(d) ?? [];
                             return (
                               <td key={d} className="px-3 py-2.5 text-charcoal/80">
-                                {shift ? `${formatTime(shift.start_time)} – ${formatTime(shift.end_time)}` : "—"}
-                                {shift && coverPeriod(shift) && shift.cover_room_id && (
-                                  <span className="block text-xs text-charcoal/60">
-                                    {roomNameById.get(shift.cover_room_id)} {formatTime(coverPeriod(shift)!.from)}–{formatTime(coverPeriod(shift)!.to)}
-                                  </span>
-                                )}
+                                {dayShifts.length === 0
+                                  ? "—"
+                                  : dayShifts.map((shift) => (
+                                      <span key={shift.id} className="block">
+                                        {formatTime(shift.start_time)} – {formatTime(shift.end_time)}
+                                        {coverPeriod(shift) && shift.cover_room_id && (
+                                          <span className="block text-xs text-charcoal/60">
+                                            {roomNameById.get(shift.cover_room_id)} {formatTime(coverPeriod(shift)!.from)}–{formatTime(coverPeriod(shift)!.to)}
+                                          </span>
+                                        )}
+                                      </span>
+                                    ))}
                               </td>
                             );
                           })}

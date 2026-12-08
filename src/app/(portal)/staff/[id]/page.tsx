@@ -26,6 +26,9 @@ import { StaffQualificationForm } from "@/components/staff/staff-qualification-f
 import { RequiredDocumentsPanel } from "@/components/staff/required-documents-panel";
 import { StaffGrowthPanel } from "@/components/staff/staff-growth-panel";
 import { StaffNotesPanel } from "@/components/staff/staff-notes-panel";
+import { StaffRosterHistory } from "@/components/staff/staff-roster-history";
+import { getStaffRosterHistory } from "@/lib/data/roster-history";
+import { resolveHistoryRange } from "@/lib/roster-history";
 import { ChevronRightIcon, EditIcon, LinkIcon, MailIcon } from "@/components/icons";
 import {
   STAFF_CONTRACT_TYPE_LABEL,
@@ -40,20 +43,29 @@ import { formatDate, mondayOfDateString, nzTodayDateString, teachingCouncilSearc
 
 export const dynamic = "force-dynamic";
 
-const TAB_KEYS = ["overview", "employment", "qualifications", "documents", "growth", "notes"];
+const TAB_KEYS = ["overview", "employment", "roster", "qualifications", "documents", "growth", "notes"];
 
 export default async function StaffDetailPage({
   params,
   searchParams,
 }: {
   params: { id: string };
-  searchParams: { tab?: string };
+  /** rh/from/to/week/room are the Roster history tab's dates (week and room
+   * come from a name link on the roster). */
+  searchParams: { tab?: string; rh?: string; from?: string; to?: string; week?: string; room?: string };
 }) {
   const [staff, rooms] = await Promise.all([getStaffById(params.id), getRosterRooms()]);
   if (!staff) notFound();
 
-  const rosterWeekStart = mondayOfDateString(nzTodayDateString());
-  const [induction, rosterWeek] = await Promise.all([getStaffInduction(staff.id), getRosterWeekByStartDate(rosterWeekStart)]);
+  const today = nzTodayDateString();
+  const rosterWeekStart = mondayOfDateString(today);
+  const historyRange = resolveHistoryRange(searchParams, today);
+  const historyRoomId = searchParams.room && rooms.some((r) => r.id === searchParams.room) ? searchParams.room : null;
+  const [induction, rosterWeek, rosterHistory] = await Promise.all([
+    getStaffInduction(staff.id),
+    getRosterWeekByStartDate(rosterWeekStart),
+    getStaffRosterHistory(staff.id, historyRange.from, historyRange.to),
+  ]);
 
   const accessLevel = staff.accessLevel;
   const firstName = staff.full_name.trim().split(/\s+/)[0];
@@ -103,7 +115,13 @@ export default async function StaffDetailPage({
   const overview = (
     <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
       <div className="flex flex-col gap-5">
-        <StaffEmploymentPanel staff={staff} rosteredHours={rosteredHours} rosterWeekStart={rosterWeekStart} />
+        <StaffEmploymentPanel
+          staff={staff}
+          rosteredHours={rosteredHours}
+          rosterWeekStart={rosterWeekStart}
+          rosterWeekStatus={rosterWeek?.status ?? null}
+          showHistoryLink
+        />
         <StaffContactPanel staff={staff} />
         <StaffAvailabilitySection availability={staff.availability} onSave={updateStaffAvailability.bind(null, staff.id)} />
       </div>
@@ -123,7 +141,7 @@ export default async function StaffDetailPage({
 
   const employment = (
     <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
-      <StaffEmploymentPanel staff={staff} rosteredHours={rosteredHours} rosterWeekStart={rosterWeekStart} />
+      <StaffEmploymentPanel staff={staff} rosteredHours={rosteredHours} rosterWeekStart={rosterWeekStart} rosterWeekStatus={rosterWeek?.status ?? null} />
       <div className="flex flex-col gap-5">
         <Panel
           id="panel-pay"
@@ -271,6 +289,13 @@ export default async function StaffDetailPage({
   const tabs = [
     { key: "overview", label: "Overview", content: overview },
     { key: "employment", label: "Employment", content: employment },
+    {
+      key: "roster",
+      label: "Roster history",
+      content: (
+        <StaffRosterHistory staffId={staff.id} firstName={firstName} range={historyRange} history={rosterHistory} roomId={historyRoomId} />
+      ),
+    },
     { key: "qualifications", label: "Qualifications", content: qualifications },
     { key: "documents", label: "Documents", count: staff.documents.length || undefined, content: documents },
     { key: "growth", label: "Professional growth", count: staff.growthCycles.length || undefined, content: <StaffGrowthPanel staffId={staff.id} cycles={staff.growthCycles} /> },
@@ -278,7 +303,7 @@ export default async function StaffDetailPage({
   ];
 
   return (
-    <RecordShell initialTab={searchParams.tab ?? "overview"} tabKeys={TAB_KEYS}>
+    <RecordShell initialTab={searchParams.tab ?? (searchParams.week ? "roster" : "overview")} tabKeys={TAB_KEYS}>
       <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
         <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-sm text-charcoal/70">
           <Link href="/staff" className="rounded hover:text-charcoal hover:underline">

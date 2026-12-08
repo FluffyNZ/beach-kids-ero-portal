@@ -53,6 +53,9 @@ export async function ensureRosterWeek(weekStartDate: string): Promise<{ weekId:
 }
 
 export type SaveShiftInput = {
+  /** The shift being edited; omitted for a new shift (a person can have
+   * more than one shift on a day once migration 0077 has been run). */
+  shiftId?: string | null;
   weekStartDate: string;
   staffId: string;
   shiftDate: string;
@@ -68,6 +71,20 @@ export type SaveShiftInput = {
 
 const missingColumn = (message: string, column: string) => new RegExp(column).test(message) && /column|schema cache/i.test(message);
 const floatRoleNotAllowed = (message: string) => /roster_shifts_role_valid/.test(message);
+const oneShiftPerDayRule = (error: { code?: string; message: string }) =>
+  error.code === "23505" || /roster_shifts_week_id_staff_id_shift_date_key/.test(error.message);
+const SECOND_SHIFT_NEEDS_0077 = "A second shift on the same day needs migration 0077 to be run in Supabase first.";
+
+const minutesOf = (t: string) => {
+  const [h, m] = t.slice(0, 5).split(":").map(Number);
+  return h * 60 + (m || 0);
+};
+const hhmm = (t: string) => {
+  const [h, m] = t.slice(0, 5).split(":").map(Number);
+  const period = h >= 12 ? "pm" : "am";
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return m ? `${h12}.${String(m).padStart(2, "0")}${period}` : `${h12}${period}`;
+};
 
 /** The old "Float" roster room, kept only so shifts saved in it still read
  * as Float. Never offered for new shifts. */
@@ -77,17 +94,20 @@ async function oldFloatRoomId(): Promise<string | null> {
   return ((data ?? []) as { id: string; name: string }[]).find((r) => r.name.trim().toLowerCase() === "float")?.id ?? null;
 }
 
-/** Writes one shift row (insert or update by week/person/day). Float, Admin
+/** Writes one shift row (updates `shiftId`, or inserts a new one). Float, Admin
  * and Event shifts have no room. If the database is older than the
  * migrations, a Float shift falls back to the old Float room so rostering
  * keeps working; Admin/Event and recorded room cover need the migration. */
 async function writeShift(
   supabase: ReturnType<typeof createClient>,
   base: { week_id: string; staff_id: string; shift_date: string; start_time: string; end_time: string; notes: string | null },
-  opts: { roomId: string | null; role: "float" | "admin" | "event" | null; cover: { roomId: string; start: string; end: string } | null }
+  opts: { roomId: string | null; role: "float" | "admin" | "event" | null; cover: { roomId: string; start: string; end: string } | null },
+  shiftId: string | null = null
 ) {
   const upsert = (values: Record<string, unknown>) =>
-    (supabase.from("roster_shifts") as any).upsert(values as any, { onConflict: "week_id,staff_id,shift_date" });
+    shiftId
+      ? (supabase.from("roster_shifts") as any).update(values as any).eq("id", shiftId)
+      : (supabase.from("roster_shifts") as any).insert(values as any);
   const cover = opts.role === "float" && opts.cover ? opts.cover : null;
   const full = {
     ...base,
@@ -99,6 +119,7 @@ async function writeShift(
   };
   let { error } = await upsert(full);
   if (!error) return null;
+  if (oneShiftPerDayRule(error)) return SECOND_SHIFT_NEEDS_0077;
 
   const noCoverColumns = missingColumn(error.message, "cover_");
   const noRoleColumn = missingColumn(error.message, "role");
@@ -113,15 +134,32 @@ async function writeShift(
     const legacy: Record<string, unknown> = { ...base, room_id: opts.role === "float" ? await oldFloatRoomId() : opts.role ? null : opts.roomId };
     if (!noRoleColumn) legacy.role = opts.role === "float" ? null : opts.role;
     ({ error } = await upsert(legacy));
+    if (error && oneShiftPerDayRule(error)) return SECOND_SHIFT_NEEDS_0077;
   }
   return error ? error.message : null;
 }
 
-/** Creates or updates the one shift for this staff member on this day —
- * the roster week is created automatically if this is its first shift. */
+/** Creates a shift, or updates `input.shiftId` — the roster week is created
+ * automatically if this is its first shift. A person can have more than one
+ * shift on a day (migration 0077), but never two that overlap. */
 export async function saveRosterShift(input: SaveShiftInput) {
-  const { weekId } = await ensureRosterWeek(input.weekStartDate);
   const supabase = createClient();
+  if (minutesOf(input.endTime) <= minutesOf(input.startTime)) throw new Error("End time must be after the start time.");
+  const { data: sameDay, error: readError } = await supabase
+    .from("roster_shifts")
+    .select("id, start_time, end_time")
+    .eq("staff_id", input.staffId)
+    .eq("shift_date", input.shiftDate);
+  if (readError) throw new Error(`Could not check this person's other shifts that day: ${readError.message}`);
+  const clash = ((sameDay ?? []) as { id: string; start_time: string; end_time: string }[]).find(
+    (s) =>
+      s.id !== input.shiftId &&
+      minutesOf(input.startTime) < minutesOf(s.end_time) &&
+      minutesOf(input.endTime) > minutesOf(s.start_time)
+  );
+  if (clash) throw new Error(`This overlaps their ${hhmm(clash.start_time)}–${hhmm(clash.end_time)} shift that day.`);
+
+  const { weekId } = await ensureRosterWeek(input.weekStartDate);
   const problem = await writeShift(
     supabase,
     {
@@ -132,10 +170,11 @@ export async function saveRosterShift(input: SaveShiftInput) {
       end_time: input.endTime,
       notes: input.notes ?? null,
     },
-    { roomId: input.roomId, role: input.role ?? null, cover: input.cover ?? null }
+    { roomId: input.roomId, role: input.role ?? null, cover: input.cover ?? null },
+    input.shiftId ?? null
   );
   if (problem) {
-    throw new Error(problem.startsWith("Recording") || problem.startsWith("Admin and Event") ? problem : `Could not save the shift: ${problem}`);
+    throw new Error(/migration 00\d\d/.test(problem) ? problem : `Could not save the shift: ${problem}`);
   }
   await markWeekTouchedIfApproved(weekId);
   revalidatePath("/roster");
@@ -156,8 +195,8 @@ export type DuplicateWeekResult = { weekId: string; weekStartDate: string };
 
 /** Copies every shift from `sourceWeekId` into the week starting on
  * `targetWeekStartDate`, shifting each shift's date by the same number of
- * days the week itself moved. A day/person that already has a shift in the
- * target week is overwritten with the copied one. */
+ * days the week itself moved. Only ever fills an empty week — a week that
+ * already has shifts is left exactly as it is. */
 export async function duplicateRosterWeek(
   sourceWeekId: string,
   targetWeekStartDate: string
@@ -177,6 +216,23 @@ export async function duplicateRosterWeek(
   // select("*") so role and recorded cover (migrations 0075/0076) are
   // copied when present.
   const { data: sourceShifts } = await supabase.from("roster_shifts").select("*").eq("week_id", sourceWeekId);
+
+  const { data: existingTarget } = await supabase
+    .from("roster_weeks")
+    .select("id")
+    .eq("week_start_date", targetWeekStartDate)
+    .maybeSingle();
+  if (existingTarget) {
+    const { data: already, error: alreadyError } = await supabase
+      .from("roster_shifts")
+      .select("id")
+      .eq("week_id", existingTarget.id)
+      .limit(1);
+    if (alreadyError) throw new Error(`Could not check the week first: ${alreadyError.message}`);
+    if ((already ?? []).length > 0) {
+      throw new Error("This week already has shifts, so nothing was copied. Copy previous week only fills an empty week.");
+    }
+  }
 
   const { weekId: targetWeekId } = await ensureRosterWeek(targetWeekStartDate);
   const floatRoomId = await oldFloatRoomId();

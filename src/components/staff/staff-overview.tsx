@@ -37,19 +37,34 @@ export function StaffEmploymentPanel({
   staff,
   rosteredHours,
   rosterWeekStart,
+  rosterWeekStatus = null,
   editable = true,
+  showHistoryLink = false,
 }: {
   staff: StaffWithDetails;
   /** null when this week's roster hasn't been entered. */
   rosteredHours: number | null;
   rosterWeekStart: string;
+  rosterWeekStatus?: "draft" | "approved" | null;
   editable?: boolean;
+  /** Overview only: a small link to the Roster history tab. */
+  showHistoryLink?: boolean;
 }) {
+  const action = editable ? <RecordEditButton variant="link">Edit</RecordEditButton> : <RecordTabLink tab="employment">View details</RecordTabLink>;
   return (
     <Panel
       id="panel-employment"
       title="Employment and hours"
-      headerAction={editable ? <RecordEditButton variant="link">Edit</RecordEditButton> : <RecordTabLink tab="employment">View details</RecordTabLink>}
+      headerAction={
+        showHistoryLink ? (
+          <span className="flex items-center gap-3">
+            <RecordTabLink tab="roster">View roster history</RecordTabLink>
+            {action}
+          </span>
+        ) : (
+          action
+        )
+      }
     >
       <dl className="divide-y divide-charcoal/10 border-t border-charcoal/10 pb-1">
         <Row label="Role">{staff.role ?? <NotRecorded />}</Row>
@@ -70,7 +85,7 @@ export function StaffEmploymentPanel({
             "No shifts this week"
           ) : (
             <>
-              {formatHrs(rosteredHours)} <span className="text-charcoal/70">(shift start to finish)</span>
+              {formatHrs(rosteredHours)} <span className="text-charcoal/70">(shift start to finish{rosterWeekStatus === "draft" ? ", draft roster" : ""})</span>
             </>
           )}
           <Link

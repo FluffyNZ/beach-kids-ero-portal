@@ -6,6 +6,7 @@ import { getCalendarMonth, getStaffLeaveForRange } from "@/lib/data/calendar";
 import { STAFF_LEAVE_TYPE_LABEL } from "@/lib/constants";
 import { addDays, formatShortDate } from "@/lib/utils";
 import { possessiveName } from "@/lib/name-format";
+import { floatRoomIdOf } from "@/lib/roster-activity";
 
 // ---------------------------------------------------------------------------
 // Data for the new operational Home dashboard (see src/app/(portal)/dashboard
@@ -74,9 +75,14 @@ export async function getTodaySummary(): Promise<TodaySummary> {
   ]);
 
   const childrenExpectedToday = weekdayKey ? roll.reduce((sum, r) => sum + r.enrolledTotal, 0) : null;
-  const staffRosteredToday = (shiftRows ?? []).length;
+  // People, not shifts — someone can have two shifts in a day (migration 0077).
+  const staffRosteredToday = new Set((shiftRows ?? []).map((s) => s.staff_id as string)).size;
 
-  const roomIdsWithStaff = new Set((shiftRows ?? []).filter((s) => s.room_id).map((s) => s.room_id as string));
+  // The old "Float" room isn't a room that operates; Float is a shift role.
+  const floatRoomId = floatRoomIdOf(rooms);
+  const roomIdsWithStaff = new Set(
+    (shiftRows ?? []).filter((s) => s.room_id && s.room_id !== floatRoomId).map((s) => s.room_id as string)
+  );
   const roomIdsWithChildren = new Set(
     roll.filter((r) => r.room && r.enrolledTotal > 0).map((r) => r.room!.id)
   );
@@ -87,7 +93,7 @@ export async function getTodaySummary(): Promise<TodaySummary> {
     childrenExpectedToday,
     staffRosteredToday,
     roomsOperatingToday: weekdayKey ? operatingRoomIds.size : 0,
-    roomsTotal: rooms.length,
+    roomsTotal: rooms.filter((r) => r.id !== floatRoomId).length,
   };
 }
 
@@ -130,6 +136,7 @@ export async function getRoomsToday(): Promise<RoomToday[]> {
     const name = staffNameById.get(s.staff_id as string);
     if (!name) return;
     const list = staffNamesByRoom.get(s.room_id as string) ?? [];
+    if (list.includes(name)) return; // two shifts in the same room still means one person
     list.push(name);
     staffNamesByRoom.set(s.room_id as string, list);
   });
