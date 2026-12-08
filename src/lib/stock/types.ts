@@ -44,6 +44,9 @@ export type StockItem = {
   unitPriceGst?: GstBasis | null;
   /** The stock item's photo (signed link), for the order list. */
   photoUrl?: string | null;
+  /** Pack size on this line (0081), fixed once the order is placed. */
+  packQuantity?: number | null;
+  packItem?: string | null;
 };
 
 export type PlacedOrder = {
@@ -65,8 +68,13 @@ export type SupplierSummary = StockSupplier & {
 
 export type SupplierNameRef = { id: string; name: string; archived: boolean };
 
-/** How a stock item is ordered. Anything else can be typed in. */
+/** How a stock item is ordered. Anything else can be typed in. (Kept for older items.) */
 export const ORDER_UNITS = ["each", "carton", "box", "pack", "6-pack", "12-pack", "bottle", "roll", "bag"] as const;
+
+/** "Sold as" — what one unit of the price buys. Anything else is Custom (typed in). */
+export const SOLD_AS = ["each", "pack", "box", "carton", "bottle", "roll"] as const;
+export type SoldAs = (typeof SOLD_AS)[number];
+export const SOLD_AS_LABEL: Record<SoldAs, string> = { each: "Each", pack: "Pack", box: "Box", carton: "Carton", bottle: "Bottle", roll: "Roll" };
 
 /** A product on the stock list (migration 0079): set up once, reused for every order. */
 export type StockProduct = {
@@ -89,6 +97,9 @@ export type StockProduct = {
   priceGst?: GstBasis | null;
   priceCheckedOn?: string | null;
   priceSource?: "website" | "manual" | null;
+  /** Migration 0081 — optional pack size, e.g. 6 + "bottles" per pack. */
+  packQuantity?: number | null;
+  packItem?: string | null;
 };
 
 export type GstBasis = "incl" | "excl" | "unknown";

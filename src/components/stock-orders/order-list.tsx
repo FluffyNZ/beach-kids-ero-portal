@@ -8,7 +8,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { CloseIcon, PlusIcon, TrashIcon } from "@/components/icons";
 import { cn } from "@/lib/utils";
 import { addProductToOrderList, removeStockItem, setOrderLineQuantity, updateStockItemQuantity } from "@/lib/actions/stock-orders";
-import { amountLabel, formatQuantity } from "@/lib/stock/format";
+import { amountLabel, formatQuantity, packDetail, soldAsLabel, unitWord } from "@/lib/stock/format";
 import { searchProducts } from "@/lib/stock/search";
 import type { StockItem, StockProduct, StockSupplier } from "@/lib/stock/types";
 import { StockNav } from "./stock-nav";
@@ -345,12 +345,12 @@ function AddPanel({
                       onClick={() => choose(p)}
                       onMouseEnter={() => setActive(i)}
                       className={cn("flex w-full items-center gap-3 border-b border-charcoal/5 px-3 py-2.5 text-left", i === active ? "bg-lilac-50" : "hover:bg-lilac-50/60")}
-                      data-result={`${p.name} · ${p.orderUnit} · ${p.supplierName}`}
+                      data-result={`${p.name} · ${soldAsLabel(p.orderUnit, p.packQuantity, p.packItem)} · ${p.supplierName}`}
                     >
                       <ProductThumb src={p.photoUrl} size="sm" />
                       <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
                       <span className="text-base font-medium text-charcoal">
-                        {p.name} <span className="font-normal text-charcoal/60">· {p.orderUnit} · {p.supplierName}</span>
+                        {p.name} <span className="font-normal text-charcoal/60">· {soldAsLabel(p.orderUnit, p.packQuantity, p.packItem)} · {p.supplierName}</span>
                       </span>
                       {(p.supplierProductName || p.productCode) && (
                         <span className="text-xs text-charcoal/60">{[p.supplierProductName, p.productCode ? `Code ${p.productCode}` : null].filter(Boolean).join(" · ")}</span>
@@ -388,7 +388,7 @@ function AddPanel({
             <ProductThumb src={selected.photoUrl} size="md" alt={selected.photoUrl ? `Photo of ${selected.name}` : ""} />
             <div className="min-w-0 flex-1">
               <p className="text-base font-semibold text-charcoal" data-selected>
-                {selected.name} <span className="font-normal text-charcoal/60">· {selected.orderUnit} · {selected.supplierName}</span>
+                {selected.name} <span className="font-normal text-charcoal/60">· {soldAsLabel(selected.orderUnit, selected.packQuantity, selected.packItem)} · {selected.supplierName}</span>
               </p>
               {(selected.supplierProductName || selected.productCode) && (
                 <p className="text-xs text-charcoal/60">{[selected.supplierProductName, selected.productCode ? `Code ${selected.productCode}` : null].filter(Boolean).join(" · ")}</p>
@@ -428,7 +428,7 @@ function AddPanel({
               +
             </button>
             <span className="text-base text-charcoal/70" data-unit-label>
-              {amountLabel(Number(qtyText) || 1, selected.orderUnit).replace(/^[\d.]+\s*(×\s*)?/, "") || "each"}
+              {unitWord(Number(qtyText) || 1, selected.orderUnit)}
             </span>
           </div>
           <p className="text-sm text-charcoal/80" data-estimate>
@@ -443,7 +443,7 @@ function AddPanel({
           )}
           <div className="flex gap-2">
             <button type="submit" className="btn-primary h-12 flex-1 justify-center text-base sm:flex-none" disabled={saving} data-add>
-              {saving ? "Saving…" : existing ? `Update to ${amountLabel(Number(qtyText) || 1, selected.orderUnit)}` : "Add"}
+              {saving ? "Saving…" : existing ? `Update to ${amountLabel(Number(qtyText) || 1, selected.orderUnit)}` : `Add ${amountLabel(Number(qtyText) || 1, selected.orderUnit)}`}
             </button>
           </div>
         </form>
@@ -509,6 +509,7 @@ function OrderLine({
         <p className="break-words text-base font-medium text-charcoal">{line.itemName}</p>
         <p className="text-sm text-charcoal/70" data-amount>
           {amountLabel(qty, line.unit)}
+          {line.packQuantity ? <span className="text-charcoal/60"> · {packDetail(line.packQuantity, line.packItem)} per {unitWord(1, line.unit)}</span> : null}
           {line.productCode && <span className="text-charcoal/50"> · Code {line.productCode}</span>}
           {saving && <span className="text-charcoal/50"> · Saving…</span>}
         </p>

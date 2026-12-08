@@ -66,6 +66,9 @@ export type ProductInput = {
   priceGst?: "incl" | "excl" | "unknown";
   priceCheckedOn?: string | null;
   priceSource?: "website" | "manual";
+  /** Migration 0081 (optional): 6 + "bottles" per pack. */
+  packQuantity?: number | null;
+  packItem?: string;
 };
 
 export type ProductFieldErrors = Partial<Record<keyof ProductInput, string>>;
@@ -78,11 +81,15 @@ export function validateProduct(input: ProductInput): ProductFieldErrors {
   else if (name.length > 120) e.name = "Keep the name under 120 characters.";
   if (!input.supplierId) e.supplierId = "Choose the supplier.";
   const unit = input.orderUnit.trim();
-  if (!unit) e.orderUnit = "Choose how it’s ordered.";
+  if (!unit) e.orderUnit = "Choose what it’s sold as.";
   else if (unit.length > 60) e.orderUnit = "Keep this under 60 characters.";
   if (input.supplierProductName.trim().length > 200) e.supplierProductName = "Keep this under 200 characters.";
   if (input.productCode.trim().length > 60) e.productCode = "Keep the code under 60 characters.";
   if (input.notes.trim().length > 500) e.notes = "Keep notes under 500 characters.";
+  const pq = input.packQuantity;
+  if (pq !== null && pq !== undefined && (!Number.isInteger(pq) || pq < 1 || pq > 100000)) e.packQuantity = "Enter a whole number, e.g. 6.";
+  if ((input.packItem ?? "").trim().length > 40) e.packQuantity = "Keep what’s inside under 40 characters, e.g. bottles.";
+  if ((input.packItem ?? "").trim() && (pq === null || pq === undefined)) e.packQuantity = "Enter how many are in each, e.g. 6.";
   const link = (input.productUrl ?? "").trim();
   if (link && (!/^https?:\/\/[^\s]+\.[^\s]+/i.test(link) || link.length > 2000)) e.productUrl = "Enter the full link, starting with https://";
   const price = input.priceNzd;

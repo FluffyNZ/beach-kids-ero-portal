@@ -342,6 +342,8 @@ export async function reuseOrderItems(orderId: string, choices: ReuseChoice[]): 
 const STOCK_PHOTO_BUCKET = process.env.NEXT_PUBLIC_STOCK_PHOTOS_BUCKET || "stock-photos";
 const NEEDS_0080 = "Photos, links and prices need database update 0080 to be run in Supabase first. The item wasn’t saved — remove the link, photo and price to save it without them.";
 const missing0080 = (m: string | undefined) => /(product_url|photo_storage_path|photo_source|price_nzd|price_gst|price_checked_on|price_source|website_checked_at|unit_price_nzd|unit_price_gst)/.test(m ?? "") && /column|schema cache/i.test(m ?? "");
+const NEEDS_0081 = "Pack sizes need database update 0081 to be run in Supabase first. Nothing was saved — clear the pack size to save without it.";
+const missing0081 = (m: string | undefined) => /(pack_quantity|pack_item)/.test(m ?? "") && /column|schema cache/i.test(m ?? "");
 const UPLOAD_PATH = /^products\/[a-z0-9][a-z0-9/_-]{0,200}\.(jpe?g|png|webp)$/i;
 
 export type AddToListResult =
@@ -372,6 +374,12 @@ function productRow(input: ProductInput) {
       price_source: hasPrice ? input.priceSource ?? "manual" : null,
     },
     uses0080: Boolean((input.productUrl ?? "").trim()) || hasPrice,
+    // Columns from 0081.
+    pack: {
+      pack_quantity: input.packQuantity ?? null,
+      pack_item: input.packQuantity && (input.packItem ?? "").trim() ? (input.packItem ?? "").trim().slice(0, 40) : null,
+    },
+    uses0081: Boolean(input.packQuantity),
   };
 }
 
@@ -382,11 +390,13 @@ async function duplicateProduct(input: ProductInput, excludeId?: string): Promis
   const supabase = createClient();
   const { data, error } = await supabase
     .from("stock_products")
-    .select("id, name, order_unit")
+    .select("*")
     .eq("supplier_id", input.supplierId)
     .is("archived_at", null);
   if (error) return "error";
-  const hit = ((data ?? []) as any[]).find((p) => p.id !== excludeId && sameText(p.name, input.name) && sameText(p.order_unit, input.orderUnit));
+  const hit = ((data ?? []) as any[]).find(
+    (p) => p.id !== excludeId && sameText(p.name, input.name) && sameText(p.order_unit, input.orderUnit) && (p.pack_quantity ?? 0) === (input.packQuantity ?? 0)
+  );
   return hit ? { id: hit.id } : null;
 }
 
@@ -454,9 +464,13 @@ export async function createStockProduct(
   const usesPhoto = photo && photo.kind !== "keep" && photo.kind !== "none";
   let { data, error } = await supabase
     .from("stock_products")
-    .insert({ ...row.base, ...row.extra, created_by: userId, updated_by: userId } as any)
+    .insert({ ...row.base, ...row.extra, ...row.pack, created_by: userId, updated_by: userId } as any)
     .select("id")
     .single();
+  if (error && missing0081(error.message)) {
+    if (row.uses0081) return { success: false, error: NEEDS_0081 };
+    ({ data, error } = await supabase.from("stock_products").insert({ ...row.base, ...row.extra, created_by: userId, updated_by: userId } as any).select("id").single());
+  }
   if (error && missing0080(error.message)) {
     if (row.uses0080 || usesPhoto) return { success: false, error: NEEDS_0080 };
     ({ data, error } = await supabase.from("stock_products").insert({ ...row.base, created_by: userId, updated_by: userId } as any).select("id").single());
@@ -489,7 +503,11 @@ export async function updateStockProduct(productId: string, input: ProductInput,
   const userId = await currentUserId();
   const row = productRow(input);
   const { data: before } = await supabase.from("stock_products").select("supplier_id").eq("id", productId).maybeSingle();
-  let { error } = await (supabase.from("stock_products") as any).update({ ...row.base, ...row.extra, updated_by: userId }).eq("id", productId);
+  let { error } = await (supabase.from("stock_products") as any).update({ ...row.base, ...row.extra, ...row.pack, updated_by: userId }).eq("id", productId);
+  if (error && missing0081(error.message)) {
+    if (row.uses0081) return { success: false, error: NEEDS_0081 };
+    ({ error } = await (supabase.from("stock_products") as any).update({ ...row.base, ...row.extra, updated_by: userId }).eq("id", productId));
+  }
   let has0080 = true;
   if (error && missing0080(error.message)) {
     if (row.uses0080 || (photo && photo.kind !== "keep")) return { success: false, error: NEEDS_0080.replace("The item wasn’t saved", "Nothing was changed") };
@@ -519,7 +537,16 @@ async function syncOpenLines(productId: string, withPrice = true): Promise<boole
     values.unit_price_nzd = (p as any).price_nzd ?? null;
     values.unit_price_gst = (p as any).price_nzd === null || (p as any).price_nzd === undefined ? null : (p as any).price_gst ?? "unknown";
   }
-  const { error } = await (supabase.from("stock_items") as any).update(values).eq("product_id", productId).is("order_id", null);
+  if ("pack_quantity" in (p as any)) {
+    values.pack_quantity = (p as any).pack_quantity ?? null;
+    values.pack_item = (p as any).pack_item ?? null;
+  }
+  let { error } = await (supabase.from("stock_items") as any).update(values).eq("product_id", productId).is("order_id", null);
+  if (error && missing0081(error.message)) {
+    delete values.pack_quantity;
+    delete values.pack_item;
+    ({ error } = await (supabase.from("stock_items") as any).update(values).eq("product_id", productId).is("order_id", null));
+  }
   return Boolean(error);
 }
 
@@ -584,7 +611,9 @@ export async function addProductToOrderList(productId: string, quantity: number)
   if (existing) return existing;
 
   const row = { supplier_id: p.supplier_id, product_id: productId, item_name: p.name, unit: p.order_unit, quantity: q, created_by: userId, updated_by: userId };
-  let { data, error } = await supabase.from("stock_items").insert({ ...row, ...price } as any).select("id").single();
+  const pack = "pack_quantity" in p ? { pack_quantity: p.pack_quantity ?? null, pack_item: p.pack_item ?? null } : {};
+  let { data, error } = await supabase.from("stock_items").insert({ ...row, ...price, ...pack } as any).select("id").single();
+  if (error && missing0081(error.message)) ({ data, error } = await supabase.from("stock_items").insert({ ...row, ...price } as any).select("id").single());
   if (error && missing0080(error.message)) ({ data, error } = await supabase.from("stock_items").insert(row as any).select("id").single());
   if (error?.code === "23505") {
     // Someone else added it at the same moment: add to their line instead.
@@ -660,6 +689,9 @@ export type RefreshApply = {
   supplierProductName?: string | null;
   productCode?: string | null;
   orderUnit?: string | null;
+  /** With orderUnit: the pack size the website states (or none). */
+  packQuantity?: number | null;
+  packItem?: string | null;
   /** A price from the website (GST as stated there). */
   price?: { nzd: number; gst: GstBasis } | null;
   /** Keep the price but record it was checked today. */
@@ -678,7 +710,13 @@ export async function applySupplierRefresh(productId: string, apply: RefreshAppl
   const values: Record<string, unknown> = { website_checked_at: new Date().toISOString(), updated_by: userId };
   if (apply.supplierProductName) values.supplier_product_name = apply.supplierProductName.trim().slice(0, 200);
   if (apply.productCode) values.product_code = apply.productCode.trim().slice(0, 60);
-  if (apply.orderUnit) values.order_unit = apply.orderUnit.trim().slice(0, 60);
+  if (apply.orderUnit) {
+    values.order_unit = apply.orderUnit.trim().slice(0, 60);
+    if ("pack_quantity" in (before as any)) {
+      values.pack_quantity = apply.packQuantity && Number.isInteger(apply.packQuantity) && apply.packQuantity >= 1 && apply.packQuantity <= 100000 ? apply.packQuantity : null;
+      values.pack_item = values.pack_quantity && apply.packItem?.trim() ? apply.packItem.trim().slice(0, 40) : null;
+    }
+  }
   if (apply.price && Number.isFinite(apply.price.nzd) && apply.price.nzd >= 0 && apply.price.nzd < 100000) {
     values.price_nzd = Math.round(apply.price.nzd * 100) / 100;
     values.price_gst = apply.price.gst;

@@ -1,6 +1,7 @@
 import type { ProductPageDetails } from "./product-page";
 import type { StockProduct } from "./types";
 import { formatNzd } from "./price";
+import { soldAsLabel } from "./format";
 
 // What "Refresh from supplier" would change, for staff to review before
 // anything is applied. Something we entered ourselves (a price from an
@@ -20,7 +21,15 @@ export type RefreshChange = {
   caution: string | null;
 };
 
-export type RefreshValues = { supplierProductName: string | null; productCode: string | null; orderUnit: string | null; price: number | null; image: string | null };
+export type RefreshValues = {
+  supplierProductName: string | null;
+  productCode: string | null;
+  orderUnit: string | null;
+  packQuantity: number | null;
+  packItem: string | null;
+  price: number | null;
+  image: string | null;
+};
 
 /** Values from the page, or from the option chosen when there are several. */
 export function valuesFrom(details: ProductPageDetails, optionIndex: number | null): RefreshValues {
@@ -29,6 +38,8 @@ export function valuesFrom(details: ProductPageDetails, optionIndex: number | nu
     supplierProductName: o && details.name ? `${details.name} – ${o.label}` : details.name,
     productCode: o?.code ?? details.code,
     orderUnit: o ? o.unit : details.unit,
+    packQuantity: o ? o.packQuantity : details.packQuantity,
+    packItem: o ? o.packItem : details.packItem,
     price: o ? o.price : details.price,
     image: o?.image ?? details.image,
   };
@@ -44,8 +55,10 @@ export function refreshChanges(product: StockProduct, v: RefreshValues): Refresh
   };
   text("supplierProductName", "Supplier’s product name", product.supplierProductName, v.supplierProductName);
   text("productCode", "Product code", product.productCode, v.productCode);
-  if (v.orderUnit && !same(product.orderUnit, v.orderUnit)) {
-    out.push({ field: "orderUnit", label: "How it’s ordered", current: product.orderUnit, proposed: v.orderUnit, recommended: false, caution: "Changing the pack size also changes what the price is per." });
+  const nowSold = soldAsLabel(product.orderUnit, product.packQuantity, product.packItem);
+  const siteSold = v.orderUnit ? soldAsLabel(v.orderUnit, v.packQuantity, v.packItem) : null;
+  if (siteSold && !same(nowSold, siteSold)) {
+    out.push({ field: "orderUnit", label: "Sold as", current: nowSold, proposed: siteSold, recommended: false, caution: "This changes what the price buys — only tick it if the website’s price is for this." });
   }
   const current = product.priceNzd ?? null;
   if (v.price !== null && current !== v.price) {

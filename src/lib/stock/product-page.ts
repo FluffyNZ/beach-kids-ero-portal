@@ -10,8 +10,11 @@ export type PageOption = {
   label: string;
   code: string | null;
   price: number | null;
-  /** Suggested order unit from the label, e.g. "carton", "12-pack". */
+  /** Suggested "Sold as" unit from the label, e.g. "carton", "pack". */
   unit: string | null;
+  /** Suggested pack size, e.g. 16 + "packs" for "Carton of 16 packs". */
+  packQuantity: number | null;
+  packItem: string | null;
   image: string | null;
 };
 
@@ -22,6 +25,8 @@ export type ProductPageDetails = {
   siteName: string | null;
   code: string | null;
   unit: string | null;
+  packQuantity: number | null;
+  packItem: string | null;
   image: string | null;
   /** NZD only; a price in another currency is left out (see notes). */
   price: number | null;
@@ -80,22 +85,40 @@ function toPrice(v: unknown): number | null {
   return Number.isFinite(n) && n > 0 && n < 100000 ? Math.round(n * 100) / 100 : null;
 }
 
-/** "Carton of 20" → "carton"; "12 pack" / "Pack of 12" / "12pk" → "12-pack"; "Box of 100" → "box of 100". */
-export function unitFromText(text: string | null | undefined): string | null {
-  if (!text) return null;
+export type SaleUnit = { unit: string | null; packQuantity: number | null; packItem: string | null };
+
+/**
+ * What a price buys, from a label: "Carton of 16 packs" → carton, 16, packs;
+ * "Pack of 12" / "12 pack" / "12pk" → pack, 12; "Box of 100" → box, 100;
+ * "6 x 1L bottles" → pack, 6, bottles. Nothing clear → all null.
+ */
+export function saleUnitFromText(text: string | null | undefined): SaleUnit {
+  const none: SaleUnit = { unit: null, packQuantity: null, packItem: null };
+  if (!text) return none;
   const t = text.toLowerCase();
-  let m = t.match(/\b(\d{1,4})\s*(?:-|\s)?(?:pk|pack)\b/) ?? t.match(/\bpack\s+of\s+(\d{1,4})\b/);
-  if (m) return `${m[1]}-pack`;
-  m = t.match(/\bbox\s+of\s+(\d{1,5})\b/);
-  if (m) return `box of ${m[1]}`;
-  if (/\b(carton|ctn|case)\b/.test(t)) return "carton";
-  if (/\bbox\b/.test(t)) return "box";
-  if (/\b(each|single|ea)\b/.test(t)) return "each";
-  if (/\broll\b/.test(t)) return "roll";
-  if (/\bbottle\b/.test(t)) return "bottle";
-  if (/\bbag\b/.test(t)) return "bag";
-  if (/\bpack\b/.test(t)) return "pack";
-  return null;
+  const item = (w: string | undefined) => (w && /^[a-z]{3,20}$/.test(w) && !/^(of|and|per|each|the|with|for|ply|white|pk|x)$/.test(w) ? w : null);
+  const num = (n: string) => Math.min(100000, Number(n));
+  // "carton/box/pack of 16 packs"
+  let m = t.match(/\b(carton|ctn|case|box|pack|bag|tub)\s+of\s+(\d{1,5})\s*([a-z]+)?/);
+  if (m) return { unit: m[1] === "ctn" || m[1] === "case" ? "carton" : m[1], packQuantity: num(m[2]), packItem: item(m[3]) };
+  // "12 pack", "12pk", "12-pack"
+  m = t.match(/\b(\d{1,5})\s*(?:-|\s)?(?:pk|pack)\b/);
+  if (m) return { unit: "pack", packQuantity: num(m[1]), packItem: null };
+  // "6 x 1L bottles"
+  m = t.match(/\b(\d{1,4})\s*[x×]\s*(?:[\d.]+\s*(?:ml|l|g|kg)\s*)?([a-z]+)/);
+  if (m && item(m[2])) return { unit: "pack", packQuantity: num(m[1]), packItem: item(m[2]) };
+  if (/\b(carton|ctn|case)\b/.test(t)) return { ...none, unit: "carton" };
+  if (/\bbox\b/.test(t)) return { ...none, unit: "box" };
+  if (/\b(each|single|ea)\b/.test(t)) return { ...none, unit: "each" };
+  if (/\broll\b/.test(t)) return { ...none, unit: "roll" };
+  if (/\bbottle\b/.test(t)) return { ...none, unit: "bottle" };
+  if (/\bpack\b/.test(t)) return { ...none, unit: "pack" };
+  return none;
+}
+
+/** The "Sold as" word alone (kept for callers that only need the unit). */
+export function unitFromText(text: string | null | undefined): string | null {
+  return saleUnitFromText(text).unit;
 }
 
 function asArray<T>(v: T | T[] | undefined | null): T[] {
@@ -231,18 +254,18 @@ export function parseProductPage(html: string, pageUrl: string): ProductPageDeta
       const label = decodeEntities(String(v.public_title ?? v.title ?? v.name ?? "").replace(/^Default Title$/, "")) || "Option";
       // Shopify .js/meta JSON gives prices in cents; product JSON-LD in dollars.
       const raw = shopifyPrice(v.price);
-      return { label, code: v.sku || null, price: toPrice(raw), unit: unitFromText(label), image: absolute(v.featured_image?.src ?? null, pageUrl) };
+      return { label, code: v.sku || null, price: toPrice(raw), ...saleUnitFromText(label), image: absolute(v.featured_image?.src ?? null, pageUrl) };
     });
   } else if (group && asArray(group.hasVariant).length > 1) {
     options = asArray(group.hasVariant).map((v: any) => {
       const offer = offersOf(v)[0];
       const label = decodeEntities(String(v.name ?? v.size ?? offer?.name ?? "Option"));
-      return { label, code: v.sku ?? offer?.code ?? null, price: offer && (!offer.currency || offer.currency === "NZD") ? offer.price : null, unit: unitFromText(v.size ?? label), image: firstImage(v.image, pageUrl) };
+      return { label, code: v.sku ?? offer?.code ?? null, price: offer && (!offer.currency || offer.currency === "NZD") ? offer.price : null, ...saleUnitFromText(v.size ?? label), image: firstImage(v.image, pageUrl) };
     });
   } else if (product) {
     const offers = offersOf(product);
     if (offers.length > 1 && offers.some((o) => o.name)) {
-      options = offers.map((o) => ({ label: decodeEntities(o.name ?? "Option"), code: o.code, price: !o.currency || o.currency === "NZD" ? o.price : null, unit: unitFromText(o.name), image: null }));
+      options = offers.map((o) => ({ label: decodeEntities(o.name ?? "Option"), code: o.code, price: !o.currency || o.currency === "NZD" ? o.price : null, ...saleUnitFromText(o.name), image: null }));
     }
   }
 
@@ -273,7 +296,7 @@ export function parseProductPage(html: string, pageUrl: string): ProductPageDeta
 
   const text = visibleText(html);
   const gst = gstFromText(text);
-  const unit = options.length > 1 ? null : unitFromText(product?.size ?? null) ?? unitFromText(name);
+  const sale: SaleUnit = options.length > 1 ? { unit: null, packQuantity: null, packItem: null } : saleUnitFromText(product?.size ?? null).unit ? saleUnitFromText(product?.size) : saleUnitFromText(name);
 
   const hasPassword = /<input\b[^>]*type\s*=\s*["']?password/i.test(html);
   const looksLikeLogin = /\b(log ?in|sign ?in)\b/i.test(titleTag ?? "") || /\/(login|signin|sign-in|account\/login)\b/i.test(pageUrl);
@@ -289,7 +312,9 @@ export function parseProductPage(html: string, pageUrl: string): ProductPageDeta
     name: name ? name.slice(0, 200) : null,
     siteName: siteName ? decodeEntities(String(siteName)).slice(0, 120) : null,
     code: code ? String(code).slice(0, 60) : null,
-    unit,
+    unit: sale.unit,
+    packQuantity: sale.packQuantity,
+    packItem: sale.packItem,
     image,
     price,
     gst,

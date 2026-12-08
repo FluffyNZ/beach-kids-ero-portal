@@ -12,10 +12,33 @@ export function formatQuantity(quantity: number): string {
   return String(Math.round(n * 100) / 100);
 }
 
-/** "2 × 12-pack", or just "2" when no pack size was given. */
-export function quantityLabel(item: Pick<StockItem, "quantity" | "unit">): string {
+/** "2 × 12-pack", "2 × pack (6 bottles)", or just "2" when no pack size was given. */
+export function quantityLabel(item: Pick<StockItem, "quantity" | "unit"> & Partial<Pick<StockItem, "packQuantity" | "packItem">>): string {
   const qty = formatQuantity(item.quantity);
-  return item.unit ? `${qty} × ${item.unit}` : qty;
+  const pack = packDetail(item.packQuantity, item.packItem);
+  return item.unit ? `${qty} × ${item.unit}${pack ? ` (${pack})` : ""}` : qty;
+}
+
+/** 6, "bottles" → "6 bottles"; 16, null → "16"; nothing → "". */
+export function packDetail(quantity: number | null | undefined, item: string | null | undefined): string {
+  if (!quantity) return "";
+  return item?.trim() ? `${quantity} ${item.trim()}` : `${quantity}`;
+}
+
+/** "Each", "Pack of 6 bottles", "Carton of 16 packs", "Box", "Tub of 2 kg". */
+export function soldAsLabel(unit: string | null | undefined, packQuantity?: number | null, packItem?: string | null): string {
+  const u = (unit ?? "").trim();
+  const word = u ? u.charAt(0).toUpperCase() + u.slice(1) : "Each";
+  const pack = packDetail(packQuantity, packItem);
+  return pack && !/^each$/i.test(u) ? `${word} of ${pack}` : word;
+}
+
+/** The unit word for a quantity: 1 → "bottle", 2 → "bottles"; each stays "each"; "12-pack" stays as typed. */
+export function unitWord(quantity: number, unit: string | null | undefined): string {
+  const u = (unit ?? "").trim();
+  if (!u || /^each$/i.test(u)) return "each";
+  if (/^[a-z ]+$/i.test(u)) return Number(quantity) === 1 ? u : /(s|x|ch|sh)$/i.test(u) ? `${u}es` : `${u}s`;
+  return u;
 }
 
 /** "Wet wipes — 2 × 12-pack" */
@@ -36,7 +59,8 @@ export function supplierLine(
 export function amountLabel(quantity: number, unit: string | null): string {
   const q = formatQuantity(quantity);
   const u = (unit ?? "").trim();
-  if (!u || /^each$/i.test(u)) return q;
+  if (!u) return q;
+  if (/^each$/i.test(u)) return `${q} each`;
   if (/^[a-z ]+$/i.test(u) && !/\d/.test(u)) {
     const plural = Number(quantity) === 1 ? u : /(s|x|ch|sh)$/i.test(u) ? `${u}es` : `${u}s`;
     return `${q} ${plural}`;

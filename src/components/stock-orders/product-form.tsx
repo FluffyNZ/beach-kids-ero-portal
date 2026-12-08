@@ -6,16 +6,17 @@ import { Modal } from "@/components/ui/modal";
 import { cn, nzTodayDateString } from "@/lib/utils";
 import { createClient as createBrowserClient } from "@/lib/supabase/client";
 import { createStockProduct, createSupplier, getProductDetailsFromLink, updateStockProduct } from "@/lib/actions/stock-orders";
-import { amountLabel } from "@/lib/stock/format";
+import { soldAsLabel, unitWord } from "@/lib/stock/format";
+import { saleUnitFromText } from "@/lib/stock/product-page";
 import { formatNzd, priceLabel } from "@/lib/stock/price";
 import type { ProductPageDetails } from "@/lib/stock/product-page";
 import { parsePrice, validateProduct, type ProductFieldErrors, type ProductInput } from "@/lib/stock/validate";
-import { GST_LABEL, ORDER_METHODS, ORDER_METHOD_LABEL, ORDER_UNITS, type GstBasis, type OrderMethod, type PhotoChoice, type StockProduct, type StockSupplier } from "@/lib/stock/types";
+import { GST_LABEL, ORDER_METHODS, ORDER_METHOD_LABEL, SOLD_AS, SOLD_AS_LABEL, type GstBasis, type OrderMethod, type PhotoChoice, type StockProduct, type StockSupplier } from "@/lib/stock/types";
 import { FieldError } from "./supplier-form";
 import { ProductThumb } from "./product-thumb";
 
 const NEW_SUPPLIER = "__new__";
-const OTHER_UNIT = "__other__";
+const CUSTOM = "__custom__";
 const STOCK_PHOTO_BUCKET = process.env.NEXT_PUBLIC_STOCK_PHOTOS_BUCKET || "stock-photos";
 
 export type ProductSaved =
@@ -85,7 +86,14 @@ export function ProductForm({
   const nameRef = useRef<HTMLInputElement>(null);
   const uploadRef = useRef<HTMLInputElement>(null);
   const cameraRef = useRef<HTMLInputElement>(null);
-  const knownUnit = (u: string) => (ORDER_UNITS as readonly string[]).includes(u);
+  const knownUnit = (u: string) => (SOLD_AS as readonly string[]).includes(u.toLowerCase());
+  // Older items saved as "12-pack" or "box of 100" open as Pack / Box with that pack size.
+  const initial = (() => {
+    if (!product) return { unit: "each", qty: null as number | null, item: "" };
+    if (knownUnit(product.orderUnit) || product.packQuantity) return { unit: product.orderUnit, qty: product.packQuantity ?? null, item: product.packItem ?? "" };
+    const guess = saleUnitFromText(product.orderUnit);
+    return guess.unit && guess.packQuantity ? { unit: guess.unit, qty: guess.packQuantity, item: guess.packItem ?? "" } : { unit: product.orderUnit, qty: null, item: "" };
+  })();
   const today = nzTodayDateString();
 
   const [link, setLink] = useState(product?.productUrl ?? "");
@@ -97,13 +105,17 @@ export function ProductForm({
   const [input, setInput] = useState<ProductInput>({
     name: product?.name ?? initialName,
     supplierId: product?.supplierId ?? (suppliers.length === 1 ? suppliers[0].id : ""),
-    orderUnit: product?.orderUnit ?? "carton",
+    orderUnit: initial.unit,
     supplierProductName: product?.supplierProductName ?? "",
     productCode: product?.productCode ?? "",
     notes: product?.notes ?? "",
   });
-  const [unitChoice, setUnitChoice] = useState(product && !knownUnit(product.orderUnit) ? OTHER_UNIT : product?.orderUnit ?? "carton");
+  const [unitChoice, setUnitChoice] = useState(knownUnit(initial.unit) ? initial.unit.toLowerCase() : CUSTOM);
   const [unitTouched, setUnitTouched] = useState(Boolean(product));
+  const [packQtyText, setPackQtyText] = useState(initial.qty ? String(initial.qty) : "");
+  const [packItem, setPackItem] = useState(initial.item);
+  // A price read from the website must be confirmed: what does it buy?
+  const [priceConfirmed, setPriceConfirmed] = useState(false);
   const [priceText, setPriceText] = useState(product?.priceNzd !== null && product?.priceNzd !== undefined ? product.priceNzd.toFixed(2) : "");
   const [gst, setGst] = useState<GstBasis>(product?.priceGst ?? "unknown");
   const [checkedOn, setCheckedOn] = useState(product?.priceCheckedOn ?? today);
@@ -136,6 +148,8 @@ export function ProductForm({
     priceGst: gst,
     priceCheckedOn: checkedOn || today,
     priceSource,
+    packQuantity: packQtyText.trim() ? (/^\d+$/.test(packQtyText.trim()) ? Number(packQtyText.trim()) : NaN) : null,
+    packItem,
   };
   const checked: ProductInput = { ...full, supplierId: addingSupplier ? (newSupplier.name.trim() ? "pending" : "") : input.supplierId };
   const errors: ProductFieldErrors = submitted ? { ...validateProduct(checked), ...serverErrors } : {};
@@ -143,7 +157,10 @@ export function ProductForm({
   const qty = Number(qtyText);
   const qtyError = submitted && addToOrder && !(Number.isFinite(qty) && qty >= 1 && qty <= 9999) ? "Enter a quantity from 1 to 9,999." : undefined;
   const supplierName = suppliers.find((s) => s.id === input.supplierId)?.name ?? (addingSupplier ? newSupplier.name.trim() : "");
-  const unitLabel = input.orderUnit.trim() || "unit";
+  const showPack = unitChoice !== "each" && unitChoice !== "bottle" && unitChoice !== "roll";
+  const soldAs = soldAsLabel(input.orderUnit || "each", showPack ? full.packQuantity || null : null, showPack ? packItem : null);
+  const needsConfirm = priceSource === "website" && price !== null && !Number.isNaN(price);
+  const confirmError = submitted && needsConfirm && !priceConfirmed ? "Confirm what the website price buys, or change it." : undefined;
   const site = (field: string) => fromSite.has(field);
 
   function touch(field: string) {
@@ -161,10 +178,12 @@ export function ProductForm({
     setError(null);
     setExistingId(null);
   }
-  function setUnit(value: string) {
-    const choice = knownUnit(value) ? value : value ? OTHER_UNIT : unitChoice;
-    setUnitChoice(choice);
-    setInput((p) => ({ ...p, orderUnit: value }));
+  function chooseSoldAs(value: string) {
+    setUnitTouched(true);
+    touch("orderUnit");
+    setPriceConfirmed(false);
+    setUnitChoice(value);
+    set("orderUnit", value === CUSTOM ? "" : value);
   }
 
   /** Fills what the page states into empty fields (or ones filled from the site earlier) — never over our own entries. */
@@ -175,6 +194,8 @@ export function ProductForm({
     const exactName = d.name ? (o && !d.name.toLowerCase().includes(o.label.toLowerCase()) ? `${d.name} – ${o.label}` : d.name) : null;
     const code = o?.code ?? d.code;
     const unit = o ? o.unit : d.unit;
+    const packQty = o ? o.packQuantity : d.packQuantity;
+    const packWhat = o ? o.packItem : d.packItem;
     const sitePrice = o ? o.price : d.price;
     const image = o?.image ?? d.image;
 
@@ -194,7 +215,9 @@ export function ProductForm({
       }
       if (unit && (!unitTouched || fromSite.has("orderUnit"))) {
         next.orderUnit = unit;
-        setUnitChoice(knownUnit(unit) ? unit : OTHER_UNIT);
+        setUnitChoice(knownUnit(unit) ? unit.toLowerCase() : CUSTOM);
+        setPackQtyText(packQty ? String(packQty) : "");
+        setPackItem(packWhat ?? "");
         filled.add("orderUnit");
       }
       return next;
@@ -206,6 +229,7 @@ export function ProductForm({
       setPriceSource("website");
       filled.add("price");
     }
+    setPriceConfirmed(false);
     if (image && (photo.kind === "none" || photo.kind === "website" || (photo.kind === "keep" && product?.photoSource !== "upload" && !product?.photoUrl))) {
       setPhoto({ kind: "website", url: image });
       filled.add("photo");
@@ -267,7 +291,7 @@ export function ProductForm({
     e.preventDefault();
     if (saving) return;
     setSubmitted(true);
-    if (Object.keys(validateProduct(checked)).length || (addingSupplier && !newSupplier.name.trim()) || (addToOrder && !(qty >= 1 && qty <= 9999))) return;
+    if (Object.keys(validateProduct(checked)).length || (addingSupplier && !newSupplier.name.trim()) || (addToOrder && !(qty >= 1 && qty <= 9999)) || (needsConfirm && !priceConfirmed)) return;
     setSaving(true);
     setError(null);
     let uploadedPath: string | null = null;
@@ -299,7 +323,13 @@ export function ProductForm({
       } else if (photo.kind === "website") photoChoice = { kind: "website", url: photo.url };
       else if (photo.kind === "none" && product?.photoUrl) photoChoice = { kind: "none" };
 
-      const payload: ProductInput = { ...full, supplierId, priceNzd: price === null || Number.isNaN(price) ? null : price };
+      const payload: ProductInput = {
+        ...full,
+        supplierId,
+        priceNzd: price === null || Number.isNaN(price) ? null : price,
+        packQuantity: showPack ? full.packQuantity : null,
+        packItem: showPack && full.packQuantity ? packItem.trim() : "",
+      };
       const res = product ? await updateStockProduct(product.id, payload, photoChoice) : await createStockProduct(payload, addToOrder ? qty : null, photoChoice);
       if (!res.success) {
         setServerErrors(res.fieldErrors ?? {});
@@ -461,7 +491,7 @@ export function ProductForm({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div>
           <div>
             <label htmlFor={`${uid}-supplier`} className="mb-1.5 block text-sm font-medium text-charcoal">
               Supplier <span className="text-status-action">*</span>
@@ -479,47 +509,6 @@ export function ProductForm({
             {!canManage && <p className="mt-1 text-sm text-charcoal/60">Supplier not listed? Ask a manager to add it.</p>}
             {details?.siteName && !input.supplierId && <p className="mt-1 text-sm text-charcoal/60">The page is from {details.siteName}.</p>}
             <FieldError id={`${uid}-supplier-err`} message={errors.supplierId} />
-          </div>
-          <div>
-            <label htmlFor={`${uid}-unit`} className="mb-1.5 block text-sm font-medium text-charcoal">
-              How we order it <span className="text-status-action">*</span>
-              <SiteBadge field="orderUnit" />
-            </label>
-            <select
-              id={`${uid}-unit`}
-              name="order_unit"
-              className="input text-base sm:text-sm"
-              value={unitChoice}
-              onChange={(e) => {
-                setUnitTouched(true);
-                touch("orderUnit");
-                setUnitChoice(e.target.value);
-                set("orderUnit", e.target.value === OTHER_UNIT ? "" : e.target.value);
-              }}
-            >
-              {ORDER_UNITS.map((u) => (
-                <option key={u} value={u}>
-                  {u === "each" ? "Each (single item)" : u.charAt(0).toUpperCase() + u.slice(1)}
-                </option>
-              ))}
-              <option value={OTHER_UNIT}>Something else…</option>
-            </select>
-            {unitChoice === OTHER_UNIT && (
-              <input
-                name="order_unit_other"
-                aria-label="How it's ordered"
-                className="input mt-2 text-base sm:text-sm"
-                placeholder="e.g. 24-pack, box of 100, 5 L bottle"
-                value={input.orderUnit}
-                maxLength={60}
-                onChange={(e) => {
-                  setUnitTouched(true);
-                  setUnit(e.target.value);
-                  touch("orderUnit");
-                }}
-              />
-            )}
-            <FieldError id={`${uid}-unit-err`} message={errors.orderUnit} />
           </div>
         </div>
 
@@ -567,36 +556,110 @@ export function ProductForm({
           </div>
         )}
 
-        {/* 3. Price */}
+        {/* 3. Price and what it buys */}
         <fieldset className="rounded-xl border border-charcoal/10 p-3" data-price-panel>
-          <legend className="px-1 text-sm font-medium text-charcoal">
-            Price Beach Kids pays <span className="font-normal text-charcoal/60">(optional)</span>
-            <SiteBadge field="price" />
-          </legend>
-          <div className="flex flex-wrap items-center gap-2">
-            <label htmlFor={`${uid}-price`} className="sr-only">
-              Price in NZ dollars
-            </label>
-            <span className="text-base text-charcoal/70">$</span>
-            <input
-              id={`${uid}-price`}
-              name="price"
-              inputMode="decimal"
-              className="input h-11 w-28 text-base"
-              placeholder="0.00"
-              value={priceText}
-              onChange={(e) => {
-                setPriceText(e.target.value);
-                setPriceSource("manual");
-                setCheckedOn(today);
-                touch("price");
-              }}
-              aria-invalid={Boolean(errors.priceNzd)}
-            />
-            <span className="text-sm text-charcoal/70">NZD per {!input.orderUnit.trim() || /^each$/i.test(input.orderUnit) ? "item" : input.orderUnit.trim()}</span>
+          <legend className="sr-only">Price and what it’s sold as</legend>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-[minmax(0,10rem)_minmax(0,1fr)]">
+            <div>
+              <label htmlFor={`${uid}-price`} className="mb-1.5 block text-sm font-medium text-charcoal">
+                Product price (NZD) <span className="font-normal text-charcoal/60">(optional)</span>
+                <SiteBadge field="price" />
+              </label>
+              <div className="flex items-center gap-1.5">
+                <span className="text-base text-charcoal/70">$</span>
+                <input
+                  id={`${uid}-price`}
+                  name="price"
+                  inputMode="decimal"
+                  className="input h-11 text-base"
+                  placeholder="0.00"
+                  value={priceText}
+                  onChange={(e) => {
+                    setPriceText(e.target.value);
+                    setPriceSource("manual");
+                    setCheckedOn(today);
+                    setPriceConfirmed(false);
+                    touch("price");
+                  }}
+                  aria-invalid={Boolean(errors.priceNzd)}
+                />
+              </div>
+              <FieldError id={`${uid}-price-err`} message={errors.priceNzd} />
+            </div>
+            <div>
+              <label htmlFor={`${uid}-sold`} className="mb-1.5 block text-sm font-medium text-charcoal">
+                Sold as <span className="text-status-action">*</span>
+                <SiteBadge field="orderUnit" />
+              </label>
+              <div className="flex flex-wrap gap-2">
+                <select id={`${uid}-sold`} name="sold_as" className="input h-11 w-full min-w-0 text-base sm:w-auto sm:min-w-[8rem] sm:text-sm" value={unitChoice} onChange={(e) => chooseSoldAs(e.target.value)}>
+                  {SOLD_AS.map((u) => (
+                    <option key={u} value={u}>
+                      {SOLD_AS_LABEL[u]}
+                    </option>
+                  ))}
+                  <option value={CUSTOM}>Custom…</option>
+                </select>
+                {unitChoice === CUSTOM && (
+                  <input
+                    name="sold_as_custom"
+                    aria-label="Sold as (your own word)"
+                    className="input h-11 min-w-0 flex-1 text-base sm:text-sm"
+                    placeholder="e.g. tub, bag, sleeve"
+                    value={input.orderUnit}
+                    maxLength={60}
+                    onChange={(e) => {
+                      setUnitTouched(true);
+                      touch("orderUnit");
+                      setPriceConfirmed(false);
+                      set("orderUnit", e.target.value);
+                    }}
+                  />
+                )}
+              </div>
+              <FieldError id={`${uid}-unit-err`} message={errors.orderUnit} />
+            </div>
           </div>
-          <FieldError id={`${uid}-price-err`} message={errors.priceNzd} />
-          <div role="radiogroup" aria-label="GST" className="mt-2 inline-flex flex-wrap gap-1 rounded-lg border border-charcoal/10 p-1">
+
+          {showPack && (
+            <div className="mt-3" data-pack-size>
+              <span className="mb-1.5 block text-sm font-medium text-charcoal">
+                Pack size <span className="font-normal text-charcoal/60">(optional)</span>
+              </span>
+              <div className="flex flex-wrap items-center gap-2 text-sm text-charcoal/70">
+                <input
+                  name="pack_quantity"
+                  aria-label="How many in each"
+                  inputMode="numeric"
+                  className="input h-10 w-20 text-center text-base sm:text-sm"
+                  placeholder="6"
+                  value={packQtyText}
+                  onChange={(e) => {
+                    setPackQtyText(e.target.value.replace(/[^\d]/g, ""));
+                    setPriceConfirmed(false);
+                    touch("orderUnit");
+                  }}
+                />
+                <input
+                  name="pack_item"
+                  aria-label="Of what"
+                  className="input h-10 w-36 text-base sm:text-sm"
+                  placeholder="bottles"
+                  maxLength={40}
+                  value={packItem}
+                  onChange={(e) => {
+                    setPackItem(e.target.value);
+                    setPriceConfirmed(false);
+                    touch("orderUnit");
+                  }}
+                />
+                <span>per {unitWord(1, input.orderUnit || "pack")}</span>
+              </div>
+              <FieldError id={`${uid}-pack-err`} message={errors.packQuantity} />
+            </div>
+          )}
+
+          <div role="radiogroup" aria-label="GST" className="mt-3 inline-flex flex-wrap gap-1 rounded-lg border border-charcoal/10 p-1">
             {(["incl", "excl", "unknown"] as GstBasis[]).map((g) => (
               <button
                 key={g}
@@ -622,7 +685,21 @@ export function ProductForm({
               <span data-price-source={priceSource}>{priceSource === "website" ? "From the supplier’s website" : "Entered by us (e.g. from an invoice)"}</span>
             </div>
           )}
-          {!priceText.trim() && <p className="mt-1 text-sm text-charcoal/60">Leave blank if you don’t know it — the item shows “Price not set” and can still be ordered.</p>}
+          {!priceText.trim() && <p className="mt-2 text-sm text-charcoal/60">Leave the price blank if you don’t know it — the item shows “Price not set” and can still be ordered.</p>}
+
+          {needsConfirm && (
+            <div className={cn("mt-3 rounded-lg border px-3 py-2.5 text-sm", confirmError ? "border-status-action/50 bg-status-actionBg" : "border-status-attention/40 bg-status-attentionBg")} data-confirm-price>
+              <p className="font-medium text-charcoal">The website shows {formatNzd(price!)}. What does that price buy?</p>
+              <p className="mt-0.5 text-charcoal/70">Set Sold as and the pack size above to match the website, then confirm.</p>
+              <label className="mt-2 flex items-start gap-2 text-charcoal">
+                <input type="checkbox" className="mt-0.5 h-4 w-4" checked={priceConfirmed} onChange={(e) => setPriceConfirmed(e.target.checked)} name="confirm_price" />
+                <span>
+                  Yes — {formatNzd(price!)} buys <strong>1 {soldAs.charAt(0).toLowerCase() + soldAs.slice(1)}</strong>
+                </span>
+              </label>
+              {confirmError && <p className="mt-1 font-medium text-status-action">{confirmError}</p>}
+            </div>
+          )}
         </fieldset>
 
         {!showMore ? (
@@ -665,7 +742,7 @@ export function ProductForm({
               <button type="button" className="btn-secondary h-11 w-11 p-0 text-lg" aria-label="One more" onClick={() => setQtyText(String(Math.min(9999, (Number(qtyText) || 0) + 1)))}>
                 +
               </button>
-              <span className="text-sm text-charcoal/70">{amountLabel(Number(qtyText) || 1, unitLabel).replace(/^[\d.]+\s*(×\s*)?/, "")}</span>
+              <span className="text-sm text-charcoal/70">{unitWord(Number(qtyText) || 1, input.orderUnit)}</span>
             </div>
             <FieldError id={`${uid}-qty-err`} message={qtyError} />
           </div>
@@ -676,7 +753,7 @@ export function ProductForm({
           <ProductThumb src={previewPhoto} size="sm" />
           <div className="min-w-0 text-sm">
             <p className="font-medium text-charcoal">
-              {input.name.trim() || "Name we use"} <span className="font-normal text-charcoal/60">· {input.orderUnit.trim() || "how it’s ordered"} · {supplierName || "supplier"}</span>
+              {input.name.trim() || "Name we use"} <span className="font-normal text-charcoal/60">· {soldAs} · {supplierName || "supplier"}</span>
             </p>
             <p className="text-charcoal/70">
               {price !== null && !Number.isNaN(price) ? `${priceLabel(price, input.orderUnit)} · ${GST_LABEL[gst]}` : "Price not set"}

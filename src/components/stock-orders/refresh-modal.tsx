@@ -58,7 +58,11 @@ export function RefreshModal({ product, onClose, onDone }: { product: StockProdu
     const a: RefreshApply = {};
     if (ticked.has("supplierProductName")) a.supplierProductName = values.supplierProductName;
     if (ticked.has("productCode")) a.productCode = values.productCode;
-    if (ticked.has("orderUnit")) a.orderUnit = values.orderUnit;
+    if (ticked.has("orderUnit")) {
+      a.orderUnit = values.orderUnit;
+      a.packQuantity = values.packQuantity;
+      a.packItem = values.packItem;
+    }
     if (ticked.has("price") && values.price !== null) a.price = { nzd: values.price, gst: details.gst };
     if (ticked.has("priceChecked")) a.priceChecked = true;
     if (ticked.has("photo")) a.photoUrl = values.image;

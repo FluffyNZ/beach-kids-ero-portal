@@ -15,7 +15,7 @@ import { ProductForm } from "./product-form";
 import { ProductThumb } from "./product-thumb";
 import { RefreshModal } from "./refresh-modal";
 import { priceWithGst } from "@/lib/stock/price";
-import { shortNzDate } from "@/lib/stock/format";
+import { shortNzDate, soldAsLabel } from "@/lib/stock/format";
 
 /**
  * The stock list: the products Beach Kids buys, set up once (name,
@@ -137,7 +137,7 @@ export function StockList({
                     <ProductThumb src={p.photoUrl} size="sm" />
                     <div className="min-w-0 flex-1">
                       <p className="text-base font-medium text-charcoal">
-                        {p.name} <span className="font-normal text-charcoal/60">· {p.orderUnit}</span>
+                        {p.name} <span className="font-normal text-charcoal/60">· {soldAsLabel(p.orderUnit, p.packQuantity, p.packItem)}</span>
                       </p>
                       <p className={p.priceNzd === null || p.priceNzd === undefined ? "text-sm text-charcoal/50" : "text-sm text-charcoal"} data-price>
                         {priceWithGst(p.priceNzd, p.orderUnit, p.priceGst)}
@@ -167,7 +167,7 @@ export function StockList({
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
                       <button type="button" className="btn-secondary px-3 py-1.5 text-sm" onClick={() => quickAdd(p)} data-quick-add>
-                        {line ? "Add 1 more" : "Add to order"}
+                        {line ? `Add 1 more ${amountLabel(1, p.orderUnit).replace(/^1\s*(×\s*)?/, "")}` : `Add ${amountLabel(1, p.orderUnit)}`}
                       </button>
                       <button type="button" className="px-2 py-1.5 text-sm font-medium text-lilac-700 underline-offset-4 hover:underline" onClick={() => setEditing(p)}>
                         Edit
@@ -194,7 +194,7 @@ export function StockList({
               {archivedProducts.map((p) => (
                 <li key={p.id} className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
                   <span className="text-charcoal/80">
-                    {p.name} · {p.orderUnit} · {p.supplierName}
+                    {p.name} · {soldAsLabel(p.orderUnit, p.packQuantity, p.packItem)} · {p.supplierName}
                   </span>
                   {!p.archivedAt ? (
                     <span className="text-charcoal/60">Supplier archived</span>
