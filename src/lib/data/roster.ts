@@ -69,6 +69,7 @@ export async function getRosterWeekByStartDate(weekStartDate: string): Promise<R
     start_time: s.start_time,
     end_time: s.end_time,
     notes: s.notes,
+    role: (s as { role?: RosterShift["role"] }).role ?? null,
   }));
 
   return {

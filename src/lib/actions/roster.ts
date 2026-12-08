@@ -60,7 +60,11 @@ export type SaveShiftInput = {
   startTime: string;
   endTime: string;
   notes?: string | null;
+  /** "admin" / "event" for a shift with no room (migration 0075). */
+  role?: "admin" | "event" | null;
 };
+
+const missingRoleColumn = (message: string) => /role/.test(message) && /column|schema cache/i.test(message);
 
 /** Creates or updates the one shift for this staff member on this day —
  * the roster week is created automatically if this is its first shift. */
@@ -68,18 +72,24 @@ export async function saveRosterShift(input: SaveShiftInput) {
   const { weekId } = await ensureRosterWeek(input.weekStartDate);
 
   const supabase = createClient();
-  const { error } = await (supabase.from("roster_shifts") as any).upsert(
-    {
-      week_id: weekId,
-      staff_id: input.staffId,
-      shift_date: input.shiftDate,
-      room_id: input.roomId,
-      start_time: input.startTime,
-      end_time: input.endTime,
-      notes: input.notes ?? null,
-    } as any,
-    { onConflict: "week_id,staff_id,shift_date" }
-  );
+  const row = {
+    week_id: weekId,
+    staff_id: input.staffId,
+    shift_date: input.shiftDate,
+    room_id: input.role ? null : input.roomId,
+    start_time: input.startTime,
+    end_time: input.endTime,
+    notes: input.notes ?? null,
+  };
+  const upsert = (values: Record<string, unknown>) =>
+    (supabase.from("roster_shifts") as any).upsert(values as any, { onConflict: "week_id,staff_id,shift_date" });
+  let { error } = await upsert({ ...row, role: input.role ?? null });
+  // Before migration 0075 the role column doesn't exist: room shifts still
+  // save normally; an Admin/Event shift needs the migration first.
+  if (error && missingRoleColumn(error.message)) {
+    if (input.role) throw new Error("Admin and Event shifts need migration 0075 to be run in Supabase first.");
+    ({ error } = await upsert(row));
+  }
 
   if (error) {
     throw new Error(`Could not save the shift: ${error.message}`);
@@ -121,10 +131,8 @@ export async function duplicateRosterWeek(
     throw new Error("That week no longer exists.");
   }
 
-  const { data: sourceShifts } = await supabase
-    .from("roster_shifts")
-    .select("staff_id, room_id, shift_date, start_time, end_time, notes")
-    .eq("week_id", sourceWeekId);
+  // select("*") so the role column (migration 0075) is copied when present.
+  const { data: sourceShifts } = await supabase.from("roster_shifts").select("*").eq("week_id", sourceWeekId);
 
   const { weekId: targetWeekId } = await ensureRosterWeek(targetWeekStartDate);
 
@@ -146,6 +154,7 @@ export async function duplicateRosterWeek(
         start_time: shift.start_time,
         end_time: shift.end_time,
         notes: shift.notes,
+        ...("role" in shift ? { role: (shift as { role?: string | null }).role ?? null } : {}),
       } as any,
       { onConflict: "week_id,staff_id,shift_date" }
     );

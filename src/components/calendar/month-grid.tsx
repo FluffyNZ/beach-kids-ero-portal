@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 import { CATEGORY_LABEL, CATEGORY_STYLE } from "@/lib/calendar/categories";
 import { eachDay, longDate, timeLabel } from "@/lib/calendar/dates";
 import { addDays } from "@/lib/utils";
-import { NoteIcon, sortForDay, timeRange } from "@/components/calendar/calendar-item-ui";
+import { NoteIcon, reducedHoursText, sortForDay, timeRange } from "@/components/calendar/calendar-item-ui";
 import type { CalendarItem } from "@/lib/calendar/types";
 
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -119,8 +119,8 @@ export function MonthGrid({
                   key={item.key}
                   type="button"
                   onClick={() => onOpenItem(item)}
-                  title={item.category === "note" ? `Note: ${item.title}` : `${CATEGORY_LABEL[item.category]}: ${item.title} (${timeRange(item)})`}
-                  aria-label={item.category === "note" ? `Note: ${item.title}` : `${CATEGORY_LABEL[item.category]}: ${item.title}, ${timeRange(item)}`}
+                  title={item.category === "note" ? `Note: ${item.title}` : item.category === "reduced_hours" ? reducedHoursText(item) : `${CATEGORY_LABEL[item.category]}: ${item.title} (${timeRange(item)})`}
+                  aria-label={item.category === "note" ? `Note: ${item.title}` : item.category === "reduced_hours" ? reducedHoursText(item) : `${CATEGORY_LABEL[item.category]}: ${item.title}, ${timeRange(item)}`}
                   className={cn(
                     "line-clamp-2 w-full break-words rounded-md border-l-[3px] px-1.5 py-0.5 text-left text-xs leading-4 text-charcoal hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-charcoal",
                     CATEGORY_STYLE[item.category].chip,
@@ -129,11 +129,13 @@ export function MonthGrid({
                 >
                   {item.category === "note" && <NoteIcon className="mr-1 inline h-3 w-3 -translate-y-px text-yellow-700" />}
                   {item.category === "reduced_hours" ? (
-                    <span className="mr-1 font-medium">{timeRange(item)}</span>
+                    reducedHoursText(item)
                   ) : (
-                    !item.allDay && item.startTime && <span className="mr-1 font-medium">{timeLabel(item.startTime)}</span>
+                    <>
+                      {!item.allDay && item.startTime && <span className="mr-1 font-medium">{timeLabel(item.startTime)}</span>}
+                      {item.title}
+                    </>
                   )}
-                  {item.title}
                 </button>
               ))}
               {hiddenCount > 0 && (

@@ -5,7 +5,7 @@ import { addDays, formatShortDate, formatTime } from "@/lib/utils";
 import { getRoomColorClasses, STAFF_LEAVE_TYPES, STAFF_LEAVE_TYPE_LABEL } from "@/lib/constants";
 import { PlusIcon } from "@/components/icons";
 import { RosterShiftPanel } from "@/components/roster/roster-shift-panel";
-import type { RosterRoom, RosterShift, StaffLeave } from "@/lib/types";
+import { ROSTER_SHIFT_ROLE_LABEL, rosterShiftRole, type RosterRoom, type RosterShift, type StaffLeave } from "@/lib/types";
 import type { Weekday, RoomWeekRatioRow } from "@/lib/data/roster-ratios";
 
 const WEEKDAY_LABELS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
@@ -285,7 +285,9 @@ export function RosterGrid({
                           {days.map((d) => {
                             const shift = shiftByStaffAndDate.get(`${person.id}__${d}`) ?? null;
                             const shiftRoom = shift?.room_id ? rooms.find((r) => r.id === shift.room_id) ?? null : null;
-                            const shiftColors = getRoomColorClasses(shiftRoom?.color);
+                            const shiftRole = shift ? rosterShiftRole(shift) : null;
+                            // Admin / Event shifts have no room: a neutral tone, never a room colour.
+                            const shiftColors = shiftRole ? { bg: "bg-slate-100", text: "text-slate-700" } : getRoomColorClasses(shiftRoom?.color);
                             const dayLeave = dayLeaveFor(leave, person.id, d);
                             // Only Approved leave blocks the normal
                             // add-shift button and switches it to "Arrange
@@ -327,8 +329,14 @@ export function RosterGrid({
                                         <span>
                                           {formatTime(shift.start_time)} – {formatTime(shift.end_time)}
                                         </span>
+                                        {shiftRole && <span className="font-semibold">{ROSTER_SHIFT_ROLE_LABEL[shiftRole]}</span>}
                                         {coveringElsewhere && (
                                           <span className="font-normal opacity-80">{isCovering ? shiftRoom!.name : `${shiftRoom!.name} cover`}</span>
+                                        )}
+                                        {shift.notes && !(shiftRole === "admin" && /^admin$/i.test(shift.notes.trim())) && (
+                                          <span className="line-clamp-2 text-[11px] font-normal opacity-80" title={shift.notes}>
+                                            {shift.notes}
+                                          </span>
                                         )}
                                       </>
                                     ) : approvedLeave ? (

@@ -407,6 +407,9 @@ export type RosterRoom = {
   sort_order: number;
 };
 
+/** A shift that isn't in a room (migration 0075). */
+export type RosterShiftRole = "admin" | "event";
+
 export type RosterShift = {
   id: string;
   staff_id: string;
@@ -415,7 +418,21 @@ export type RosterShift = {
   start_time: string;
   end_time: string;
   notes: string | null;
+  /** Set for Admin or Event shifts, which have no room. */
+  role?: RosterShiftRole | null;
 };
+
+/** Admin/Event for a room-less shift — from its role, or (before
+ * migration 0075) from the note it was saved with. */
+export function rosterShiftRole(shift: Pick<RosterShift, "room_id" | "role" | "notes">): RosterShiftRole | null {
+  if (shift.role) return shift.role;
+  if (shift.room_id) return null;
+  if (/^admin\b/i.test(shift.notes ?? "")) return "admin";
+  if (/party|event/i.test(shift.notes ?? "")) return "event";
+  return null;
+}
+
+export const ROSTER_SHIFT_ROLE_LABEL: Record<RosterShiftRole, string> = { admin: "Admin", event: "Event" };
 
 export type RosterWeekSummary = {
   id: string;

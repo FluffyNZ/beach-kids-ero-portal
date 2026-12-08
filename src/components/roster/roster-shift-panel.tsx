@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { saveRosterShift, deleteRosterShift } from "@/lib/actions/roster";
 import { formatShortDate } from "@/lib/utils";
 import { CloseIcon } from "@/components/icons";
-import type { RosterRoom, RosterShift } from "@/lib/types";
+import { rosterShiftRole, type RosterRoom, type RosterShift, type RosterShiftRole } from "@/lib/types";
 
 /** The brief's "clicking a cell opens a side panel, closing it returns the
  * roster to full width" — same docked-panel pattern already used for
@@ -34,6 +34,8 @@ export function RosterShiftPanel({
   existingShift: RosterShift | null;
 }) {
   const [roomId, setRoomId] = useState(existingShift?.room_id ?? "");
+  // "room" = a normal shift in a room; Admin and Event shifts have no room.
+  const [kind, setKind] = useState<"room" | RosterShiftRole>((existingShift && rosterShiftRole(existingShift)) ?? "room");
   const [startTime, setStartTime] = useState(existingShift?.start_time.slice(0, 5) ?? "08:30");
   const [endTime, setEndTime] = useState(existingShift?.end_time.slice(0, 5) ?? "15:00");
   const [notes, setNotes] = useState(existingShift?.notes ?? "");
@@ -43,7 +45,7 @@ export function RosterShiftPanel({
   function handleSave(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    if (!roomId) {
+    if (kind === "room" && !roomId) {
       setError("Choose a room.");
       return;
     }
@@ -57,7 +59,8 @@ export function RosterShiftPanel({
           weekStartDate,
           staffId,
           shiftDate,
-          roomId,
+          roomId: kind === "room" ? roomId : null,
+          role: kind === "room" ? null : kind,
           startTime,
           endTime,
           notes: notes.trim() || null,
@@ -101,18 +104,34 @@ export function RosterShiftPanel({
 
       <form onSubmit={handleSave} className="flex flex-1 flex-col gap-4 overflow-y-auto px-5 py-4">
         <div>
-          <label className="label" htmlFor="room">
-            Room
+          <label className="label" htmlFor="shift_kind">
+            Shift type
           </label>
-          <select id="room" className="input" value={roomId ?? ""} onChange={(e) => setRoomId(e.target.value)}>
-            <option value="">Choose a room…</option>
-            {rooms.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.name}
-              </option>
-            ))}
+          <select id="shift_kind" className="input" value={kind} onChange={(e) => setKind(e.target.value as "room" | RosterShiftRole)}>
+            <option value="room">In a room</option>
+            <option value="admin">Admin (no room)</option>
+            <option value="event">Event (no room)</option>
           </select>
+          {kind !== "room" && (
+            <p className="mt-1 text-xs text-charcoal/60">Counts towards their hours, not towards any room&apos;s staffing or ratios.</p>
+          )}
         </div>
+
+        {kind === "room" && (
+          <div>
+            <label className="label" htmlFor="room">
+              Room
+            </label>
+            <select id="room" className="input" value={roomId ?? ""} onChange={(e) => setRoomId(e.target.value)}>
+              <option value="">Choose a room…</option>
+              {rooms.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         <div className="grid grid-cols-2 gap-3">
           <div>

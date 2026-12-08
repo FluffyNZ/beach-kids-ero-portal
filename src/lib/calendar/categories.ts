@@ -21,7 +21,7 @@ export type CentreEventCategory = "event" | "closure" | "reduced_hours" | "excur
 
 export const CENTRE_EVENT_CATEGORIES: { value: CentreEventCategory; label: string; hint: string }[] = [
   { value: "event", label: "Centre event", hint: "Something happening at the centre, e.g. a family morning or celebration." },
-  { value: "closure", label: "Centre closure", hint: "A confirmed day or period when Beach Kids is closed. To close early on one day, untick All day and enter the time the centre closes. For shorter opening hours, choose Reduced hours." },
+  { value: "closure", label: "Centre closure", hint: "A confirmed day or period when Beach Kids is closed or open shorter hours." },
   {
     value: "reduced_hours",
     label: "Reduced hours",

@@ -1,6 +1,7 @@
 import { cn } from "@/lib/utils";
 import { CATEGORY_LABEL, CATEGORY_STYLE, type CalendarCategory } from "@/lib/calendar/categories";
 import { timeLabel } from "@/lib/calendar/dates";
+import { clock } from "@/lib/centre-days";
 import type { CalendarItem } from "@/lib/calendar/types";
 
 /** Order within a day: closures and holidays first, then all-day items,
@@ -32,9 +33,21 @@ export function sortForDay(items: CalendarItem[]): CalendarItem[] {
   );
 }
 
+/** "8:30am–2:30pm" / "9am–2pm" — a reduced-hours entry's opening hours. */
+export function openingHours(item: Pick<CalendarItem, "startTime" | "endTime">): string {
+  return item.startTime && item.endTime ? `${clock(item.startTime.slice(0, 5))}–${clock(item.endTime.slice(0, 5))}` : "";
+}
+
+/** "Reduced hours · 9am–2pm", plus the entry's own title if it says more. */
+export function reducedHoursText(item: Pick<CalendarItem, "title" | "startTime" | "endTime">): string {
+  const base = `Reduced hours · ${openingHours(item)}`;
+  const t = item.title.trim();
+  return t && !/^reduced hours$/i.test(t) ? `${base} · ${t}` : base;
+}
+
 export function timeRange(item: Pick<CalendarItem, "allDay" | "startTime" | "endTime"> & { category?: CalendarCategory }): string {
   // Reduced hours store the opening hours themselves.
-  if (item.category === "reduced_hours" && item.startTime && item.endTime) return `Open ${timeLabel(item.startTime)}–${timeLabel(item.endTime)}`;
+  if (item.category === "reduced_hours" && item.startTime && item.endTime) return `Open ${openingHours(item)}`;
   if (item.allDay || !item.startTime) return "All day";
   return item.endTime ? `${timeLabel(item.startTime)}–${timeLabel(item.endTime)}` : timeLabel(item.startTime);
 }

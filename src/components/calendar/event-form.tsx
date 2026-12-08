@@ -47,7 +47,16 @@ export function EventForm({
 }) {
   const save = useSaveState();
   const [title, setTitle] = useState(editing?.title ?? seed.title ?? "");
-  const [category, setCategory] = useState<CentreEventCategory>(editing?.category ?? seed.category ?? "event");
+  // Reduced hours are chosen inside "Centre closure" (Closed all day / Open
+  // reduced hours), so the category list shows them as a closure.
+  const initialCategory = editing?.category ?? seed.category ?? "event";
+  const [category, setCategory] = useState<CentreEventCategory>(initialCategory === "reduced_hours" ? "closure" : initialCategory);
+  const [closureMode, setClosureMode] = useState<"closed" | "reduced" | "part">(
+    initialCategory === "reduced_hours" ? "reduced" : editing?.category === "closure" && !editing.all_day ? "part" : "closed"
+  );
+  // "Closed part of the day" is only offered for an existing early-closing
+  // entry, so it can still be edited; new ones use the two main choices.
+  const offerPartDay = editing?.category === "closure" && !editing.all_day;
   const [startDate, setStartDate] = useState(editing?.start_date ?? seed.start_date);
   const [multiDay, setMultiDay] = useState(Boolean(editing && editing.end_date !== editing.start_date));
   const [endDate, setEndDate] = useState(editing?.end_date ?? seed.start_date);
@@ -60,11 +69,13 @@ export function EventForm({
   const [serverErrors, setServerErrors] = useState<FieldErrors>({});
 
   // Reduced hours are always opening times, never "all day".
-  const isReduced = category === "reduced_hours";
-  const timed = isReduced || !allDay;
+  const isClosure = category === "closure";
+  const isReduced = isClosure && closureMode === "reduced";
+  const isPartDay = isClosure && closureMode === "part";
+  const timed = isClosure ? closureMode !== "closed" : !allDay;
   const input: CentreEventInput = {
     title,
-    category,
+    category: isReduced ? "reduced_hours" : category,
     startDate,
     endDate: multiDay ? endDate : startDate,
     allDay: !timed,
@@ -116,13 +127,44 @@ export function EventForm({
 
         <Field id="ev-category" label="Category" error={errors.category} hint={CENTRE_EVENT_CATEGORIES.find((c) => c.value === category)?.hint}>
           <select id="ev-category" className={inputClass("category")} value={category} onChange={(e) => { setCategory(e.target.value as CentreEventCategory); dirty(); }}>
-            {CENTRE_EVENT_CATEGORIES.map((c) => (
+            {CENTRE_EVENT_CATEGORIES.filter((c) => c.value !== "reduced_hours").map((c) => (
               <option key={c.value} value={c.value}>
                 {c.label}
               </option>
             ))}
           </select>
         </Field>
+
+        {isClosure && (
+          <fieldset className="-mt-1 flex flex-col gap-2 rounded-xl border border-charcoal/10 p-3.5">
+            <legend className="px-1 text-sm font-medium text-charcoal">On these days the centre is</legend>
+            {(
+              [
+                ["closed", "Closed all day", "No children or staff on site."],
+                ["reduced", "Open reduced hours", "Enter the opening and closing time."],
+                ...(offerPartDay || closureMode === "part" ? ([["part", "Closed part of the day", "Closed between the times entered, e.g. closing early at 12pm."]] as const) : []),
+              ] as const
+            ).map(([value, label, help]) => (
+              <label key={value} className="flex cursor-pointer items-start gap-2.5 text-sm text-charcoal">
+                <input
+                  type="radio"
+                  name="closure-mode"
+                  value={value}
+                  className="mt-0.5 h-4 w-4 accent-charcoal"
+                  checked={closureMode === value}
+                  onChange={() => {
+                    setClosureMode(value);
+                    dirty();
+                  }}
+                />
+                <span>
+                  <span className="font-medium">{label}</span>
+                  <span className="block text-charcoal/70">{help}</span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+        )}
 
         {!editing && (
           <p className="-mt-2 text-sm text-charcoal/70">
@@ -159,7 +201,7 @@ export function EventForm({
             <input type="checkbox" className="h-4 w-4 accent-charcoal" checked={multiDay} onChange={(e) => { setMultiDay(e.target.checked); dirty(); }} />
             Runs over more than one day
           </label>
-          {!isReduced && (
+          {!isClosure && (
             <label className="flex items-center gap-2 text-sm text-charcoal">
               <input type="checkbox" className="h-4 w-4 accent-charcoal" checked={allDay} onChange={(e) => { setAllDay(e.target.checked); dirty(); }} />
               All day
@@ -169,10 +211,10 @@ export function EventForm({
 
         {timed && (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <Field id="ev-startTime" label={isReduced ? "Opens" : "Start time"} error={errors.startTime}>
+            <Field id="ev-startTime" label={isReduced ? "Opens" : isPartDay ? "Closes at" : "Start time"} error={errors.startTime}>
               <input id="ev-startTime" type="time" className={inputClass("startTime")} value={startTime} onChange={(e) => { setStartTime(e.target.value); dirty(); }} {...described("startTime")} />
             </Field>
-            <Field id="ev-endTime" label={isReduced ? "Closes" : "End time (optional)"} error={errors.endTime}>
+            <Field id="ev-endTime" label={isReduced ? "Closes" : isPartDay ? "Reopens at (optional)" : "End time (optional)"} error={errors.endTime}>
               <input id="ev-endTime" type="time" className={inputClass("endTime")} value={endTime} onChange={(e) => { setEndTime(e.target.value); dirty(); }} {...described("endTime")} />
             </Field>
           </div>
@@ -182,9 +224,9 @@ export function EventForm({
             The centre is open only between these times on {multiDay ? "every day from the start to the end date" : "this day"}. Weekends and public holidays stay closed.
           </p>
         )}
-        {category === "closure" && !allDay && (
+        {isPartDay && (
           <p className="-mt-1 text-sm text-charcoal/70">
-            The times are when the centre is <span className="font-medium">closed</span>. Start time is when it closes; add an end time if it reopens later that day. For shorter opening hours over several days, choose Reduced hours instead.
+            The centre is closed from the first time{endTime ? " until the second" : " for the rest of the day"}. For shorter opening hours, choose Open reduced hours instead.
           </p>
         )}
         <p className="-mt-1 text-sm text-charcoal/70">Dates and times are New Zealand time.</p>

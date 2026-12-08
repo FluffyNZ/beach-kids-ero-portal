@@ -3,7 +3,7 @@
 import { cn } from "@/lib/utils";
 import { addDays } from "@/lib/utils";
 import { eachDay, shortDate } from "@/lib/calendar/dates";
-import { CategoryTag, NoteIcon, sortForDay, timeRange } from "@/components/calendar/calendar-item-ui";
+import { CategoryTag, NoteIcon, reducedHoursText, sortForDay, timeRange } from "@/components/calendar/calendar-item-ui";
 import type { CalendarItem } from "@/lib/calendar/types";
 
 /** Items grouped under day headings. A multi-day item is listed once, on
@@ -62,12 +62,16 @@ export function AgendaList({
                           <NoteIcon />
                           Note
                         </span>
+                      ) : item.category === "reduced_hours" ? (
+                        "Centre hours"
                       ) : (
                         timeRange(item)
                       )}
                     </span>
                     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <span className={cn("break-words text-sm text-charcoal", item.category === "note" ? "whitespace-pre-line" : "font-medium")}>{item.title}</span>
+                      <span className={cn("break-words text-sm text-charcoal", item.category === "note" ? "whitespace-pre-line" : "font-medium")}>
+                        {item.category === "reduced_hours" ? reducedHoursText(item) : item.title}
+                      </span>
                       <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm text-charcoal/70">
                         {item.category !== "note" && <CategoryTag category={item.category} />}
                         {multi && (

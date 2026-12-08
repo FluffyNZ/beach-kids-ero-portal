@@ -5,6 +5,7 @@ import { getRoomColorClasses } from "@/lib/constants";
 import { addDays, formatShortDate } from "@/lib/utils";
 import { rosterHref, weekFromParam } from "@/lib/roster-links";
 import { RosterNav } from "@/components/roster/roster-nav";
+import { getStaffLeaveForRange } from "@/lib/data/calendar";
 
 export const dynamic = "force-dynamic";
 
@@ -25,11 +26,16 @@ export default async function RosterCoveragePage({
 }) {
   const weekStartDate = weekFromParam(searchParams.week);
 
-  const [allRooms, week, ratioSummary] = await Promise.all([
+  const [allRooms, week, ratioSummary, leave] = await Promise.all([
     getRosterRooms(),
     getRosterWeekByStartDate(weekStartDate),
     getWeekRoomRatioSummary(),
+    getStaffLeaveForRange(weekStartDate, addDays(weekStartDate, 5)),
   ]);
+  // Someone on approved whole-day leave isn't counted in a room that day,
+  // even if a shift is still saved for them.
+  const onLeave = (staffId: string, date: string) =>
+    leave.some((l) => l.staff_id === staffId && l.status === "approved" && !l.start_time && date >= l.start_date && date <= l.end_date);
 
   // ?room= shows just that room's row; no (or an unknown) room means All rooms.
   const selectedRoom = allRooms.find((r) => r.id === searchParams.room) ?? null;
@@ -43,7 +49,7 @@ export default async function RosterCoveragePage({
     if (!week) return 0;
     const date = addDays(weekStartDate, WEEKDAYS.findIndex((w) => w.key === weekday));
     const staffIds = new Set(
-      week.shifts.filter((s) => s.room_id === roomId && s.shift_date === date).map((s) => s.staff_id)
+      week.shifts.filter((s) => s.room_id === roomId && s.shift_date === date && !onLeave(s.staff_id, date)).map((s) => s.staff_id)
     );
     return staffIds.size;
   };
