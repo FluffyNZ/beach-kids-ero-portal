@@ -5,6 +5,7 @@ import Link from "next/link";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FilterChips, SearchField } from "@/components/finances/finance-page";
 import { formatCurrency } from "@/lib/utils";
+import { linkedChildrenSummary } from "@/lib/finance-format";
 import type { FamilyAccountRow } from "@/lib/data/finance-hub";
 
 export type FamilyFilter = "enrolled" | "balance" | "overdue" | "no_email" | "all";
@@ -32,7 +33,7 @@ export function FamilyAccountsList({ rows, initialFilter }: { rows: FamilyAccoun
   const visible = rows.filter(
     (r) =>
       test[filter](r) &&
-      (!q || r.name.toLowerCase().includes(q) || (r.email ?? "").toLowerCase().includes(q) || r.children.some((c) => c.toLowerCase().includes(q)))
+      (!q || r.name.toLowerCase().includes(q) || (r.email ?? "").toLowerCase().includes(q) || [...r.children, ...r.formerChildren].some((c) => c.toLowerCase().includes(q)))
   );
 
   return (
@@ -64,7 +65,10 @@ export function FamilyAccountsList({ rows, initialFilter }: { rows: FamilyAccoun
                     </Link>
                   </th>
                   <td className="px-3 py-2.5 text-charcoal">
-                    {r.children.length ? r.children.join(", ") : <span className="text-charcoal/70">No enrolled children</span>}
+                    {r.children.length > 0 ? r.children.join(", ") : <span className="text-charcoal/70">{r.formerChildren.length > 0 ? "No current children" : "No linked children"}</span>}
+                    {r.formerChildren.length > 0 && (
+                      <span className="block text-xs text-charcoal/70">{linkedChildrenSummary(r.children.length, r.formerChildren.length)}</span>
+                    )}
                   </td>
                   <td className="px-3 py-2.5">
                     <span className="block max-w-[16rem] truncate text-charcoal">{r.email ?? <span className="text-charcoal/70">No email</span>}</span>

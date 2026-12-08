@@ -13,6 +13,7 @@ import { HOME_ROOM_NAMES } from "@/lib/data/home";
 import { EMAIL_REMINDER_TEMPLATE_KEY, HAZARD_RISK_LABEL, STAFF_DOCUMENT_CATEGORY_LABEL, STAFF_LEAVE_TYPE_LABEL } from "@/lib/constants";
 import { addDays, formatShortDate, mondayOfDateString, nzTodayDateString, weekdayKeyOfDateString } from "@/lib/utils";
 import type { StaffDocumentCategory } from "@/lib/supabase/database.types";
+import { displayName, possessiveName } from "@/lib/name-format";
 
 // ---------------------------------------------------------------------------
 // Everything the Home dashboard shows, in one place.
@@ -631,7 +632,7 @@ export async function getComingUp(today: string): Promise<ComingUp> {
             date: day.date,
             endDate: null,
             kind: "staff_birthday",
-            title: `${e.name}'s birthday`,
+            title: `${possessiveName(e.name)} birthday`,
             detail: null,
             action: null,
           });
@@ -658,7 +659,7 @@ export async function getComingUp(today: string): Promise<ComingUp> {
       date: r.date,
       endDate: null,
       kind: r.kind === "birthday" ? "child_birthday" : r.kind === "welcome" ? "starting" : "leaving",
-      title: r.kind === "birthday" ? `${r.childName}'s birthday` : r.kind === "welcome" ? `${r.childName} starts` : `${r.childName}'s last day`,
+      title: r.kind === "birthday" ? `${possessiveName(r.childName)} birthday` : r.kind === "welcome" ? `${displayName(r.childName)} starts` : `${possessiveName(r.childName)} last day`,
       detail: detailParts.length > 0 ? detailParts.join(" · ") : null,
       action:
         r.alreadyHandled === "sent"

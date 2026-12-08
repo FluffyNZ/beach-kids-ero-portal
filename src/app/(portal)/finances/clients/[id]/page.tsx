@@ -7,8 +7,9 @@ import { Panel } from "@/components/ui/panel";
 import { StatusPill } from "@/components/ui/status-pill";
 import { EmptyState } from "@/components/ui/empty-state";
 import { getFamilyAccountDetail } from "@/lib/data/finance-hub";
-import { INVOICE_STATE_LABEL, INVOICE_STATE_TONE, fmtDate, fmtWeek, invoiceBalance, invoiceState, plural } from "@/lib/finance-format";
+import { INVOICE_STATE_LABEL, INVOICE_STATE_TONE, fmtDate, fmtWeek, invoiceBalance, invoiceState, linkedChildrenSummary, plural, splitLinkedChildren } from "@/lib/finance-format";
 import { formatCurrency } from "@/lib/utils";
+import { displayName } from "@/lib/name-format";
 
 export const dynamic = "force-dynamic";
 
@@ -16,8 +17,8 @@ export default async function FamilyAccountPage({ params }: { params: { id: stri
   const d = await getFamilyAccountDetail(params.id);
   if (!d) notFound();
   const { account, balances, today } = d;
-  const enrolled = d.children.filter((c) => c.status === "active");
-  const former = d.children.filter((c) => c.status !== "active");
+  // Current children first, then former ones — the summary counts this same list.
+  const { current: enrolled, former } = splitLinkedChildren(d.children);
   const lastPayment = d.payments[0];
   const ledger = [...d.ledger].reverse();
 
@@ -68,7 +69,12 @@ export default async function FamilyAccountPage({ params }: { params: { id: stri
             )}
           </dl>
         </Panel>
-        <Panel title="Linked children" count={enrolled.length} className="lg:col-span-2" bodyClassName="px-5 pb-5">
+        <Panel
+          title="Linked children"
+          description={d.children.length > 0 ? linkedChildrenSummary(enrolled.length, former.length) : undefined}
+          className="lg:col-span-2"
+          bodyClassName="px-5 pb-5"
+        >
           {d.children.length === 0 ? (
             <p className="text-sm text-charcoal/70">No children are linked to this family account.</p>
           ) : (
@@ -76,8 +82,8 @@ export default async function FamilyAccountPage({ params }: { params: { id: stri
               {[...enrolled, ...former].map((c) => (
                 <li key={c.id}>
                   <Link href={`/children/${c.id}`} className="inline-flex items-center gap-2 rounded-full border border-charcoal/15 px-3 py-1 text-sm text-charcoal hover:bg-lilac-50">
-                    {c.full_name}
-                    {c.status !== "active" && <span className="text-xs text-charcoal/70">left</span>}
+                    {displayName(c.full_name)}
+                    {c.status !== "active" && <span className="text-xs text-charcoal/70">former</span>}
                   </Link>
                 </li>
               ))}

@@ -15,6 +15,7 @@ import { addDays, formatCurrency, mondayOfDateString, nzTodayDateString } from "
 import { fmtDate, fmtRange, fmtWeek, invoiceState, nzDateOf, plural, sentAsTest } from "@/lib/finance-format";
 import { accountBalances, buildStatement, ledgerEntries, round2, type LedgerEntry, type StatementSummary } from "@/lib/finance-ledger";
 import type { BillPayer, ChildWeeklyFee, FeeRevenueForPeriod, FinanceIncomeEntry, Invoice } from "@/lib/types";
+import { displayName } from "@/lib/name-format";
 
 // Read-only views for the Finance area, built on the existing loaders
 // (getInvoicesList, getFinanceIncome, getWeeklyFeesSummary/ByFamily,
@@ -408,7 +409,10 @@ export type FamilyAccountRow = {
   name: string;
   email: string | null;
   phone: string | null;
+  /** Current (active) children's names. */
   children: string[];
+  /** Former children still linked to the account (any other status). */
+  formerChildren: string[];
   invoiceCount: number;
   outstanding: number;
   overdue: number;
@@ -420,15 +424,17 @@ export async function getFamilyAccounts(): Promise<{ today: string; rows: Family
   const supabase = createClient();
   const [{ data: payers, error }, { data: kids }, invoices] = await Promise.all([
     supabase.from("bill_payers").select("*").order("full_name", { ascending: true }),
-    supabase.from("children").select("full_name, bill_payer_id").eq("status", "active"),
+    supabase.from("children").select("full_name, bill_payer_id, status").not("bill_payer_id", "is", null),
     getInvoicesList(),
   ]);
   if (error) throw new Error(`Could not load family accounts: ${error.message}`);
 
   const kidsByPayer = new Map<string, string[]>();
-  (kids ?? []).forEach((k: { full_name: string; bill_payer_id: string | null }) => {
+  const formerByPayer = new Map<string, string[]>();
+  (kids ?? []).forEach((k: { full_name: string; bill_payer_id: string | null; status: string }) => {
     if (!k.bill_payer_id) return;
-    kidsByPayer.set(k.bill_payer_id, [...(kidsByPayer.get(k.bill_payer_id) ?? []), k.full_name]);
+    const map = k.status === "active" ? kidsByPayer : formerByPayer;
+    map.set(k.bill_payer_id, [...(map.get(k.bill_payer_id) ?? []), displayName(k.full_name)]);
   });
   const invByPayer = new Map<string, Invoice[]>();
   invoices.forEach((i) => invByPayer.set(i.bill_payer_id, [...(invByPayer.get(i.bill_payer_id) ?? []), i]));
@@ -443,6 +449,7 @@ export async function getFamilyAccounts(): Promise<{ today: string; rows: Family
       email: p.email?.trim() || null,
       phone: p.phone?.trim() || null,
       children: (kidsByPayer.get(p.id) ?? []).sort((a, z) => a.localeCompare(z)),
+      formerChildren: (formerByPayer.get(p.id) ?? []).sort((a, z) => a.localeCompare(z)),
       invoiceCount: inv.length,
       outstanding: b.outstanding,
       overdue: b.overdue,

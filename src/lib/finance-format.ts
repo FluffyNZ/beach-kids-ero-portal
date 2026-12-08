@@ -154,3 +154,17 @@ export function paymentMethodLabel(invoice: Pick<Invoice, "xero_transaction_id">
 export function plural(n: number, one: string, many = `${one}s`) {
   return `${n} ${n === 1 ? one : many}`;
 }
+
+/** Splits a family account's linked children by their enrolment status:
+ * "active" is current; any other status ("left") is former. */
+export function splitLinkedChildren<T extends { status: string }>(children: T[]) {
+  const current = children.filter((c) => c.status === "active");
+  const former = children.filter((c) => c.status !== "active");
+  return { current, former };
+}
+
+/** e.g. "2 linked children · 0 current · 2 former" — counted from the same
+ * linked children the account lists, so the figures always add up. */
+export function linkedChildrenSummary(currentCount: number, formerCount: number) {
+  return `${plural(currentCount + formerCount, "linked child", "linked children")} · ${currentCount} current · ${formerCount} former`;
+}

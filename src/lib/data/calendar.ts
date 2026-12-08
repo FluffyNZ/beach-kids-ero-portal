@@ -9,6 +9,7 @@ import type { CalendarItem, CentreEvent } from "@/lib/calendar/types";
 import { shortDate } from "@/lib/calendar/dates";
 import type { CalendarDay, CalendarEvent, StaffLeave } from "@/lib/types";
 import type { StaffLeaveType, StaffLeaveStatus } from "@/lib/supabase/database.types";
+import { displayName, possessiveName } from "@/lib/name-format";
 
 export type CalendarWeek = {
   weekStartDate: string;
@@ -184,7 +185,7 @@ export async function getCalendarMonth(monthKey: string): Promise<CalendarWeek[]
             kind: "staff_birthday",
             date,
             staffId: s.id as string,
-            name: s.full_name as string,
+            name: displayName(s.full_name as string),
             photoUrl: staffPhotoUrlById.get(s.id as string) ?? null,
           });
         }
@@ -196,7 +197,7 @@ export async function getCalendarMonth(monthKey: string): Promise<CalendarWeek[]
             kind: "child_birthday",
             date,
             childId: c.id as string,
-            name: c.full_name as string,
+            name: displayName(c.full_name as string),
             photoUrl: childPhotoUrlById.get(c.id as string) ?? null,
           });
         }
@@ -443,7 +444,7 @@ export async function getCalendarItems(start: string, endExclusive: string, toda
       items.push({
         key: `bs:${s.id}:${d}`,
         category: "birthday",
-        title: `${s.full_name}'s birthday`,
+        title: `${possessiveName(s.full_name)} birthday`,
         startDate: d,
         endDate: d,
         allDay: true,
@@ -466,7 +467,7 @@ export async function getCalendarItems(start: string, endExclusive: string, toda
         items.push({
           key: `bc:${c.id}:${d}`,
           category: "birthday",
-          title: `${c.full_name}'s birthday`,
+          title: `${possessiveName(c.full_name)} birthday`,
           startDate: d,
           endDate: d,
           allDay: true,

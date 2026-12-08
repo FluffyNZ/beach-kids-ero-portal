@@ -5,6 +5,7 @@ import { getWeekdayRoomRoll, minStaffRequired, type Weekday } from "@/lib/data/r
 import { getCalendarMonth, getStaffLeaveForRange } from "@/lib/data/calendar";
 import { STAFF_LEAVE_TYPE_LABEL } from "@/lib/constants";
 import { addDays, formatShortDate } from "@/lib/utils";
+import { possessiveName } from "@/lib/name-format";
 
 // ---------------------------------------------------------------------------
 // Data for the new operational Home dashboard (see src/app/(portal)/dashboard
@@ -188,9 +189,9 @@ export async function getUpcomingEvents(daysAhead = 14): Promise<UpcomingEvent[]
         if (e.kind === "public_holiday") {
           events.push({ date: day.date, kind: "public_holiday", title: e.name });
         } else if (e.kind === "staff_birthday") {
-          events.push({ date: day.date, kind: "staff_birthday", title: `${e.name}'s birthday` });
+          events.push({ date: day.date, kind: "staff_birthday", title: `${possessiveName(e.name)} birthday` });
         } else if (e.kind === "child_birthday") {
-          events.push({ date: day.date, kind: "child_birthday", title: `${e.name}'s birthday` });
+          events.push({ date: day.date, kind: "child_birthday", title: `${possessiveName(e.name)} birthday` });
         }
         // staff_leave is handled separately below, from getStaffLeaveForRange
         // directly, so a multi-day block shows once rather than once per day.
