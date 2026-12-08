@@ -95,8 +95,11 @@ export async function uploadEvidence(formData: FormData): Promise<UploadEvidence
 
   revalidatePath("/evidence");
   if (linkCriterionCode) revalidatePath(`/checklist/${linkCriterionCode}`);
+  revalidatePath("/checklist");
   revalidatePath("/dashboard");
 
+  // Uploading never changes the criterion's evidence status or assessment —
+  // the manager sets those on the criterion page.
   return { success: true, evidenceId: evidenceRow.id };
 }
 
@@ -112,16 +115,25 @@ export async function linkEvidenceToCriterion(evidenceId: string, criterionId: s
     );
 
   revalidatePath(`/checklist/${criterionCode}`);
+  revalidatePath("/checklist");
   revalidatePath("/evidence");
   revalidatePath("/dashboard");
 }
 
 export async function unlinkEvidenceFromCriterion(linkId: string, criterionCode: string) {
+  await removeEvidenceLink(linkId, criterionCode);
+}
+
+/** Removes one evidence ↔ criterion link (the file stays in the Evidence Library) and reports whether it worked. */
+export async function removeEvidenceLink(linkId: string, criterionCode: string): Promise<{ success: true } | { success: false; error: string }> {
   const supabase = createClient();
-  await supabase.from("evidence_criteria_links").delete().eq("id", linkId);
+  const { error } = await supabase.from("evidence_criteria_links").delete().eq("id", linkId);
+  if (error) return { success: false, error: "The file couldn’t be unlinked. Check your connection and try again." };
   revalidatePath(`/checklist/${criterionCode}`);
+  revalidatePath("/checklist");
   revalidatePath("/evidence");
   revalidatePath("/dashboard");
+  return { success: true };
 }
 
 export async function updateEvidenceDetails(

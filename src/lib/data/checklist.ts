@@ -7,6 +7,7 @@ import {
   type CriterionWithAssessment,
   type SectionWithCriteria,
 } from "@/lib/types";
+import type { ChecklistRow } from "@/lib/checklist/attention";
 
 export async function getSectionsWithCriteria(options?: {
   search?: string;
@@ -143,4 +144,94 @@ export async function getCriterionByCode(code: string): Promise<{
     },
     section: section ?? { id: criterion.section_id, code: "", name: "" },
   };
+}
+
+// ---------------------------------------------------------------------------
+// Checklist overview (the /checklist page)
+// ---------------------------------------------------------------------------
+
+/** Every criterion with what's recorded against it, in checklist order. */
+export async function getChecklistRows(todayNz: string): Promise<{ rows: ChecklistRow[]; error: string | null }> {
+  const supabase = createClient();
+  const [sections, criteria, assessments, links, actions] = await Promise.all([
+    supabase.from("ero_sections").select("id, code, name, sort_order").order("sort_order"),
+    supabase.from("ero_criteria").select("id, section_id, code, title, official_requirement, sort_order").order("sort_order"),
+    supabase.from("criterion_assessments").select("criterion_id, compliance_status, evidence_status, is_flagged, last_reviewed_at, next_review_date"),
+    supabase.from("evidence_criteria_links").select("criterion_id"),
+    supabase.from("actions").select("criterion_id, due_date").neq("status", "completed"),
+  ]);
+  if (sections.error || criteria.error) {
+    return { rows: [], error: "The checklist couldn’t be loaded. Refresh the page to try again." };
+  }
+
+  const sectionOrder = new Map<string, number>();
+  const sectionById = new Map<string, { code: string; name: string }>();
+  (sections.data ?? []).forEach((s: any, i: number) => {
+    sectionOrder.set(s.id, i);
+    sectionById.set(s.id, { code: s.code, name: s.name });
+  });
+  const assessmentBy = new Map<string, any>((assessments.data ?? []).map((a: any) => [a.criterion_id, a] as [string, any]));
+  const files = new Map<string, number>();
+  (links.data ?? []).forEach((l: any) => files.set(l.criterion_id, (files.get(l.criterion_id) ?? 0) + 1));
+  const open = new Map<string, { open: number; overdue: number }>();
+  (actions.data ?? []).forEach((a: any) => {
+    const t = open.get(a.criterion_id) ?? { open: 0, overdue: 0 };
+    t.open += 1;
+    if (a.due_date && a.due_date < todayNz) t.overdue += 1;
+    open.set(a.criterion_id, t);
+  });
+
+  const rows = (criteria.data ?? [])
+    .slice()
+    .sort((a: any, b: any) => (sectionOrder.get(a.section_id) ?? 99) - (sectionOrder.get(b.section_id) ?? 99) || (a.sort_order ?? 0) - (b.sort_order ?? 0))
+    .map((c: any): ChecklistRow => {
+      const a = assessmentBy.get(c.id);
+      const section = sectionById.get(c.section_id);
+      return {
+        id: c.id,
+        code: c.code,
+        title: c.title,
+        requirement: c.official_requirement ?? "",
+        sectionCode: section?.code ?? "",
+        sectionName: section?.name ?? "",
+        compliance: a?.compliance_status ?? DEFAULT_ASSESSMENT.compliance_status,
+        evidenceStatus: a?.evidence_status ?? DEFAULT_ASSESSMENT.evidence_status,
+        evidenceFiles: files.get(c.id) ?? 0,
+        openTasks: open.get(c.id)?.open ?? 0,
+        overdueTasks: open.get(c.id)?.overdue ?? 0,
+        isFlagged: Boolean(a?.is_flagged),
+        lastReviewedAt: a?.last_reviewed_at ?? null,
+        nextReviewDate: a?.next_review_date ?? null,
+      };
+    });
+  return { rows, error: null };
+}
+
+export type CriterionHistoryEntry = {
+  id: string;
+  at: string;
+  eventType: string;
+  description: string;
+  byName: string | null;
+};
+
+/** The criterion's activity log (assessment, evidence, flag, review and task events), newest first. */
+export async function getCriterionHistory(criterionId: string, limit = 50): Promise<CriterionHistoryEntry[]> {
+  const supabase = createClient();
+  const [{ data }, profiles] = await Promise.all([
+    supabase
+      .from("activity_log")
+      .select("id, created_at, event_type, description, performed_by")
+      .eq("criterion_id", criterionId)
+      .order("created_at", { ascending: false })
+      .limit(limit),
+    getProfilesMap(),
+  ]);
+  return (data ?? []).map((e: any) => ({
+    id: e.id,
+    at: e.created_at,
+    eventType: e.event_type,
+    description: e.description ?? "",
+    byName: e.performed_by ? profiles.get(e.performed_by)?.full_name ?? null : null,
+  }));
 }

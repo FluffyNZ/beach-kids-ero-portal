@@ -45,7 +45,7 @@ export function LinkEvidenceModal({
     <Modal open={open} onClose={onClose} title="Link existing evidence">
       <div className="flex flex-col gap-3">
         <div className="relative">
-          <SearchIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ocean-400" />
+          <SearchIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-charcoal/50" />
           <input
             type="text"
             className="input pl-9"
@@ -56,15 +56,15 @@ export function LinkEvidenceModal({
           />
         </div>
 
-        <div className="max-h-80 divide-y divide-ocean-50 overflow-y-auto rounded-xl border border-ocean-100">
+        <div className="max-h-80 divide-y divide-charcoal/10 overflow-y-auto rounded-xl border border-charcoal/10">
           {results.length === 0 ? (
-            <p className="p-4 text-sm text-ocean-500">No matching evidence found.</p>
+            <p className="p-4 text-sm text-charcoal/60">No matching evidence found.</p>
           ) : (
             results.map((e) => (
               <div key={e.id} className="flex items-center justify-between gap-3 px-3 py-2.5">
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-medium text-ocean-950">{e.title}</p>
-                  <p className="truncate text-xs text-ocean-500">
+                  <p className="truncate text-sm font-medium text-charcoal">{e.title}</p>
+                  <p className="truncate text-xs text-charcoal/60">
                     {e.category ?? "Uncategorised"} · uploaded {formatDate(e.uploaded_at)}
                   </p>
                 </div>

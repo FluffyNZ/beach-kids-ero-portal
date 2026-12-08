@@ -54,9 +54,9 @@ export function UploadEvidenceModal({
             type="file"
             required
             accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg,.webp,.heic"
-            className="input file:mr-3 file:rounded-lg file:border-0 file:bg-ocean-100 file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-ocean-700"
+            className="input file:mr-3 file:rounded-lg file:border-0 file:bg-lilac-100 file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-lilac-700"
           />
-          <p className="mt-1 text-xs text-ocean-400">PDF, Word, Excel or image. Up to 50MB.</p>
+          <p className="mt-1 text-xs text-charcoal/50">PDF, Word, Excel or image. Up to 50MB.</p>
         </div>
 
         <div>

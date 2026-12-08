@@ -1,186 +1,223 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getCriterionByCode } from "@/lib/data/checklist";
+import { getCriterionByCode, getCriterionHistory, type CriterionHistoryEntry } from "@/lib/data/checklist";
 import { getEvidenceForCriterion, getEvidenceList } from "@/lib/data/evidence";
 import { getTasksForCriterion } from "@/lib/data/actions";
-import { StatusBadge } from "@/components/status-badge";
-import { StatusSelect } from "@/components/checklist/status-select";
-import { NotesField } from "@/components/checklist/notes-field";
-import { FlagPanel } from "@/components/checklist/flag-panel";
 import { EvidencePanel } from "@/components/checklist/evidence-panel";
 import { EvidenceGuidancePanel } from "@/components/checklist/evidence-guidance-panel";
 import { ActionsPanel } from "@/components/checklist/actions-panel";
 import { ReviewInfoPanel } from "@/components/checklist/review-info-panel";
+import { NotesField } from "@/components/checklist/notes-field";
+import { FlagPanel } from "@/components/checklist/flag-panel";
+import { AssessmentChoice, EvidenceStatusChoice } from "@/components/checklist/criterion-controls";
+import { UnsavedGuard } from "@/components/checklist/unsaved-guard";
 import { ChevronRightIcon, FlagIcon } from "@/components/icons";
 import { CURRICULUM_EVIDENCE_GUIDANCE } from "@/lib/evidence-guidance";
-import {
-  COMPLIANCE_LABEL,
-  EVIDENCE_STATUS_LABEL,
-  complianceTone,
-  evidenceTone,
-} from "@/lib/constants";
-import {
-  updateComplianceStatus,
-  updateEvidenceStatus,
-  updateManagementNotes,
-  updateFlag,
-  updateReviewInfo,
-} from "@/lib/actions/criteria";
-import { formatDateTime, nzTodayDateString } from "@/lib/utils";
-import type { ComplianceStatus, EvidenceStatusValue } from "@/lib/supabase/database.types";
+import { ASSESSMENT_LABEL, EVIDENCE_LABEL, checklistQuery, shortDate } from "@/lib/checklist/attention";
+import { nzTodayDateString, cn } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
-export default async function CriterionDetailPage({ params }: { params: { code: string } }) {
+// One ERO criterion, in reading order: what the requirement is and where it
+// comes from, then the working areas — Assessment → Evidence → Actions →
+// Review. Each area changes only its own records.
+export default async function CriterionDetailPage({
+  params,
+  searchParams,
+}: {
+  params: { code: string };
+  searchParams?: { back?: string };
+}) {
   const result = await getCriterionByCode(params.code.toUpperCase());
   if (!result) notFound();
 
   const { criterion, section } = result;
+  const todayNz = nzTodayDateString();
   const evidenceGuidance = CURRICULUM_EVIDENCE_GUIDANCE[criterion.code];
+  const a = criterion.assessment;
 
-  const [linkedEvidence, libraryEvidence, actions] = await Promise.all([
+  const [linkedEvidence, libraryEvidence, tasks, history] = await Promise.all([
     getEvidenceForCriterion(criterion.id),
     getEvidenceList(),
     getTasksForCriterion(criterion.id),
+    getCriterionHistory(criterion.id),
   ]);
 
+  // Return to the checklist exactly as it was left (search, section and filter).
+  const back = new URLSearchParams(searchParams?.back ?? "");
+  const backQuery = checklistQuery({ q: back.get("q") ?? "", section: back.get("section") ?? "", need: back.get("need") ?? "" });
+  const backHref = backQuery ? `/checklist?${backQuery}` : "/checklist";
+
+  const openTasks = tasks.filter((t) => t.status !== "completed");
+  const overdueTasks = openTasks.filter((t) => t.dueDate && t.dueDate < todayNz).length;
+  const reviewOverdue = Boolean(a.next_review_date && a.next_review_date < todayNz);
+  const na = a.compliance_status === "na";
+
   return (
-    <div className="mx-auto flex max-w-4xl flex-col gap-6">
-      <nav className="flex flex-wrap items-center gap-1.5 text-sm text-ocean-500">
-        <Link href="/checklist" className="hover:text-ocean-700">
-          ERO Checklist
-        </Link>
-        <ChevronRightIcon className="h-3.5 w-3.5" />
-        <Link href={`/checklist#${section.code}`} className="hover:text-ocean-700">
-          {section.name}
-        </Link>
-        <ChevronRightIcon className="h-3.5 w-3.5" />
-        <span className="font-medium text-ocean-800">{criterion.code}</span>
-      </nav>
+    <UnsavedGuard>
+      <div className="mx-auto flex w-full max-w-4xl flex-col gap-5">
+        <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-sm text-charcoal/70">
+          <Link href={backHref} className="inline-flex items-center gap-1 font-medium text-charcoal/80 hover:text-charcoal">
+            <ChevronRightIcon className="h-3.5 w-3.5 rotate-180" />
+            {backQuery ? "Back to filtered checklist" : "ERO Checklist"}
+          </Link>
+          <span aria-hidden="true">·</span>
+          <span>
+            {section.code} {section.name}
+          </span>
+        </nav>
 
-      <div>
-        <div className="flex flex-wrap items-center gap-2">
-          <h1
-            className={`font-display text-2xl font-semibold text-ocean-950 md:text-3xl ${
-              criterion.assessment.compliance_status === "na" ? "line-through opacity-60" : ""
-            }`}
-          >
-            {criterion.code} — {criterion.title}
-          </h1>
-          {criterion.assessment.compliance_status === "na" && (
-            <StatusBadge tone="neutral">Does not apply to this service</StatusBadge>
-          )}
-          {criterion.assessment.is_flagged && (
-            <StatusBadge tone="action">
-              <FlagIcon className="h-3.5 w-3.5" />
-              Flagged
-            </StatusBadge>
-          )}
-        </div>
-        {criterion.assessment.updated_at && (
-          <p className="mt-1 text-xs text-ocean-400">Last updated {formatDateTime(criterion.assessment.updated_at)}</p>
-        )}
+        <header className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
+            <h1 className="text-2xl font-bold tracking-tight text-charcoal md:text-3xl">
+              {criterion.code} — {criterion.title}
+            </h1>
+            {a.is_flagged && (
+              <span className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-status-actionBg px-2.5 py-1 text-xs font-medium text-charcoal">
+                <FlagIcon className="h-3.5 w-3.5 text-status-action" />
+                Flagged
+              </span>
+            )}
+          </div>
+          {na && <p className="text-sm text-charcoal/70">Marked as not applying to this service.</p>}
+          <nav aria-label="Status summary" className="flex flex-wrap gap-2 text-sm">
+            <SummaryLink href="#assessment" label="Assessment" value={ASSESSMENT_LABEL[a.compliance_status]} tone={a.compliance_status === "yes" ? "ready" : a.compliance_status === "no" ? "action" : a.compliance_status === "unsure" ? "attention" : "neutral"} />
+            <SummaryLink
+              href="#evidence"
+              label="Evidence"
+              value={`${EVIDENCE_LABEL[a.evidence_status]} · ${linkedEvidence.length} file${linkedEvidence.length === 1 ? "" : "s"}`}
+              tone={a.evidence_status === "ready" ? "ready" : a.evidence_status === "missing" && !na ? "action" : a.evidence_status === "partial" ? "attention" : "neutral"}
+            />
+            <SummaryLink href="#actions" label="Actions" value={openTasks.length === 0 ? "None open" : `${openTasks.length} open${overdueTasks ? ` · ${overdueTasks} overdue` : ""}`} tone={overdueTasks ? "action" : "neutral"} />
+            <SummaryLink
+              href="#review"
+              label="Review"
+              value={a.next_review_date ? `${reviewOverdue ? "Overdue" : "Next"} ${shortDate(a.next_review_date, todayNz)}` : "No date set"}
+              tone={reviewOverdue ? "action" : "neutral"}
+            />
+          </nav>
+        </header>
+
+        <section aria-labelledby="requirement" className="card p-4 sm:p-5">
+          <h2 id="requirement" className="text-xs font-semibold uppercase tracking-wide text-charcoal/60">
+            Official ERO requirement
+          </h2>
+          <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-charcoal">{criterion.official_requirement}</p>
+          {criterion.source_reference && <p className="mt-3 text-sm text-charcoal/70">Source: {criterion.source_reference}</p>}
+        </section>
+
+        {evidenceGuidance && <EvidenceGuidancePanel guidance={evidenceGuidance} />}
+
+        <WorkArea id="assessment" step={1} title="Assessment" description="Your judgement of whether the requirement is met, with notes and an optional flag.">
+          <AssessmentChoice criterionId={criterion.id} criterionCode={criterion.code} value={a.compliance_status} />
+          <NotesField criterionId={criterion.id} criterionCode={criterion.code} initialValue={a.management_notes ?? ""} />
+          <FlagPanel criterionId={criterion.id} criterionCode={criterion.code} isFlagged={a.is_flagged} flagNotes={a.flag_notes} />
+        </WorkArea>
+
+        <WorkArea id="evidence" step={2} title="Evidence" description="The files that show it, and whether they cover the requirement.">
+          <EvidenceStatusChoice criterionId={criterion.id} criterionCode={criterion.code} value={a.evidence_status} linkedFiles={linkedEvidence.length} />
+          <EvidencePanel
+            criterionId={criterion.id}
+            criterionCode={criterion.code}
+            linkedEvidence={linkedEvidence}
+            libraryEvidence={libraryEvidence}
+            evidenceStatusLabel={EVIDENCE_LABEL[a.evidence_status]}
+          />
+        </WorkArea>
+
+        <WorkArea id="actions" step={3} title="Actions" description="Follow-up tasks for this criterion. They’re the same records as in Tasks.">
+          <ActionsPanel criterion={{ id: criterion.id, code: criterion.code, title: criterion.title }} tasks={tasks} todayNz={todayNz} />
+        </WorkArea>
+
+        <WorkArea id="review" step={4} title="Review" description="When this criterion was last reviewed and when to look at it again.">
+          <ReviewInfoPanel
+            criterionId={criterion.id}
+            criterionCode={criterion.code}
+            lastReviewedAt={a.last_reviewed_at}
+            nextReviewDate={a.next_review_date}
+            reviewedByName={a.reviewed_by_name}
+            todayNz={todayNz}
+          />
+          <History entries={history} />
+        </WorkArea>
       </div>
+    </UnsavedGuard>
+  );
+}
 
-      <section className="card p-5">
-        <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-ocean-500">
-          Official ERO Requirement
-        </h2>
-        <p className="whitespace-pre-line text-sm leading-relaxed text-ocean-900">
-          {criterion.official_requirement}
-        </p>
-        {criterion.source_reference && (
-          <p className="mt-2 text-xs text-ocean-400">Source: {criterion.source_reference}</p>
-        )}
-      </section>
+const TONE: Record<string, string> = {
+  ready: "bg-status-readyBg",
+  attention: "bg-status-attentionBg",
+  action: "bg-status-actionBg",
+  neutral: "bg-charcoal/[0.06]",
+};
 
-      {evidenceGuidance && <EvidenceGuidancePanel guidance={evidenceGuidance} />}
+function SummaryLink({ href, label, value, tone }: { href: string; label: string; value: string; tone: keyof typeof TONE }) {
+  return (
+    <a href={href} className={cn("rounded-lg px-2.5 py-1.5 text-charcoal hover:ring-1 hover:ring-lilac-400", TONE[tone])}>
+      <span className="text-charcoal/70">{label}: </span>
+      <span className="font-medium">{value}</span>
+    </a>
+  );
+}
 
-      <section className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div className="card p-5">
-          <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-ocean-500">Compliance Status</h2>
-          <StatusSelect<ComplianceStatus>
-            value={criterion.assessment.compliance_status}
-            options={(Object.keys(COMPLIANCE_LABEL) as ComplianceStatus[]).map((v) => ({
-              value: v,
-              label: COMPLIANCE_LABEL[v],
-            }))}
-            onChange={updateComplianceStatus.bind(null, criterion.id, criterion.code)}
-          />
-          <div className="mt-2">
-            <StatusBadge tone={complianceTone(criterion.assessment.compliance_status)}>
-              {COMPLIANCE_LABEL[criterion.assessment.compliance_status]}
-            </StatusBadge>
-          </div>
+function WorkArea({ id, step, title, description, children }: { id: string; step: number; title: string; description: string; children: React.ReactNode }) {
+  return (
+    <section id={id} aria-labelledby={`${id}-heading`} className="card scroll-mt-4 p-4 sm:p-5">
+      <div className="mb-4 flex items-start gap-3">
+        <span aria-hidden="true" className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-lilac-100 text-sm font-semibold text-lilac-700">
+          {step}
+        </span>
+        <div>
+          <h2 id={`${id}-heading`} className="text-lg font-semibold text-charcoal">
+            {title}
+          </h2>
+          <p className="text-sm text-charcoal/70">{description}</p>
         </div>
+      </div>
+      <div className="flex flex-col gap-5">{children}</div>
+    </section>
+  );
+}
 
-        <div className="card p-5">
-          <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-ocean-500">Evidence Status</h2>
-          <StatusSelect<EvidenceStatusValue>
-            value={criterion.assessment.evidence_status}
-            options={(Object.keys(EVIDENCE_STATUS_LABEL) as EvidenceStatusValue[]).map((v) => ({
-              value: v,
-              label: EVIDENCE_STATUS_LABEL[v],
-            }))}
-            onChange={updateEvidenceStatus.bind(null, criterion.id, criterion.code)}
-          />
-          <div className="mt-2">
-            <StatusBadge tone={evidenceTone(criterion.assessment.evidence_status)}>
-              {EVIDENCE_STATUS_LABEL[criterion.assessment.evidence_status]}
-            </StatusBadge>
-          </div>
-        </div>
-      </section>
+const ASSESS_WORDS: Record<string, string> = { not_assessed: "Not assessed", yes: "Yes", no: "No", unsure: "Unsure", na: "N/A" };
+const EVIDENCE_WORDS: Record<string, string> = { missing: "Missing", partial: "Partial", ready: "Ready", not_required: "Not required" };
 
-      <section className="card p-5">
-        <h2 className="mb-3 text-xs font-semibold uppercase tracking-wide text-ocean-500">Evidence</h2>
-        <EvidencePanel
-          criterionId={criterion.id}
-          criterionCode={criterion.code}
-          linkedEvidence={linkedEvidence}
-          libraryEvidence={libraryEvidence}
-        />
-      </section>
+/** "8 Dec 2026, 2:15 pm" in New Zealand time (the server runs in UTC). */
+function nzDateTime(ts: string): string {
+  return new Intl.DateTimeFormat("en-NZ", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", timeZone: "Pacific/Auckland" }).format(new Date(ts));
+}
 
-      <section className="card p-5">
-        <h2 className="mb-3 text-xs font-semibold uppercase tracking-wide text-ocean-500">Flag</h2>
-        <FlagPanel
-          criterionId={criterion.id}
-          criterionCode={criterion.code}
-          isFlagged={criterion.assessment.is_flagged}
-          flagNotes={criterion.assessment.flag_notes}
-          onSave={updateFlag}
-        />
-      </section>
+/** Activity-log wording made readable; anything unrecognised is shown as recorded. */
+function describe(e: CriterionHistoryEntry): string {
+  const m = e.description.match(/^(Compliance|Evidence) status set to "([a-z_]+)"$/);
+  if (m) return m[1] === "Compliance" ? `Assessment set to ${ASSESS_WORDS[m[2]] ?? m[2]}` : `Evidence status set to ${EVIDENCE_WORDS[m[2]] ?? m[2]}`;
+  return e.description;
+}
 
-      <section className="card p-5">
-        <h2 className="mb-3 text-xs font-semibold uppercase tracking-wide text-ocean-500">Management Notes</h2>
-        <NotesField
-          initialValue={criterion.assessment.management_notes ?? ""}
-          onSave={updateManagementNotes.bind(null, criterion.id, criterion.code)}
-        />
-      </section>
-
-      <section className="card p-5">
-        <h2 className="mb-3 text-xs font-semibold uppercase tracking-wide text-ocean-500">Follow-up tasks</h2>
-        <ActionsPanel
-          criterion={{ id: criterion.id, code: criterion.code, title: criterion.title }}
-          tasks={actions}
-          todayNz={nzTodayDateString()}
-        />
-      </section>
-
-      <section className="card p-5">
-        <h2 className="mb-3 text-xs font-semibold uppercase tracking-wide text-ocean-500">Review Information</h2>
-        <ReviewInfoPanel
-          criterionId={criterion.id}
-          criterionCode={criterion.code}
-          lastReviewedAt={criterion.assessment.last_reviewed_at}
-          nextReviewDate={criterion.assessment.next_review_date}
-          reviewedByName={criterion.assessment.reviewed_by_name}
-          onSave={updateReviewInfo}
-        />
-      </section>
-    </div>
+function History({ entries }: { entries: CriterionHistoryEntry[] }) {
+  return (
+    <details className="group rounded-xl border border-charcoal/10">
+      <summary className="flex cursor-pointer list-none items-center justify-between px-3.5 py-2.5 text-sm font-medium text-charcoal [&::-webkit-details-marker]:hidden">
+        History ({entries.length})
+        <span className="text-lilac-700 group-open:hidden">Show</span>
+        <span className="hidden text-lilac-700 group-open:inline">Hide</span>
+      </summary>
+      {entries.length === 0 ? (
+        <p className="border-t border-charcoal/10 px-3.5 py-3 text-sm text-charcoal/70">Nothing recorded yet.</p>
+      ) : (
+        <ol className="divide-y divide-charcoal/10 border-t border-charcoal/10">
+          {entries.map((e) => (
+            <li key={e.id} className="flex flex-col gap-0.5 px-3.5 py-2 text-sm sm:flex-row sm:gap-4">
+              <span className="shrink-0 text-charcoal/60 sm:w-44">{nzDateTime(e.at)}</span>
+              <span className="text-charcoal">
+                {describe(e)}
+                {e.byName && <span className="text-charcoal/60"> · {e.byName}</span>}
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </details>
   );
 }
