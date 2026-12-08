@@ -1,0 +1,150 @@
+import type { StockItem, StockSupplier, SupplierNameRef } from "./types";
+
+// Shared by the screen, "Copy order list" and the email draft, so an item
+// reads the same everywhere: "Wet wipes — 2 × 12-pack".
+
+export const CENTRE_NAME = "Beach Kids Waihi";
+
+/** 2 → "2", 1.5 → "1.5" */
+export function formatQuantity(quantity: number): string {
+  const n = Number(quantity);
+  if (!Number.isFinite(n)) return "0";
+  return String(Math.round(n * 100) / 100);
+}
+
+/** "2 × 12-pack", or just "2" when no pack size was given. */
+export function quantityLabel(item: Pick<StockItem, "quantity" | "unit">): string {
+  const qty = formatQuantity(item.quantity);
+  return item.unit ? `${qty} × ${item.unit}` : qty;
+}
+
+/** "Wet wipes — 2 × 12-pack" */
+export function itemLine(item: Pick<StockItem, "itemName" | "quantity" | "unit">): string {
+  return `${item.itemName} — ${quantityLabel(item)}`;
+}
+
+/** The line as the supplier sees it, with any supplier-facing note. */
+export function supplierLine(item: Pick<StockItem, "itemName" | "quantity" | "unit" | "note" | "noteForSupplier">): string {
+  const note = item.note && item.noteForSupplier ? ` (${item.note})` : "";
+  return `${itemLine(item)}${note}`;
+}
+
+function toUtc(date: string): number {
+  const [y, m, d] = date.split("-").map(Number);
+  return Date.UTC(y, m - 1, d);
+}
+
+/** "Tue 8 Dec" (year added when it's not this year). */
+export function shortNzDate(date: string, todayNz?: string): string {
+  const sameYear = todayNz ? todayNz.slice(0, 4) === date.slice(0, 4) : false;
+  return new Intl.DateTimeFormat("en-NZ", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    ...(sameYear ? {} : { year: "numeric" }),
+    timeZone: "UTC",
+  })
+    .format(new Date(toUtc(date)))
+    .replace(",", "");
+}
+
+/** "Tuesday 8 December 2026" */
+export function longNzDate(date: string): string {
+  return new Intl.DateTimeFormat("en-NZ", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })
+    .format(new Date(toUtc(date)))
+    .replace(",", "");
+}
+
+/** "8 December 2026" */
+export function plainNzDate(date: string): string {
+  return new Intl.DateTimeFormat("en-NZ", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(toUtc(date)));
+}
+
+export function nzDateOf(timestamp: string): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Pacific/Auckland" }).format(new Date(timestamp));
+}
+
+/** The plain-text list used by "Copy order list". */
+export function orderListText(supplier: Pick<StockSupplier, "name">, items: StockItem[], dateNz: string): string {
+  return [
+    `${CENTRE_NAME} — order for ${supplier.name}`,
+    plainNzDate(dateNz),
+    "",
+    ...items.map((i) => `- ${supplierLine(i)}`),
+  ].join("\n");
+}
+
+export type EmailDraft = { to: string; subject: string; body: string };
+
+/** The draft for "Prepare email". Nothing is sent from Earlydesk. */
+export function orderEmailDraft(supplier: Pick<StockSupplier, "name" | "orderEmail">, items: StockItem[], dateNz: string): EmailDraft {
+  return {
+    to: supplier.orderEmail ?? "",
+    subject: `Order from ${CENTRE_NAME} — ${plainNzDate(dateNz)}`,
+    body: [
+      `Hi ${supplier.name} team,`,
+      "",
+      "Please could we order the following:",
+      "",
+      ...items.map((i) => `- ${supplierLine(i)}`),
+      "",
+      "Thanks,",
+      CENTRE_NAME,
+    ].join("\n"),
+  };
+}
+
+export function mailtoHref(draft: EmailDraft): string {
+  return `mailto:${encodeURIComponent(draft.to)}?subject=${encodeURIComponent(draft.subject)}&body=${encodeURIComponent(draft.body)}`;
+}
+
+/** Adds https:// when a website was typed without it. */
+export function normaliseWebsite(value: string | null | undefined): string | null {
+  const v = value?.trim();
+  if (!v) return null;
+  return /^https?:\/\//i.test(v) ? v : `https://${v}`;
+}
+
+/** "www.gilmours.co.nz" style label for a saved website. */
+export function websiteLabel(url: string): string {
+  return url.replace(/^https?:\/\//i, "").replace(/\/$/, "");
+}
+
+// --- Similar supplier names --------------------------------------------------
+
+function normaliseName(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/\b(ltd|limited|nz|new zealand|the|and|co)\b/g, " ")
+    .replace(/[^a-z0-9]/g, "");
+}
+
+function distance(a: string, b: string): number {
+  const dp = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) dp[0][j] = j;
+  for (let i = 1; i <= a.length; i++)
+    for (let j = 1; j <= b.length; j++)
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return dp[a.length][b.length];
+}
+
+/** Existing suppliers whose names look like `name` ("Clean Boss" ~ "Cleanboss Ltd"). */
+export function similarSuppliers(name: string, existing: SupplierNameRef[], excludeId?: string): SupplierNameRef[] {
+  const n = normaliseName(name);
+  if (n.length < 2) return [];
+  return existing.filter((s) => {
+    if (s.id === excludeId) return false;
+    const e = normaliseName(s.name);
+    if (!e) return false;
+    if (e === n) return true;
+    if (Math.min(e.length, n.length) >= 4 && (e.includes(n) || n.includes(e))) return true;
+    return distance(e, n) <= (Math.max(e.length, n.length) >= 8 ? 2 : 1);
+  });
+}
+
+/** Same item and pack size (for combining when reusing an order). */
+export function sameItem(a: Pick<StockItem, "itemName" | "unit">, b: Pick<StockItem, "itemName" | "unit">): boolean {
+  const norm = (s: string | null) => (s ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+  return norm(a.itemName) === norm(b.itemName) && norm(a.unit) === norm(b.unit);
+}

@@ -1,86 +1,137 @@
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
-import { STOCK_SUPPLIERS } from "@/lib/constants";
-import type { StockOrderItem, StockOrderSettings, StockSupplierSummary } from "@/lib/types";
-import type { StockOrderItemStatus, StockSupplier } from "@/lib/supabase/database.types";
+import { getProfilesMap } from "./profiles";
+import type { OrderMethod, PlacedOrder, StockItem, StockSupplier, SupplierNameRef, SupplierSummary } from "@/lib/stock/types";
 
-type StockOrderItemRow = {
-  id: string;
-  supplier: StockSupplier;
-  item_name: string;
-  quantity: number;
-  unit: string | null;
-  notes: string | null;
-  status: StockOrderItemStatus;
-  ordered_at: string | null;
-  created_at: string;
-};
+// Stock Orders reads three tables from migration 0068:
+//   stock_suppliers, stock_items (order_id empty = on the current list) and
+//   stock_orders (one row per placed order).
+// Until 0068 has been run, every function here reports `setupNeeded` so the
+// page can say so instead of showing empty lists.
 
-function mapItem(row: StockOrderItemRow): StockOrderItem {
+function isMissingTable(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  return error.code === "42P01" || error.code === "PGRST205" || /does not exist|could not find the table/i.test(error.message ?? "");
+}
+
+function mapSupplier(r: any): StockSupplier {
   return {
-    id: row.id,
-    supplier: row.supplier,
-    item_name: row.item_name,
-    quantity: row.quantity,
-    unit: row.unit,
-    notes: row.notes,
-    status: row.status,
-    ordered_at: row.ordered_at,
-    created_at: row.created_at,
+    id: r.id,
+    name: r.name,
+    orderMethod: (r.order_method as OrderMethod | null) ?? null,
+    website: r.website ?? null,
+    orderEmail: r.order_email ?? null,
+    phone: r.phone ?? null,
+    orderingNotes: r.ordering_notes ?? null,
+    archivedAt: r.archived_at ?? null,
   };
 }
 
-/** Every supplier's still-to-order items, plus (per supplier) a summary of
- * the most recent order placed — grouped by `ordered_at` since a whole
- * order is marked placed in one action, so every item in that order
- * shares the same timestamp. */
-export async function getStockOrderSummaries(): Promise<StockSupplierSummary[]> {
-  const supabase = createClient();
-
-  const [{ data: pendingRows }, { data: orderedRows }] = await Promise.all([
-    supabase
-      .from("stock_order_items")
-      .select("id, supplier, item_name, quantity, unit, notes, status, ordered_at, created_at")
-      .eq("status", "pending")
-      .order("created_at", { ascending: true }),
-    supabase
-      .from("stock_order_items")
-      .select("supplier, ordered_at")
-      .eq("status", "ordered")
-      .order("ordered_at", { ascending: false })
-      .limit(200),
-  ]);
-
-  const pendingBySupplier = new Map<StockSupplier, StockOrderItem[]>();
-  (pendingRows as StockOrderItemRow[] | null ?? []).forEach((row) => {
-    const list = pendingBySupplier.get(row.supplier) ?? [];
-    list.push(mapItem(row));
-    pendingBySupplier.set(row.supplier, list);
-  });
-
-  const lastOrderBySupplier = new Map<StockSupplier, { orderedAt: string; itemCount: number }>();
-  (orderedRows ?? []).forEach((row) => {
-    if (!row.ordered_at) return;
-    const existing = lastOrderBySupplier.get(row.supplier as StockSupplier);
-    if (!existing) {
-      lastOrderBySupplier.set(row.supplier as StockSupplier, { orderedAt: row.ordered_at, itemCount: 1 });
-    } else if (existing.orderedAt === row.ordered_at) {
-      existing.itemCount += 1;
-    }
-    // Rows are ordered newest-first, so the first ordered_at seen per
-    // supplier is already the most recent order — anything with a
-    // different, older timestamp is a previous order and is ignored here.
-  });
-
-  return STOCK_SUPPLIERS.map((supplier) => ({
-    supplier,
-    pendingItems: pendingBySupplier.get(supplier) ?? [],
-    lastOrder: lastOrderBySupplier.get(supplier) ?? null,
-  }));
+function mapItem(r: any, names: Map<string, { full_name: string }>): StockItem {
+  return {
+    id: r.id,
+    supplierId: r.supplier_id,
+    orderId: r.order_id ?? null,
+    itemName: r.item_name,
+    quantity: Number(r.quantity),
+    unit: r.unit ?? null,
+    note: r.note ?? null,
+    noteForSupplier: r.note_for_supplier !== false,
+    createdAt: r.created_at,
+    createdByName: r.created_by ? names.get(r.created_by)?.full_name ?? null : null,
+  };
 }
 
-export async function getStockOrderSettings(): Promise<StockOrderSettings> {
+export type StockOverview =
+  | { setupNeeded: true }
+  | { setupNeeded: false; active: SupplierSummary[]; archived: SupplierSummary[]; error: string | null };
+
+export async function getStockOverview(): Promise<StockOverview> {
   const supabase = createClient();
-  const { data } = await supabase.from("stock_order_settings").select("*").eq("id", true).maybeSingle();
-  return { cleanBossEmail: data?.clean_boss_email ?? null };
+  const [suppliers, items, orders] = await Promise.all([
+    supabase.from("stock_suppliers").select("*").order("name"),
+    supabase.from("stock_items").select("supplier_id").is("order_id", null),
+    supabase.from("stock_orders").select("supplier_id, placed_on"),
+  ]);
+  if (isMissingTable(suppliers.error) || isMissingTable(items.error) || isMissingTable(orders.error)) return { setupNeeded: true };
+  if (suppliers.error || items.error || orders.error) {
+    return { setupNeeded: false, active: [], archived: [], error: "Suppliers couldn’t be loaded. Refresh the page to try again." };
+  }
+
+  const counts = new Map<string, number>();
+  (items.data ?? []).forEach((r: any) => counts.set(r.supplier_id, (counts.get(r.supplier_id) ?? 0) + 1));
+  const last = new Map<string, string>();
+  (orders.data ?? []).forEach((r: any) => {
+    const prev = last.get(r.supplier_id);
+    if (!prev || r.placed_on > prev) last.set(r.supplier_id, r.placed_on);
+  });
+
+  const summaries: SupplierSummary[] = (suppliers.data ?? [])
+    .map((r: any) => ({ ...mapSupplier(r), currentCount: counts.get(r.id) ?? 0, lastOrderedOn: last.get(r.id) ?? null }))
+    .sort((a: SupplierSummary, b: SupplierSummary) => a.name.localeCompare(b.name, "en-NZ", { sensitivity: "base" }));
+
+  return {
+    setupNeeded: false,
+    active: summaries.filter((s) => !s.archivedAt),
+    archived: summaries.filter((s) => s.archivedAt),
+    error: null,
+  };
+}
+
+/** Every supplier name (active and archived), for the similar-name warning. */
+export async function getSupplierNames(): Promise<SupplierNameRef[]> {
+  const supabase = createClient();
+  const { data } = await supabase.from("stock_suppliers").select("id, name, archived_at");
+  return (data ?? []).map((r: any) => ({ id: r.id, name: r.name, archived: Boolean(r.archived_at) }));
+}
+
+export type SupplierPageData =
+  | { setupNeeded: true }
+  | { setupNeeded: false; notFound: true }
+  | {
+      setupNeeded: false;
+      notFound: false;
+      supplier: StockSupplier;
+      currentItems: StockItem[];
+      orders: PlacedOrder[];
+      error: string | null;
+    };
+
+export async function getSupplierPage(supplierId: string): Promise<SupplierPageData> {
+  const supabase = createClient();
+  const { data: supplierRow, error } = await supabase.from("stock_suppliers").select("*").eq("id", supplierId).maybeSingle();
+  if (isMissingTable(error)) return { setupNeeded: true };
+  if (!supplierRow) return { setupNeeded: false, notFound: true };
+
+  const [items, orders, names] = await Promise.all([
+    supabase.from("stock_items").select("*").eq("supplier_id", supplierId).order("created_at", { ascending: true }),
+    supabase.from("stock_orders").select("*").eq("supplier_id", supplierId).order("placed_at", { ascending: false }),
+    getProfilesMap(),
+  ]);
+
+  const all = (items.data ?? []).map((r: any) => mapItem(r, names));
+  const byOrder = new Map<string, StockItem[]>();
+  all.filter((i: StockItem) => i.orderId).forEach((i: StockItem) => byOrder.set(i.orderId!, [...(byOrder.get(i.orderId!) ?? []), i]));
+
+  const placed: PlacedOrder[] = (orders.data ?? [])
+    .map((o: any) => ({
+      id: o.id,
+      supplierId: o.supplier_id,
+      placedOn: o.placed_on,
+      placedAt: o.placed_at,
+      placedByName: o.placed_by ? names.get(o.placed_by)?.full_name ?? null : null,
+      method: (o.method as OrderMethod | null) ?? null,
+      reference: o.reference ?? null,
+      items: byOrder.get(o.id) ?? [],
+    }))
+    .sort((a: PlacedOrder, b: PlacedOrder) => (a.placedOn === b.placedOn ? (a.placedAt < b.placedAt ? 1 : -1) : a.placedOn < b.placedOn ? 1 : -1));
+
+  return {
+    setupNeeded: false,
+    notFound: false,
+    supplier: mapSupplier(supplierRow),
+    currentItems: all.filter((i: StockItem) => !i.orderId),
+    orders: placed,
+    error: items.error || orders.error ? "Part of this list couldn’t be loaded. Refresh the page to try again." : null,
+  };
 }
