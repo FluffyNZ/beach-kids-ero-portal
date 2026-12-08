@@ -246,6 +246,13 @@ export async function duplicateRosterWeek(
     const newDate = new Date(new Date(`${shift.shift_date}T00:00:00Z`).getTime() + offsetMs)
       .toISOString()
       .slice(0, 10);
+    // Cover belongs to one week's leave, so it isn't copied. A shift that was
+    // the absent person's own (handed over for cover) is copied back to them
+    // as their ordinary shift; extra cover shifts are left out.
+    if (shift.covering_for_staff_id) {
+      if (!shift.covering_for_was_rostered) continue;
+      shift.staff_id = shift.covering_for_staff_id;
+    }
     // A shift in the old Float room is copied as a Float shift (no room),
     // so the copy doesn't keep offering Float as a room.
     const role: "float" | "admin" | "event" | null =
@@ -279,6 +286,170 @@ export async function duplicateRosterWeek(
   await markWeekTouchedIfApproved(targetWeekId);
   revalidatePath("/roster");
   return { weekId: targetWeekId, weekStartDate: targetWeekStartDate };
+}
+
+// ---------------------------------------------------------------------------
+// Arrange cover (migration 0078). The absent person's leave is never changed:
+// the cover is a shift on the replacement's roster that records whose leave
+// it covers. If the absent person still had their own shift that day and the
+// leave covers all of it, that shift is handed to the replacement (so it's
+// counted once) and "Remove cover" hands it back exactly as it was.
+// ---------------------------------------------------------------------------
+
+export type AssignCoverInput = {
+  /** Set when changing existing cover. */
+  coverShiftId?: string | null;
+  weekStartDate: string;
+  shiftDate: string;
+  absentStaffId: string;
+  leaveId: string;
+  replacementStaffId: string;
+  /** The absent person's own shift being covered, if there is one. */
+  originalShiftId?: string | null;
+  roomId: string | null;
+  role: "float" | "admin" | "event" | null;
+  startTime: string;
+  endTime: string;
+  notes?: string | null;
+};
+
+export type CoverResult = { ok: true } | { ok: false; error: string };
+
+const COVER_NEEDS_0078 = "Arrange cover needs migration 0078 to be run in Supabase first. Nothing was saved.";
+const coverColumnMissing = (message: string) => /covering_for/.test(message) && /column|schema cache/i.test(message);
+
+const leaveOverlaps = (
+  l: { start_date: string; end_date: string; start_time: string | null; end_time: string | null },
+  date: string,
+  start: string,
+  end: string
+) =>
+  date >= l.start_date &&
+  date <= l.end_date &&
+  (!l.start_time || !l.end_time || (minutesOf(start) < minutesOf(l.end_time) && minutesOf(end) > minutesOf(l.start_time)));
+
+export async function assignCover(input: AssignCoverInput): Promise<CoverResult> {
+  const supabase = createClient();
+  const fail = (error: string): CoverResult => ({ ok: false, error });
+  if (!input.replacementStaffId) return fail("Choose who's covering.");
+  if (input.replacementStaffId === input.absentStaffId) return fail("Choose someone other than the person on leave.");
+  if (!input.startTime || !input.endTime) return fail("Enter the start and end times.");
+  if (minutesOf(input.endTime) <= minutesOf(input.startTime)) return fail("End time must be after the start time.");
+  if (!input.role && !input.roomId) return fail("Choose a room, or Float, Admin or Event.");
+
+  const [{ data: leave, error: leaveError }, { data: person, error: personError }] = await Promise.all([
+    supabase.from("staff_leave").select("id, staff_id, status, start_date, end_date, start_time, end_time").eq("id", input.leaveId).maybeSingle(),
+    supabase.from("staff").select("id, full_name, status").eq("id", input.replacementStaffId).maybeSingle(),
+  ]);
+  if (leaveError || personError) return fail(`Could not check the leave and staff records: ${(leaveError ?? personError)!.message}`);
+  if (!leave || leave.staff_id !== input.absentStaffId || input.shiftDate < leave.start_date || input.shiftDate > leave.end_date) {
+    return fail("That leave record no longer covers this day, so cover wasn't saved. Refresh the roster.");
+  }
+  if (leave.status !== "approved") return fail("Cover can only be arranged for approved leave.");
+  if (!person || person.status !== "active") return fail("Choose an active staff member.");
+
+  // The replacement mustn't be on leave or already rostered at those times.
+  const [{ data: theirLeave, error: tlError }, { data: theirShifts, error: tsError }] = await Promise.all([
+    supabase
+      .from("staff_leave")
+      .select("leave_type, status, start_date, end_date, start_time, end_time")
+      .eq("staff_id", input.replacementStaffId)
+      .lte("start_date", input.shiftDate)
+      .gte("end_date", input.shiftDate),
+    supabase.from("roster_shifts").select("id, start_time, end_time").eq("staff_id", input.replacementStaffId).eq("shift_date", input.shiftDate),
+  ]);
+  if (tlError || tsError) return fail(`Could not check ${person.full_name}'s roster: ${(tlError ?? tsError)!.message}`);
+  const awayLeave = ((theirLeave ?? []) as any[]).find((l) => l.status === "approved" && leaveOverlaps(l, input.shiftDate, input.startTime, input.endTime));
+  if (awayLeave) return fail(`${person.full_name} is on leave at those times, so they can't cover.`);
+  const clash = ((theirShifts ?? []) as { id: string; start_time: string; end_time: string }[]).find(
+    (s) => s.id !== input.coverShiftId && minutesOf(input.startTime) < minutesOf(s.end_time) && minutesOf(input.endTime) > minutesOf(s.start_time)
+  );
+  if (clash) return fail(`${person.full_name} is already rostered ${hhmm(clash.start_time)}–${hhmm(clash.end_time)} that day.`);
+
+  const values = {
+    staff_id: input.replacementStaffId,
+    shift_date: input.shiftDate,
+    start_time: input.startTime,
+    end_time: input.endTime,
+    room_id: input.role ? null : input.roomId,
+    role: input.role,
+    cover_room_id: null,
+    cover_start: null,
+    cover_end: null,
+    notes: input.notes?.trim() || null,
+    covering_for_staff_id: input.absentStaffId,
+    covering_for_leave_id: input.leaveId,
+  };
+
+  let error: { code?: string; message: string } | null = null;
+  let weekId: string;
+  if (input.coverShiftId) {
+    const { data: existing } = await supabase.from("roster_shifts").select("id, week_id, covering_for_staff_id").eq("id", input.coverShiftId).maybeSingle();
+    if (!existing) return fail("That cover shift no longer exists. Refresh the roster.");
+    weekId = existing.week_id;
+    ({ error } = await (supabase.from("roster_shifts") as any).update(values).eq("id", input.coverShiftId));
+  } else if (input.originalShiftId) {
+    const { data: original } = await supabase
+      .from("roster_shifts")
+      .select("id, week_id, staff_id, shift_date, start_time, end_time")
+      .eq("id", input.originalShiftId)
+      .maybeSingle();
+    if (!original || original.staff_id !== input.absentStaffId || original.shift_date !== input.shiftDate) {
+      return fail("Their original shift has changed since you opened this. Refresh the roster and try again.");
+    }
+    if (!leaveOverlaps(leave, input.shiftDate, original.start_time, original.end_time) || (leave.start_time && leave.end_time && (minutesOf(leave.start_time) > minutesOf(original.start_time) || minutesOf(leave.end_time) < minutesOf(original.end_time)))) {
+      return fail("Their leave doesn't cover the whole of that shift, so add the cover for the leave hours only.");
+    }
+    weekId = original.week_id;
+    ({ error } = await (supabase.from("roster_shifts") as any)
+      .update({ ...values, covering_for_was_rostered: true })
+      .eq("id", input.originalShiftId));
+  } else {
+    ({ weekId } = await ensureRosterWeek(input.weekStartDate));
+    ({ error } = await (supabase.from("roster_shifts") as any).insert({ ...values, week_id: weekId, covering_for_was_rostered: false }));
+  }
+  if (error) {
+    if (coverColumnMissing(error.message)) return fail(COVER_NEEDS_0078);
+    if (oneShiftPerDayRule(error)) return fail(SECOND_SHIFT_NEEDS_0077);
+    return fail(`Could not save the cover: ${error.message}`);
+  }
+  await markWeekTouchedIfApproved(weekId);
+  revalidatePath("/roster");
+  return { ok: true };
+}
+
+/** Takes cover off without touching the leave: a handed-over shift goes back
+ * to the absent person as it was; an added cover shift is removed. */
+export async function removeCover(coverShiftId: string): Promise<CoverResult> {
+  const supabase = createClient();
+  const { data: shift, error: readError } = await supabase.from("roster_shifts").select("*").eq("id", coverShiftId).maybeSingle();
+  if (readError) return { ok: false, error: coverColumnMissing(readError.message) ? COVER_NEEDS_0078 : readError.message };
+  if (!shift || !shift.covering_for_staff_id) return { ok: false, error: "That cover no longer exists. Refresh the roster." };
+
+  let error: { code?: string; message: string } | null = null;
+  if (shift.covering_for_was_rostered) {
+    const { data: theirs } = await supabase
+      .from("roster_shifts")
+      .select("id, start_time, end_time")
+      .eq("staff_id", shift.covering_for_staff_id)
+      .eq("shift_date", shift.shift_date);
+    const clash = ((theirs ?? []) as { id: string; start_time: string; end_time: string }[]).find(
+      (s) => minutesOf(shift.start_time) < minutesOf(s.end_time) && minutesOf(shift.end_time) > minutesOf(s.start_time)
+    );
+    if (clash) return { ok: false, error: "Their own shift can't be handed back because they now have another shift at that time." };
+    ({ error } = await (supabase.from("roster_shifts") as any)
+      .update({ staff_id: shift.covering_for_staff_id, covering_for_staff_id: null, covering_for_leave_id: null, covering_for_was_rostered: false })
+      .eq("id", coverShiftId));
+  } else {
+    ({ error } = await supabase.from("roster_shifts").delete().eq("id", coverShiftId));
+  }
+  if (error) {
+    if (oneShiftPerDayRule(error)) return { ok: false, error: SECOND_SHIFT_NEEDS_0077 };
+    return { ok: false, error: `Could not remove the cover: ${error.message}` };
+  }
+  await markWeekTouchedIfApproved(shift.week_id);
+  revalidatePath("/roster");
+  return { ok: true };
 }
 
 // ---------------------------------------------------------------------------

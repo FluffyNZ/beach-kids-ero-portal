@@ -43,6 +43,8 @@ export type HistoryShiftInput = {
   cover_end?: string | null;
   week_start_date: string;
   week_status: "draft" | "approved";
+  /** Arrange cover: the name of the person whose leave this shift covers. */
+  covering_for_name?: string | null;
 };
 
 export type HistoryLeaveInput = {
@@ -97,6 +99,8 @@ export type DayShift = {
   label: string;
   kind: "room" | "float" | "admin" | "event";
   cover: { room: string; from: string; to: string } | null;
+  /** Covering someone else's leave. */
+  coveringFor: string | null;
   notes: string | null;
 };
 
@@ -108,6 +112,8 @@ export type DayLeave = {
   /** Set for leave recorded with times; null for a whole day. */
   time: { start: string; end: string; minutes: number } | null;
   counted: boolean;
+  /** Who's covering this leave that day, e.g. "Natasha Papps 8.30am–3pm". */
+  coveredBy: string[];
 };
 
 export type HistoryDay = { date: string; shifts: DayShift[]; leave: DayLeave[]; rosteredMinutes: number };
@@ -154,6 +160,7 @@ export function buildRosterHistory({
   leave,
   rooms,
   weekStatuses = {},
+  coversOfMyLeave = [],
 }: {
   from: string;
   to: string;
@@ -163,6 +170,8 @@ export function buildRosterHistory({
   /** Status of every saved roster week in the range, by Monday — so a week
    * where this person has no shifts still says whether a roster exists. */
   weekStatuses?: Record<string, "draft" | "approved">;
+  /** Shifts other people work covering this person's leave. */
+  coversOfMyLeave?: { leave_id: string | null; shift_date: string; name: string; start_time: string; end_time: string }[];
 }): { summary: HistorySummary; weeks: HistoryWeek[] } {
   const floatRoomId = floatRoomIdOf(rooms);
   const roomName = new Map(rooms.map((r) => [r.id, r.name]));
@@ -201,6 +210,7 @@ export function buildRosterHistory({
               label: a.kind === "room" ? roomName.get(a.roomId) ?? "Room no longer listed" : ROLE_LABEL[a.kind],
               kind: a.kind,
               cover: c && s.cover_room_id ? { room: roomName.get(s.cover_room_id) ?? "a room", from: c.from, to: c.to } : null,
+              coveringFor: s.covering_for_name ?? null,
               notes: s.notes,
             };
           });
@@ -217,6 +227,9 @@ export function buildRosterHistory({
                     ? { start: l.start_time.slice(0, 5), end: l.end_time.slice(0, 5), minutes: span(l.start_time, l.end_time) }
                     : null,
                 counted: l.status === "approved" && leaveClass(l.leave_type) !== "not_leave",
+                coveredBy: coversOfMyLeave
+                  .filter((c) => c.shift_date === date && (!c.leave_id || c.leave_id === l.id))
+                  .map((c) => `${c.name} ${c.start_time.slice(0, 5)}–${c.end_time.slice(0, 5)}`),
               }))
           : [];
         return { date, shifts: dayShifts, leave: dayLeave, rosteredMinutes: dayShifts.reduce((n, s) => n + s.minutes, 0) };

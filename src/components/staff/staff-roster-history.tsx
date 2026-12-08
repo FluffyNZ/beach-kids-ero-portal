@@ -35,6 +35,11 @@ function LeaveLine({ l }: { l: DayLeave }) {
         {" "}
         ({l.status === "approved" ? kind : `${l.status}, not counted`})
       </span>
+      {l.coveredBy.length > 0 && (
+        <span className="block text-xs text-charcoal/70" data-covered-by>
+          Covered by {l.coveredBy.map((c) => c.replace(/(\d\d:\d\d)–(\d\d:\d\d)$/, (_m, a, b) => `${formatTime(a)}–${formatTime(b)}`)).join(", ")}
+        </span>
+      )}
     </span>
   );
 }
@@ -185,6 +190,7 @@ export function StaffRosterHistory({
                                   </span>
                                 )}{" "}
                                 <span className="text-charcoal/60">· {formatMinutes(s.minutes)}</span>
+                                {s.coveringFor && <span className="text-charcoal/70"> · covering {s.coveringFor}</span>}
                                 {s.notes && <span className="block text-xs text-charcoal/60">{s.notes}</span>}
                               </span>
                             ))}

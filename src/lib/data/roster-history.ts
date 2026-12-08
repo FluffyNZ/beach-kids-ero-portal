@@ -29,6 +29,30 @@ export async function getStaffRosterHistory(staffId: string, from: string, to: s
   const failed = [shiftRes, leaveRes, weekRes, roomRes].find((r) => r.error);
   if (failed?.error) return { ok: false, error: failed.error.message };
 
+  // Arrange cover (migration 0078): who covered this person's leave, and
+  // whose leave their own shifts covered. Before 0078 there's simply none.
+  const coverRes = await supabase
+    .from("roster_shifts")
+    .select("staff_id, shift_date, start_time, end_time, covering_for_leave_id")
+    .eq("covering_for_staff_id", staffId)
+    .gte("shift_date", from)
+    .lte("shift_date", to);
+  const coverColumnMissing = coverRes.error && /covering_for/.test(coverRes.error.message);
+  if (coverRes.error && !coverColumnMissing) return { ok: false, error: coverRes.error.message };
+  const coverRows = (coverColumnMissing ? [] : coverRes.data ?? []) as { staff_id: string; shift_date: string; start_time: string; end_time: string; covering_for_leave_id: string | null }[];
+  const nameIds = Array.from(
+    new Set([
+      ...coverRows.map((c) => c.staff_id),
+      ...((shiftRes.data ?? []) as Array<Record<string, any>>).map((s) => s.covering_for_staff_id as string | null).filter((x): x is string => Boolean(x)),
+    ])
+  );
+  const names = new Map<string, string>();
+  if (nameIds.length) {
+    const { data: people, error } = await supabase.from("staff").select("id, full_name").in("id", nameIds);
+    if (error) return { ok: false, error: error.message };
+    ((people ?? []) as { id: string; full_name: string }[]).forEach((p) => names.set(p.id, p.full_name));
+  }
+
   const weeks = (weekRes.data ?? []) as { id: string; week_start_date: string; status: "draft" | "approved" }[];
   const weekById = new Map(weeks.map((w) => [w.id, w]));
   const shiftRows = (shiftRes.data ?? []) as Array<Record<string, any>>;
@@ -55,6 +79,7 @@ export async function getStaffRosterHistory(staffId: string, from: string, to: s
       cover_room_id: s.cover_room_id ?? null,
       cover_start: s.cover_start ?? null,
       cover_end: s.cover_end ?? null,
+      covering_for_name: s.covering_for_staff_id ? names.get(s.covering_for_staff_id) ?? "another staff member" : null,
       week_start_date: week?.week_start_date ?? mondayOfDateString(s.shift_date),
       // Unknown status is treated as draft, so it can never inflate the approved totals.
       week_status: week?.status === "approved" ? "approved" : "draft",
@@ -73,6 +98,13 @@ export async function getStaffRosterHistory(staffId: string, from: string, to: s
     leave: (leaveRes.data ?? []) as HistoryLeaveInput[],
     rooms: (roomRes.data ?? []) as { id: string; name: string }[],
     weekStatuses,
+    coversOfMyLeave: coverRows.map((c) => ({
+      leave_id: c.covering_for_leave_id,
+      shift_date: c.shift_date,
+      name: names.get(c.staff_id) ?? "another staff member",
+      start_time: c.start_time,
+      end_time: c.end_time,
+    })),
   });
   return { ok: true, ...built };
 }

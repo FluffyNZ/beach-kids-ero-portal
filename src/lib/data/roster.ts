@@ -73,6 +73,9 @@ export async function getRosterWeekByStartDate(weekStartDate: string): Promise<R
     cover_room_id: (s as { cover_room_id?: string | null }).cover_room_id ?? null,
     cover_start: (s as { cover_start?: string | null }).cover_start ?? null,
     cover_end: (s as { cover_end?: string | null }).cover_end ?? null,
+    covering_for_staff_id: (s as { covering_for_staff_id?: string | null }).covering_for_staff_id ?? null,
+    covering_for_leave_id: (s as { covering_for_leave_id?: string | null }).covering_for_leave_id ?? null,
+    covering_for_was_rostered: Boolean((s as { covering_for_was_rostered?: boolean }).covering_for_was_rostered),
   }));
 
   return {

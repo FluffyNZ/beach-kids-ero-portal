@@ -7,6 +7,7 @@ import { addDays, formatShortDate, formatTime } from "@/lib/utils";
 import { getRoomColorClasses, STAFF_LEAVE_TYPES, STAFF_LEAVE_TYPE_LABEL } from "@/lib/constants";
 import { PlusIcon } from "@/components/icons";
 import { RosterShiftPanel } from "@/components/roster/roster-shift-panel";
+import { RosterCoverPanel } from "@/components/roster/roster-cover-panel";
 import {
   ROLE_LABEL,
   ROLE_SECTION_LABEL,
@@ -43,7 +44,15 @@ const ROLE_TONE: Record<ShiftRole, { bg: string; text: string; chip: string; hea
   event: { bg: "bg-orange-100", text: "text-orange-800", chip: "bg-orange-400", header: "bg-orange-50" },
 };
 
-type StaffOption = { id: string; full_name: string; room_id: string | null; is_relief: boolean; photo_url?: string | null };
+type StaffOption = {
+  id: string;
+  full_name: string;
+  room_id: string | null;
+  is_relief: boolean;
+  photo_url?: string | null;
+  /** A reliever (relief flag or relief employment type). */
+  reliever?: boolean;
+};
 
 // Declined/cancelled leave didn't happen — the roster ignores it, same as
 // the Calendar. Requested leave shows as an informational pill.
@@ -96,6 +105,8 @@ export function RosterGrid({
   /** One room's section only (from ?room=), or null for everything. */
   roomId?: string | null;
 }) {
+  // Arrange cover for someone's approved leave (or change cover already arranged).
+  const [covering, setCovering] = useState<{ absent: StaffOption; date: string; leave: StaffLeave; existingCover: RosterShift | null } | null>(null);
   const [editing, setEditing] = useState<{
     staffId: string;
     staffName: string;
@@ -187,7 +198,23 @@ export function RosterGrid({
     );
   }
 
-  const openCell = (person: StaffOption, date: string, shift: RosterShift | null, section: Section, dayShifts: RosterShift[]) =>
+  const staffById = new Map(staff.map((p) => [p.id, p]));
+  const leaveById = new Map(leave.map((l) => [l.id, l]));
+  const openCover = (absent: StaffOption, date: string, l: StaffLeave, existingCover: RosterShift | null) => {
+    setEditing(null);
+    setCovering({ absent, date, leave: l, existingCover });
+  };
+  /** A cover shift opens Arrange cover (so Remove cover never cancels leave). */
+  const coverTarget = (shift: RosterShift) => {
+    if (!shift.covering_for_staff_id) return null;
+    const absent = staffById.get(shift.covering_for_staff_id);
+    const l = shift.covering_for_leave_id ? leaveById.get(shift.covering_for_leave_id) : undefined;
+    return absent && l ? { absent, leave: l } : null;
+  };
+  const openCell = (person: StaffOption, date: string, shift: RosterShift | null, section: Section, dayShifts: RosterShift[]) => {
+    const target = shift ? coverTarget(shift) : null;
+    if (shift && target) return openCover(target.absent, date, target.leave, shift);
+    setCovering(null);
     setEditing({
       staffId: person.id,
       staffName: person.full_name,
@@ -199,6 +226,7 @@ export function RosterGrid({
         .filter((s) => s.id !== shift?.id)
         .map((s) => ({ start_time: s.start_time, end_time: s.end_time, label: activityLabel(activityOf(s)) })),
     });
+  };
 
   return (
     <div className="relative flex items-start gap-6">
@@ -281,6 +309,12 @@ export function RosterGrid({
                             const dayLeave = isUsualRow ? dayLeaveFor(leave, person.id, d) : null;
                             const approvedLeave = dayLeave?.status === "approved" ? dayLeave : null;
                             const elsewhereLabel = elsewhereShifts.map((s) => activityLabel(activityOf(s))).join(", ");
+                            // Cover arranged for this person's leave today (shifts on other people's rows).
+                            const coversForLeave = approvedLeave
+                              ? weekShifts
+                                  .filter((s) => s.covering_for_staff_id === person.id && s.shift_date === d)
+                                  .sort((a, b) => a.start_time.localeCompare(b.start_time))
+                              : [];
                             const addClass = "flex w-full items-center justify-center rounded-lg border border-dashed print:hidden";
                             return (
                               <td key={d} className="px-1.5 py-1.5 align-top" data-date={d}>
@@ -297,6 +331,22 @@ export function RosterGrid({
                                       {dayLeave.status === "requested" ? " (requested)" : ""}
                                     </span>
                                   )}
+                                  {approvedLeave &&
+                                    coversForLeave.map((c) => (
+                                      <button
+                                        key={c.id}
+                                        type="button"
+                                        data-covered-by={staffById.get(c.staff_id)?.full_name ?? ""}
+                                        onClick={() => openCover(person, d, approvedLeave, c)}
+                                        className="flex w-full flex-col items-start rounded-lg border border-status-ready/30 bg-status-readyBg px-2.5 py-1.5 text-left text-[11px] font-medium text-status-ready hover:opacity-80"
+                                        title="Change or remove cover"
+                                      >
+                                        <span>Covered by {staffById.get(c.staff_id)?.full_name ?? "another staff member"}</span>
+                                        <span className="font-normal opacity-80">
+                                          {formatTime(c.start_time)}–{formatTime(c.end_time)} · {activityLabel(activityOf(c))}
+                                        </span>
+                                      </button>
+                                    ))}
                                   {hereShifts.map((shift) => {
                                     const activity = activityOf(shift);
                                     const shiftRoom = activity.kind === "room" ? roomById.get(activity.roomId) ?? null : null;
@@ -322,6 +372,11 @@ export function RosterGrid({
                                             Covers {coverRoom.name} {formatTime(cover.from)}–{formatTime(cover.to)}
                                           </span>
                                         )}
+                                        {shift.covering_for_staff_id && (
+                                          <span className="font-semibold" data-covering-for>
+                                            Covering {staffById.get(shift.covering_for_staff_id)?.full_name ?? "staff leave"}
+                                          </span>
+                                        )}
                                         {shift.notes && !/^admin$/i.test(shift.notes.trim()) && (
                                           <span className="line-clamp-2 text-[11px] font-normal opacity-80" title={shift.notes}>
                                             {shift.notes}
@@ -336,7 +391,20 @@ export function RosterGrid({
                                       —<span className="sr-only"> rostered in {elsewhereLabel}</span>
                                     </span>
                                   )}
-                                  {dayShifts.length > 0 ? (
+                                  {approvedLeave ? (
+                                    <button
+                                      type="button"
+                                      data-arrange-cover
+                                      onClick={() => openCover(person, d, approvedLeave, null)}
+                                      className={
+                                        coversForLeave.length
+                                          ? `${addClass} border-charcoal/10 px-2 py-0.5 text-[11px] text-charcoal/40 hover:border-charcoal/30 hover:text-charcoal/60`
+                                          : `${addClass} border-status-attention/40 px-2.5 py-1.5 text-[11px] font-medium text-status-attention hover:border-status-attention`
+                                      }
+                                    >
+                                      {coversForLeave.length ? "Add more cover" : "Arrange cover"}
+                                    </button>
+                                  ) : dayShifts.length > 0 ? (
                                     <button
                                       type="button"
                                       data-add-another
@@ -351,20 +419,10 @@ export function RosterGrid({
                                     <button
                                       type="button"
                                       onClick={() => openCell(person, d, null, section, dayShifts)}
-                                      className={
-                                        approvedLeave
-                                          ? `${addClass} border-charcoal/10 px-2.5 py-1.5 text-[11px] text-charcoal/30 hover:border-charcoal/30 hover:text-charcoal/50`
-                                          : `${addClass} border-charcoal/15 px-2.5 py-3 text-charcoal/25 hover:border-charcoal/30 hover:text-charcoal/50`
-                                      }
+                                      className={`${addClass} border-charcoal/15 px-2.5 py-3 text-charcoal/25 hover:border-charcoal/30 hover:text-charcoal/50`}
                                     >
-                                      {approvedLeave ? (
-                                        "Arrange cover"
-                                      ) : (
-                                        <>
-                                          <PlusIcon className="h-4 w-4" />
-                                          <span className="sr-only">Add a shift for {person.full_name}</span>
-                                        </>
-                                      )}
+                                      <PlusIcon className="h-4 w-4" />
+                                      <span className="sr-only">Add a shift for {person.full_name}</span>
                                     </button>
                                   )}
                                 </div>
@@ -492,6 +550,26 @@ export function RosterGrid({
         </div>
       </div>
 
+      {covering && (
+        <>
+          <div className="fixed inset-0 z-40 bg-charcoal/20 md:hidden" onClick={() => setCovering(null)} aria-hidden="true" />
+          <div className="fixed inset-0 z-50 bg-white md:sticky md:top-20 md:inset-auto md:z-auto md:max-h-[calc(100vh-6rem)] md:w-[26rem] md:shrink-0 md:rounded-xl md:border md:border-charcoal/10 md:shadow-cardHover print:hidden">
+            <RosterCoverPanel
+              key={`${covering.absent.id}-${covering.date}-${covering.existingCover?.id ?? "new"}`}
+              onClose={() => setCovering(null)}
+              weekStartDate={weekStartDate}
+              date={covering.date}
+              absent={{ id: covering.absent.id, full_name: covering.absent.full_name, room_id: covering.absent.room_id, reliever: Boolean(covering.absent.reliever) }}
+              leave={covering.leave}
+              staff={staff.map((p) => ({ id: p.id, full_name: p.full_name, room_id: p.room_id, reliever: Boolean(p.reliever ?? p.is_relief) }))}
+              rooms={rooms}
+              dayShifts={weekShifts.filter((s) => s.shift_date === covering.date)}
+              weekLeave={leave}
+              existingCover={covering.existingCover}
+            />
+          </div>
+        </>
+      )}
       {editing && (
         <>
           <div className="fixed inset-0 z-40 bg-charcoal/20 md:hidden" onClick={() => setEditing(null)} aria-hidden="true" />

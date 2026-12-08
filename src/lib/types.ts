@@ -424,6 +424,11 @@ export type RosterShift = {
   cover_room_id?: string | null;
   cover_start?: string | null;
   cover_end?: string | null;
+  /** Arrange cover (migration 0078): whose leave this shift covers. */
+  covering_for_staff_id?: string | null;
+  covering_for_leave_id?: string | null;
+  /** The absent person's own shift was handed over (Remove cover hands it back). */
+  covering_for_was_rostered?: boolean;
 };
 
 export const ROSTER_SHIFT_ROLE_LABEL: Record<RosterShiftRole, string> = { admin: "Admin", event: "Event", float: "Float" };
