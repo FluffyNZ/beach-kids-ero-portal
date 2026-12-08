@@ -1,62 +1,209 @@
-import { getCurrentProfile } from "@/lib/data/profiles";
-import { getFeeSettings } from "@/lib/data/fees";
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { getSettingsData, type SenderInfo } from "@/lib/data/settings";
+import { PageHeader } from "@/components/ui/page-header";
+import { StatusPill } from "@/components/ui/status-pill";
+import { ChevronRightIcon } from "@/components/icons";
+import { UnsavedGuard } from "@/components/checklist/unsaved-guard";
 import { ChangePasswordForm } from "@/components/settings/change-password-form";
-import { FeeSettingsForm } from "@/components/settings/fee-settings-form";
-import { initials } from "@/lib/utils";
+import { CentreClosureForm, FeeDefaultsForm, MyNameForm } from "@/components/settings/settings-forms";
 
 export const dynamic = "force-dynamic";
 
+const ROLE_LABEL = { admin: "Admin", manager: "Manager" } as const;
+
+const SECTIONS = [
+  { id: "account", label: "My account" },
+  { id: "centre", label: "Centre details" },
+  { id: "fees", label: "Fees & billing" },
+  { id: "users", label: "Users & access" },
+  { id: "connections", label: "Connections" },
+];
+
+function Section({ id, title, scope, children }: { id: string; title: string; scope: string; children: React.ReactNode }) {
+  return (
+    <section id={id} aria-labelledby={`${id}-title`} className="flex scroll-mt-24 flex-col gap-3">
+      <div>
+        <h2 id={`${id}-title`} className="text-lg font-semibold text-charcoal">
+          {title}
+        </h2>
+        <p className="mt-0.5 text-sm text-charcoal/70">{scope}</p>
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function Card({ title, description, children }: { title: string; description?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <div className="card p-4 sm:p-5">
+      <h3 className="text-base font-semibold text-charcoal">{title}</h3>
+      {description && <p className="mt-0.5 text-sm text-charcoal/70">{description}</p>}
+      <div className="mt-4">{children}</div>
+    </div>
+  );
+}
+
+function Facts({ rows }: { rows: Array<{ label: string; value: React.ReactNode }> }) {
+  return (
+    <dl className="grid grid-cols-1 gap-x-6 gap-y-3 text-sm sm:grid-cols-[11rem_1fr]">
+      {rows.map((r) => (
+        <div key={r.label} className="contents">
+          <dt className="text-charcoal/70">{r.label}</dt>
+          <dd className="-mt-2 break-words text-charcoal sm:mt-0">{r.value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function Sender({ info }: { info: SenderInfo }) {
+  return (
+    <>
+      <span className="font-medium">{info.address}</span>
+      {info.testOnly && <span className="mt-0.5 block text-charcoal/70">Test address — emails only reach the email service&apos;s account owner until a real sending address is set up.</span>}
+    </>
+  );
+}
+
 export default async function SettingsPage() {
-  const [profile, feeSettings] = await Promise.all([getCurrentProfile(), getFeeSettings()]);
+  const data = await getSettingsData();
+  if (!data) redirect("/login");
 
   return (
-    <div className="mx-auto flex max-w-2xl flex-col gap-8">
-      <div>
-        <h1 className="font-display text-2xl font-semibold text-ocean-950 md:text-3xl">Settings</h1>
-        <p className="mt-1 text-sm text-ocean-500">Manage your account and how the portal is administered.</p>
-      </div>
-
-      <section className="card p-5">
-        <h2 className="mb-4 text-xs font-semibold uppercase tracking-wide text-ocean-500">Your account</h2>
-        <div className="flex items-center gap-3">
-          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-ocean-100 text-sm font-semibold text-ocean-700">
-            {initials(profile?.full_name)}
-          </span>
-          <div>
-            <p className="text-sm font-medium text-ocean-950">{profile?.full_name}</p>
-            <p className="text-xs text-ocean-500">{profile?.email}</p>
-          </div>
+    <UnsavedGuard>
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-8">
+        <div className="flex flex-col gap-4">
+          <PageHeader title="Settings" description="Your account, the centre's details, fees and connected services." />
+          <nav aria-label="Settings sections" className="flex flex-wrap gap-2">
+            {SECTIONS.map((s) => (
+              <a key={s.id} href={`#${s.id}`} className="inline-flex min-h-[36px] items-center rounded-full border border-charcoal/15 bg-white px-3.5 text-sm font-medium text-charcoal hover:bg-lilac-50">
+                {s.label}
+              </a>
+            ))}
+          </nav>
         </div>
-      </section>
 
-      <section className="card p-5">
-        <h2 className="mb-4 text-xs font-semibold uppercase tracking-wide text-ocean-500">Change password</h2>
-        <ChangePasswordForm />
-      </section>
+        <Section id="account" title="My account" scope={`Only affects you — the account signed in as ${data.me.email}.`}>
+          <Card title="Your details">
+            <MyNameForm name={data.me.name} />
+          </Card>
+          <Card title="Sign-in">
+            <Facts
+              rows={[
+                { label: "Email", value: <><span className="font-medium">{data.me.email}</span><span className="mt-0.5 block text-charcoal/70">You sign in with this. It can&apos;t be changed here.</span></> },
+                { label: "Access", value: <span className="font-medium">{ROLE_LABEL[data.me.role]}</span> },
+              ]}
+            />
+          </Card>
+          <Card title="Password" description="If more than one person signs in with this account, they'll all need the new password.">
+            <ChangePasswordForm />
+          </Card>
+        </Section>
 
-      <section className="card p-5">
-        <h2 className="mb-1 text-xs font-semibold uppercase tracking-wide text-ocean-500">Fee settings</h2>
-        <p className="mb-4 text-sm text-ocean-700">
-          The centre-wide numbers every child&apos;s weekly fee is calculated from — a child with their own hourly
-          rate or a special weekly amount set on their profile overrides the standard rate here.
-        </p>
-        <FeeSettingsForm settings={feeSettings} />
-      </section>
+        <Section id="centre" title="Centre details" scope="Centre-wide — changes apply for everyone.">
+          <Card
+            title="Christmas closure"
+            description={
+              <>
+                Shown on the Calendar and used for Marketing post ideas. The same dates appear in{" "}
+                <Link href="/marketing/settings" className="font-medium text-lilac-700 underline-offset-4 hover:underline">
+                  Marketing settings
+                </Link>
+                .
+              </>
+            }
+          >
+            <CentreClosureForm lastDayOpen={data.closure.lastDayOpen} reopening={data.closure.reopening} />
+          </Card>
+          <Card title="On emails and invoices" description="These are part of the site's setup and can't be changed here.">
+            <Facts
+              rows={[
+                { label: "Centre name", value: <><span className="font-medium">Beach Kids</span><span className="mt-0.5 block text-charcoal/70">At the top of family emails, invoices and statements.</span></> },
+                { label: "Family emails from", value: <Sender info={data.centre.familyEmailsFrom} /> },
+                { label: "Phone on invoices", value: <span className="font-medium">{data.centre.phone}</span> },
+              ]}
+            />
+          </Card>
+        </Section>
 
-      <section className="card p-5">
-        <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-ocean-500">Management accounts</h2>
-        <p className="text-sm text-ocean-700">
-          Beach Kids runs on a single authorised login for now. The system is built so more management accounts
-          can be added without any schema changes — each Supabase Auth user automatically gets a{" "}
-          <code className="rounded bg-ocean-50 px-1.5 py-0.5 text-xs">profiles</code> row and the same private
-          access to every table and to the evidence bucket.
-        </p>
-        <p className="mt-2 text-sm text-ocean-700">
-          To add another account today, invite or create the user from the Supabase dashboard under
-          Authentication → Users. An in-app &quot;Invite a manager&quot; flow can be added here in a future
-          version.
-        </p>
-      </section>
-    </div>
+        <Section id="fees" title="Fees & billing" scope="Centre-wide — used for every child's weekly fee.">
+          <Card title="Fee settings">
+            <FeeDefaultsForm settings={data.fees} />
+          </Card>
+          <Card title="When a change takes effect">
+            <ul className="flex list-disc flex-col gap-2 pl-5 text-sm text-charcoal">
+              <li>Weekly fees are worked out from these settings whenever they&apos;re shown, so a saved change shows straight away — including earlier weeks that haven&apos;t been invoiced.</li>
+              <li>Invoices keep the amounts they were created with. Draft, sent and paid invoices don&apos;t change. To re-bill a week, void its invoice and create it again.</li>
+              <li>Invoices created after you save use the new settings, including the drafts made automatically each Tuesday morning.</li>
+              <li>Children with their own hourly rate or a set weekly amount keep it.</li>
+            </ul>
+            <Link href="/finances/fees" className="mt-4 inline-flex items-center gap-1 text-sm font-medium text-lilac-700 underline-offset-4 hover:underline">
+              See this week&apos;s fees <ChevronRightIcon className="h-3.5 w-3.5" />
+            </Link>
+          </Card>
+          <Card title="On invoices" description="Part of the site's setup — can't be changed here.">
+            <Facts
+              rows={[
+                { label: "Pay to", value: <span className="font-medium">{data.centre.paymentAccountName}</span> },
+                { label: "Account number", value: <span className="font-medium tabular-nums">{data.centre.paymentAccountNumber}</span> },
+                { label: "Invoices sent from", value: <Sender info={data.centre.invoicesFrom} /> },
+              ]}
+            />
+          </Card>
+        </Section>
+
+        <Section id="users" title="Users & access" scope="Who can sign in to Earlydesk.">
+          <div className="card overflow-hidden">
+            <ul aria-label="Accounts" className="divide-y divide-charcoal/10">
+              {data.accounts.map((a) => (
+                <li key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 sm:px-5">
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-semibold text-charcoal">
+                      {a.name}
+                      {a.isYou && <span className="font-normal text-charcoal/70"> (you)</span>}
+                    </span>
+                    <span className="block break-words text-sm text-charcoal/70">{a.email}</span>
+                  </span>
+                  <StatusPill tone={a.role === "admin" ? "ready" : "neutral"}>{ROLE_LABEL[a.role]}</StatusPill>
+                </li>
+              ))}
+            </ul>
+            <div className="border-t border-charcoal/10 px-4 py-4 text-sm text-charcoal sm:px-5">
+              <dl className="flex flex-col gap-2">
+                <div>
+                  <dt className="inline font-medium">Admin: </dt>
+                  <dd className="inline">everything, including staff pay, contracts and confidential notes, managing policies, and adding or editing suppliers.</dd>
+                </div>
+                <div>
+                  <dt className="inline font-medium">Manager: </dt>
+                  <dd className="inline">everyday records. Staff pay and confidential notes are hidden, policies are view-only, and suppliers can&apos;t be added or edited.</dd>
+                </div>
+              </dl>
+              <p className="mt-3 text-charcoal/70">Anyone signed in can change the centre details and fee settings above. Accounts can&apos;t be added, removed or changed from here.</p>
+            </div>
+          </div>
+        </Section>
+
+        <Section id="connections" title="Connections" scope="Services Earlydesk works with. Each is managed in one place.">
+          <ul aria-label="Connections" className="card divide-y divide-charcoal/10 overflow-hidden">
+            {data.connections.map((c) => (
+              <li key={c.key} data-connection={c.key} className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:gap-3 sm:px-5">
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-semibold text-charcoal">{c.name}</span>
+                    <StatusPill tone={c.tone}>{c.status}</StatusPill>
+                  </span>
+                  <span className="mt-0.5 block break-words text-sm text-charcoal/70">{c.detail}</span>
+                </span>
+                <Link href={c.href} className="inline-flex shrink-0 items-center gap-1 self-start text-sm font-medium text-lilac-700 underline-offset-4 hover:underline sm:self-center">
+                  {c.linkLabel} <ChevronRightIcon className="h-3.5 w-3.5" />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      </div>
+    </UnsavedGuard>
   );
 }
