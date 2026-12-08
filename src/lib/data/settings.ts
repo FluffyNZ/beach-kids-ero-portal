@@ -29,12 +29,73 @@ export type SettingsData = {
   closure: { lastDayOpen: string | null; reopening: string | null };
   centre: { familyEmailsFrom: SenderInfo; invoicesFrom: SenderInfo; paymentAccountName: string; paymentAccountNumber: string; phone: string };
   connections: ConnectionRow[];
+  invoiceJob: InvoiceJobStatus;
 };
 
 export type SenderInfo = { address: string; testOnly: boolean };
 
+/** What Settings can say about the Tuesday draft-invoice job. The schedule
+ * (vercel.json) is only the plan; a run counts as successful only when the
+ * job itself recorded one (migration 0072). */
+export type InvoiceJobStatus = {
+  /** CRON_SECRET is set, so Vercel's scheduled calls are accepted. */
+  scheduleAccepted: boolean;
+  /** False until migration 0072 is applied — no evidence either way. */
+  recordsAvailable: boolean;
+  lastSuccess: {
+    finishedAt: string;
+    weekStartDate: string | null;
+    created: number;
+    alreadyExisted: number;
+    skippedNoFee: number;
+    unassignedChildren: number;
+  } | null;
+  /** Only set when the most recent run did NOT succeed. */
+  lastProblem: { at: string; weekStartDate: string | null; error: string | null; created: number; failed: number } | null;
+};
+
 function sender(value: string): SenderInfo {
   return { address: value, testOnly: /@resend\.dev>?$/i.test(value.trim()) };
+}
+
+async function getInvoiceJobStatus(supabase: ReturnType<typeof createClient>): Promise<InvoiceJobStatus> {
+  const base: InvoiceJobStatus = {
+    scheduleAccepted: Boolean(process.env.CRON_SECRET),
+    recordsAvailable: false,
+    lastSuccess: null,
+    lastProblem: null,
+  };
+  const { data, error } = await supabase
+    .from("scheduled_job_runs")
+    .select("started_at, finished_at, succeeded, week_start_date, created_count, already_existed_count, skipped_no_fee_count, unassigned_children_count, failed_count, error")
+    .eq("job", "weekly-invoices")
+    .order("started_at", { ascending: false })
+    .limit(20);
+  // Table not there yet (migration 0072 not applied) or unreadable: say
+  // nothing has been recorded rather than guessing.
+  if (error || !data) return base;
+
+  const rows = data as any[];
+  const success = rows.find((r) => r.succeeded);
+  const latest = rows[0];
+  return {
+    ...base,
+    recordsAvailable: true,
+    lastSuccess: success
+      ? {
+          finishedAt: success.finished_at ?? success.started_at,
+          weekStartDate: success.week_start_date,
+          created: success.created_count,
+          alreadyExisted: success.already_existed_count,
+          skippedNoFee: success.skipped_no_fee_count,
+          unassignedChildren: success.unassigned_children_count,
+        }
+      : null,
+    lastProblem:
+      latest && !latest.succeeded
+        ? { at: latest.finished_at ?? latest.started_at, weekStartDate: latest.week_start_date, error: latest.error, created: latest.created_count, failed: latest.failed_count }
+        : null,
+  };
 }
 
 function roleOf(value: unknown): "admin" | "manager" {
@@ -46,12 +107,15 @@ export async function getSettingsData(): Promise<SettingsData | null> {
   if (!profile) return null;
   const supabase = createClient();
 
-  const [{ data: profiles }, fees, marketing, connections, xero] = await Promise.all([
+  const [{ data: profiles }, fees, marketing, connections, xero, invoiceJob] = await Promise.all([
     supabase.from("profiles").select("id, full_name, email, role").order("full_name", { ascending: true }),
     getFeeSettings(),
     getMarketingSettings(),
     getMarketingConnections().catch(() => []),
     getXeroConnectionStatus().catch(() => null),
+    getInvoiceJobStatus(supabase).catch(
+      (): InvoiceJobStatus => ({ scheduleAccepted: Boolean(process.env.CRON_SECRET), recordsAvailable: false, lastSuccess: null, lastProblem: null })
+    ),
   ]);
 
   const accounts: AccountRow[] = ((profiles ?? []) as any[]).map((p) => ({
@@ -121,5 +185,6 @@ export async function getSettingsData(): Promise<SettingsData | null> {
       phone: ADMIN_PHONE,
     },
     connections: [xeroRow, meta("facebook_page", "Facebook Page"), meta("instagram_business", "Instagram"), emailRow],
+    invoiceJob,
   };
 }

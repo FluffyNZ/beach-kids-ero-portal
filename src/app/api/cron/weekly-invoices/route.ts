@@ -1,6 +1,6 @@
 import { revalidatePath } from "next/cache";
 import { NextRequest, NextResponse } from "next/server";
-import { createWeeklyDraftInvoices } from "@/lib/cron/weekly-invoices";
+import { createWeeklyDraftInvoices, recordWeeklyInvoiceRun } from "@/lib/cron/weekly-invoices";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -12,19 +12,29 @@ export const maxDuration = 60;
 // Vercel automatically sends "Authorization: Bearer $CRON_SECRET" on cron
 // invocations once CRON_SECRET is set as a project environment variable;
 // anyone else calling this URL without that exact header gets a 401.
+//
+// Responds 500 whenever any family couldn't be drafted (or nothing could be
+// read at all), so a bad run shows as an error in Vercel instead of a
+// quiet success. Each run is also recorded for Settings.
 export async function GET(request: NextRequest) {
   const authHeader = request.headers.get("authorization");
   if (!process.env.CRON_SECRET || authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
+  const startedAt = new Date().toISOString();
   try {
     const result = await createWeeklyDraftInvoices();
+    await recordWeeklyInvoiceRun({ startedAt, result, error: null });
     revalidatePath("/finances/invoices");
     revalidatePath("/finances/fees");
-    return NextResponse.json({ ok: true, ...result });
+    revalidatePath("/settings");
+    const ok = result.failed.length === 0;
+    return NextResponse.json({ ok, ...result }, { status: ok ? 200 : 500 });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error";
+    await recordWeeklyInvoiceRun({ startedAt, result: null, error: message });
+    revalidatePath("/settings");
     return NextResponse.json({ ok: false, error: message }, { status: 500 });
   }
 }

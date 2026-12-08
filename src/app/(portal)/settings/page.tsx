@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { getSettingsData, type SenderInfo } from "@/lib/data/settings";
+import { getSettingsData, type InvoiceJobStatus, type SenderInfo } from "@/lib/data/settings";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatusPill } from "@/components/ui/status-pill";
 import { ChevronRightIcon } from "@/components/icons";
@@ -63,6 +63,117 @@ function Sender({ info }: { info: SenderInfo }) {
       <span className="font-medium">{info.address}</span>
       {info.testOnly && <span className="mt-0.5 block text-charcoal/70">Test address — emails only reach the email service&apos;s account owner until a real sending address is set up.</span>}
     </>
+  );
+}
+
+const NZ_DATE_TIME = new Intl.DateTimeFormat("en-NZ", {
+  timeZone: "Pacific/Auckland",
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+const NZ_DATE = new Intl.DateTimeFormat("en-NZ", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
+
+function nzDateTime(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "—" : NZ_DATE_TIME.format(d);
+}
+
+function weekLabel(weekStart: string | null): string {
+  if (!weekStart) return "";
+  const d = new Date(`${weekStart}T00:00:00Z`);
+  return Number.isNaN(d.getTime()) ? "" : `Week of ${NZ_DATE.format(d)}`;
+}
+
+function plural(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+function InvoiceJobFacts({ job }: { job: InvoiceJobStatus }) {
+  const s = job.lastSuccess;
+  const p = job.lastProblem;
+  return (
+    <Facts
+      rows={[
+        {
+          label: "Scheduled for",
+          value: (
+            <span data-invoice-job="schedule">
+              <span className="font-medium">Tuesdays, between 8 and 9am</span>
+              <span className="mt-0.5 block text-charcoal/70">
+                7–8am during NZ standard time. Drafts that week&apos;s invoices from confirmed hours, or booked hours where none are confirmed yet. Nothing is emailed.
+              </span>
+              {!job.scheduleAccepted && (
+                <span className="mt-1 block">
+                  <StatusPill tone="action">Not set up</StatusPill>
+                  <span className="mt-0.5 block text-charcoal/70">The job&apos;s secret isn&apos;t set in Vercel, so scheduled runs are turned away.</span>
+                </span>
+              )}
+            </span>
+          ),
+        },
+        {
+          label: "Last successful run",
+          value: (
+            <span data-invoice-job="last-success">
+              {s ? (
+                <>
+                  <span className="font-medium">{nzDateTime(s.finishedAt)}</span>
+                  <span className="mt-0.5 block text-charcoal/70">
+                    {[
+                      weekLabel(s.weekStartDate),
+                      `${plural(s.created, "draft", "drafts")} created`,
+                      s.alreadyExisted > 0 ? `${plural(s.alreadyExisted, "family", "families")} already invoiced` : null,
+                      s.skippedNoFee > 0 ? `${plural(s.skippedNoFee, "family", "families")} with nothing to pay` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
+                  {s.unassignedChildren > 0 && (
+                    <span className="mt-0.5 block text-charcoal/70">
+                      {s.unassignedChildren === 1
+                        ? "1 child has no family set, so wasn't invoiced."
+                        : `${s.unassignedChildren} children have no family set, so weren't invoiced.`}
+                    </span>
+                  )}
+                </>
+              ) : (
+                <>
+                  <span className="font-medium">{job.recordsAvailable ? "None recorded yet" : "Not recorded yet"}</span>
+                  <span className="mt-0.5 block text-charcoal/70">
+                    {job.recordsAvailable
+                      ? "Shown here after the next run that drafts invoices without problems."
+                      : "Runs are recorded once the latest update is fully in place."}
+                  </span>
+                </>
+              )}
+            </span>
+          ),
+        },
+        ...(p
+          ? [
+              {
+                label: "Last run",
+                value: (
+                  <span data-invoice-job="last-problem">
+                    <StatusPill tone="attention">Needs checking</StatusPill>
+                    <span className="mt-1 block font-medium">{nzDateTime(p.at)}</span>
+                    <span className="mt-0.5 block text-charcoal/70">
+                      {[weekLabel(p.weekStartDate), p.failed > 0 ? `${plural(p.created, "draft", "drafts")} created, ${plural(p.failed, "family", "families")} not drafted` : "No drafts created"]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
+                    {p.error && <span className="mt-0.5 block break-words text-charcoal/70">{p.error}</span>}
+                  </span>
+                ),
+              },
+            ]
+          : []),
+      ]}
+    />
   );
 }
 
@@ -140,6 +251,12 @@ export default async function SettingsPage() {
             </ul>
             <Link href="/finances/fees" className="mt-4 inline-flex items-center gap-1 text-sm font-medium text-lilac-700 underline-offset-4 hover:underline">
               See this week&apos;s fees <ChevronRightIcon className="h-3.5 w-3.5" />
+            </Link>
+          </Card>
+          <Card title="Weekly draft invoices" description="Drafts only — you review and send each invoice yourself.">
+            <InvoiceJobFacts job={data.invoiceJob} />
+            <Link href="/finances/invoices" className="mt-4 inline-flex items-center gap-1 text-sm font-medium text-lilac-700 underline-offset-4 hover:underline">
+              Review invoices <ChevronRightIcon className="h-3.5 w-3.5" />
             </Link>
           </Card>
           <Card title="On invoices" description="Part of the site's setup — can't be changed here.">

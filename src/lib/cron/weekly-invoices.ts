@@ -1,7 +1,7 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getWeeklyFeesByFamily, type FeesReadClient } from "@/lib/data/fees";
-import { mondayOf } from "@/lib/utils";
+import { addDays, mondayOfDateString, nzTodayDateString } from "@/lib/utils";
 
 // Same billing terms as the manual draft flow (src/lib/actions/invoices.ts)
 // — kept as a separate constant here rather than importing that file's,
@@ -9,13 +9,26 @@ import { mondayOf } from "@/lib/utils";
 // any code path with the (session-authenticated) Server Actions.
 const INVOICE_DUE_DAYS = 7;
 
+export const WEEKLY_INVOICES_JOB = "weekly-invoices";
+
 export type WeeklyAutoDraftResult = {
   weekStartDate: string;
   created: number;
   skippedNoFee: number;
   alreadyExisted: number;
+  /** Active children with no family (bill payer) set — never invoiced
+   * automatically, same as on Fees by family. */
+  unassignedChildren: number;
   failed: { billPayerName: string; error: string }[];
 };
+
+/** The Monday of the current Beach Kids week, in New Zealand time. The
+ * Vercel schedule fires on Monday evening UTC, which is Tuesday morning
+ * here, so this is the Monday of that same Tuesday's week — whichever day
+ * it's run on, it never slips back a week because the server runs in UTC. */
+export function currentBillingWeek(): string {
+  return mondayOfDateString(nzTodayDateString());
+}
 
 /** Drafts this week's invoice for every active family that owes something
  * — same numbers, same uniqueness guarantee (one invoice per family per
@@ -24,15 +37,15 @@ export type WeeklyAutoDraftResult = {
  * from here — that's still a manual "Send invoice" click, by design (see
  * the cron route this is called from). Runs with the Supabase service-role
  * client since a cron-triggered request has no logged-in user/session for
- * ordinary RLS-protected writes to authenticate as. */
-export async function createWeeklyDraftInvoices(): Promise<WeeklyAutoDraftResult> {
-  const weekStartDate = mondayOf(new Date());
+ * ordinary RLS-protected reads and writes to authenticate as. */
+export async function createWeeklyDraftInvoices(weekStartDate = currentBillingWeek()): Promise<WeeklyAutoDraftResult> {
   const supabase = createAdminClient();
   // The fee reads must use the service-role client too. With the default
   // (session) client a cron request is anonymous, RLS returns no children,
-  // and the run "succeeds" having drafted nothing. Both clients are the same
-  // untyped Supabase client underneath; the cast only bridges the two
-  // packages' declared types.
+  // and the run "succeeds" having drafted nothing — which is what happened
+  // every Tuesday until December 2026. Both clients are the same untyped
+  // Supabase client underneath; the cast only bridges the two packages'
+  // declared types.
   const summary = await getWeeklyFeesByFamily(weekStartDate, supabase as unknown as FeesReadClient);
 
   // Never report success for a run that could not see any children — that
@@ -48,8 +61,14 @@ export async function createWeeklyDraftInvoices(): Promise<WeeklyAutoDraftResult
     created: 0,
     skippedNoFee: 0,
     alreadyExisted: 0,
+    unassignedChildren: summary.unassignedChildren.length,
     failed: [],
   };
+
+  // Dated in New Zealand time — the run happens on Monday evening UTC,
+  // which would otherwise stamp Tuesday's invoices with Monday's date.
+  const issuedDate = nzTodayDateString();
+  const dueDate = addDays(issuedDate, INVOICE_DUE_DAYS);
 
   for (const family of summary.families) {
     // Nothing to invoice this family for this week (e.g. fully WINZ-covered,
@@ -58,9 +77,6 @@ export async function createWeeklyDraftInvoices(): Promise<WeeklyAutoDraftResult
       result.skippedNoFee++;
       continue;
     }
-
-    const issuedDate = new Date().toISOString().slice(0, 10);
-    const dueDate = new Date(Date.now() + INVOICE_DUE_DAYS * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
     const { data: invoiceRow, error } = await supabase
       .from("invoices")
@@ -81,8 +97,9 @@ export async function createWeeklyDraftInvoices(): Promise<WeeklyAutoDraftResult
 
     if (error || !invoiceRow) {
       if (error?.code === "23505") {
-        // A draft already exists for this family + week (e.g. someone
-        // drafted it by hand already this week) — not a failure.
+        // This family already has a draft, sent or paid invoice for this
+        // week (made by hand, or by an earlier run) — left exactly as it
+        // is. Only a voided invoice frees the week up for a new draft.
         result.alreadyExisted++;
       } else {
         result.failed.push({ billPayerName: family.bill_payer_name, error: error?.message ?? "unknown error" });
@@ -111,4 +128,36 @@ export async function createWeeklyDraftInvoices(): Promise<WeeklyAutoDraftResult
   }
 
   return result;
+}
+
+/** Keeps a record of every scheduled run (migration 0072) so Settings can
+ * show the last successful run from evidence rather than assuming the
+ * schedule worked. Recording is best-effort: if the table isn't there yet
+ * the drafts themselves are unaffected and the route still reports the
+ * outcome in Vercel. */
+export async function recordWeeklyInvoiceRun(run: {
+  startedAt: string;
+  result: WeeklyAutoDraftResult | null;
+  error: string | null;
+}): Promise<void> {
+  try {
+    const supabase = createAdminClient();
+    const r = run.result;
+    const { error } = await supabase.from("scheduled_job_runs").insert({
+      job: WEEKLY_INVOICES_JOB,
+      started_at: run.startedAt,
+      finished_at: new Date().toISOString(),
+      succeeded: Boolean(r) && !run.error && (r?.failed.length ?? 0) === 0,
+      week_start_date: r?.weekStartDate ?? currentBillingWeek(),
+      created_count: r?.created ?? 0,
+      already_existed_count: r?.alreadyExisted ?? 0,
+      skipped_no_fee_count: r?.skippedNoFee ?? 0,
+      unassigned_children_count: r?.unassignedChildren ?? 0,
+      failed_count: r?.failed.length ?? 0,
+      error: run.error ?? (r && r.failed.length > 0 ? r.failed.map((f) => `${f.billPayerName}: ${f.error}`).join("; ").slice(0, 2000) : null),
+    });
+    if (error) console.error(`[weekly-invoices] couldn't record this run: ${error.message}`);
+  } catch (err) {
+    console.error("[weekly-invoices] couldn't record this run", err);
+  }
 }
