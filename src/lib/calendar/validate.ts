@@ -30,7 +30,12 @@ export function validateCentreEvent(input: CentreEventInput): FieldErrors {
   if (!isValidDate(input.startDate)) e.startDate = "Choose a date.";
   if (!isValidDate(input.endDate)) e.endDate = "Choose an end date.";
   else if (isValidDate(input.startDate) && input.endDate < input.startDate) e.endDate = "The end date can't be before the start date.";
-  if (!input.allDay) {
+  if (input.category === "reduced_hours") {
+    // Opening hours that apply to every day in the range.
+    if (input.allDay || !input.startTime || !TIME.test(input.startTime)) e.startTime = "Enter the opening time.";
+    if (!input.endTime || !TIME.test(input.endTime)) e.endTime = "Enter the closing time.";
+    else if (input.startTime && TIME.test(input.startTime) && input.endTime <= input.startTime) e.endTime = "The closing time must be after the opening time.";
+  } else if (!input.allDay) {
     if (!input.startTime || !TIME.test(input.startTime)) e.startTime = "Enter a start time, or tick All day.";
     if (input.endTime && !TIME.test(input.endTime)) e.endTime = "Enter a valid end time.";
     else if (input.endTime && input.startTime && input.startDate === input.endDate && input.endTime <= input.startTime) {

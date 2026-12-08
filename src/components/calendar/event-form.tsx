@@ -59,14 +59,17 @@ export function EventForm({
   const [submitted, setSubmitted] = useState(false);
   const [serverErrors, setServerErrors] = useState<FieldErrors>({});
 
+  // Reduced hours are always opening times, never "all day".
+  const isReduced = category === "reduced_hours";
+  const timed = isReduced || !allDay;
   const input: CentreEventInput = {
     title,
     category,
     startDate,
     endDate: multiDay ? endDate : startDate,
-    allDay,
-    startTime: allDay ? null : startTime || null,
-    endTime: allDay ? null : endTime || null,
+    allDay: !timed,
+    startTime: timed ? startTime || null : null,
+    endTime: timed ? endTime || null : null,
     location: location || null,
     notes: notes || null,
   };
@@ -156,25 +159,32 @@ export function EventForm({
             <input type="checkbox" className="h-4 w-4 accent-charcoal" checked={multiDay} onChange={(e) => { setMultiDay(e.target.checked); dirty(); }} />
             Runs over more than one day
           </label>
-          <label className="flex items-center gap-2 text-sm text-charcoal">
-            <input type="checkbox" className="h-4 w-4 accent-charcoal" checked={allDay} onChange={(e) => { setAllDay(e.target.checked); dirty(); }} />
-            All day
-          </label>
+          {!isReduced && (
+            <label className="flex items-center gap-2 text-sm text-charcoal">
+              <input type="checkbox" className="h-4 w-4 accent-charcoal" checked={allDay} onChange={(e) => { setAllDay(e.target.checked); dirty(); }} />
+              All day
+            </label>
+          )}
         </div>
 
-        {!allDay && (
+        {timed && (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <Field id="ev-startTime" label="Start time" error={errors.startTime}>
+            <Field id="ev-startTime" label={isReduced ? "Opens" : "Start time"} error={errors.startTime}>
               <input id="ev-startTime" type="time" className={inputClass("startTime")} value={startTime} onChange={(e) => { setStartTime(e.target.value); dirty(); }} {...described("startTime")} />
             </Field>
-            <Field id="ev-endTime" label="End time (optional)" error={errors.endTime}>
+            <Field id="ev-endTime" label={isReduced ? "Closes" : "End time (optional)"} error={errors.endTime}>
               <input id="ev-endTime" type="time" className={inputClass("endTime")} value={endTime} onChange={(e) => { setEndTime(e.target.value); dirty(); }} {...described("endTime")} />
             </Field>
           </div>
         )}
+        {isReduced && (
+          <p className="-mt-1 text-sm text-charcoal/70">
+            The centre is open only between these times on {multiDay ? "every day from the start to the end date" : "this day"}. Weekends and public holidays stay closed.
+          </p>
+        )}
         {category === "closure" && !allDay && (
           <p className="-mt-1 text-sm text-charcoal/70">
-            Reduced hours: the times are when the centre is <span className="font-medium">closed</span>. Start time is when it closes; add an end time if it reopens later that day. Sunblock charts use these hours.
+            The times are when the centre is <span className="font-medium">closed</span>. Start time is when it closes; add an end time if it reopens later that day. For shorter opening hours over several days, choose Reduced hours instead.
           </p>
         )}
         <p className="-mt-1 text-sm text-charcoal/70">Dates and times are New Zealand time.</p>

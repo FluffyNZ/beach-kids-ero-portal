@@ -128,7 +128,11 @@ export function MonthGrid({
                   )}
                 >
                   {item.category === "note" && <NoteIcon className="mr-1 inline h-3 w-3 -translate-y-px text-yellow-700" />}
-                  {!item.allDay && item.startTime && <span className="mr-1 font-medium">{timeLabel(item.startTime)}</span>}
+                  {item.category === "reduced_hours" ? (
+                    <span className="mr-1 font-medium">{timeRange(item)}</span>
+                  ) : (
+                    !item.allDay && item.startTime && <span className="mr-1 font-medium">{timeLabel(item.startTime)}</span>
+                  )}
                   {item.title}
                 </button>
               ))}

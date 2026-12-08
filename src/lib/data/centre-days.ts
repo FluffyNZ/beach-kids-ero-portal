@@ -39,7 +39,7 @@ export async function getCentreDays(
     endInclusive,
     publicHolidays: getNzPublicHolidaysInRange(start, addDays(endInclusive, 1)),
     christmas: { lastDayOpen: s?.christmas_closure_start ?? null, reopening: s?.christmas_reopening_date ?? null },
-    closures: events.ok ? events.events.filter((e) => e.category === "closure") : [],
+    closures: events.ok ? events.events.filter((e) => e.category === "closure" || e.category === "reduced_hours") : [],
   });
   return { days, complete: events.ok && !settings.error };
 }

@@ -5,6 +5,9 @@
 //     date it covers. A closure with times is a reduced-hours day: the
 //     centre is closed between those times (no end time = closed from the
 //     start time to the end of the day).
+//   - Calendar → Reduced hours events: the opening hours (start–end time)
+//     for every date they cover, e.g. 8:30am–2:30pm; the centre is closed
+//     the rest of each of those days.
 //   - Settings → Christmas closure (last day open / reopening date): the
 //     days in between are closed. A Calendar closure overlapping it wins,
 //     same as on the Calendar.
@@ -27,6 +30,8 @@ export type CentreDay =
     };
 
 export type CentreClosureRecord = {
+  /** "reduced_hours" records hold opening hours; anything else is a closure. */
+  category?: string;
   title: string;
   start_date: string;
   end_date: string;
@@ -61,14 +66,16 @@ export function buildCentreDays(input: {
     const existing = days[date];
     days[date] = {
       state: "reduced",
-      reason: existing?.state === "reduced" ? `${existing.reason}; ${reason}` : reason,
+      reason: existing?.state === "reduced" && existing.reason !== reason ? `${existing.reason}; ${reason}` : reason,
       closed: [...(existing?.state === "reduced" ? existing.closed : []), { from, to }].sort((a, b) => a.from.localeCompare(b.from)),
     };
   };
 
   // Calendar closures first, so a full closure always wins over a part day.
-  const allDay = input.closures.filter((c) => c.all_day || !hhmm(c.start_time));
-  const timed = input.closures.filter((c) => !(c.all_day || !hhmm(c.start_time)));
+  const reducedHours = input.closures.filter((c) => c.category === "reduced_hours");
+  const closureRecords = input.closures.filter((c) => c.category !== "reduced_hours");
+  const allDay = closureRecords.filter((c) => c.all_day || !hhmm(c.start_time));
+  const timed = closureRecords.filter((c) => !(c.all_day || !hhmm(c.start_time)));
   for (const c of allDay) for (let d = c.start_date; d <= c.end_date; d = addDays(d, 1)) close(d, c.title);
 
   // The Christmas break from Settings, unless a Calendar closure already covers it.
@@ -76,7 +83,7 @@ export function buildCentreDays(input: {
   if (lastDayOpen && reopening) {
     const from = addDays(lastDayOpen, 1);
     const to = addDays(reopening, -1);
-    const covered = input.closures.some((c) => c.start_date <= to && c.end_date >= from);
+    const covered = closureRecords.some((c) => c.start_date <= to && c.end_date >= from);
     if (!covered) for (let d = from; d <= to; d = addDays(d, 1)) if (!days[d]) close(d, "Christmas break");
   }
 
@@ -95,6 +102,17 @@ export function buildCentreDays(input: {
       if (d === c.start_date) reduce(d, c.title, startTime, DAY_END);
       else if (d === c.end_date && endTime) reduce(d, c.title, DAY_START, endTime);
       else close(d, c.title);
+    }
+  }
+
+  // Reduced hours: open only between the times, on every date covered.
+  for (const c of reducedHours) {
+    const opens = hhmm(c.start_time);
+    const closes = hhmm(c.end_time);
+    if (!opens || !closes || closes <= opens) continue;
+    for (let d = c.start_date; d <= c.end_date; d = addDays(d, 1)) {
+      reduce(d, c.title, DAY_START, opens);
+      reduce(d, c.title, closes, DAY_END);
     }
   }
   return days;
@@ -160,12 +178,13 @@ export function clock(t: string): string {
   return m === 0 ? `${h12}${suffix}` : `${h12}:${String(m).padStart(2, "0")}${suffix}`;
 }
 
-/** Plain wording for a reduced day: "Open until 12:30pm", "Opens 10am",
- * or "Closed 11am–1pm". */
+/** Plain wording for a reduced day: "Open 8:30am–2:30pm", "Open until
+ * 12:30pm", "Opens 10am", or "Closed 11am–1pm". */
 export function reducedHoursLabel(day: Extract<CentreDay, { state: "reduced" }>): string {
   const open = openIntervals(day);
   if (open.length === 1 && open[0].from === DAY_START) return `Open until ${clock(open[0].to)}`;
   if (open.length === 1 && open[0].to === DAY_END) return `Opens ${clock(open[0].from)}`;
+  if (open.length === 1) return `Open ${clock(open[0].from)}–${clock(open[0].to)}`;
   return `Closed ${day.closed.map((c) => `${clock(c.from)}–${c.to === DAY_END ? "close" : clock(c.to)}`).join(", ")}`;
 }
 

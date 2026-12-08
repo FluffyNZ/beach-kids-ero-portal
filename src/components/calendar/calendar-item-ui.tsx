@@ -7,6 +7,7 @@ import type { CalendarItem } from "@/lib/calendar/types";
  * then timed items by start time. */
 const PRIORITY: Record<CalendarCategory, number> = {
   closure: 0,
+  reduced_hours: 0.5,
   public_holiday: 1,
   // Notes come straight after closures and holidays so they aren't hidden
   // behind "+ more" on a busy day.
@@ -31,7 +32,9 @@ export function sortForDay(items: CalendarItem[]): CalendarItem[] {
   );
 }
 
-export function timeRange(item: Pick<CalendarItem, "allDay" | "startTime" | "endTime">): string {
+export function timeRange(item: Pick<CalendarItem, "allDay" | "startTime" | "endTime"> & { category?: CalendarCategory }): string {
+  // Reduced hours store the opening hours themselves.
+  if (item.category === "reduced_hours" && item.startTime && item.endTime) return `Open ${timeLabel(item.startTime)}–${timeLabel(item.endTime)}`;
   if (item.allDay || !item.startTime) return "All day";
   return item.endTime ? `${timeLabel(item.startTime)}–${timeLabel(item.endTime)}` : timeLabel(item.startTime);
 }

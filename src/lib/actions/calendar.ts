@@ -219,6 +219,7 @@ function toRow(input: CentreEventInput) {
 
 function friendlyDbError(message: string): string {
   if (/relation .*centre_events.* does not exist|could not find the table .*centre_events/i.test(message)) return "Centre events need migration 0067 to be run in Supabase first.";
+  if (/centre_events_category_valid|centre_events_reduced_hours_times/.test(message)) return "Reduced hours need migration 0074 to be run in Supabase first.";
   if (/centre_events_times_valid/.test(message)) return "Check the times: a timed event needs a start time, and the end must be after the start.";
   if (/centre_events_dates_valid/.test(message)) return "The end date can't be before the start date.";
   return `Couldn't save the event: ${message}`;

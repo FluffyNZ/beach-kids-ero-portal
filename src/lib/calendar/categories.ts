@@ -5,6 +5,7 @@
 export type CalendarCategory =
   | "centre_event"
   | "closure"
+  | "reduced_hours"
   | "excursion"
   | "meeting"
   | "other"
@@ -16,11 +17,16 @@ export type CalendarCategory =
   | "note";
 
 /** Categories a person can choose for a centre event (centre_events.category). */
-export type CentreEventCategory = "event" | "closure" | "excursion" | "meeting" | "other";
+export type CentreEventCategory = "event" | "closure" | "reduced_hours" | "excursion" | "meeting" | "other";
 
 export const CENTRE_EVENT_CATEGORIES: { value: CentreEventCategory; label: string; hint: string }[] = [
   { value: "event", label: "Centre event", hint: "Something happening at the centre, e.g. a family morning or celebration." },
-  { value: "closure", label: "Centre closure", hint: "A confirmed day or period when Beach Kids is closed. For reduced hours, untick All day and enter the time the centre closes." },
+  { value: "closure", label: "Centre closure", hint: "A confirmed day or period when Beach Kids is closed. To close early on one day, untick All day and enter the time the centre closes. For shorter opening hours, choose Reduced hours." },
+  {
+    value: "reduced_hours",
+    label: "Reduced hours",
+    hint: "Days the centre is open shorter hours, e.g. 8:30am–2:30pm over the holidays. The hours apply to every day selected; fees and Sunblock charts use them.",
+  },
   { value: "excursion", label: "Excursion", hint: "An outing with tamariki away from the centre." },
   { value: "meeting", label: "Staff meeting or training", hint: "Staff-only. Never suggested for social posts." },
   { value: "other", label: "Other", hint: "Anything else. Staff-only — never suggested for social posts." },
@@ -33,6 +39,7 @@ export function categoryOfCentreEvent(c: CentreEventCategory): CalendarCategory 
 export const CATEGORY_LABEL: Record<CalendarCategory, string> = {
   centre_event: "Centre event",
   closure: "Centre closure",
+  reduced_hours: "Reduced hours",
   excursion: "Excursion",
   meeting: "Staff meeting",
   other: "Other",
@@ -50,7 +57,7 @@ export type FilterGroup = "events" | "notes" | "closures" | "meetings" | "holida
 export const FILTER_GROUPS: { key: FilterGroup; label: string; categories: CalendarCategory[] }[] = [
   { key: "events", label: "Centre events", categories: ["centre_event", "excursion", "other"] },
   { key: "notes", label: "Notes", categories: ["note"] },
-  { key: "closures", label: "Closures", categories: ["closure"] },
+  { key: "closures", label: "Closures & hours", categories: ["closure", "reduced_hours"] },
   { key: "holidays", label: "Public holidays", categories: ["public_holiday"] },
   { key: "meetings", label: "Staff meetings", categories: ["meeting"] },
   { key: "leave", label: "Staff leave", categories: ["staff_leave"] },
@@ -69,6 +76,7 @@ export function groupOf(category: CalendarCategory): FilterGroup {
 export const CATEGORY_STYLE: Record<CalendarCategory, { chip: string; dot: string }> = {
   centre_event: { chip: "bg-lilac-100 border-l-lilac-600", dot: "bg-lilac-600" },
   closure: { chip: "bg-rose-100 border-l-rose-600", dot: "bg-rose-600" },
+  reduced_hours: { chip: "bg-rose-50 border-l-rose-400", dot: "bg-rose-400" },
   excursion: { chip: "bg-sky-100 border-l-sky-600", dot: "bg-sky-600" },
   meeting: { chip: "bg-slate-100 border-l-slate-500", dot: "bg-slate-500" },
   other: { chip: "bg-stone-100 border-l-stone-500", dot: "bg-stone-500" },
