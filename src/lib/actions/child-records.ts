@@ -1,0 +1,626 @@
+"use server";
+
+import { randomUUID } from "crypto";
+import { revalidatePath } from "next/cache";
+import { createClient } from "@/lib/supabase/server";
+import { getCurrentProfile } from "@/lib/data/profiles";
+import { isEceEligible } from "@/lib/constants";
+import { getCurrentAge } from "@/lib/age";
+import { nzTodayDateString } from "@/lib/utils";
+import {
+  cleanList,
+  feeEffectOfDob,
+  isIsoDate,
+  nextDecisions,
+  PURPOSE_KEYS,
+  type AllergyStatus,
+  type PermissionDecision,
+  type PermissionState,
+  type RestrictionKind,
+} from "@/lib/children/records";
+
+// Saving a child's enrolment record. Every section saves on its own, so
+// incomplete details can be saved and finished later. Rules that matter
+// for safety are checked here as well as in the database (migration 0084).
+
+export type Result<T = {}> = ({ ok: true } & T) | { ok: false; error: string };
+
+const RECORD_BUCKET = "child-records";
+
+function text(v: unknown, max = 2000): string | null {
+  const t = String(v ?? "").trim();
+  return t ? t.slice(0, max) : null;
+}
+
+async function who() {
+  const profile = await getCurrentProfile();
+  return { userId: profile?.id ?? null, isAdmin: profile?.role === "admin", name: profile?.full_name ?? null };
+}
+
+function refresh(childId: string) {
+  revalidatePath(`/children/${childId}`);
+  revalidatePath(`/children/${childId}/record`);
+  revalidatePath("/children");
+  revalidatePath("/children/pickup");
+  revalidatePath("/children/contacts");
+  revalidatePath("/staffroom");
+}
+
+async function childExists(childId: string): Promise<{ id: string; date_of_birth: string | null; age_years: number | null; bill_payer_id: string | null } | null> {
+  if (!/^[0-9a-f-]{36}$/i.test(childId)) return null;
+  const { data } = await createClient().from("children").select("id, date_of_birth, age_years, bill_payer_id").eq("id", childId).maybeSingle();
+  return (data as any) ?? null;
+}
+
+// ---------------------------------------------------------------------------
+// 1. Child details (also used by Add child)
+// ---------------------------------------------------------------------------
+
+export type ChildDetailsInput = {
+  full_name: string;
+  preferred_name?: string | null;
+  date_of_birth?: string | null;
+  gender?: string | null;
+  residential_address?: string | null;
+  ethnicities?: string[];
+  home_languages?: string[];
+};
+
+function detailsRow(input: ChildDetailsInput): Result<{ row: Record<string, unknown> }> {
+  const full_name = String(input.full_name ?? "").replace(/\s+/g, " ").trim();
+  if (!full_name) return { ok: false, error: "Enter the child's full name." };
+  if (full_name.length > 120) return { ok: false, error: "That name looks too long." };
+  const dob = text(input.date_of_birth);
+  if (dob && !isIsoDate(dob)) return { ok: false, error: "Check the date of birth." };
+  const today = nzTodayDateString();
+  if (dob && dob > today) return { ok: false, error: "The date of birth can't be in the future." };
+  if (dob && dob < "2010-01-01") return { ok: false, error: "Check the date of birth — that's more than 15 years ago." };
+  return {
+    ok: true,
+    row: {
+      full_name,
+      preferred_name: text(input.preferred_name, 80),
+      date_of_birth: dob,
+      gender: text(input.gender, 40),
+      residential_address: text(input.residential_address, 300),
+      ethnicities: cleanList(input.ethnicities ?? []),
+      home_languages: cleanList(input.home_languages ?? []),
+    },
+  };
+}
+
+export type SaveDetailsResult = Result<{ childId: string }> | { ok: false; error: string; feeChange: { before: boolean; after: boolean } };
+
+/** Saves section 1. Adding or changing a date of birth that would change
+ * the child's fees (20 Hours ECE from age 3) is refused until it's
+ * confirmed — fees never change silently. */
+export async function saveChildDetails(childId: string, input: ChildDetailsInput, opts: { confirmFeeChange?: boolean } = {}): Promise<SaveDetailsResult> {
+  const current = await childExists(childId);
+  if (!current) return { ok: false, error: "Child not found." };
+  const built = detailsRow(input);
+  if (!built.ok) return built;
+  const dob = built.row.date_of_birth as string | null;
+  const effect = feeEffectOfDob(current, dob, nzTodayDateString());
+  if (effect.changes && !opts.confirmFeeChange) {
+    return {
+      ok: false,
+      error: effect.after
+        ? "With this date of birth the child is 3 or older, so 20 Hours ECE would start applying to their fees."
+        : "With this date of birth the child is under 3, so 20 Hours ECE would stop applying to their fees.",
+      feeChange: { before: effect.before, after: effect.after },
+    };
+  }
+  const row: Record<string, unknown> = { ...built.row };
+  if (effect.changes) row.twenty_hours_ece = effect.after;
+  const { error } = await (createClient().from("children") as any).update(row).eq("id", childId);
+  if (error) return { ok: false, error: `Couldn't save: ${error.message}` };
+  refresh(childId);
+  return { ok: true, childId };
+}
+
+export type NewChildInput = ChildDetailsInput & {
+  /** Only when there's no date of birth yet (keeps fees working). */
+  age_years?: number | null;
+  age_months?: number | null;
+  room_id?: string | null;
+  start_date?: string | null;
+  bill_payer_name?: string | null;
+  special_weekly_override?: number | null;
+};
+
+/** Add child: creates the record from whatever has been filled in (only
+ * the name is required); the rest of the record is completed afterwards. */
+export async function createChildRecord(input: NewChildInput): Promise<Result<{ childId: string }>> {
+  const built = detailsRow(input);
+  if (!built.ok) return built;
+  const supabase = createClient();
+  const { userId } = await who();
+  const today = nzTodayDateString();
+  const dob = built.row.date_of_birth as string | null;
+
+  let ageYears: number | null = null;
+  let ageMonths: number | null = null;
+  if (dob) {
+    const a = getCurrentAge(dob, new Date(`${today}T12:00:00Z`));
+    ageYears = a?.years ?? null;
+    ageMonths = a?.months ?? null;
+  } else {
+    const y = input.age_years;
+    const m = input.age_months;
+    if (y !== null && y !== undefined && (!Number.isInteger(y) || y < 0 || y > 8)) return { ok: false, error: "Check the age in years." };
+    if (m !== null && m !== undefined && (!Number.isInteger(m) || m < 0 || m > 11)) return { ok: false, error: "Check the age in months (0–11)." };
+    ageYears = y ?? null;
+    ageMonths = m ?? null;
+  }
+  const start = text(input.start_date);
+  if (start && !isIsoDate(start)) return { ok: false, error: "Check the start date." };
+  const override = input.special_weekly_override;
+  if (override !== null && override !== undefined && (!Number.isFinite(override) || override < 0)) return { ok: false, error: "Check the special weekly rate." };
+
+  // Same bill-payer matching as before: an exact existing name links to
+  // them (siblings), anything else creates a new bill payer.
+  let billPayerId: string | null = null;
+  const bpName = text(input.bill_payer_name, 120);
+  if (bpName) {
+    const { data: existing } = await supabase.from("bill_payers").select("id").eq("full_name", bpName).maybeSingle();
+    if (existing) billPayerId = (existing as any).id;
+    else {
+      const { data: created, error } = await supabase.from("bill_payers").insert({ full_name: bpName, created_by: userId } as any).select("id").single();
+      if (error || !created) return { ok: false, error: `Couldn't save the bill payer: ${error?.message ?? "unknown error"}` };
+      billPayerId = created.id;
+    }
+  }
+
+  const { data: row, error } = await supabase
+    .from("children")
+    .insert({
+      ...built.row,
+      age_years: ageYears,
+      age_months: ageMonths,
+      age_as_of: ageYears !== null || ageMonths !== null ? today : null,
+      twenty_hours_ece: isEceEligible(ageYears),
+      room_id: text(input.room_id),
+      start_date: start,
+      bill_payer_id: billPayerId,
+      special_weekly_override: override ?? null,
+      status: "active",
+      created_by: userId,
+    } as any)
+    .select("id")
+    .single();
+  if (error || !row) return { ok: false, error: `Couldn't add the child: ${error?.message ?? "unknown error"}` };
+  refresh(row.id);
+  return { ok: true, childId: row.id };
+}
+
+// ---------------------------------------------------------------------------
+// 2. Whānau and contacts
+// ---------------------------------------------------------------------------
+
+export type ContactInput = {
+  full_name: string;
+  relationship?: string | null;
+  phone?: string | null;
+  alt_phone?: string | null;
+  email?: string | null;
+  call_priority?: number | null;
+  is_parent_guardian?: boolean;
+  is_emergency_contact?: boolean;
+  can_pick_up?: boolean;
+  notes?: string | null;
+};
+
+function contactRow(input: ContactInput): Result<{ row: Record<string, unknown> }> {
+  const full_name = String(input.full_name ?? "").replace(/\s+/g, " ").trim();
+  if (!full_name) return { ok: false, error: "Enter the contact's name." };
+  if (full_name.length > 120) return { ok: false, error: "That name looks too long." };
+  const phone = text(input.phone, 40);
+  const alt = text(input.alt_phone, 40);
+  const email = text(input.email, 200);
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, error: "Check the email address." };
+  const p = input.call_priority;
+  if (p !== null && p !== undefined && (!Number.isInteger(p) || p < 1 || p > 20)) return { ok: false, error: "Call priority is a number from 1 (call first) to 20." };
+  return {
+    ok: true,
+    row: {
+      full_name,
+      relationship: text(input.relationship, 60),
+      phone,
+      alt_phone: alt,
+      email,
+      call_priority: p ?? null,
+      is_parent_guardian: Boolean(input.is_parent_guardian),
+      is_emergency_contact: Boolean(input.is_emergency_contact),
+      can_pick_up: Boolean(input.can_pick_up),
+      notes: text(input.notes, 500),
+    },
+  };
+}
+
+/** Adds or updates one contact for this child only. A shared person's
+ * name, phone and email are kept in step across siblings; their roles here
+ * (guardian, emergency, may collect, priority) are only ever this child's. */
+export async function saveContact(childId: string, contactId: string | null, input: ContactInput): Promise<Result<{ contactId: string }>> {
+  if (!(await childExists(childId))) return { ok: false, error: "Child not found." };
+  const built = contactRow(input);
+  if (!built.ok) return built;
+  const supabase = createClient();
+  const { userId } = await who();
+
+  if (contactId) {
+    const { data: existing } = await supabase.from("child_contacts").select("id, child_id, person_id, forbidden_access").eq("id", contactId).maybeSingle();
+    const ex = existing as any;
+    if (!ex || ex.child_id !== childId) return { ok: false, error: "Contact not found." };
+    if (ex.forbidden_access && built.row.can_pick_up) {
+      return { ok: false, error: "This person is marked “no access” for this child, so they can't also be cleared to collect. Change that in Access and collection restrictions first." };
+    }
+    const row = { ...built.row };
+    if (ex.forbidden_access) row.is_emergency_contact = false;
+    const { error } = await (supabase.from("child_contacts") as any).update(row).eq("id", contactId);
+    if (error) return { ok: false, error: `Couldn't save: ${error.message}` };
+    if (ex.person_id) {
+      // Keep the shared details the same for every child they're linked to.
+      await (supabase.from("whanau_people") as any)
+        .update({ full_name: row.full_name, phone: row.phone, alt_phone: row.alt_phone, email: row.email })
+        .eq("id", ex.person_id);
+      // (The database trigger does this too.) Only who they are — never
+      // their roles for the other child.
+      await (supabase.from("child_contacts") as any)
+        .update({ full_name: row.full_name, phone: row.phone, alt_phone: row.alt_phone, email: row.email })
+        .eq("person_id", ex.person_id)
+        .neq("id", contactId);
+    }
+    refresh(childId);
+    return { ok: true, contactId };
+  }
+
+  const { data: created, error } = await supabase
+    .from("child_contacts")
+    .insert({ ...built.row, child_id: childId, is_primary_caregiver: false, conditional_access: false, forbidden_access: false, created_by: userId } as any)
+    .select("id")
+    .single();
+  if (error || !created) return { ok: false, error: `Couldn't add the contact: ${error?.message ?? "unknown error"}` };
+  refresh(childId);
+  return { ok: true, contactId: created.id };
+}
+
+export async function removeContact(childId: string, contactId: string): Promise<Result> {
+  const supabase = createClient();
+  const { data: existing } = await supabase.from("child_contacts").select("id, child_id").eq("id", contactId).maybeSingle();
+  if (!existing || (existing as any).child_id !== childId) return { ok: false, error: "Contact not found." };
+  const { error } = await supabase.from("child_contacts").delete().eq("id", contactId);
+  if (error) return { ok: false, error: `Couldn't remove: ${error.message}` };
+  refresh(childId);
+  return { ok: true };
+}
+
+/** Links a contact already recorded for a sibling. Copies who they are
+ * (name, relationship, phone, email) and links the two records so those
+ * stay in step — but none of their roles or permissions: they start with
+ * no authorisation for this child. */
+export async function linkFamilyContact(childId: string, sourceContactId: string): Promise<Result<{ contactId: string }>> {
+  if (!(await childExists(childId))) return { ok: false, error: "Child not found." };
+  const supabase = createClient();
+  const { userId } = await who();
+  const { data: src } = await supabase.from("child_contacts").select("id, child_id, full_name, relationship, phone, alt_phone, email, person_id, forbidden_access").eq("id", sourceContactId).maybeSingle();
+  const s = src as any;
+  if (!s || s.child_id === childId) return { ok: false, error: "That contact wasn't found." };
+  if (s.forbidden_access) return { ok: false, error: "That person is marked “no access” for the sibling, so they can't be linked." };
+
+  let personId: string | null = s.person_id;
+  if (!personId) {
+    const { data: person, error } = await supabase
+      .from("whanau_people")
+      .insert({ full_name: s.full_name, phone: s.phone, alt_phone: s.alt_phone, email: s.email, created_by: userId } as any)
+      .select("id")
+      .single();
+    if (error || !person) return { ok: false, error: `Couldn't link: ${error?.message ?? "unknown error"}` };
+    personId = person.id;
+    await (supabase.from("child_contacts") as any).update({ person_id: personId }).eq("id", s.id);
+  }
+  const { data: already } = await supabase.from("child_contacts").select("id").eq("child_id", childId).eq("person_id", personId).maybeSingle();
+  if (already) return { ok: false, error: `${s.full_name} is already linked to this child.` };
+
+  const { data: created, error } = await supabase
+    .from("child_contacts")
+    .insert({
+      child_id: childId,
+      person_id: personId,
+      full_name: s.full_name,
+      relationship: s.relationship,
+      phone: s.phone,
+      alt_phone: s.alt_phone,
+      email: s.email,
+      // Nothing is authorised for this child until someone says so.
+      is_parent_guardian: false,
+      is_primary_caregiver: false,
+      is_emergency_contact: false,
+      can_pick_up: false,
+      conditional_access: false,
+      forbidden_access: false,
+      call_priority: null,
+      created_by: userId,
+    } as any)
+    .select("id")
+    .single();
+  if (error || !created) return { ok: false, error: `Couldn't link: ${error?.message ?? "unknown error"}` };
+  refresh(childId);
+  refresh(s.child_id);
+  return { ok: true, contactId: created.id };
+}
+
+// ---------------------------------------------------------------------------
+// 3. Health and allergies
+// ---------------------------------------------------------------------------
+
+export async function setAllergyStatus(childId: string, status: AllergyStatus): Promise<Result> {
+  if (!["not_confirmed", "none_known", "recorded"].includes(status)) return { ok: false, error: "Choose an allergy status." };
+  const supabase = createClient();
+  const { userId } = await who();
+  const { data: list } = await supabase.from("child_allergies").select("id").eq("child_id", childId);
+  const count = (list ?? []).length;
+  if (status !== "recorded" && count > 0) return { ok: false, error: "This child still has allergies listed. Remove them first." };
+  if (status === "recorded" && count === 0) return { ok: false, error: "Add the allergy below — the status changes to “Allergies recorded” when you save it." };
+  const { error } = await (supabase.from("children") as any)
+    .update({ allergy_status: status, allergy_status_updated_at: new Date().toISOString(), allergy_status_updated_by: userId })
+    .eq("id", childId);
+  if (error) return { ok: false, error: `Couldn't save: ${error.message}` };
+  refresh(childId);
+  return { ok: true };
+}
+
+export type AllergyInput = {
+  allergen: string;
+  known_reaction?: string | null;
+  instructions?: string | null;
+  instructions_source?: "whanau" | "care_plan" | "both" | null;
+  plan_location?: string | null;
+  medication_location?: string | null;
+};
+
+export async function saveAllergy(childId: string, allergyId: string | null, input: AllergyInput): Promise<Result<{ allergyId: string }>> {
+  if (!(await childExists(childId))) return { ok: false, error: "Child not found." };
+  const allergen = text(input.allergen, 120);
+  if (!allergen) return { ok: false, error: "Enter what the child is allergic to." };
+  const src = input.instructions_source ?? null;
+  if (src && !["whanau", "care_plan", "both"].includes(src)) return { ok: false, error: "Choose where the instructions came from." };
+  const supabase = createClient();
+  const { userId } = await who();
+  const row = {
+    allergen,
+    known_reaction: text(input.known_reaction, 500),
+    instructions: text(input.instructions, 2000),
+    instructions_source: src,
+    plan_location: text(input.plan_location, 200),
+    medication_location: text(input.medication_location, 200),
+    updated_by: userId,
+  };
+  if (allergyId) {
+    const { data, error } = await (supabase.from("child_allergies") as any).update(row).eq("id", allergyId).eq("child_id", childId).select("id");
+    if (error) return { ok: false, error: `Couldn't save: ${error.message}` };
+    if (!data?.length) return { ok: false, error: "Allergy not found." };
+    refresh(childId);
+    return { ok: true, allergyId };
+  }
+  const { data: created, error } = await supabase.from("child_allergies").insert({ ...row, child_id: childId, created_by: userId } as any).select("id").single();
+  if (error || !created) return { ok: false, error: `Couldn't save: ${error?.message ?? "unknown error"}` };
+  // The database does this too (trigger); done here so it's never missed.
+  await (supabase.from("children") as any)
+    .update({ allergy_status: "recorded", allergy_status_updated_at: new Date().toISOString(), allergy_status_updated_by: userId })
+    .eq("id", childId)
+    .neq("allergy_status", "recorded");
+  refresh(childId);
+  return { ok: true, allergyId: created.id };
+}
+
+export async function removeAllergy(childId: string, allergyId: string): Promise<Result> {
+  const supabase = createClient();
+  const { data, error } = await supabase.from("child_allergies").delete().eq("id", allergyId).eq("child_id", childId).select("id");
+  if (error) return { ok: false, error: `Couldn't remove: ${error.message}` };
+  if (!data?.length) return { ok: false, error: "Allergy not found." };
+  const { data: left } = await supabase.from("child_allergies").select("id").eq("child_id", childId);
+  if ((left ?? []).length === 0) {
+    // Back to "Not yet confirmed" — never silently "No known allergies".
+    await (supabase.from("children") as any).update({ allergy_status: "not_confirmed", allergy_status_updated_at: new Date().toISOString() }).eq("id", childId).eq("allergy_status", "recorded");
+  }
+  refresh(childId);
+  return { ok: true };
+}
+
+export async function saveDietaryPreferences(childId: string, value: string | null): Promise<Result> {
+  const { error } = await (createClient().from("children") as any).update({ dietary_preferences: text(value, 1000) }).eq("id", childId);
+  if (error) return { ok: false, error: `Couldn't save: ${error.message}` };
+  refresh(childId);
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------------------
+// 4. Access and collection restrictions
+// ---------------------------------------------------------------------------
+
+export type RestrictionInput = {
+  person_name: string;
+  contact_id?: string | null;
+  kind: RestrictionKind;
+  restriction_text: string;
+  staff_instructions: string;
+  starts_on?: string | null;
+  ends_on?: string | null;
+  /** Admins only — never shown on lists, the pickup board or printouts. */
+  background_notes?: string | null;
+};
+
+export async function saveRestriction(childId: string, restrictionId: string | null, input: RestrictionInput): Promise<Result<{ restrictionId: string }>> {
+  if (!(await childExists(childId))) return { ok: false, error: "Child not found." };
+  const { userId, isAdmin } = await who();
+  const person_name = text(input.person_name, 120);
+  const restriction_text = text(input.restriction_text, 1000);
+  const staff_instructions = text(input.staff_instructions, 1000);
+  if (!person_name) return { ok: false, error: "Enter the person's name." };
+  if (!["must_not_collect", "no_contact_or_collection", "conditional_only"].includes(input.kind)) return { ok: false, error: "Choose the type of restriction." };
+  if (!restriction_text) return { ok: false, error: "Describe the restriction exactly." };
+  if (!staff_instructions) return { ok: false, error: "Add what staff should do at pickup." };
+  const starts = text(input.starts_on);
+  const ends = text(input.ends_on);
+  if ((starts && !isIsoDate(starts)) || (ends && !isIsoDate(ends))) return { ok: false, error: "Check the dates." };
+  if (starts && ends && ends < starts) return { ok: false, error: "The end date is before the start date." };
+
+  const supabase = createClient();
+  let personId: string | null = null;
+  const contactId = text(input.contact_id);
+  if (contactId) {
+    const { data: c } = await supabase.from("child_contacts").select("id, child_id, person_id").eq("id", contactId).maybeSingle();
+    if (!c || (c as any).child_id !== childId) return { ok: false, error: "That contact isn't on this child's record." };
+    personId = (c as any).person_id;
+  }
+  const row = { person_name, contact_id: contactId, person_id: personId, kind: input.kind, restriction_text, staff_instructions, starts_on: starts, ends_on: ends, updated_by: userId };
+
+  let id = restrictionId;
+  if (id) {
+    const { data, error } = await (supabase.from("child_access_restrictions") as any).update(row).eq("id", id).eq("child_id", childId).select("id");
+    if (error) return { ok: false, error: `Couldn't save: ${error.message}` };
+    if (!data?.length) return { ok: false, error: "Restriction not found." };
+  } else {
+    const { data, error } = await supabase.from("child_access_restrictions").insert({ ...row, child_id: childId, created_by: userId } as any).select("id").single();
+    if (error || !data) return { ok: false, error: `Couldn't save: ${error?.message ?? "unknown error"}` };
+    id = data.id;
+  }
+  if (isAdmin && input.background_notes !== undefined) {
+    await supabase
+      .from("child_access_restriction_private")
+      .upsert({ restriction_id: id, background_notes: text(input.background_notes, 4000), updated_by: userId } as any, { onConflict: "restriction_id" });
+  }
+  refresh(childId);
+  return { ok: true, restrictionId: id! };
+}
+
+/** Ends a restriction (kept on record, no longer applied). */
+export async function archiveRestriction(childId: string, restrictionId: string): Promise<Result> {
+  const { userId } = await who();
+  const { data, error } = await (createClient().from("child_access_restrictions") as any)
+    .update({ archived_at: new Date().toISOString(), updated_by: userId })
+    .eq("id", restrictionId)
+    .eq("child_id", childId)
+    .select("id");
+  if (error) return { ok: false, error: `Couldn't end it: ${error.message}` };
+  if (!data?.length) return { ok: false, error: "Restriction not found." };
+  refresh(childId);
+  return { ok: true };
+}
+
+const DOC_TYPES = new Set(["application/pdf", "image/jpeg", "image/png", "image/webp"]);
+
+/** Supporting document (e.g. a court order) — admins only, private bucket. */
+export async function uploadRestrictionDocument(childId: string, restrictionId: string, formData: FormData): Promise<Result> {
+  const { userId, isAdmin } = await who();
+  if (!isAdmin) return { ok: false, error: "Only an admin can add documents to a restriction." };
+  const file = formData.get("file");
+  if (!(file instanceof File) || file.size === 0) return { ok: false, error: "Choose a file." };
+  if (!DOC_TYPES.has(file.type)) return { ok: false, error: "Use a PDF or a photo (JPG, PNG or WebP)." };
+  if (file.size > 15_000_000) return { ok: false, error: "That file is over 15 MB." };
+  const supabase = createClient();
+  const { data: r } = await supabase.from("child_access_restrictions").select("id, child_id").eq("id", restrictionId).maybeSingle();
+  if (!r || (r as any).child_id !== childId) return { ok: false, error: "Restriction not found." };
+  const path = `restrictions/${childId}/${restrictionId}/${randomUUID()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+  const { error: up } = await supabase.storage.from(RECORD_BUCKET).upload(path, file, { contentType: file.type, upsert: false });
+  if (up) return { ok: false, error: `Upload failed: ${up.message}` };
+  const { data: prev } = await supabase.from("child_access_restriction_private").select("document_storage_path").eq("restriction_id", restrictionId).maybeSingle();
+  const { error } = await supabase
+    .from("child_access_restriction_private")
+    .upsert({ restriction_id: restrictionId, document_storage_path: path, document_name: file.name.slice(0, 200), updated_by: userId } as any, { onConflict: "restriction_id" });
+  if (error) {
+    await supabase.storage.from(RECORD_BUCKET).remove([path]);
+    return { ok: false, error: `Couldn't save: ${error.message}` };
+  }
+  const old = (prev as any)?.document_storage_path;
+  if (old && old !== path) await supabase.storage.from(RECORD_BUCKET).remove([old]);
+  refresh(childId);
+  return { ok: true };
+}
+
+export async function restrictionDocumentLink(childId: string, restrictionId: string): Promise<Result<{ url: string }>> {
+  const { isAdmin } = await who();
+  if (!isAdmin) return { ok: false, error: "Only an admin can open restriction documents." };
+  const supabase = createClient();
+  const { data: r } = await supabase.from("child_access_restrictions").select("child_id").eq("id", restrictionId).maybeSingle();
+  if (!r || (r as any).child_id !== childId) return { ok: false, error: "Restriction not found." };
+  const { data: p } = await supabase.from("child_access_restriction_private").select("document_storage_path").eq("restriction_id", restrictionId).maybeSingle();
+  const path = (p as any)?.document_storage_path;
+  if (!path) return { ok: false, error: "No document." };
+  const { data, error } = await supabase.storage.from(RECORD_BUCKET).createSignedUrl(path, 120);
+  if (error || !data) return { ok: false, error: "Couldn't open the document." };
+  return { ok: true, url: data.signedUrl };
+}
+
+// ---------------------------------------------------------------------------
+// 5. Permissions
+// ---------------------------------------------------------------------------
+
+export type PermissionInput = {
+  purpose: string;
+  decision: PermissionDecision;
+  given_by: string;
+  given_by_contact_id?: string | null;
+  decided_on: string;
+  evidence_reference: string;
+  notes?: string | null;
+};
+
+/** Records a new decision for one purpose. History is never edited: a
+ * change of mind is a new entry (e.g. Withdrawn). */
+export async function recordPermission(childId: string, input: PermissionInput): Promise<Result<{ state: PermissionState }>> {
+  if (!(await childExists(childId))) return { ok: false, error: "Child not found." };
+  if (!(PURPOSE_KEYS as readonly string[]).includes(input.purpose)) return { ok: false, error: "Unknown permission." };
+  if (!["granted", "declined", "withdrawn"].includes(input.decision)) return { ok: false, error: "Choose Granted, Declined or Withdrawn." };
+  const given_by = text(input.given_by, 120);
+  if (!given_by) return { ok: false, error: "Who gave this decision?" };
+  const evidence = text(input.evidence_reference, 300);
+  if (!evidence) return { ok: false, error: "Add a reference to the signed form, email or other evidence." };
+  if (!isIsoDate(input.decided_on)) return { ok: false, error: "Check the date of the decision." };
+  if (input.decided_on > nzTodayDateString()) return { ok: false, error: "The decision date can't be in the future." };
+
+  const supabase = createClient();
+  const { userId } = await who();
+  const { data: prev } = await supabase.from("child_permission_events").select("decision, seq").eq("child_id", childId).eq("purpose", input.purpose);
+  const latest = ((prev ?? []) as any[]).sort((a, b) => Number(b.seq) - Number(a.seq))[0];
+  const state: PermissionState = latest?.decision ?? "not_recorded";
+  if (!nextDecisions(state).includes(input.decision)) {
+    return { ok: false, error: input.decision === "withdrawn" ? "Only a current grant can be withdrawn." : "That decision is already recorded." };
+  }
+  const contactId = text(input.given_by_contact_id);
+  if (contactId) {
+    const { data: c } = await supabase.from("child_contacts").select("child_id").eq("id", contactId).maybeSingle();
+    if (!c || (c as any).child_id !== childId) return { ok: false, error: "That contact isn't on this child's record." };
+  }
+  const { error } = await supabase.from("child_permission_events").insert({
+    child_id: childId,
+    purpose: input.purpose,
+    decision: input.decision,
+    given_by,
+    given_by_contact_id: contactId,
+    decided_on: input.decided_on,
+    evidence_reference: evidence,
+    notes: text(input.notes, 1000),
+    entered_by: userId,
+  } as any);
+  if (error) return { ok: false, error: `Couldn't save: ${error.message}` };
+  refresh(childId);
+  revalidatePath("/marketing");
+  return { ok: true, state: input.decision };
+}
+
+/** Admins: replace the placeholder wording with Beach Kids' own enrolment
+ * wording, and say who will see images. */
+export async function savePurposeWording(key: string, input: { enrolment_wording: string; who_sees: string | null; confirmed: boolean }): Promise<Result> {
+  const { userId, isAdmin } = await who();
+  if (!isAdmin) return { ok: false, error: "Only an admin can change permission wording." };
+  if (!(PURPOSE_KEYS as readonly string[]).includes(key)) return { ok: false, error: "Unknown permission." };
+  const wording = text(input.enrolment_wording, 2000);
+  if (!wording) return { ok: false, error: "Enter the wording." };
+  const { error } = await (createClient().from("child_permission_purposes") as any)
+    .update({ enrolment_wording: wording, who_sees: text(input.who_sees, 500), wording_confirmed: Boolean(input.confirmed), updated_at: new Date().toISOString(), updated_by: userId })
+    .eq("key", key);
+  if (error) return { ok: false, error: `Couldn't save: ${error.message}` };
+  revalidatePath("/children");
+  return { ok: true };
+}

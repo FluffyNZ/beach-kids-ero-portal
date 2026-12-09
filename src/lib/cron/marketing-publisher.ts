@@ -1,6 +1,7 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { decryptToken } from "@/lib/marketing/token-crypto";
+import { marketingConsentFor } from "@/lib/data/child-records";
 import {
   publishFacebookPhoto,
   publishFacebookVideo,
@@ -65,8 +66,13 @@ async function loadPost(supabase: Admin, postId: string): Promise<{ post: Market
     tags = (t ?? []) as MarketingPostMediaChildRow[];
     const ids = tags.map((x) => x.child_id).filter(Boolean) as string[];
     if (ids.length) {
-      const { data: c } = await supabase.from("children").select("id, full_name, marketing_photo_consent").in("id", ids);
-      children = new Map<string, { full_name: string; marketing_photo_consent: boolean | null }>((c ?? []).map((x: any) => [x.id as string, x]));
+      // Rechecked at publish time from each child's current "Images on
+      // Facebook" decision — a withdrawal after scheduling stops the post.
+      const { data: c } = await supabase.from("children").select("id, full_name").in("id", ids);
+      const consent = await marketingConsentFor(supabase, ids);
+      children = new Map<string, { full_name: string; marketing_photo_consent: boolean | null }>(
+        (c ?? []).map((x: any) => [x.id as string, { full_name: x.full_name, marketing_photo_consent: consent.get(x.id) ?? null }])
+      );
     }
   }
   const post: MarketingPost = {

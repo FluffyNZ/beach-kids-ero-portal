@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { randomUUID } from "crypto";
 import { createClient } from "@/lib/supabase/server";
+import { marketingConsentFor } from "@/lib/data/child-records";
 import { validateMediaForPlatforms } from "@/lib/marketing/media-validation";
 import { encryptToken, decryptToken } from "@/lib/marketing/token-crypto";
 import { debugToken } from "@/lib/marketing/meta-graph";
@@ -255,8 +256,8 @@ async function recomputeReviewed(postId: string) {
     return;
   }
   const childIds = tags.map((t: any) => t.child_id).filter(Boolean);
-  const { data: kids } = await supabase.from("children").select("id, marketing_photo_consent").in("id", childIds);
-  const ok = new Set<string>((kids ?? []).filter((k: any) => k.marketing_photo_consent === true).map((k: any) => k.id as string));
+  const consent = await marketingConsentFor(supabase, childIds);
+  const ok = new Set<string>(childIds.filter((id: string) => consent.get(id) === true));
   const allGood = tags.every((t: any) => t.consent_confirmed && ok.has(t.child_id));
   await (supabase.from("marketing_posts") as any).update({ photo_permission_reviewed: allGood }).eq("id", postId);
 }
@@ -283,9 +284,8 @@ export async function tagChildOnMedia(mediaId: string, postId: string, childId: 
   const check = await editableStatus(postId);
   if (!check.ok) return check;
   const supabase = createClient();
-  const { data: child } = await supabase.from("children").select("marketing_photo_consent").eq("id", childId).maybeSingle();
-  const consentSource: MarketingMediaConsentSource =
-    child?.marketing_photo_consent === true ? "on_file" : child?.marketing_photo_consent === false ? "declined" : "unknown";
+  const current = (await marketingConsentFor(supabase, [childId])).get(childId) ?? null;
+  const consentSource: MarketingMediaConsentSource = current === true ? "on_file" : current === false ? "declined" : "unknown";
   const { error } = await supabase
     .from("marketing_post_media_children")
     .upsert({ media_id: mediaId, child_id: childId, consent_source: consentSource, consent_confirmed: false } as any, { onConflict: "media_id,child_id" });
@@ -306,15 +306,15 @@ export async function untagChildFromMedia(mediaId: string, childId: string, post
 }
 
 /** Confirms a tagged child can appear in this post. Refused unless the
- * child's profile records public-media permission. */
+ * child's record has a current "Images on Facebook" permission. */
 export async function setMediaChildConsentConfirmed(mediaId: string, childId: string, postId: string, confirmed: boolean): Promise<MarketingActionResult> {
   const check = await editableStatus(postId);
   if (!check.ok) return check;
   const supabase = createClient();
   if (confirmed) {
-    const { data: child } = await supabase.from("children").select("marketing_photo_consent").eq("id", childId).maybeSingle();
-    if (child?.marketing_photo_consent !== true) {
-      return { ok: false, error: "This child's profile doesn't record public-media permission, so they can't be confirmed for a post." };
+    const current = (await marketingConsentFor(supabase, [childId])).get(childId) ?? null;
+    if (current !== true) {
+      return { ok: false, error: "This child's record doesn't have a current “Images on Facebook” permission, so they can't be confirmed for a post." };
     }
   }
   const { error } = await supabase

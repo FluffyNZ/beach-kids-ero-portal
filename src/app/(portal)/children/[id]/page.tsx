@@ -6,6 +6,12 @@ import { getAccidentIllnessRecordsForChild } from "@/lib/data/accident-illness";
 import { getInvoicesForChild } from "@/lib/data/invoices";
 import { getEmailHistoryForChild } from "@/lib/data/email";
 import { getContactsForChild } from "@/lib/data/child-profile";
+import { getChildRecord } from "@/lib/data/child-records";
+import { ChildQuickCards, ToConfirmPanel } from "@/components/children/record/quick-cards";
+import { ContactsSection } from "@/components/children/record/contacts-section";
+import { RestrictionsSection } from "@/components/children/record/restrictions-section";
+import { HealthSection } from "@/components/children/record/health-section";
+import { PermissionsSection } from "@/components/children/record/permissions-section";
 import {
   updateChildDetails,
   updateChildFeeSettings,
@@ -33,7 +39,7 @@ import { nzTodayDateString } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
-const TAB_KEYS = ["overview", "contacts", "bookings", "health", "invoices", "notes"];
+const TAB_KEYS = ["overview", "contacts", "bookings", "health", "permissions", "invoices", "notes"];
 
 export default async function ChildDetailPage({
   params,
@@ -49,12 +55,18 @@ export default async function ChildDetailPage({
   ]);
   if (!child) notFound();
 
-  const [accidents, invoices, emails, contacts] = await Promise.all([
+  const [accidents, invoices, emails, contacts, recordRes] = await Promise.all([
     getAccidentIllnessRecordsForChild(child.id),
     getInvoicesForChild(child.id),
     getEmailHistoryForChild(child.id),
     getContactsForChild(child.id, child.full_name),
+    getChildRecord(child.id),
   ]);
+  const record = recordRes.ok ? recordRes.record : null;
+  const recordHref = `/children/${child.id}/record`;
+  const recordProblem = recordRes.ok ? null : (
+    <p className="rounded-2xl bg-status-attentionBg px-4 py-3 text-sm text-charcoal">{recordRes.error}</p>
+  );
 
   const today = nzTodayDateString();
   const age = childAgeInfo(child, today);
@@ -67,7 +79,17 @@ export default async function ChildDetailPage({
       label: "Overview",
       content: (
         <div className="flex flex-col gap-5">
-          <ChildAlerts child={child} contacts={contacts} />
+          {record ? (
+            <>
+              <ChildQuickCards record={record} recordHref={recordHref} />
+              <ToConfirmPanel items={record.toConfirm} recordHref={recordHref} compact />
+            </>
+          ) : (
+            <>
+              {recordProblem}
+              <ChildAlerts child={child} contacts={contacts} />
+            </>
+          )}
           <ChildOverview
             child={child}
             age={age}
@@ -75,6 +97,7 @@ export default async function ChildDetailPage({
             contacts={contacts}
             accidents={accidents}
             emails={emails}
+            restrictedContactIds={record ? record.pickup.filter((p) => p.restriction).map((p) => p.contact.id) : []}
           />
         </div>
       ),
@@ -82,21 +105,24 @@ export default async function ChildDetailPage({
     {
       key: "contacts",
       label: "Contacts",
-      count: contacts.ok ? contacts.child.contacts.length : undefined,
+      count: record ? record.contacts.length : contacts.ok ? contacts.child.contacts.length : undefined,
       content: (
         <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-          <Panel
-            id="contacts-list"
-            title="Contacts"
-            description="Who can pick up, who to call in an emergency, and anyone who must not have access. Shared with the Contact numbers page and the staff-room tablet."
-            bodyClassName="border-t border-charcoal/10 px-5 py-4"
-          >
-            {contacts.ok ? (
-              <ChildContactsEditor child={contacts.child} />
-            ) : (
-              <p className="text-sm text-charcoal">{contacts.error}</p>
-            )}
-          </Panel>
+          {record ? (
+            <div className="flex flex-col gap-5">
+              <ContactsSection childId={child.id} childName={record.child.preferred_name || child.full_name} contacts={record.contacts} pickup={record.pickup} linkable={record.linkable} billPayer={record.child.bill_payer} />
+              <RestrictionsSection childId={child.id} restrictions={record.restrictions} privateParts={record.restrictionPrivate} contacts={record.contacts} pickup={record.pickup} isAdmin={record.isAdmin} today={record.today} />
+            </div>
+          ) : (
+            <Panel
+              id="contacts-list"
+              title="Contacts"
+              description="Who can pick up, who to call in an emergency, and anyone who must not have access. Shared with the Contact numbers page and the staff-room tablet."
+              bodyClassName="border-t border-charcoal/10 px-5 py-4"
+            >
+              {contacts.ok ? <ChildContactsEditor child={contacts.child} /> : <p className="text-sm text-charcoal">{contacts.error}</p>}
+            </Panel>
+          )}
           <div className="flex flex-col gap-5">
             <Panel
               id="contacts-bill-payer"
@@ -169,14 +195,24 @@ export default async function ChildDetailPage({
       label: "Health",
       count: accidents.length,
       content: (
-        <ChildHealthPanel
-          records={accidents}
-          childId={child.id}
-          usesOwnSunblock={child.uses_own_sunblock}
-          sunblockInstructions={child.sunblock_instructions}
-          marketingPhotoConsent={child.marketing_photo_consent}
-          marketingPhotoConsentNotes={child.marketing_photo_consent_notes}
-        />
+        <div className="flex flex-col gap-5">
+          {record ? <HealthSection childId={child.id} status={record.child.allergy_status} allergies={record.allergies} dietary={record.child.dietary_preferences} /> : recordProblem}
+          <ChildHealthPanel
+            records={accidents}
+            childId={child.id}
+            usesOwnSunblock={child.uses_own_sunblock}
+            sunblockInstructions={child.sunblock_instructions}
+          />
+        </div>
+      ),
+    },
+    {
+      key: "permissions",
+      label: "Permissions",
+      content: record ? (
+        <PermissionsSection childId={child.id} permissions={record.permissions} contacts={record.contacts} isAdmin={record.isAdmin} today={record.today} />
+      ) : (
+        recordProblem
       ),
     },
     {
@@ -253,10 +289,18 @@ export default async function ChildDetailPage({
                 <span aria-hidden="true">·</span>
                 <StatusPill tone={enrolment.tone}>{enrolment.label}</StatusPill>
               </p>
-              {age.estimated && <p className="mt-1 text-xs text-charcoal/70">Age estimated — no date of birth recorded</p>}
+              {age.estimated && <p className="mt-1 text-xs text-charcoal/70">Date of birth not recorded — age estimated</p>}
             </div>
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <Link href={recordHref} className="btn-secondary" data-enrolment-record>
+              Enrolment record
+              {record && record.toConfirm.length > 0 && (
+                <span className="rounded-full bg-status-attention px-1.5 text-[11px] font-semibold text-white" title="Still to confirm">
+                  {record.toConfirm.length}
+                </span>
+              )}
+            </Link>
             <EditProfileButton>
               <EditIcon className="h-4 w-4" />
               Edit profile

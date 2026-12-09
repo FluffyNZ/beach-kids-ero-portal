@@ -37,11 +37,11 @@ function telHref(phone: string) {
   return `tel:${phone.replace(/[^\d+]/g, "")}`;
 }
 
-function ContactTags({ c }: { c: ManagedChildContact }) {
+function ContactTags({ c, restricted = false }: { c: ManagedChildContact; restricted?: boolean }) {
   const tags = [
     c.is_primary_caregiver ? "Primary caregiver" : null,
     c.is_emergency_contact ? "Emergency contact" : null,
-    c.can_pick_up ? "Can pick up" : null,
+    restricted ? "Restricted — NOT cleared to collect" : c.can_pick_up ? "Can pick up" : null,
     c.conditional_access ? "Conditional access" : null,
   ].filter(Boolean);
   if (tags.length === 0) return null;
@@ -97,7 +97,11 @@ export function ChildOverview({
   contacts,
   accidents,
   emails,
+  restrictedContactIds = [],
 }: {
+  /** Contacts with a current access restriction — never shown as able to
+   * collect. */
+  restrictedContactIds?: string[];
   child: ChildWithDetails;
   age: ChildAgeInfo;
   enrolment: EnrolmentStatus;
@@ -177,7 +181,7 @@ export function ChildOverview({
                     {c.full_name}
                     {c.relationship && <span className="font-normal text-charcoal/70"> · {c.relationship}</span>}
                   </p>
-                  <ContactTags c={c} />
+                  <ContactTags c={c} restricted={restrictedContactIds.includes(c.id)} />
                 </div>
                 <div className="flex flex-col items-start gap-0.5 sm:items-end">
                   {[c.phone, c.alt_phone].filter((p): p is string => Boolean(p)).map((p) => (
@@ -293,19 +297,11 @@ export function ChildOverview({
       </Panel>
 
       {/* Health and permissions */}
-      <Panel id="panel-health" title="Health and permissions" headerAction={<TabLink tab="health">View details</TabLink>}>
+      <Panel id="panel-health" title="Health" headerAction={<TabLink tab="health">View details</TabLink>}>
         <dl className="divide-y divide-charcoal/10 border-t border-charcoal/10 pb-1">
-          <Row label="Photo permission">
-            {child.marketing_photo_consent === true ? (
-              <StatusPill tone="ready">OK to use in marketing</StatusPill>
-            ) : child.marketing_photo_consent === false ? (
-              <StatusPill tone="action">Not OK to use</StatusPill>
-            ) : (
-              <StatusPill tone="neutral">Not yet confirmed</StatusPill>
-            )}
-            {child.marketing_photo_consent_notes && (
-              <span className="mt-1 block text-xs text-charcoal/70">{child.marketing_photo_consent_notes}</span>
-            )}
+          <Row label="Permissions">
+            <TabLink tab="permissions">See each permission</TabLink>
+            <span className="mt-0.5 block text-xs text-charcoal/70">Facebook, newsletters, notices, planning, study, walks, medical centre and health nurse are recorded separately.</span>
           </Row>
           <Row label="Sunblock">
             {child.uses_own_sunblock ? "Uses own or special sunblock" : "Centre sunblock"}

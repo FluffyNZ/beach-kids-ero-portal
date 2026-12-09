@@ -1,5 +1,6 @@
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
+import { marketingConsentFor } from "@/lib/data/child-records";
 import { addDays } from "@/lib/utils";
 import { getNzPublicHolidaysInRange } from "@/lib/nz-public-holidays";
 import { todayIso } from "@/lib/marketing/timezone";
@@ -88,9 +89,14 @@ async function mapPosts(postRows: MarketingPostRow[], opts: { measure?: boolean 
     : { data: [] as MarketingPostMediaChildRow[] };
   const childIds = Array.from(new Set<string>((tagRows ?? []).map((t: any) => t.child_id as string).filter(Boolean)));
   const { data: childRows } = childIds.length
-    ? await supabase.from("children").select("id, full_name, marketing_photo_consent").in("id", childIds)
-    : { data: [] as { id: string; full_name: string; marketing_photo_consent: boolean | null }[] };
-  const childById = new Map<string, { full_name: string; marketing_photo_consent: boolean | null }>((childRows ?? []).map((c: any) => [c.id as string, c]));
+    ? await supabase.from("children").select("id, full_name").in("id", childIds)
+    : { data: [] as { id: string; full_name: string }[] };
+  // Permission comes from each child's record: the current "Images on
+  // Facebook" decision (lib/data/child-records.ts).
+  const consent = await marketingConsentFor(supabase, childIds);
+  const childById = new Map<string, { full_name: string; marketing_photo_consent: boolean | null }>(
+    (childRows ?? []).map((c: any) => [c.id as string, { full_name: c.full_name, marketing_photo_consent: consent.get(c.id) ?? null }])
+  );
 
   const tagsByMedia = new Map<string, MarketingPostMediaChildTag[]>();
   for (const t of (tagRows ?? []) as MarketingPostMediaChildRow[]) {
@@ -389,8 +395,9 @@ export async function getEnquirySourceSummary(): Promise<EnquirySourceSummary | 
 
 export async function searchChildrenForMarketingTagging(query: string): Promise<{ id: string; full_name: string; marketing_photo_consent: boolean | null }[]> {
   const supabase = createClient();
-  let q = supabase.from("children").select("id, full_name, marketing_photo_consent, status").eq("status", "active").order("full_name", { ascending: true }).limit(25);
+  let q = supabase.from("children").select("id, full_name, status").eq("status", "active").order("full_name", { ascending: true }).limit(25);
   if (query.trim()) q = q.ilike("full_name", `%${query.trim()}%`);
   const { data } = await q;
-  return (data ?? []).map((r: any) => ({ id: r.id, full_name: r.full_name, marketing_photo_consent: r.marketing_photo_consent }));
+  const consent = await marketingConsentFor(supabase, (data ?? []).map((r: any) => r.id));
+  return (data ?? []).map((r: any) => ({ id: r.id, full_name: r.full_name, marketing_photo_consent: consent.get(r.id) ?? null }));
 }

@@ -97,12 +97,23 @@ export function postChecks(post: MarketingPost, opts: CheckOptions = {}): PostCh
         message: "Say whether any children can be identified in this photo or video, or confirm none are pictured.",
       });
     }
+    // Beach Kids' enrolment form asks about Facebook only, so identified
+    // children can't go to Instagram (no permission exists for it).
+    if (tags.length > 0 && platforms.includes("instagram")) {
+      checks.push({
+        key: "people_instagram",
+        group: "people",
+        platform: "instagram",
+        step: "Untick Instagram",
+        message: "Children can be identified in this photo, and Beach Kids' enrolment form only asks permission for Facebook. Untick Instagram, or use a photo where no child can be identified.",
+      });
+    }
     for (const t of tags) {
       const name = t.childName ?? "A tagged child";
       if (t.currentConsent === false) {
-        checks.push({ key: `child_${t.childId}`, group: "people", step: "Child permission needed", message: `${name}'s family has said no to public photos. Remove this photo or choose another.` });
+        checks.push({ key: `child_${t.childId}`, group: "people", step: "Child permission needed", message: `${name}'s family has declined or withdrawn permission for images on Facebook. Remove this photo or choose another.` });
       } else if (t.currentConsent !== true) {
-        checks.push({ key: `child_${t.childId}`, group: "people", step: "Child permission needed", message: `No public-media permission is recorded for ${name}. Record it on their profile first.` });
+        checks.push({ key: `child_${t.childId}`, group: "people", step: "Child permission needed", message: `No “Images on Facebook” permission is recorded for ${name}. Record it on their Permissions tab first — newsletter or other image permissions don't count.` });
       } else if (!t.consentConfirmed) {
         checks.push({ key: `child_${t.childId}`, group: "people", step: "Confirm child permission", message: `Confirm ${name} can appear in this post.` });
       }

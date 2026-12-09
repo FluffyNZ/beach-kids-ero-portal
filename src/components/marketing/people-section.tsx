@@ -9,9 +9,9 @@ import type { MarketingPostMedia } from "@/lib/types";
 type Result = { ok: true } | { ok: false; error: string };
 
 function PermissionNote({ consent }: { consent: boolean | null }) {
-  if (consent === true) return <span className="text-sm text-charcoal/80">Public-media permission recorded</span>;
-  if (consent === false) return <span className="text-sm font-medium text-charcoal">Family has said no to public photos</span>;
-  return <span className="text-sm text-charcoal/80">No public-media permission recorded</span>;
+  if (consent === true) return <span className="text-sm text-charcoal/80">Images on Facebook: granted</span>;
+  if (consent === false) return <span className="text-sm font-medium text-charcoal">Images on Facebook: declined or withdrawn</span>;
+  return <span className="text-sm text-charcoal/80">Images on Facebook: not recorded</span>;
 }
 
 /** Who can be identified in the photo or video. Permission always comes
@@ -70,7 +70,7 @@ export function PeopleSection({
   return (
     <div className="flex flex-col gap-4 px-5 pb-5">
       <p className="text-sm text-charcoal/80">
-        Uploading or tagging a child never counts as permission. Earlydesk uses the public-media permission recorded on each child&apos;s profile.
+        Uploading or tagging a child never counts as permission. Earlydesk uses the current “Images on Facebook” permission on each child&apos;s record — newsletter or other image permissions don&apos;t count, and children who can be identified can&apos;t go to Instagram.
       </p>
       <fieldset disabled={!editable || busy} className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <legend className="sr-only">Are any children pictured?</legend>

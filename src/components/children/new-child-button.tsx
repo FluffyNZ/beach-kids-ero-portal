@@ -1,25 +1,13 @@
-"use client";
-
-import { useState } from "react";
-import { NewChildModal } from "./new-child-modal";
+import Link from "next/link";
 import { PlusIcon } from "@/components/icons";
 import type { RosterRoom } from "@/lib/types";
 
-export function NewChildButton({
-  rooms,
-  billPayerOptions,
-}: {
-  rooms: RosterRoom[];
-  billPayerOptions: Array<{ id: string; full_name: string }>;
-}) {
-  const [open, setOpen] = useState(false);
+/** Opens Add child — the first section of the child's enrolment record. */
+export function NewChildButton(_props: { rooms?: RosterRoom[]; billPayerOptions?: Array<{ id: string; full_name: string }> }) {
   return (
-    <>
-      <button type="button" className="btn-primary" onClick={() => setOpen(true)}>
-        <PlusIcon className="h-4 w-4" />
-        Add child
-      </button>
-      <NewChildModal open={open} onClose={() => setOpen(false)} rooms={rooms} billPayerOptions={billPayerOptions} />
-    </>
+    <Link href="/children/new" className="btn-primary" data-add-child>
+      <PlusIcon className="h-4 w-4" />
+      Add child
+    </Link>
   );
 }

@@ -1,4 +1,6 @@
 import "server-only";
+import { restrictionActive, restrictionFor, type RestrictionRow } from "@/lib/children/records";
+import { nzTodayDateString } from "@/lib/utils";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { hasValidStaffroomSession } from "./session";
 import type { ChildContactEntry, ChildEntry, RoomGroup, StaffroomDirectory } from "./types";
@@ -108,12 +110,68 @@ export async function getStaffroomDirectory(): Promise<StaffroomDirectory> {
     contactRows = (contactResult.data ?? []) as ChildContactRow[];
   }
 
+  // Access and collection restrictions (migration 0084) — only the
+  // person's name, the kind and the staff instruction; private background
+  // notes and documents are never loaded here.
+  let restrictionRows: RestrictionRow[] = [];
+  if (childRows.length > 0) {
+    const r = await admin
+      .from("child_access_restrictions")
+      .select("id, child_id, person_name, contact_id, person_id, kind, restriction_text, staff_instructions, starts_on, ends_on, archived_at")
+      .in("child_id", childRows.map((c) => c.id))
+      .is("archived_at", null);
+    if (!r.error) restrictionRows = (r.data ?? []) as RestrictionRow[];
+  }
+  const today = nzTodayDateString();
+  const fullRows = await (async () => {
+    // person_id isn't in the select above on older databases; fetch it
+    // separately so linked restrictions still match.
+    if (childRows.length === 0) return new Map<string, string | null>();
+    const r = await admin.from("child_contacts").select("id, person_id").in("child_id", childRows.map((c) => c.id));
+    return new Map<string, string | null>(((r.data ?? []) as any[]).map((x) => [x.id, x.person_id ?? null]));
+  })();
+
   const contactsByChild = new Map<string, ChildContactEntry[]>();
   contactRows.forEach((row) => {
     const list = contactsByChild.get(row.child_id) ?? [];
-    list.push(toEntry(row));
+    const entry = toEntry(row);
+    const restriction = restrictionFor({ id: row.id, child_id: row.child_id, full_name: row.full_name, person_id: fullRows.get(row.id) ?? null }, restrictionRows, today);
+    if (restriction) {
+      // Never shown as able to collect while a restriction applies.
+      entry.canPickUp = false;
+      entry.isEmergency = false;
+      entry.notes = restriction.staff_instructions;
+      if (restriction.kind === "conditional_only") entry.conditionalAccess = true;
+      else {
+        entry.forbidden = true;
+        entry.phone = null;
+        entry.altPhone = null;
+      }
+    }
+    list.push(entry);
     contactsByChild.set(row.child_id, list);
   });
+  // Restricted people who aren't on the contact list still need a warning.
+  restrictionRows
+    .filter((r) => restrictionActive(r, today))
+    .forEach((r) => {
+      const list = contactsByChild.get(r.child_id) ?? [];
+      if (list.some((e) => e.name.toLowerCase().trim() === r.person_name.toLowerCase().trim())) return;
+      list.push({
+        id: `restriction-${r.id}`,
+        name: r.person_name.trim(),
+        relationship: null,
+        phone: null,
+        altPhone: null,
+        isPrimaryCaregiver: false,
+        isEmergency: false,
+        canPickUp: false,
+        conditionalAccess: r.kind === "conditional_only",
+        forbidden: r.kind !== "conditional_only",
+        notes: r.staff_instructions,
+      });
+      contactsByChild.set(r.child_id, list);
+    });
 
   const roomById = new Map<string, RoomRow>(roomRows.map((r): [string, RoomRow] => [r.id, r]));
   const groups = new Map<string, RoomGroup>();

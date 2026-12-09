@@ -14,7 +14,7 @@ const CONSENT_SOURCE_LABEL: Record<string, string> = {
 /** The photo-permission review step for one piece of media — tag which
  * real children appear in it, see what's actually on file for each (never
  * assumed), and explicitly confirm permission per child before this post
- * can be scheduled. See migration 0064 / children.marketing_photo_consent
+ * can be scheduled. Permission is each child's current "Images on Facebook" decision (migration 0084)
  * for where that real per-child flag lives. */
 export function PhotoPermissionReview({ postId, media }: { postId: string; media: MarketingPostMedia }) {
   const router = useRouter();

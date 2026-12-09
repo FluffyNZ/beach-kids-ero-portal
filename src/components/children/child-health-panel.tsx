@@ -4,7 +4,6 @@ import { StatusPill } from "@/components/ui/status-pill";
 import type { AccidentIllnessRecord } from "@/lib/types";
 import { formatDate } from "@/lib/utils";
 import { SunblockPreferenceForm } from "@/components/children/sunblock-preference-form";
-import { MarketingPhotoConsentForm } from "@/components/children/marketing-photo-consent-form";
 
 /** "Health" tab. Only the per-child health and permission records that
  * really exist in Earlydesk are shown: marketing photo permission
@@ -17,15 +16,11 @@ export function ChildHealthPanel({
   childId,
   usesOwnSunblock,
   sunblockInstructions,
-  marketingPhotoConsent,
-  marketingPhotoConsentNotes,
 }: {
   records: AccidentIllnessRecord[];
   childId: string;
   usesOwnSunblock: boolean;
   sunblockInstructions: string | null;
-  marketingPhotoConsent: boolean | null;
-  marketingPhotoConsentNotes: string | null;
 }) {
   return (
     <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
@@ -72,18 +67,9 @@ export function ChildHealthPanel({
         )}
       </Panel>
 
-      <Panel
-        id="health-photo"
-        title="Marketing photo permission"
-        description="Whether this child may appear in centre marketing or social media posts."
-        bodyClassName="border-t border-charcoal/10 px-5 py-4"
-      >
-        <MarketingPhotoConsentForm
-          childId={childId}
-          initialConsent={marketingPhotoConsent}
-          initialNotes={marketingPhotoConsentNotes}
-        />
-      </Panel>
+      <p className="rounded-2xl border border-charcoal/10 bg-white px-5 py-4 text-sm text-charcoal lg:col-span-1">
+        Photo and other permissions are on the <span className="font-medium">Permissions</span> tab — each purpose (Facebook, newsletters, notices, planning, study) is recorded separately.
+      </p>
 
       <Panel id="health-sunblock" title="Sunblock" bodyClassName="border-t border-charcoal/10 px-5 py-4">
         <SunblockPreferenceForm childId={childId} initialUsesOwn={usesOwnSunblock} initialInstructions={sunblockInstructions} />

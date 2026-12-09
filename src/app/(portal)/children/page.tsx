@@ -58,6 +58,9 @@ export default async function ChildrenPage({
         description="Find a child's profile, whānau contacts and booked sessions."
         actions={
           <>
+            <Link href="/children/pickup" className="btn-secondary hidden sm:inline-flex">
+              Pickup check
+            </Link>
             <Link href="/children/contacts" className="btn-secondary hidden sm:inline-flex">
               Contact numbers
             </Link>
@@ -70,6 +73,9 @@ export default async function ChildrenPage({
       />
 
       <nav aria-label="More children pages" className="-mt-3 flex flex-wrap gap-x-5 gap-y-2 text-sm sm:hidden">
+        <Link href="/children/pickup" className="font-medium text-lilac-700 underline-offset-4 hover:underline">
+          Pickup check
+        </Link>
         <Link href="/children/contacts" className="font-medium text-lilac-700 underline-offset-4 hover:underline">
           Contact numbers
         </Link>
