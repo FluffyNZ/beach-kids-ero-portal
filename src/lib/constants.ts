@@ -86,7 +86,13 @@ export type ShellNavItem = {
   // count (outstanding birthday/welcome/farewell reminders) in the
   // `badgeCounts` map passed in from the layout, rather than baking a
   // number into this static list.
-  badgeKey?: "emailReminders";
+  //
+  // "inboxUnread" (Business Inbox) is the live unread-conversation count,
+  // kept up to date in the browser by InboxLiveProvider.
+  badgeKey?: "emailReminders" | "inboxUnread";
+  // Shown only to logins with Business Inbox access (admins, plus anyone an
+  // admin has given access in Settings → Business Inbox).
+  requires?: "inbox";
   // Other routes that belong to this item's area even though they live
   // under another path — e.g. the printable booked roll (/roster/
   // attendance-roll) belongs to Attendance, not Roster.
@@ -147,6 +153,7 @@ export const NAV_GROUPS: ShellNavGroup[] = [
     label: "Engage",
     items: [
       { href: "/email", label: "Email", icon: "email", status: "active", badgeKey: "emailReminders" },
+      { href: "/inbox", label: "Business Inbox", icon: "inbox", status: "active", badgeKey: "inboxUnread", requires: "inbox" },
       { href: "/marketing", label: "Marketing", icon: "marketing", status: "active" },
       { href: "/calendar", label: "Calendar", icon: "calendar", status: "active" },
     ],

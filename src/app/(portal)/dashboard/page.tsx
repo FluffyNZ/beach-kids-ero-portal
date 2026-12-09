@@ -13,6 +13,7 @@ import { RoomOverview } from "@/components/home/room-overview";
 import { ComingUp } from "@/components/home/coming-up";
 import { QuickActions } from "@/components/home/quick-actions";
 import { RecentActivity } from "@/components/home/recent-activity";
+import { NewEmailsCard } from "@/components/home/new-emails-card";
 
 export const dynamic = "force-dynamic";
 
@@ -59,6 +60,8 @@ export default async function DashboardPage() {
           />
         </div>
         <div className="flex flex-col gap-6 lg:col-start-3 lg:row-span-3 lg:row-start-1">
+          {/* Only shown to logins with Business Inbox access. */}
+          <NewEmailsCard />
           <ComingUp items={comingUp.items} centreEvents={comingUp.centreEvents} today={header.today} />
           <QuickActions />
         </div>

@@ -26,7 +26,9 @@ import {
   MailIcon,
   MegaphoneIcon,
   AttendanceIcon,
+  InboxIcon,
 } from "@/components/icons";
+import { inboxBadge, useInboxStatus } from "@/components/inbox/inbox-live";
 
 const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   dashboard: DashboardIcon,
@@ -41,6 +43,7 @@ const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   attendance: AttendanceIcon,
   calendar: CalendarIcon,
   email: MailIcon,
+  inbox: InboxIcon,
   marketing: MegaphoneIcon,
   stock: StockIcon,
   finances: FinancesIcon,
@@ -61,17 +64,32 @@ const ALSO_ACTIVE_FOR: Record<string, string[]> = { "/children/hours": ["/roster
 // Bottom-bar labels that don't shorten well to their first word.
 const SHORT_LABELS: Record<string, string> = { "/records": "H&S" };
 
-export function MobileNav() {
+type MobileItem = { href: string; label: string; icon: string };
+
+/** NAV_ITEMS, with Business Inbox after Email for logins with inbox
+ * access. */
+function navItems(inboxAllowed: boolean): MobileItem[] {
+  const items: MobileItem[] = NAV_ITEMS.map((i) => ({ href: i.href, label: i.label, icon: i.icon }));
+  if (!inboxAllowed) return items;
+  const at = items.findIndex((i) => i.href === "/email");
+  items.splice(at + 1, 0, { href: "/inbox", label: "Business Inbox", icon: "inbox" });
+  return items;
+}
+
+export function MobileNav({ inboxAllowed = false }: { inboxAllowed?: boolean }) {
   const pathname = usePathname();
+  const inboxStatus = useInboxStatus();
+  const badge = inboxAllowed ? inboxBadge(inboxStatus) : null;
+  const ITEMS = navItems(inboxAllowed);
   const [moreOpen, setMoreOpen] = useState(false);
   // Only the single most specific match is highlighted (e.g. Attendance,
   // not Children as well, on /children/hours).
   const currentHref =
-    NAV_ITEMS[activeNavIndex(pathname, NAV_ITEMS.map((i) => ({ href: i.href, alsoActiveFor: ALSO_ACTIVE_FOR[i.href] })))]?.href;
+    ITEMS[activeNavIndex(pathname, ITEMS.map((i) => ({ href: i.href, alsoActiveFor: ALSO_ACTIVE_FOR[i.href] })))]?.href;
   const isActive = (href: string) => href === currentHref;
 
-  const primaryItems = NAV_ITEMS.filter((item) => PRIMARY_HREFS.includes(item.href));
-  const moreItems = NAV_ITEMS.filter((item) => !PRIMARY_HREFS.includes(item.href));
+  const primaryItems = ITEMS.filter((item) => PRIMARY_HREFS.includes(item.href));
+  const moreItems = ITEMS.filter((item) => !PRIMARY_HREFS.includes(item.href));
   const moreActive = moreItems.some((item) => isActive(item.href));
 
   return (
@@ -105,7 +123,12 @@ export function MobileNav() {
             moreActive ? "text-charcoal" : "text-charcoal/40"
           )}
         >
-          <MoreIcon className="h-6 w-6" />
+          <span className="relative">
+            <MoreIcon className="h-6 w-6" />
+            {badge && (
+              <span aria-hidden="true" className={cn("absolute -right-1.5 -top-1 h-2.5 w-2.5 rounded-full ring-2 ring-white", badge.tone === "warning" ? "bg-status-attention" : "bg-status-action")} />
+            )}
+          </span>
           <span className="truncate px-0.5">More</span>
         </button>
       </nav>
@@ -129,6 +152,17 @@ export function MobileNav() {
               >
                 <Icon className="h-6 w-6" />
                 {item.label}
+                {item.href === "/inbox" && badge && (
+                  <span
+                    data-inbox-badge={badge.tone}
+                    className={cn(
+                      "rounded-full px-2 py-0.5 text-xs font-semibold",
+                      badge.tone === "warning" ? "bg-status-attentionBg text-status-attention" : "bg-status-action text-white"
+                    )}
+                  >
+                    {badge.tone === "warning" ? "Reconnect" : badge.label}
+                  </span>
+                )}
               </Link>
             );
           })}

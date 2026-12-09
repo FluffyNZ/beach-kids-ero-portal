@@ -9,6 +9,7 @@ import { signOut } from "@/lib/actions/auth";
 import { Avatar } from "@/components/ui/avatar";
 import { Logo } from "@/components/brand/logo";
 import { IconButton } from "@/components/ui/icon-button";
+import { inboxBadge, useInboxStatus } from "@/components/inbox/inbox-live";
 import {
   HomeIcon,
   ChecklistIcon,
@@ -31,6 +32,7 @@ import {
   HelpIcon,
   ChevronDownIcon,
   LogoutIcon,
+  InboxIcon,
 } from "@/components/icons";
 
 const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
@@ -41,6 +43,7 @@ const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   attendance: AttendanceIcon,
   learning: BookOpenIcon,
   email: MailIcon,
+  inbox: InboxIcon,
   marketing: MegaphoneIcon,
   calendar: CalendarIcon,
   actions: ActionsIcon,
@@ -71,7 +74,9 @@ function NavRow({
   isCurrent: boolean;
   badgeCounts?: Record<string, number>;
 }) {
-  const badgeCount = item.badgeKey ? badgeCounts?.[item.badgeKey] ?? 0 : 0;
+  const inbox = useInboxStatus();
+  const badgeCount = item.badgeKey && item.badgeKey !== "inboxUnread" ? badgeCounts?.[item.badgeKey] ?? 0 : 0;
+  const liveBadge = item.badgeKey === "inboxUnread" ? inboxBadge(inbox) : null;
   const Icon = ICONS[item.icon];
   const hasChildren = Boolean(item.children?.length);
   const childActive = item.children?.some((c) => isActive(pathname, c.href)) ?? false;
@@ -116,6 +121,19 @@ function NavRow({
               {badgeCount > 99 ? "99+" : badgeCount}
             </span>
           )}
+          {liveBadge && (
+            <span
+              data-inbox-badge={liveBadge.tone}
+              title={liveBadge.label}
+              className={cn(
+                "ml-auto flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-[11px] font-semibold",
+                liveBadge.tone === "warning" ? "bg-status-attentionBg text-status-attention ring-1 ring-status-attention/40" : "bg-status-action text-white"
+              )}
+            >
+              <span aria-hidden="true">{liveBadge.text}</span>
+              <span className="sr-only">{liveBadge.label}</span>
+            </span>
+          )}
         </Link>
         {hasChildren && (
           <button
@@ -158,14 +176,19 @@ export function Sidebar({
   userName,
   userEmail,
   badgeCounts,
+  inboxAllowed = false,
 }: {
   userName: string;
   userEmail?: string | null;
   badgeCounts?: Record<string, number>;
+  /** Business Inbox is listed only for logins with inbox access. */
+  inboxAllowed?: boolean;
 }) {
   const pathname = usePathname();
+  const visible = (item: ShellNavItem) => item.requires !== "inbox" || inboxAllowed;
+  const groups = NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter(visible) }));
   // Exactly one item is highlighted: the most specific match for this route.
-  const allItems = [...NAV_GROUPS.flatMap((g) => g.items), ...NAV_BOTTOM_ITEMS];
+  const allItems = [...groups.flatMap((g) => g.items), ...NAV_BOTTOM_ITEMS];
   const currentItem = allItems[activeNavIndex(pathname, allItems)];
 
   return (
@@ -191,7 +214,7 @@ export function Sidebar({
       </div>
 
       <nav className="flex flex-1 flex-col gap-3.5 overflow-y-auto px-3 pb-2 pt-1">
-        {NAV_GROUPS.map((group) => (
+        {groups.map((group) => (
           <div key={group.label} className="flex flex-col gap-0.5">
             <p className="px-3 pb-1 pt-0.5 text-[10px] font-medium uppercase tracking-wider text-charcoal/30">
               {group.label}

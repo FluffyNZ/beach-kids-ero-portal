@@ -4,6 +4,7 @@ import { getCurrentProfile } from "@/lib/data/profiles";
 import { getFeeSettings } from "@/lib/data/fees";
 import { getMarketingConnections, getMarketingSettings } from "@/lib/data/marketing";
 import { getXeroConnectionStatus } from "@/lib/data/xero";
+import { getInboxStatus } from "@/lib/data/inbox";
 import { getContactFromAddress, getInvoiceFromAddress } from "@/lib/email/resend-client";
 import { ADMIN_PHONE, BANK_ACCOUNT_NAME, BANK_ACCOUNT_NUMBER } from "@/lib/email/invoice-email";
 import type { FeeSettings } from "@/lib/types";
@@ -107,7 +108,7 @@ export async function getSettingsData(): Promise<SettingsData | null> {
   if (!profile) return null;
   const supabase = createClient();
 
-  const [{ data: profiles }, fees, marketing, connections, xero, invoiceJob] = await Promise.all([
+  const [{ data: profiles }, fees, marketing, connections, xero, invoiceJob, inbox] = await Promise.all([
     supabase.from("profiles").select("id, full_name, email, role").order("full_name", { ascending: true }),
     getFeeSettings(),
     getMarketingSettings(),
@@ -116,6 +117,7 @@ export async function getSettingsData(): Promise<SettingsData | null> {
     getInvoiceJobStatus(supabase).catch(
       (): InvoiceJobStatus => ({ scheduleAccepted: Boolean(process.env.CRON_SECRET), recordsAvailable: false, lastSuccess: null, lastProblem: null })
     ),
+    getInboxStatus({ profile }).catch(() => null),
   ]);
 
   const accounts: AccountRow[] = ((profiles ?? []) as any[]).map((p) => ({
@@ -172,6 +174,28 @@ export async function getSettingsData(): Promise<SettingsData | null> {
     linkLabel: "View in Finance",
   };
 
+  // Business Inbox: the connected address is only named to people who can
+  // see the inbox; everyone else just sees that admins manage it.
+  const inboxRow: ConnectionRow = (() => {
+    const base = { key: "business_inbox", name: "Business Inbox", href: "/settings/business-inbox" };
+    if (!inbox) return { ...base, status: "Admins only", tone: "neutral", detail: "The centre's mailbox, for people an admin has given access.", linkLabel: "View" };
+    const manage = inbox.canManage;
+    switch (inbox.state) {
+      case "ok":
+        return { ...base, status: "Connected", tone: "ready", detail: `${inbox.email} · ${inbox.viewLabel ?? ""}`, linkLabel: manage ? "Manage" : "View" };
+      case "needs_setup":
+        return { ...base, status: "Choose emails to share", tone: "attention", detail: inbox.email ?? "Connected", linkLabel: manage ? "Finish setting up" : "View" };
+      case "needs_reconnect":
+        return { ...base, status: "Needs reconnecting", tone: "action", detail: `${inbox.email ?? "The mailbox"} — new emails can't be checked.`, linkLabel: manage ? "Reconnect" : "View" };
+      case "not_ready":
+        return { ...base, status: "Not set up", tone: "neutral", detail: "Needs the latest database update.", linkLabel: "View" };
+      case "not_configured":
+        return { ...base, status: "Not set up", tone: "neutral", detail: "Google sign-in needs setting up first.", linkLabel: "View" };
+      default:
+        return { ...base, status: "Not connected", tone: "neutral", detail: "See new emails on Home and read them in Earlydesk.", linkLabel: manage ? "Connect" : "View" };
+    }
+  })();
+
   return {
     me: { id: profile.id, name: profile.full_name, email: profile.email, role: roleOf(profile.role) },
     accounts,
@@ -184,7 +208,7 @@ export async function getSettingsData(): Promise<SettingsData | null> {
       paymentAccountNumber: BANK_ACCOUNT_NUMBER,
       phone: ADMIN_PHONE,
     },
-    connections: [xeroRow, meta("facebook_page", "Facebook Page"), meta("instagram_business", "Instagram"), emailRow],
+    connections: [inboxRow, xeroRow, meta("facebook_page", "Facebook Page"), meta("instagram_business", "Instagram"), emailRow],
     invoiceJob,
   };
 }

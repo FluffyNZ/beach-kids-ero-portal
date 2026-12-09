@@ -3,6 +3,8 @@ import { Topbar } from "@/components/topbar";
 import { MobileNav } from "@/components/mobile-nav";
 import { getCurrentProfile } from "@/lib/data/profiles";
 import { countOutstandingReminders } from "@/lib/data/email";
+import { getInboxStatus } from "@/lib/data/inbox";
+import { InboxLiveProvider } from "@/components/inbox/inbox-live";
 
 export default async function PortalLayout({ children }: { children: React.ReactNode }) {
   // This layout wraps every page in the app, so a failure here must never
@@ -16,23 +18,31 @@ export default async function PortalLayout({ children }: { children: React.React
     countOutstandingReminders().catch(() => 0),
   ]);
   const userName = profile?.full_name ?? "Manager";
+  // Business Inbox: null for anyone without inbox access, so they get no
+  // sidebar item, badge or Home card, and their browser never asks for it.
+  // Only the saved numbers are read here (no call to Gmail), so pages never
+  // wait on Google; the browser asks for fresh numbers once it's loaded.
+  const inboxStatus = await getInboxStatus({ profile }).catch(() => null);
 
   return (
-    <div className="flex min-h-screen">
-      <Sidebar
-        userName={userName}
-        userEmail={profile?.email}
-        badgeCounts={{ emailReminders: emailReminderCount }}
-      />
-      {/* min-w-0 lets this column shrink to the screen: without it, a wide
-          table (Roster, Attendance, the booked roll) stretched the whole
-          page past the phone's width and the edges were cut off, instead of
-          the table scrolling inside its own card. */}
-      <div className="flex min-h-screen min-w-0 flex-1 flex-col">
-        <Topbar userName={userName} />
-        <main className="min-w-0 flex-1 px-4 pb-20 pt-6 md:px-8 md:pb-10 print:p-0">{children}</main>
+    <InboxLiveProvider initial={inboxStatus}>
+      <div className="flex min-h-screen">
+        <Sidebar
+          userName={userName}
+          userEmail={profile?.email}
+          badgeCounts={{ emailReminders: emailReminderCount }}
+          inboxAllowed={inboxStatus !== null}
+        />
+        {/* min-w-0 lets this column shrink to the screen: without it, a wide
+            table (Roster, Attendance, the booked roll) stretched the whole
+            page past the phone's width and the edges were cut off, instead of
+            the table scrolling inside its own card. */}
+        <div className="flex min-h-screen min-w-0 flex-1 flex-col">
+          <Topbar userName={userName} />
+          <main className="min-w-0 flex-1 px-4 pb-20 pt-6 md:px-8 md:pb-10 print:p-0">{children}</main>
+        </div>
+        <MobileNav inboxAllowed={inboxStatus !== null} />
       </div>
-      <MobileNav />
-    </div>
+    </InboxLiveProvider>
   );
 }
