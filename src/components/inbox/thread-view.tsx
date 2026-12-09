@@ -161,14 +161,37 @@ export function ThreadView({ thread, justSent }: { thread: InboxThread; justSent
                 <p className="text-sm text-charcoal/70">No message text. Open it in Gmail to see the full email.</p>
               )}
               {m.attachments.length > 0 && (
-                <div className="mt-4 border-t border-charcoal/10 pt-3">
+                <div className="mt-4 border-t border-charcoal/10 pt-3" data-attachments>
                   <p className="text-xs font-medium text-charcoal">
-                    {m.attachments.length} {m.attachments.length === 1 ? "attachment" : "attachments"} — open in Gmail to download
+                    {m.attachments.length} {m.attachments.length === 1 ? "attachment" : "attachments"}
                   </p>
-                  <ul className="mt-1 flex flex-col gap-0.5 text-xs text-charcoal/70">
+                  <ul className="mt-2 flex flex-wrap gap-3">
                     {m.attachments.map((a, i) => (
-                      <li key={i} className="break-words">
-                        {a.filename} · {size(a.size)}
+                      <li key={i} className="flex w-44 flex-col overflow-hidden rounded-xl border border-charcoal/10 bg-white" data-attachment={a.filename}>
+                        {a.isImage && a.viewUrl ? (
+                          <a href={a.viewUrl} target="_blank" rel="noopener noreferrer" className="block h-28 bg-canvas" title={`Open ${a.filename}`}>
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={a.viewUrl} alt={a.filename} loading="lazy" className="h-full w-full object-cover" />
+                          </a>
+                        ) : (
+                          <div className="flex h-28 items-center justify-center bg-canvas text-xs font-semibold uppercase tracking-wide text-charcoal/60" aria-hidden="true">
+                            {(a.filename.split(".").pop() ?? "file").slice(0, 5)}
+                          </div>
+                        )}
+                        <div className="flex flex-1 flex-col gap-1 px-3 py-2">
+                          <span className="break-words text-xs font-medium text-charcoal">{a.filename}</span>
+                          <span className="text-xs text-charcoal/70">{size(a.size)}</span>
+                          <span className="mt-auto flex gap-3 text-xs">
+                            {a.viewUrl && (
+                              <a href={a.viewUrl} target="_blank" rel="noopener noreferrer" className="font-medium text-lilac-700 underline-offset-4 hover:underline">
+                                Open
+                              </a>
+                            )}
+                            <a href={a.downloadUrl} className="font-medium text-lilac-700 underline-offset-4 hover:underline" data-download>
+                              Download
+                            </a>
+                          </span>
+                        </div>
                       </li>
                     ))}
                   </ul>

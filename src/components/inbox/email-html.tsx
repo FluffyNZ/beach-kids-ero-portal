@@ -11,7 +11,11 @@ export function EmailHtml({ html, remoteImages }: { html: string; remoteImages: 
   const [showImages, setShowImages] = useState(false);
   const [height, setHeight] = useState(120);
   const frame = useRef<HTMLIFrameElement>(null);
-  const doc = useMemo(() => prepareEmailHtml(html, { showImages }), [html, showImages]);
+  // The site's own address, so pictures built into the email can load from
+  // Earlydesk's attachment address (and nowhere else on the site).
+  const [origin, setOrigin] = useState<string | undefined>(undefined);
+  useEffect(() => setOrigin(window.location.origin), []);
+  const doc = useMemo(() => prepareEmailHtml(html, { showImages, origin }), [html, showImages, origin]);
 
   useEffect(() => {
     const el = frame.current;

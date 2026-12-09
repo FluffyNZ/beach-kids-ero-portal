@@ -18,6 +18,10 @@ import {
   parseFrom,
   viewDescription,
   inboxFullTime,
+  attachmentUrl,
+  referencedCids,
+  replaceCids,
+  VIEWABLE_TYPES,
   type GmailPart,
   type InboxFilter,
   type InboxStatus,
@@ -317,7 +321,10 @@ export type InboxMessage = {
   /** Sent from this mailbox. */
   sentByUs: boolean;
   body: { kind: "html"; html: string; remoteImages: boolean } | { kind: "text"; text: string } | { kind: "none" };
-  attachments: Array<{ filename: string; mimeType: string; size: number }>;
+  /** Attached files (not the pictures built into the email), each with
+   * Earlydesk addresses to view it in the browser (pictures and PDFs only)
+   * or download it. */
+  attachments: Array<{ filename: string; mimeType: string; size: number; viewUrl: string | null; downloadUrl: string; isImage: boolean }>;
   /** Pre-filled Reply / Reply all / Forward for this message. */
   drafts: { reply: ComposeDraft; replyAll: ComposeDraft; forward: ComposeDraft };
 };
@@ -433,9 +440,20 @@ export async function getInboxThread(threadId: string): Promise<ThreadResult> {
         const parts = collectParts(m.payload);
         let body: InboxMessage["body"] = { kind: "none" };
         let plain = "";
+        let builtIn = new Set<string>();
         if (parts.html) {
-          const html = await partText(token, m.id, parts.html);
+          let html = await partText(token, m.id, parts.html);
           if (html.trim()) {
+            // Pictures built into the email (cid:) load through Earlydesk's
+            // attachment address; they aren't listed as attachments.
+            const wanted = referencedCids(html);
+            const map = new Map<string, string>();
+            for (const f of parts.files) {
+              const cid = f.contentId?.toLowerCase();
+              if (cid && wanted.has(cid) && VIEWABLE_TYPES.includes(f.mimeType)) map.set(cid, attachmentUrl(thread.id, m.id, f.partId, "inline"));
+            }
+            builtIn = new Set(Array.from(map.keys()));
+            html = replaceCids(html, map);
             body = { kind: "html", html, remoteImages: hasRemoteImages(html) };
             plain = htmlToText(html);
           }
@@ -464,7 +482,16 @@ export async function getInboxThread(threadId: string): Promise<ThreadResult> {
           unread: (m.labelIds ?? []).includes("UNREAD"),
           sentByUs,
           body,
-          attachments: parts.attachments,
+          attachments: parts.files
+            .filter((f) => !(f.contentId && builtIn.has(f.contentId.toLowerCase())))
+            .map((f) => ({
+              filename: f.filename,
+              mimeType: f.mimeType,
+              size: f.size,
+              isImage: f.mimeType.startsWith("image/") && VIEWABLE_TYPES.includes(f.mimeType),
+              viewUrl: VIEWABLE_TYPES.includes(f.mimeType) ? attachmentUrl(thread.id, m.id, f.partId, "inline") : null,
+              downloadUrl: attachmentUrl(thread.id, m.id, f.partId, "download"),
+            })),
           drafts: {
             reply: { to: r1.to.join(", "), cc: "", subject: replySubject(subject), quote },
             replyAll: { to: r2.to.join(", "), cc: r2.cc.join(", "), subject: replySubject(subject), quote },

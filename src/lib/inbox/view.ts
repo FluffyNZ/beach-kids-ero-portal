@@ -211,21 +211,48 @@ function isAttachment(part: GmailPart): boolean {
   return /^\s*attachment/i.test(disp);
 }
 
+export type PartFile = {
+  filename: string;
+  mimeType: string;
+  size: number;
+  /** Gmail's id for this MIME part within the message (e.g. "1.2") — used
+   * to fetch it through /api/inbox/attachment. */
+  partId: string;
+  /** Content-ID, for pictures built into the email (`<img src="cid:…">`). */
+  contentId: string | null;
+};
+
 export type BodyParts = {
   html: GmailPart | null;
   text: GmailPart | null;
-  attachments: Array<{ filename: string; mimeType: string; size: number }>;
+  /** Files attached to the email, plus pictures built into it. */
+  files: PartFile[];
 };
 
-/** The readable body (HTML preferred, else plain text) and the list of
- * attachments, from a message's MIME tree. */
+function contentIdOf(part: GmailPart): string | null {
+  const cid = headerMap(part.headers)["content-id"];
+  return cid ? cid.trim().replace(/^<|>$/g, "") : null;
+}
+
+/** The readable body (HTML preferred, else plain text) and the files, from
+ * a message's MIME tree. */
 export function collectParts(payload: GmailPart | undefined): BodyParts {
-  const out: BodyParts = { html: null, text: null, attachments: [] };
+  const out: BodyParts = { html: null, text: null, files: [] };
   const walk = (p: GmailPart | undefined) => {
     if (!p) return;
     const type = (p.mimeType ?? "").toLowerCase();
-    if (isAttachment(p)) {
-      if (p.filename) out.attachments.push({ filename: p.filename, mimeType: type || "application/octet-stream", size: p.body?.size ?? 0 });
+    const cid = contentIdOf(p);
+    // A file: has a name, says it's an attachment, or is a built-in picture.
+    if (isAttachment(p) || (cid && type.startsWith("image/"))) {
+      if (p.partId !== undefined && (p.body?.attachmentId || p.body?.data)) {
+        out.files.push({
+          filename: p.filename || (cid ? `${cid.split("@")[0]}.${type.split("/")[1] ?? "img"}` : "attachment"),
+          mimeType: type || "application/octet-stream",
+          size: p.body?.size ?? 0,
+          partId: p.partId,
+          contentId: cid,
+        });
+      }
       return;
     }
     if (type === "text/html" && !out.html) out.html = p;
@@ -235,6 +262,40 @@ export function collectParts(payload: GmailPart | undefined): BodyParts {
   walk(payload);
   return out;
 }
+
+/** Content-IDs a message's HTML refers to (`src="cid:…"`). */
+export function referencedCids(html: string): Set<string> {
+  const out = new Set<string>();
+  for (const m of Array.from(html.matchAll(/cid:([^"'\s)>]+)/gi))) {
+    try {
+      out.add(decodeURIComponent(m[1]).toLowerCase());
+    } catch {
+      out.add(m[1].toLowerCase());
+    }
+  }
+  return out;
+}
+
+export function attachmentUrl(threadId: string, messageId: string, partId: string, mode: "inline" | "download"): string {
+  return `/api/inbox/attachment?t=${encodeURIComponent(threadId)}&m=${encodeURIComponent(messageId)}&p=${encodeURIComponent(partId)}&${mode === "inline" ? "inline=1" : "download=1"}`;
+}
+
+/** Points the email's built-in pictures (`cid:…`) at Earlydesk's own
+ * attachment address, so they load from the mailbox through Earlydesk. */
+export function replaceCids(html: string, map: Map<string, string>): string {
+  return html.replace(/cid:([^"'\s)>]+)/gi, (whole, id: string) => {
+    let key = id.toLowerCase();
+    try {
+      key = decodeURIComponent(id).toLowerCase();
+    } catch {
+      /* use as is */
+    }
+    return map.get(key) ?? whole;
+  });
+}
+
+/** Kinds Earlydesk will show in the browser; anything else only downloads. */
+export const VIEWABLE_TYPES = ["image/jpeg", "image/jpg", "image/png", "image/gif", "image/webp", "image/bmp", "application/pdf"];
 
 export function hasRemoteImages(html: string): boolean {
   return /<img\b[^>]*\bsrc\s*=\s*["']?\s*https?:/i.test(html) || /url\(\s*["']?\s*https?:/i.test(html);
@@ -247,7 +308,7 @@ export function hasRemoteImages(html: string): boolean {
  *    load when someone chooses "Show images";
  *  - links open in a new tab.
  * The iframe itself has no allow-scripts, so nothing in an email can run. */
-export function prepareEmailHtml(html: string, opts: { showImages: boolean }): string {
+export function prepareEmailHtml(html: string, opts: { showImages: boolean; origin?: string }): string {
   let h = html;
   h = h.replace(/<!doctype[^>]*>/gi, "");
   h = h.replace(/<(script|iframe|frame|frameset|object|embed|applet|form|noscript)\b[\s\S]*?<\/\1\s*>/gi, "");
@@ -257,7 +318,11 @@ export function prepareEmailHtml(html: string, opts: { showImages: boolean }): s
   const bodyMatch = h.match(/<body\b[^>]*>([\s\S]*?)(<\/body\s*>|$)/i);
   let body = bodyMatch ? bodyMatch[1] : h.replace(/<head\b[\s\S]*?<\/head\s*>/i, "").replace(/<\/?html\b[^>]*>/gi, "");
   body = body.replace(/<style\b[\s\S]*?<\/style\s*>/gi, "");
-  const img = opts.showImages ? "data: https:" : "data:";
+  // Pictures built into the email load from Earlydesk's own attachment
+  // address (only that path is allowed, nothing else on the site).
+  const own = opts.origin ? ` ${opts.origin}/api/inbox/attachment` : "";
+  if (opts.origin) body = body.replace(/(["'(])\/api\/inbox\/attachment\?/g, `$1${opts.origin}/api/inbox/attachment?`);
+  const img = (opts.showImages ? "data: https:" : "data:") + own;
   const csp = `default-src 'none'; style-src 'unsafe-inline'; img-src ${img}; font-src data:; form-action 'none'`;
   return [
     "<!doctype html><html><head>",
@@ -265,7 +330,9 @@ export function prepareEmailHtml(html: string, opts: { showImages: boolean }): s
     '<meta charset="utf-8"><base target="_blank">',
     "<style>html,body{margin:0;padding:0}body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:14px;line-height:1.5;color:#2b2b2b;overflow-wrap:anywhere}img{max-width:100%;height:auto}table{max-width:100%}pre{white-space:pre-wrap}</style>",
     // Blocked remote images would show as broken-image icons; hide them.
-    opts.showImages ? "" : '<style>img[src^="http:" i],img[src^="https:" i],img[src^="//"]{display:none!important}</style>',
+    // Blocked internet pictures, and built-in ones that couldn't be found,
+    // would show as broken-image icons with their file names; hide them.
+    `<style>img[src^="cid:" i]{display:none!important}${opts.showImages ? "" : `img[src^="http:" i]:not([src^="${opts.origin ?? "-"}/api/inbox/attachment"]),img[src^="https:" i]:not([src^="${opts.origin ?? "-"}/api/inbox/attachment"]),img[src^="//"]{display:none!important}`}</style>`,
     styles,
     "</head><body>",
     body,
