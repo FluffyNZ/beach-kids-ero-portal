@@ -1,12 +1,18 @@
 import "server-only";
 
-// Google sign-in and the Gmail API for the Business Inbox — READ-ONLY.
+// Google sign-in and the Gmail API for the Business Inbox.
 //
-// The only Gmail permission asked for is gmail.readonly, so Google itself
-// refuses any attempt to send, delete, label or mark-as-read with these
-// tokens. On top of that, gmailGet() below only ever issues GET requests:
-// there is no code path here that could change anything in the mailbox.
-// Reading a message through the API does not mark it read in Gmail.
+// Permission asked for: gmail.modify — read, send, mark read/unread,
+// archive and move to Trash. It does NOT include permanent deletion (that
+// needs Google's separate full-access permission, which Earlydesk never
+// asks for), so nothing Earlydesk does can delete an email for good.
+//
+// Every change goes through gmailPost(), which only allows the handful of
+// Gmail endpoints Earlydesk uses (see ALLOWED_POSTS). Reading a message
+// through the API does not by itself mark it read.
+//
+// Mailboxes connected before this change have only gmail.readonly: they
+// still read fine, and an admin is asked to reconnect to allow the rest.
 //
 // Needs, as Vercel environment variables:
 //   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET — from the Google Cloud OAuth
@@ -15,6 +21,12 @@ import "server-only";
 //   INBOX_TOKEN_ENCRYPTION_KEY — see lib/inbox/token-crypto.ts
 
 export const GMAIL_READONLY_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
+export const GMAIL_MODIFY_SCOPE = "https://www.googleapis.com/auth/gmail.modify";
+
+/** Whether a saved connection's permissions allow sending and changes. */
+export function scopesAllowChanges(scopes: string | null | undefined): boolean {
+  return (scopes ?? "").split(/\s+/).includes(GMAIL_MODIFY_SCOPE);
+}
 
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
@@ -50,7 +62,7 @@ export function buildGoogleAuthUrl(redirectUri: string, state: string, loginHint
   url.searchParams.set("client_id", clientId);
   url.searchParams.set("redirect_uri", redirectUri);
   url.searchParams.set("response_type", "code");
-  url.searchParams.set("scope", GMAIL_READONLY_SCOPE);
+  url.searchParams.set("scope", GMAIL_MODIFY_SCOPE);
   // offline + consent: Google returns a refresh token every time, so the
   // inbox keeps working without anyone signing in again.
   url.searchParams.set("access_type", "offline");
@@ -141,4 +153,44 @@ export async function gmailGet<T = any>(accessToken: string, path: string, param
   if (res.status === 404) throw new GmailError("Not found in Gmail.", 404);
   if (!res.ok) throw new GmailError(`Gmail is having trouble (${res.status}).`, res.status);
   return (await res.json()) as T;
+}
+
+// The only changes Earlydesk makes. No delete / batchDelete, no labels or
+// settings changes, no filters, no forwarding rules.
+const ALLOWED_POSTS: RegExp[] = [
+  /^\/messages\/send$/,
+  /^\/messages\/batchModify$/,
+  /^\/messages\/[0-9a-z]+\/trash$/i,
+  /^\/messages\/[0-9a-z]+\/untrash$/i,
+];
+
+export async function gmailPost<T = any>(accessToken: string, path: string, body: unknown): Promise<T> {
+  if (!ALLOWED_POSTS.some((re) => re.test(path))) throw new Error(`Earlydesk doesn't make this change to Gmail (${path}).`);
+  let res: Response;
+  try {
+    res = await fetch(GMAIL_API + path, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify(body ?? {}),
+      cache: "no-store",
+    });
+  } catch {
+    throw new GmailError("Couldn't reach Gmail just now.");
+  }
+  if (res.status === 401) throw new GoogleReconnectNeeded("Gmail no longer accepts Earlydesk's sign-in for this mailbox.");
+  if (res.status === 403) {
+    const b = await res.json().catch(() => ({}));
+    const reason = b?.error?.errors?.[0]?.reason ?? b?.error?.status ?? "";
+    if (/insufficient|PERMISSION_DENIED|forbidden/i.test(String(reason))) {
+      throw new GoogleReconnectNeeded("Earlydesk needs the new Gmail permission — an admin needs to reconnect the mailbox.");
+    }
+    throw new GmailError(`Gmail refused the change (${reason || 403}).`, 403);
+  }
+  if (res.status === 404) throw new GmailError("Not found in Gmail.", 404);
+  if (!res.ok) {
+    const b = await res.json().catch(() => ({}));
+    throw new GmailError(`Gmail couldn't do that (${b?.error?.message ?? res.status}).`, res.status);
+  }
+  const text = await res.text();
+  return (text ? JSON.parse(text) : {}) as T;
 }

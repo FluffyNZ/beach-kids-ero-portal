@@ -14,7 +14,7 @@ export type InboxView =
    * everything for the centre "Beach Kids"). */
   | { mode: "label"; labelId: string; labelName: string };
 
-export type InboxFilter = "all" | "unread";
+export type InboxFilter = "all" | "unread" | "sent";
 
 export type InboxSummaryItem = {
   threadId: string;
@@ -25,6 +25,9 @@ export type InboxSummaryItem = {
   at: string;
   unread: boolean;
   messageCount: number;
+  /** For a conversation that only has messages sent from the mailbox (the
+   * Sent list): who it went to. */
+  toLabel?: string | null;
 };
 
 export type InboxState =
@@ -56,9 +59,12 @@ export type InboxStatus = {
   problem: string | null;
   /** Admin: may connect, reconnect, choose the view and grant access. */
   canManage: boolean;
+  /** The connection allows sending and changes (gmail.modify). False for a
+   * mailbox connected read-only before: an admin needs to reconnect. */
+  canChange: boolean;
 };
 
-export const EMPTY_STATUS: Omit<InboxStatus, "state" | "canManage"> = {
+export const EMPTY_STATUS: Omit<InboxStatus, "state" | "canManage" | "canChange"> = {
   email: null,
   viewLabel: null,
   unreadCount: 0,
@@ -83,10 +89,18 @@ export function viewDescription(view: InboxView): string {
 }
 
 /** Gmail threads.list parameters for the shared view. A thread is listed
- * when at least one of its messages matches. */
+ * when at least one of its messages matches. "sent" lists conversations
+ * the mailbox has sent from (in the view's address/label). Archived and
+ * trashed conversations drop out of All/Unread, as they do in Gmail's
+ * Inbox. */
 export function listParams(view: InboxView, filter: InboxFilter): { labelIds: string[]; q?: string } {
+  if (filter === "sent") {
+    if (view.mode === "label") return { labelIds: [view.labelId, "SENT"] };
+    if (view.mode === "address") return { labelIds: ["SENT"], q: `from:"${view.address.replace(/"/g, "")}"` };
+    return { labelIds: ["SENT"] };
+  }
   const unread = filter === "unread" ? ["UNREAD"] : [];
-  if (view.mode === "label") return { labelIds: [view.labelId, ...unread] };
+  if (view.mode === "label") return { labelIds: [view.labelId, "INBOX", ...unread] };
   if (view.mode === "address") {
     const a = view.address.replace(/"/g, "");
     return { labelIds: ["INBOX", ...unread], q: `{to:"${a}" cc:"${a}" deliveredto:"${a}"}` };

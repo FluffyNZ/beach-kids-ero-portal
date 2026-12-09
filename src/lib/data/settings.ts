@@ -182,7 +182,9 @@ export async function getSettingsData(): Promise<SettingsData | null> {
     const manage = inbox.canManage;
     switch (inbox.state) {
       case "ok":
-        return { ...base, status: "Connected", tone: "ready", detail: `${inbox.email} · ${inbox.viewLabel ?? ""}`, linkLabel: manage ? "Manage" : "View" };
+        return inbox.canChange
+          ? { ...base, status: "Connected", tone: "ready", detail: `${inbox.email} · ${inbox.viewLabel ?? ""}`, linkLabel: manage ? "Manage" : "View" }
+          : { ...base, status: "Read-only", tone: "attention", detail: `${inbox.email} — reconnect to allow replies, archive and Trash.`, linkLabel: manage ? "Reconnect" : "View" };
       case "needs_setup":
         return { ...base, status: "Choose emails to share", tone: "attention", detail: inbox.email ?? "Connected", linkLabel: manage ? "Finish setting up" : "View" };
       case "needs_reconnect":

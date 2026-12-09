@@ -2,12 +2,27 @@
 
 import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { getInboxAccess, getInboxStatus, loadConnection, previewView, syncInbox } from "@/lib/data/inbox";
+import {
+  getInboxAccess,
+  getInboxStatus,
+  loadConnection,
+  messagesInView,
+  previewView,
+  sendSetupFor,
+  syncInbox,
+  threadVisible,
+  viewOf,
+  withGmail,
+  type ConnectionRow,
+  type GmailMessage,
+  type GmailThread,
+} from "@/lib/data/inbox";
 import { decryptToken } from "@/lib/inbox/token-crypto";
-import { GoogleReconnectNeeded, revokeGoogleToken } from "@/lib/inbox/google";
-import { normaliseAddress, viewDescription, type InboxStatus, type InboxSummaryItem, type InboxView } from "@/lib/inbox/view";
+import { GmailError, GoogleReconnectNeeded, gmailGet, gmailPost, revokeGoogleToken, scopesAllowChanges } from "@/lib/inbox/google";
+import { buildMime, formatAddress, parseRecipients, toBase64Url, type MimeAttachment } from "@/lib/inbox/mime";
+import { headerMap, isThreadId, normaliseAddress, viewDescription, type GmailPart, type InboxStatus, type InboxSummaryItem, type InboxView } from "@/lib/inbox/view";
 
-/** The once-a-minute check made by every open Earlydesk page for people
+/** The twice-a-minute check made by every open Earlydesk page for people
  * with inbox access. Returns null (and reveals nothing) for anyone else. */
 export async function refreshInboxStatus(): Promise<InboxStatus | null> {
   return getInboxStatus({ refresh: true });
@@ -126,4 +141,329 @@ export async function setInboxAccess(userId: string, allowed: boolean): Promise<
   if (res.error) return { success: false, error: res.error.message };
   revalidatePath("/settings/business-inbox");
   return { success: true };
+}
+
+// ---------------------------------------------------------------------------
+// Managing the mailbox: read/unread, archive, Trash (+ Undo), sending.
+//
+// Every action re-checks that the person has inbox access, that the
+// connection allows changes (gmail.modify), and that each message it
+// touches is in the shared view — for an alias, someone's personal
+// messages in the same Gmail conversation are never read, archived,
+// trashed or answered from here. Nothing is ever permanently deleted.
+// ---------------------------------------------------------------------------
+
+type ActionResult<T = {}> = ({ success: true; status: InboxStatus | null } & T) | { success: false; error: string; status?: InboxStatus | null; reconnect?: boolean };
+
+type Ctx = { row: ConnectionRow; view: InboxView; userId: string };
+
+async function actionContext(): Promise<{ ok: true; ctx: Ctx } | { ok: false; result: { success: false; error: string; reconnect?: boolean } }> {
+  const access = await getInboxAccess();
+  if (!access.allowed || !access.userId) return { ok: false, result: { success: false, error: "You don't have access to the Business Inbox." } };
+  const { row } = await loadConnection();
+  const view = viewOf(row);
+  if (!row || !view) return { ok: false, result: { success: false, error: "The Business Inbox isn't set up." } };
+  if (row.status !== "connected") return { ok: false, result: { success: false, error: "The mailbox needs reconnecting first.", reconnect: true } };
+  if (!scopesAllowChanges(row.scopes)) {
+    return { ok: false, result: { success: false, error: "The mailbox is connected read-only. An admin needs to reconnect it with Google to allow this.", reconnect: true } };
+  }
+  return { ok: true, ctx: { row, view, userId: access.userId } };
+}
+
+async function loadShown(token: string, view: InboxView, threadId: string): Promise<GmailMessage[] | null> {
+  if (!isThreadId(threadId)) return null;
+  let thread: GmailThread;
+  try {
+    thread = await gmailGet<GmailThread>(token, `/threads/${threadId}`, { format: "metadata", metadataHeaders: ["From", "To", "Cc", "Delivered-To", "X-Original-To", "Subject"] });
+  } catch (err) {
+    if (err instanceof GmailError && err.status === 404) return null;
+    throw err;
+  }
+  const shown = messagesInView(thread, view);
+  return threadVisible(view, shown) || shown.some((m) => (m.labelIds ?? []).includes("TRASH")) ? shown : null;
+}
+
+function failure(err: unknown): { success: false; error: string; reconnect?: boolean } {
+  if (err instanceof GoogleReconnectNeeded) return { success: false, error: err.message, reconnect: true };
+  return { success: false, error: err instanceof Error ? err.message : "Gmail couldn't do that just now." };
+}
+
+async function logActivity(values: Record<string, unknown>): Promise<string | null> {
+  const { data } = await createAdminClient().from("inbox_activity").insert(values).select("id");
+  return ((data as any[]) ?? [])[0]?.id ?? null;
+}
+
+/** After a change, ask Gmail for fresh counts straight away so the badge
+ * and Home card match. */
+async function freshStatus(row: ConnectionRow): Promise<InboxStatus | null> {
+  try {
+    await syncInbox(row, { force: true });
+  } catch {
+    /* the next check will catch up */
+  }
+  return getInboxStatus({ refresh: false });
+}
+
+/** Called once a conversation is on screen (not on Home, not on hover or
+ * link prefetch): marks its unread messages read in Gmail. */
+export async function markThreadRead(threadId: string): Promise<ActionResult> {
+  const c = await actionContext();
+  if (!c.ok) return c.result;
+  const { row, view } = c.ctx;
+  try {
+    const changed = await withGmail(row, async (token) => {
+      const shown = await loadShown(token, view, threadId);
+      if (!shown) throw new Error("This conversation isn't in the shared inbox.");
+      const ids = shown.filter((m) => (m.labelIds ?? []).includes("UNREAD")).map((m) => m.id);
+      if (ids.length) await gmailPost(token, "/messages/batchModify", { ids, removeLabelIds: ["UNREAD"] });
+      return ids.length;
+    });
+    return { success: true, status: changed ? await freshStatus(row) : await getInboxStatus({ refresh: false }) };
+  } catch (err) {
+    return failure(err);
+  }
+}
+
+/** Marks the newest incoming message unread again (as Gmail does). */
+export async function markThreadUnread(threadId: string): Promise<ActionResult> {
+  const c = await actionContext();
+  if (!c.ok) return c.result;
+  const { row, view, userId } = c.ctx;
+  try {
+    const id = await withGmail(row, async (token) => {
+      const shown = await loadShown(token, view, threadId);
+      if (!shown) throw new Error("This conversation isn't in the shared inbox.");
+      const incoming = shown.filter((m) => !(m.labelIds ?? []).includes("SENT"));
+      const target = (incoming.length ? incoming : shown).reduce((a, b) => (Number(b.internalDate ?? 0) >= Number(a.internalDate ?? 0) ? b : a));
+      await gmailPost(token, "/messages/batchModify", { ids: [target.id], addLabelIds: ["UNREAD"] });
+      return target.id;
+    });
+    await logActivity({ kind: "mark_unread", mailbox: row.google_email, thread_id: threadId, message_ids: [id], user_id: userId });
+    return { success: true, status: await freshStatus(row) };
+  } catch (err) {
+    return failure(err);
+  }
+}
+
+/** Takes the conversation out of the Inbox (it stays in Gmail's All Mail). */
+export async function archiveThread(threadId: string): Promise<ActionResult> {
+  const c = await actionContext();
+  if (!c.ok) return c.result;
+  const { row, view, userId } = c.ctx;
+  try {
+    const ids = await withGmail(row, async (token) => {
+      const shown = await loadShown(token, view, threadId);
+      if (!shown) throw new Error("This conversation isn't in the shared inbox.");
+      const inInbox = shown.filter((m) => (m.labelIds ?? []).includes("INBOX")).map((m) => m.id);
+      if (inInbox.length) await gmailPost(token, "/messages/batchModify", { ids: inInbox, removeLabelIds: ["INBOX"] });
+      return inInbox;
+    });
+    await logActivity({ kind: "archive", mailbox: row.google_email, thread_id: threadId, message_ids: ids, user_id: userId });
+    return { success: true, status: await freshStatus(row) };
+  } catch (err) {
+    return failure(err);
+  }
+}
+
+/** Moves the conversation's shared messages to Gmail's Trash (Gmail empties
+ * Trash after 30 days). Returns an id for Undo. Never deletes for good. */
+export async function trashThread(threadId: string): Promise<ActionResult<{ undoId: string | null }>> {
+  const c = await actionContext();
+  if (!c.ok) return c.result;
+  const { row, view, userId } = c.ctx;
+  try {
+    const moved = await withGmail(row, async (token) => {
+      const shown = await loadShown(token, view, threadId);
+      if (!shown) throw new Error("This conversation isn't in the shared inbox.");
+      const live = shown.filter((m) => !(m.labelIds ?? []).includes("TRASH"));
+      for (const m of live) await gmailPost(token, `/messages/${m.id}/trash`, {});
+      return { ids: live.map((m) => m.id), inbox: live.filter((m) => (m.labelIds ?? []).includes("INBOX")).map((m) => m.id) };
+    });
+    const undoId = await logActivity({ kind: "trash", mailbox: row.google_email, thread_id: threadId, message_ids: moved.ids, inbox_message_ids: moved.inbox, user_id: userId });
+    return { success: true, undoId, status: await freshStatus(row) };
+  } catch (err) {
+    return failure(err);
+  }
+}
+
+/** Undo for Move to Trash: puts back exactly the messages that were moved,
+ * into the Inbox if that's where they were. */
+export async function undoTrash(undoId: string): Promise<ActionResult<{ threadId: string }>> {
+  const c = await actionContext();
+  if (!c.ok) return c.result;
+  const { row, view, userId } = c.ctx;
+  if (!/^[0-9a-f-]{36}$/i.test(undoId)) return { success: false, error: "Nothing to undo." };
+  const admin = createAdminClient();
+  const { data } = await admin.from("inbox_activity").select("*").eq("id", undoId).maybeSingle();
+  const act = data as any;
+  if (!act || act.kind !== "trash" || act.mailbox !== row.google_email) return { success: false, error: "Nothing to undo." };
+  if (act.status === "undone") return { success: true, threadId: act.thread_id, status: await getInboxStatus({ refresh: false }) };
+  if (Date.now() - new Date(act.created_at).getTime() > 29 * 86400_000) return { success: false, error: "That was too long ago — Gmail may have emptied it from Trash." };
+  try {
+    await withGmail(row, async (token) => {
+      const shown = await loadShown(token, view, act.thread_id);
+      const allowed = new Set((shown ?? []).map((m) => m.id));
+      const ids = (act.message_ids as string[]).filter((id) => allowed.has(id));
+      for (const id of ids) await gmailPost(token, `/messages/${id}/untrash`, {});
+      const inbox = (act.inbox_message_ids as string[]).filter((id) => allowed.has(id));
+      if (inbox.length) await gmailPost(token, "/messages/batchModify", { ids: inbox, addLabelIds: ["INBOX"] });
+    });
+    await admin.from("inbox_activity").update({ status: "undone", updated_at: new Date().toISOString() }).eq("id", undoId);
+    await logActivity({ kind: "untrash", mailbox: row.google_email, thread_id: act.thread_id, message_ids: act.message_ids, user_id: userId });
+    return { success: true, threadId: act.thread_id, status: await freshStatus(row) };
+  } catch (err) {
+    return failure(err);
+  }
+}
+
+export type SendInput = {
+  /** A new random id for each email the person is about to send: sending
+   * twice with the same id (double-click, retry) only sends once. */
+  requestKey: string;
+  kind: "send" | "reply" | "reply_all" | "forward";
+  threadId?: string | null;
+  /** The message being replied to or forwarded. */
+  messageId?: string | null;
+  from: string;
+  to: string;
+  cc: string;
+  bcc: string;
+  subject: string;
+  body: string;
+  /** Forward: include the original's attachments. */
+  includeAttachments?: boolean;
+};
+
+const MAX_ATTACHMENT_BYTES = 18_000_000;
+
+/** Sends a new email, reply, reply all or forward through Gmail, so it's in
+ * Gmail's Sent and (for replies) in the same conversation. */
+export async function sendInboxMessage(input: SendInput): Promise<ActionResult<{ threadId: string; messageId: string; alreadySent?: boolean }>> {
+  const c = await actionContext();
+  if (!c.ok) return c.result;
+  const { row, view, userId } = c.ctx;
+  if (!/^[0-9a-f-]{36}$/i.test(input.requestKey ?? "")) return { success: false, error: "Something went wrong preparing this email. Reload the page and try again." };
+  const kinds = ["send", "reply", "reply_all", "forward"] as const;
+  if (!kinds.includes(input.kind)) return { success: false, error: "Unknown kind of email." };
+  const to = parseRecipients(input.to ?? "");
+  const cc = parseRecipients(input.cc ?? "");
+  const bcc = parseRecipients(input.bcc ?? "");
+  const bad = [...to.bad, ...cc.bad, ...bcc.bad];
+  if (bad.length) return { success: false, error: `Check this address: ${bad[0]}` };
+  if (to.ok.length + cc.ok.length + bcc.ok.length === 0) return { success: false, error: "Add who it's going to." };
+  if (to.ok.length + cc.ok.length + bcc.ok.length > 50) return { success: false, error: "That's more than 50 recipients — send it from Gmail instead." };
+  const subject = (input.subject ?? "").trim();
+  if (!subject) return { success: false, error: "Add a subject." };
+  if (subject.length > 500 || (input.body ?? "").length > 200_000) return { success: false, error: "That email is too long to send from here." };
+  const replying = input.kind !== "send";
+  if (replying && (!input.threadId || !isThreadId(input.threadId) || !input.messageId || !/^[0-9a-z]{1,64}$/i.test(input.messageId))) {
+    return { success: false, error: "Couldn't find the email you're replying to." };
+  }
+
+  const admin = createAdminClient();
+  // Claim the request key first: a second click / retry finds this row.
+  const { error: claimError } = await admin.from("inbox_activity").insert({
+    kind: input.kind,
+    request_key: input.requestKey,
+    status: "pending",
+    mailbox: row.google_email,
+    thread_id: replying ? input.threadId : null,
+    user_id: userId,
+  });
+  if (claimError) {
+    const { data: prev } = await admin.from("inbox_activity").select("*").eq("request_key", input.requestKey).maybeSingle();
+    const p = prev as any;
+    if (!p) return { success: false, error: claimError.message };
+    if (p.status === "done") return { success: true, alreadySent: true, threadId: p.thread_id, messageId: (p.message_ids ?? [])[0] ?? "", status: await getInboxStatus({ refresh: false }) };
+    if (p.status === "pending") return { success: false, error: "This email is already being sent. Check the conversation in a moment before sending again." };
+    if (p.status === "failed" && /^unknown:/.test(p.error ?? "")) {
+      return { success: false, error: "Earlydesk couldn't confirm whether this email went. Check Sent before sending it again." };
+    }
+    // A clear failure last time (Gmail said no): safe to try again.
+    const { data: reclaimed } = await admin.from("inbox_activity").update({ status: "pending", error: null, updated_at: new Date().toISOString() }).eq("request_key", input.requestKey).eq("status", "failed").select("id");
+    if (!reclaimed || (reclaimed as any[]).length === 0) return { success: false, error: "This email is already being sent." };
+  }
+
+  let handedToGmail = false;
+  try {
+    const sent = await withGmail(row, async (token) => {
+      const setup = await sendSetupFor(token, row, view);
+      if (setup.blocked) throw new Error(setup.blocked);
+      const fromChoice = setup.choices.find((f) => f.email === (input.from ?? "").trim().toLowerCase());
+      if (!fromChoice) throw new Error("Choose who it's from.");
+
+      let inReplyTo: string | null = null;
+      let references: string | null = null;
+      const attachments: MimeAttachment[] = [];
+      if (replying) {
+        const thread = await gmailGet<GmailThread>(token, `/threads/${input.threadId}`, { format: "full" });
+        const shown = messagesInView(thread, view);
+        const target = shown.find((m) => m.id === input.messageId);
+        if (!target || !threadVisible(view, shown)) throw new Error("Couldn't find the email you're replying to in the shared inbox.");
+        const h = headerMap(target.payload?.headers);
+        if (input.kind !== "forward") {
+          inReplyTo = h["message-id"] ?? null;
+          references = [h.references, h["message-id"]].filter(Boolean).join(" ") || null;
+        } else if (input.includeAttachments) {
+          const parts = collectAttachmentParts(target.payload);
+          let total = 0;
+          for (const p of parts) {
+            total += p.size;
+            if (total > MAX_ATTACHMENT_BYTES) throw new Error("The attachments are too big to forward from here — forward it from Gmail instead.");
+            const att = await gmailGet<{ data?: string }>(token, `/messages/${target.id}/attachments/${p.attachmentId}`);
+            if (att.data) attachments.push({ filename: p.filename, mimeType: p.mimeType, base64: att.data.replace(/-/g, "+").replace(/_/g, "/") });
+          }
+        }
+      }
+
+      const raw = buildMime({
+        from: formatAddress(fromChoice.email, fromChoice.name),
+        to: to.ok,
+        cc: cc.ok,
+        bcc: bcc.ok,
+        subject,
+        text: input.body ?? "",
+        inReplyTo,
+        references,
+        attachments,
+      });
+      // Forwards start their own conversation, as in Gmail.
+      handedToGmail = true;
+      const res = await gmailPost<{ id: string; threadId: string }>(token, "/messages/send", {
+        raw: toBase64Url(raw),
+        ...(replying && input.kind !== "forward" ? { threadId: input.threadId } : {}),
+      });
+      // In a label view, label the sent message too so it shows in the
+      // conversation here.
+      if (view.mode === "label") await gmailPost(token, "/messages/batchModify", { ids: [res.id], addLabelIds: [view.labelId] }).catch(() => {});
+      return res;
+    });
+    await admin
+      .from("inbox_activity")
+      .update({ status: "done", thread_id: sent.threadId, message_ids: [sent.id], updated_at: new Date().toISOString() })
+      .eq("request_key", input.requestKey);
+    return { success: true, threadId: sent.threadId, messageId: sent.id, status: await freshStatus(row) };
+  } catch (err) {
+    // No reply from Gmail at all: it may or may not have gone.
+    const unknown = handedToGmail && err instanceof GmailError && err.status === undefined;
+    const message = err instanceof Error ? err.message : "Couldn't send.";
+    await admin
+      .from("inbox_activity")
+      .update({ status: "failed", error: `${unknown ? "unknown: " : ""}${message}`.slice(0, 500), updated_at: new Date().toISOString() })
+      .eq("request_key", input.requestKey);
+    if (unknown) return { success: false, error: "Earlydesk couldn't reach Gmail, so it can't tell whether this email went. Check the conversation (or Gmail Sent) before sending again." };
+    return failure(err);
+  }
+}
+
+/** The forward's attachments: parts with a filename and an attachment id. */
+function collectAttachmentParts(payload: GmailPart | undefined): Array<{ filename: string; mimeType: string; size: number; attachmentId: string }> {
+  const out: Array<{ filename: string; mimeType: string; size: number; attachmentId: string }> = [];
+  const walk = (p: GmailPart | undefined) => {
+    if (!p) return;
+    if (p.filename && p.body?.attachmentId) out.push({ filename: p.filename, mimeType: p.mimeType ?? "application/octet-stream", size: p.body.size ?? 0, attachmentId: p.body.attachmentId });
+    (p.parts ?? []).forEach(walk);
+  };
+  walk(payload);
+  return out;
 }

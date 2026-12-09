@@ -9,8 +9,9 @@ const STATE_COOKIE = "inbox_oauth_state";
 
 // "Connect mailbox" / "Reconnect mailbox" in Settings → Business Inbox.
 // Admins only. Sends the browser to Google's own sign-in page — the
-// mailbox's password is typed there, never into Earlydesk — asking only for
-// read-only Gmail access (gmail.readonly).
+// mailbox's password is typed there, never into Earlydesk — asking for
+// gmail.modify (read, send, mark read/unread, archive, Trash; never
+// permanent deletion). Reconnecting a read-only mailbox upgrades it.
 export async function GET(request: NextRequest) {
   const back = new URL("/settings/business-inbox", request.url);
   const access = await getInboxAccess();

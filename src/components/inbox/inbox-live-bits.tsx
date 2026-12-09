@@ -43,7 +43,7 @@ export function InboxSyncedNote({ fallback }: { fallback: string | null }) {
   const problem = status?.problem;
   return (
     <p className="text-xs text-charcoal/70" data-inbox-synced>
-      {problem ? `Couldn't check just now — last synced ${syncedAgo(at, now)}.` : `Last synced ${syncedAgo(at, now)} · checks every minute`}
+      {problem ? `Couldn't check just now — last synced ${syncedAgo(at, now)}.` : `Last synced ${syncedAgo(at, now)} · checks every 30 seconds`}
     </p>
   );
 }

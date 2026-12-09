@@ -19,9 +19,10 @@ export function EmailHtml({ html, remoteImages }: { html: string; remoteImages: 
     let observer: ResizeObserver | null = null;
     const measure = () => {
       const body = el.contentDocument?.body;
-      const root = el.contentDocument?.documentElement;
-      if (!body || !root) return;
-      setHeight(Math.min(Math.max(root.scrollHeight, body.scrollHeight, 60) + 4, 20000));
+      if (!body) return;
+      // The body's own height (not the document's, which is never less than
+      // the frame itself and so would only ever grow).
+      setHeight(Math.min(Math.max(Math.ceil(body.getBoundingClientRect().height), body.scrollHeight, 40) + 8, 20000));
       if (!observer && typeof ResizeObserver !== "undefined") {
         observer = new ResizeObserver(measure);
         observer.observe(body);

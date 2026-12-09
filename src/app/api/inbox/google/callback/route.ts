@@ -2,14 +2,15 @@ import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getInboxAccess, loadConnection } from "@/lib/data/inbox";
 import { encryptToken } from "@/lib/inbox/token-crypto";
-import { GMAIL_READONLY_SCOPE, exchangeGoogleCode, gmailGet } from "@/lib/inbox/google";
+import { exchangeGoogleCode, gmailGet, scopesAllowChanges } from "@/lib/inbox/google";
 
 export const dynamic = "force-dynamic";
 
 const STATE_COOKIE = "inbox_oauth_state";
 
-// Where Google sends the admin back after they approve (or cancel) read-only
-// access. Saves the mailbox's sign-in, encrypted, and returns to Settings,
+// Where Google sends the admin back after they approve (or cancel) access
+// (gmail.modify: read, send, read/unread, archive, Trash — never permanent
+// deletion). Saves the mailbox's sign-in, encrypted, and returns to Settings,
 // where the admin then confirms which emails are shared before anything
 // shows anywhere.
 export async function GET(request: NextRequest) {
@@ -39,8 +40,8 @@ export async function GET(request: NextRequest) {
   try {
     const redirectUri = new URL("/api/inbox/google/callback", request.url).toString();
     const tokens = await exchangeGoogleCode(code, redirectUri);
-    if (!tokens.scope.split(/\s+/).includes(GMAIL_READONLY_SCOPE)) {
-      return fail("Google didn't give permission to read email. Connect again and leave “Read your email messages and settings” ticked.");
+    if (!scopesAllowChanges(tokens.scope)) {
+      return fail("Google didn't give Earlydesk the permission it needs. Connect again and leave “Read, compose and send emails…” ticked.");
     }
     if (!tokens.refreshToken) {
       return fail("Google didn't return a lasting sign-in. Remove Earlydesk from the Google account's third-party access, then connect again.");

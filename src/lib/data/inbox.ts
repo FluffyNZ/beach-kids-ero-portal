@@ -2,7 +2,8 @@ import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getCurrentProfile } from "@/lib/data/profiles";
 import { decryptToken, encryptToken } from "@/lib/inbox/token-crypto";
-import { GmailError, GoogleReconnectNeeded, gmailGet, googleConfigured, refreshGoogleToken } from "@/lib/inbox/google";
+import { GmailError, GoogleReconnectNeeded, gmailGet, googleConfigured, refreshGoogleToken, scopesAllowChanges } from "@/lib/inbox/google";
+import { htmlToText, replyRecipients, quoteText, forwardBlock, replySubject, forwardSubject } from "@/lib/inbox/mime";
 import {
   EMPTY_STATUS,
   charsetOf,
@@ -16,6 +17,7 @@ import {
   messageInView,
   parseFrom,
   viewDescription,
+  inboxFullTime,
   type GmailPart,
   type InboxFilter,
   type InboxStatus,
@@ -28,12 +30,13 @@ import {
 // tables (inbox_connection, inbox_access) are closed to browsers entirely
 // (migration 0082), so they're read with the service-role client.
 //
-// Nothing here writes to Gmail (see lib/inbox/google.ts). Email bodies are
-// fetched from Gmail when a conversation is opened and are never stored.
+// Reading lives here; changes (send, read/unread, archive, Trash) are in
+// lib/actions/inbox.ts. Email bodies are fetched from Gmail when a
+// conversation is opened and are never stored.
 
 /** How stale the saved unread count may be before a page view or the
- * once-a-minute check asks Gmail again. */
-const SYNC_AFTER_MS = 45_000;
+ * twice-a-minute check asks Gmail again. */
+const SYNC_AFTER_MS = 25_000;
 const UNREAD_COUNT_LIMIT = 100;
 const METADATA_HEADERS = ["From", "To", "Cc", "Subject", "Date", "Delivered-To", "X-Original-To"];
 
@@ -57,6 +60,7 @@ export async function getInboxAccess(profile?: Profile): Promise<InboxAccess> {
 
 export type ConnectionRow = {
   google_email: string;
+  scopes: string | null;
   refresh_token_encrypted: string;
   access_token_encrypted: string | null;
   access_token_expires_at: string | null;
@@ -129,7 +133,7 @@ async function markNeedsReconnect(row: ConnectionRow, message: string) {
 }
 
 /** Runs a Gmail call, turning a refused sign-in into "needs reconnect". */
-async function withGmail<T>(row: ConnectionRow, fn: (token: string) => Promise<T>): Promise<T> {
+export async function withGmail<T>(row: ConnectionRow, fn: (token: string) => Promise<T>): Promise<T> {
   const token = await accessTokenFor(row);
   try {
     return await fn(token);
@@ -139,11 +143,15 @@ async function withGmail<T>(row: ConnectionRow, fn: (token: string) => Promise<T
   }
 }
 
-type GmailMessage = { id: string; threadId: string; labelIds?: string[]; internalDate?: string; snippet?: string; payload?: GmailPart };
-type GmailThread = { id: string; messages?: GmailMessage[] };
+export type GmailMessage = { id: string; threadId: string; labelIds?: string[]; internalDate?: string; snippet?: string; payload?: GmailPart };
+export type GmailThread = { id: string; messages?: GmailMessage[] };
 
 /** One conversation's row for a list: newest message in the shared view. */
 export function summariseThread(thread: GmailThread, view: InboxView): InboxSummaryItem | null {
+  return summarise(thread, view);
+}
+
+function summarise(thread: GmailThread, view: InboxView): InboxSummaryItem | null {
   const inView = (thread.messages ?? []).filter((m) => messageInView(view, headerMap(m.payload?.headers), m.labelIds));
   if (inView.length === 0) return null;
   const newest = inView.reduce((a, b) => (Number(b.internalDate ?? 0) >= Number(a.internalDate ?? 0) ? b : a));
@@ -160,6 +168,7 @@ export function summariseThread(thread: GmailThread, view: InboxView): InboxSumm
     at: new Date(Number(newest.internalDate ?? 0)).toISOString(),
     unread: inView.some((m) => (m.labelIds ?? []).includes("UNREAD")),
     messageCount: inView.length,
+    toLabel: incoming.length ? null : parseFrom(headerMap(newest.payload?.headers).to?.split(",")[0]).name,
   };
 }
 
@@ -214,7 +223,7 @@ export async function syncInbox(row: ConnectionRow, opts: { force?: boolean } = 
 }
 
 function statusFrom(row: ConnectionRow | null, access: InboxAccess, extra: { notReady?: boolean } = {}): InboxStatus {
-  const base = { ...EMPTY_STATUS, canManage: access.canManage };
+  const base = { ...EMPTY_STATUS, canManage: access.canManage, canChange: Boolean(row && scopesAllowChanges(row.scopes)) };
   if (!googleConfigured()) return { ...base, state: "not_configured" };
   if (extra.notReady) return { ...base, state: "not_ready" };
   if (!row) return { ...base, state: "not_connected" };
@@ -245,7 +254,7 @@ export async function getInboxStatus(opts: { refresh?: boolean; profile?: Profil
   try {
     loaded = await loadConnection();
   } catch (err) {
-    return { ...EMPTY_STATUS, state: "ok", canManage: access.canManage, problem: "Couldn't load the inbox just now." };
+    return { ...EMPTY_STATUS, state: "ok", canManage: access.canManage, canChange: false, problem: "Couldn't load the inbox just now." };
   }
   let row = loaded.row;
   if (row && opts.refresh) row = await syncInbox(row);
@@ -283,7 +292,7 @@ export async function listInboxThreads(filter: InboxFilter, pageToken: string | 
       const items = threads
         .map((t) => summariseThread(t, view))
         .filter((t): t is InboxSummaryItem => Boolean(t))
-        .filter((t) => filter === "all" || t.unread)
+        .filter((t) => filter !== "unread" || t.unread)
         .sort((a, b) => (a.at < b.at ? 1 : -1));
       return { status, items, nextPageToken: list.nextPageToken ?? null, error: null };
     });
@@ -295,6 +304,8 @@ export async function listInboxThreads(filter: InboxFilter, pageToken: string | 
   }
 }
 
+export type ComposeDraft = { to: string; cc: string; subject: string; quote: string };
+
 export type InboxMessage = {
   id: string;
   fromName: string;
@@ -303,9 +314,21 @@ export type InboxMessage = {
   cc: string;
   at: string;
   unread: boolean;
+  /** Sent from this mailbox. */
+  sentByUs: boolean;
   body: { kind: "html"; html: string; remoteImages: boolean } | { kind: "text"; text: string } | { kind: "none" };
   attachments: Array<{ filename: string; mimeType: string; size: number }>;
+  /** Pre-filled Reply / Reply all / Forward for this message. */
+  drafts: { reply: ComposeDraft; replyAll: ComposeDraft; forward: ComposeDraft };
 };
+
+export type FromChoice = { email: string; name: string | null };
+
+/** Who Earlydesk can send as, from the mailbox's Gmail "Send mail as"
+ * addresses. For an alias (shared view "only emails to …") only that
+ * address is offered, so a reply never goes out from someone's own
+ * address. `blocked` says why sending isn't possible, if it isn't. */
+export type SendSetup = { choices: FromChoice[]; defaultFrom: string | null; blocked: string | null; own: string[] };
 
 export type InboxThread = {
   status: InboxStatus;
@@ -315,11 +338,12 @@ export type InboxThread = {
   /** Messages in the Gmail conversation that aren't in the shared view
    * (e.g. a personal reply in an alias's thread). Not shown. */
   hiddenCount: number;
+  send: SendSetup;
 };
 
 const MAX_BODY_BYTES = 1_500_000;
 
-async function partText(token: string, messageId: string, part: GmailPart): Promise<string> {
+export async function partText(token: string, messageId: string, part: GmailPart): Promise<string> {
   let data = part.body?.data;
   if (!data && part.body?.attachmentId && (part.body.size ?? 0) <= MAX_BODY_BYTES) {
     const att = await gmailGet<{ data?: string }>(token, `/messages/${messageId}/attachments/${part.body.attachmentId}`);
@@ -329,11 +353,58 @@ async function partText(token: string, messageId: string, part: GmailPart): Prom
   return decodeBase64Url(data, charsetOf(part));
 }
 
+type SendAsEntry = { sendAsEmail: string; displayName?: string; isPrimary?: boolean; verificationStatus?: string };
+
+export async function sendSetupFor(token: string, row: ConnectionRow, view: InboxView): Promise<SendSetup> {
+  let entries: SendAsEntry[] = [];
+  try {
+    entries = (await gmailGet<{ sendAs?: SendAsEntry[] }>(token, "/settings/sendAs")).sendAs ?? [];
+  } catch (err) {
+    if (err instanceof GoogleReconnectNeeded) throw err;
+    entries = [{ sendAsEmail: row.google_email, isPrimary: true }];
+  }
+  const usable = entries.filter((e) => e.isPrimary || !e.verificationStatus || e.verificationStatus === "accepted");
+  const own = Array.from(new Set([row.google_email, ...entries.map((e) => e.sendAsEmail)].map((e) => e.toLowerCase())));
+  const choice = (e: SendAsEntry): FromChoice => ({ email: e.sendAsEmail.toLowerCase(), name: e.displayName?.trim() || null });
+  if (!scopesAllowChanges(row.scopes)) {
+    return { choices: [], defaultFrom: null, blocked: "The mailbox is connected read-only. An admin needs to reconnect it to allow sending.", own };
+  }
+  if (view.mode === "address") {
+    const match = usable.find((e) => e.sendAsEmail.toLowerCase() === view.address);
+    if (!match) {
+      return {
+        choices: [],
+        defaultFrom: null,
+        blocked: `To send from Earlydesk, ${view.address} needs adding in Gmail under Settings → Accounts → “Send mail as” — otherwise replies would go out from ${row.google_email}.`,
+        own,
+      };
+    }
+    return { choices: [choice(match)], defaultFrom: view.address, blocked: null, own };
+  }
+  const choices = usable.map(choice);
+  const primary = usable.find((e) => e.isPrimary)?.sendAsEmail.toLowerCase() ?? row.google_email.toLowerCase();
+  return { choices: choices.length ? choices : [{ email: row.google_email, name: null }], defaultFrom: primary, blocked: null, own };
+}
+
+/** Whether a conversation may be opened at all in the shared view: some
+ * message in it is in the view and is in the Inbox or was sent from the
+ * mailbox (label views go by the label alone). */
+export function threadVisible(view: InboxView, shown: GmailMessage[]): boolean {
+  if (shown.length === 0) return false;
+  if (view.mode === "label") return true;
+  return shown.some((m) => (m.labelIds ?? []).some((l) => l === "INBOX" || l === "SENT"));
+}
+
+export function messagesInView(thread: GmailThread, view: InboxView): GmailMessage[] {
+  return (thread.messages ?? []).filter((m) => messageInView(view, headerMap(m.payload?.headers), m.labelIds));
+}
+
 export type ThreadResult = { kind: "ok"; thread: InboxThread } | { kind: "no_access" } | { kind: "not_found" } | { kind: "status"; status: InboxStatus } | { kind: "error"; status: InboxStatus; message: string };
 
-/** One conversation, read from Gmail with format=full. Gmail does not mark
- * it read. Only messages in the shared view are returned; a conversation
- * with none of them is "not found". */
+/** One conversation, read from Gmail with format=full. Reading it here
+ * doesn't change it in Gmail — the page marks it read separately, once
+ * it's actually on screen. Only messages in the shared view are returned;
+ * a conversation with none of them is "not found". */
 export async function getInboxThread(threadId: string): Promise<ThreadResult> {
   const status = await getInboxStatus({ refresh: false });
   if (!status) return { kind: "no_access" };
@@ -352,44 +423,84 @@ export async function getInboxThread(threadId: string): Promise<ThreadResult> {
         throw err;
       }
       const all = thread.messages ?? [];
-      const shown = all.filter((m) => messageInView(view, headerMap(m.payload?.headers), m.labelIds));
-      if (shown.length === 0) return { kind: "not_found" } as const;
-      // In "whole Inbox" mode a conversation must still be in the Inbox.
-      if (view.mode !== "label" && !all.some((m) => (m.labelIds ?? []).includes("INBOX"))) return { kind: "not_found" } as const;
+      const shown = messagesInView(thread, view);
+      if (!threadVisible(view, shown)) return { kind: "not_found" } as const;
+      const send = await sendSetupFor(token, row, view);
       const messages: InboxMessage[] = [];
       for (const m of shown) {
         const h = headerMap(m.payload?.headers);
         const from = parseFrom(h.from);
         const parts = collectParts(m.payload);
         let body: InboxMessage["body"] = { kind: "none" };
+        let plain = "";
         if (parts.html) {
           const html = await partText(token, m.id, parts.html);
-          if (html.trim()) body = { kind: "html", html, remoteImages: hasRemoteImages(html) };
+          if (html.trim()) {
+            body = { kind: "html", html, remoteImages: hasRemoteImages(html) };
+            plain = htmlToText(html);
+          }
         }
-        if (body.kind === "none" && parts.text) {
+        if (parts.text) {
           const text = await partText(token, m.id, parts.text);
-          if (text.trim()) body = { kind: "text", text };
+          if (text.trim()) {
+            if (body.kind === "none") body = { kind: "text", text };
+            plain = text;
+          }
         }
+        const at = new Date(Number(m.internalDate ?? 0)).toISOString();
+        const sentByUs = (m.labelIds ?? []).includes("SENT");
+        const subject = cleanSubject(h.subject);
+        const original = { from: h.from ?? "", to: h.to ?? "", cc: h.cc ?? "", replyTo: h["reply-to"] ?? "", sentByUs };
+        const r1 = replyRecipients(original, send.own, false);
+        const r2 = replyRecipients(original, send.own, true);
+        const quote = plain ? quoteText(plain, from.name === from.email ? from.email : `${from.name} <${from.email}>`, inboxFullTime(at)) : "";
         messages.push({
           id: m.id,
           fromName: from.name,
           fromEmail: from.email,
           to: h.to ?? "",
           cc: h.cc ?? "",
-          at: new Date(Number(m.internalDate ?? 0)).toISOString(),
+          at,
           unread: (m.labelIds ?? []).includes("UNREAD"),
+          sentByUs,
           body,
           attachments: parts.attachments,
+          drafts: {
+            reply: { to: r1.to.join(", "), cc: "", subject: replySubject(subject), quote },
+            replyAll: { to: r2.to.join(", "), cc: r2.cc.join(", "), subject: replySubject(subject), quote },
+            forward: {
+              to: "",
+              cc: "",
+              subject: forwardSubject(subject),
+              quote: forwardBlock({ from: h.from ?? from.email, to: h.to ?? "", cc: h.cc ?? "", when: inboxFullTime(at), subject, text: plain }),
+            },
+          },
         });
       }
       return {
         kind: "ok",
-        thread: { status, threadId: thread.id, subject: cleanSubject(headerMap(shown[0].payload?.headers).subject), messages, hiddenCount: all.length - shown.length },
+        thread: { status, threadId: thread.id, subject: cleanSubject(headerMap(shown[0].payload?.headers).subject), messages, hiddenCount: all.length - shown.length, send },
       } as const;
     });
   } catch (err) {
     if (err instanceof GoogleReconnectNeeded) return { kind: "status", status: { ...status, state: "needs_reconnect", unreadCount: 0, recent: [] } };
     return { kind: "error", status, message: err instanceof Error ? err.message : "Couldn't open this conversation." };
+  }
+}
+
+/** For the New email page: who can be sent as. */
+export async function getComposeSetup(): Promise<{ status: InboxStatus; send: SendSetup | null; error: string | null } | null> {
+  const status = await getInboxStatus({ refresh: false });
+  if (!status) return null;
+  if (status.state !== "ok") return { status, send: null, error: null };
+  const { row } = await loadConnection();
+  const view = viewOf(row);
+  if (!row || !view) return { status, send: null, error: null };
+  try {
+    return { status, send: await withGmail(row, (token) => sendSetupFor(token, row, view)), error: null };
+  } catch (err) {
+    if (err instanceof GoogleReconnectNeeded) return { status: { ...status, state: "needs_reconnect" }, send: null, error: null };
+    return { status, send: null, error: err instanceof Error ? err.message : "Couldn't check the mailbox." };
   }
 }
 

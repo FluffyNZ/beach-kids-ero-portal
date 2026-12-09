@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { refreshInboxStatus } from "@/lib/actions/inbox";
 import type { InboxStatus } from "@/lib/inbox/view";
 
@@ -8,17 +8,28 @@ import type { InboxStatus } from "@/lib/inbox/view";
 // every open page, for people with inbox access only (for anyone else the
 // layout passes null and this does nothing — no requests, no data).
 //
-// Checks once a minute while the tab is visible, and straight away when
-// the tab comes back into view. The server only asks Gmail if its saved
-// numbers are more than 45 seconds old, so several open tabs don't
-// multiply the calls to Google.
+// Checks every 30 seconds while the tab is visible, and straight away when
+// the tab comes back into view — so a change made in Gmail itself (read,
+// unread, archived) shows here within half a minute. The server only asks
+// Gmail if its saved numbers are more than 25 seconds old, so several open
+// tabs don't multiply the calls to Google. Changes made in Earlydesk
+// update the numbers immediately (useInboxUpdate).
 
-const POLL_MS = 60_000;
+const POLL_MS = 30_000;
 
-const InboxContext = createContext<InboxStatus | null>(null);
+const InboxContext = createContext<{ status: InboxStatus | null; update: (s: InboxStatus | null) => void }>({ status: null, update: () => {} });
 
 export function useInboxStatus(): InboxStatus | null {
-  return useContext(InboxContext);
+  return useContext(InboxContext).status;
+}
+
+/** Puts fresh numbers (returned by an inbox action) straight into the badge
+ * and Home card. */
+export function useInboxUpdate(): (s: InboxStatus | null | undefined) => void {
+  const { update } = useContext(InboxContext);
+  return (s) => {
+    if (s) update(s);
+  };
 }
 
 export function InboxLiveProvider({ initial, children }: { initial: InboxStatus | null; children: React.ReactNode }) {
@@ -69,7 +80,11 @@ export function InboxLiveProvider({ initial, children }: { initial: InboxStatus 
     };
   }, [enabled]);
 
-  return <InboxContext.Provider value={status}>{children}</InboxContext.Provider>;
+  const update = useCallback((s: InboxStatus | null) => {
+    if (enabled && s) setStatus(s);
+  }, [enabled]);
+  const value = useMemo(() => ({ status, update }), [status, update]);
+  return <InboxContext.Provider value={value}>{children}</InboxContext.Provider>;
 }
 
 /** The sidebar badge's text: the unread count, "99+", or "!" when the

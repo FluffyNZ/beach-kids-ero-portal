@@ -4,6 +4,7 @@ import { listInboxThreads } from "@/lib/data/inbox";
 import { PageHeader } from "@/components/ui/page-header";
 import { InboxNotice } from "@/components/inbox/inbox-notice";
 import { InboxAutoRefresh, InboxSyncedNote } from "@/components/inbox/inbox-live-bits";
+import { TrashedNotice } from "@/components/inbox/list-notices";
 import { ExternalLinkIcon } from "@/components/icons";
 import { gmailInboxUrl, inboxFullTime, inboxTime, type InboxFilter } from "@/lib/inbox/view";
 import { cn } from "@/lib/utils";
@@ -11,11 +12,19 @@ import { cn } from "@/lib/utils";
 export const dynamic = "force-dynamic";
 
 // Business Inbox: the shared view of the connected Beach Kids mailbox,
-// newest conversations first. Read-only — opening a conversation here does
-// not mark it read in Gmail; replies are written in Gmail. Not available
-// (404) to logins without inbox access.
-export default async function InboxPage({ searchParams }: { searchParams: { filter?: string; after?: string } }) {
-  const filter: InboxFilter = searchParams.filter === "unread" ? "unread" : "all";
+// newest conversations first, with All / Unread / Sent. Not available (404)
+// to logins without inbox access.
+const DONE: Record<string, string> = {
+  archived: "Conversation archived. It's still in Gmail's All Mail.",
+  unread: "Marked as unread.",
+  restored: "Restored to the Inbox.",
+  trashed: "Conversation moved to Trash.",
+};
+
+export default async function InboxPage({ searchParams }: { searchParams: { filter?: string; after?: string; trashed?: string; done?: string } }) {
+  const filter: InboxFilter = searchParams.filter === "unread" ? "unread" : searchParams.filter === "sent" ? "sent" : "all";
+  const trashed = typeof searchParams.trashed === "string" && /^[0-9a-f-]{36}$/i.test(searchParams.trashed) ? searchParams.trashed : null;
+  const done = typeof searchParams.done === "string" ? DONE[searchParams.done] ?? null : null;
   const after = typeof searchParams.after === "string" && /^[A-Za-z0-9_\-]{1,200}$/.test(searchParams.after) ? searchParams.after : null;
   const result = await listInboxThreads(filter, after);
   if (!result) notFound();
@@ -23,7 +32,7 @@ export default async function InboxPage({ searchParams }: { searchParams: { filt
   const ok = status.state === "ok";
   const tab = (f: InboxFilter, label: string) => (
     <Link
-      href={f === "unread" ? "/inbox?filter=unread" : "/inbox"}
+      href={f === "all" ? "/inbox" : `/inbox?filter=${f}`}
       aria-current={filter === f ? "page" : undefined}
       className={cn(
         "inline-flex min-h-[36px] items-center gap-1.5 rounded-full border px-3.5 text-sm font-medium",
@@ -45,9 +54,16 @@ export default async function InboxPage({ searchParams }: { searchParams: { filt
         description={status.email ? `${status.email}${status.viewLabel ? ` · ${status.viewLabel}` : ""}` : "The Beach Kids business mailbox, read-only."}
         actions={
           status.email ? (
-            <a href={gmailInboxUrl(status.email)} target="_blank" rel="noopener noreferrer" className="btn-secondary inline-flex items-center gap-1.5">
-              Open Gmail <ExternalLinkIcon className="h-3.5 w-3.5" />
-            </a>
+            <>
+              {ok && status.canChange && (
+                <Link href="/inbox/compose" className="btn-primary" data-new-email>
+                  New email
+                </Link>
+              )}
+              <a href={gmailInboxUrl(status.email)} target="_blank" rel="noopener noreferrer" className="btn-secondary inline-flex items-center gap-1.5">
+                Open Gmail <ExternalLinkIcon className="h-3.5 w-3.5" />
+              </a>
+            </>
           ) : undefined
         }
       />
@@ -58,10 +74,29 @@ export default async function InboxPage({ searchParams }: { searchParams: { filt
         </div>
       ) : (
         <>
+          {trashed && <TrashedNotice undoId={trashed} />}
+          {done && !trashed && (
+            <p role="status" className="rounded-xl bg-status-readyBg px-4 py-3 text-sm text-charcoal" data-done>
+              {done}
+            </p>
+          )}
+          {!status.canChange && (
+            <p className="rounded-xl bg-canvas px-4 py-3 text-sm text-charcoal" data-read-only>
+              Connected read-only — replying, archiving and Trash happen in Gmail for now.{" "}
+              {status.canManage ? (
+                <a href="/api/inbox/google/connect" className="font-medium text-lilac-700 underline-offset-4 hover:underline">
+                  Reconnect with Google to allow them here
+                </a>
+              ) : (
+                "An admin can reconnect the mailbox to allow them here."
+              )}
+            </p>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <nav aria-label="Show" className="flex gap-2">
               {tab("all", "All")}
               {tab("unread", "Unread")}
+              {tab("sent", "Sent")}
             </nav>
             <InboxSyncedNote fallback={status.lastSyncedAt} />
           </div>
@@ -75,7 +110,7 @@ export default async function InboxPage({ searchParams }: { searchParams: { filt
           <div className="card overflow-hidden">
             {items.length === 0 && !error ? (
               <p className="px-5 py-6 text-sm text-charcoal/70" data-inbox-empty>
-                {filter === "unread" ? "No unread emails." : "No emails in the shared inbox."}
+                {filter === "unread" ? "No unread emails." : filter === "sent" ? "Nothing sent yet." : "No emails in the shared inbox."}
               </p>
             ) : (
               <ul aria-label="Conversations" className="divide-y divide-charcoal/10">
@@ -86,7 +121,7 @@ export default async function InboxPage({ searchParams }: { searchParams: { filt
                       <span className="min-w-0 flex-1">
                         <span className="flex items-baseline justify-between gap-3">
                           <span className={cn("truncate text-sm text-charcoal", m.unread ? "font-semibold" : "font-medium")} title={m.fromEmail}>
-                            {m.fromName}
+                            {filter === "sent" && m.toLabel ? `To: ${m.toLabel}` : m.fromName}
                             {m.messageCount > 1 && <span className="ml-1.5 font-normal text-charcoal/70">{m.messageCount}</span>}
                           </span>
                           <time dateTime={m.at} title={inboxFullTime(m.at)} className="shrink-0 text-xs text-charcoal/70">
@@ -108,7 +143,7 @@ export default async function InboxPage({ searchParams }: { searchParams: { filt
           {(after || nextPageToken) && (
             <nav aria-label="More conversations" className="flex justify-between gap-3 text-sm">
               {after ? (
-                <Link href={filter === "unread" ? "/inbox?filter=unread" : "/inbox"} className="font-medium text-lilac-700 underline-offset-4 hover:underline">
+                <Link href={filter === "all" ? "/inbox" : `/inbox?filter=${filter}`} className="font-medium text-lilac-700 underline-offset-4 hover:underline">
                   ← Newest
                 </Link>
               ) : (
@@ -116,7 +151,7 @@ export default async function InboxPage({ searchParams }: { searchParams: { filt
               )}
               {nextPageToken && (
                 <Link
-                  href={`/inbox?${new URLSearchParams({ ...(filter === "unread" ? { filter: "unread" } : {}), after: nextPageToken }).toString()}`}
+                  href={`/inbox?${new URLSearchParams({ ...(filter !== "all" ? { filter } : {}), after: nextPageToken }).toString()}`}
                   className="font-medium text-lilac-700 underline-offset-4 hover:underline"
                 >
                   Older →
@@ -126,7 +161,7 @@ export default async function InboxPage({ searchParams }: { searchParams: { filt
           )}
 
           <p className="text-xs text-charcoal/70">
-            Read-only: opening an email here doesn&apos;t mark it as read in Gmail. Use Open in Gmail to reply.
+            Opening a conversation marks it read in Gmail; the Home card and the count don&apos;t. Changes made in Gmail show here within 30 seconds.
           </p>
         </>
       )}

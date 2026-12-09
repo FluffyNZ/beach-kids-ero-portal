@@ -37,14 +37,19 @@ function ConnectionCard({ data }: { data: InboxSettings }) {
   const c = data.connection;
   const ready = data.configured.google && data.configured.key && !data.notReady;
 
+  const readOnly = Boolean(c) && s.state !== "needs_reconnect" && !s.canChange;
   const pill =
-    s.state === "ok" ? <StatusPill tone="ready">Connected</StatusPill>
+    s.state === "ok" && readOnly ? <StatusPill tone="attention">Read-only — reconnect to allow replies</StatusPill>
+    : s.state === "ok" ? <StatusPill tone="ready">Connected</StatusPill>
     : s.state === "needs_reconnect" ? <StatusPill tone="action">Needs reconnecting</StatusPill>
     : s.state === "needs_setup" ? <StatusPill tone="attention">Choose emails to share</StatusPill>
     : <StatusPill tone="neutral">Not connected</StatusPill>;
 
   return (
-    <Card title="Mailbox" description="Connect once with Google. Earlydesk can only read email — it can't send, delete, or mark anything as read.">
+    <Card
+      title="Mailbox"
+      description="Connect once with Google. People with access can read, reply, forward, send new emails, mark read or unread, archive and move to Trash. Earlydesk can't delete anything permanently."
+    >
       <div className="flex flex-col gap-4" data-inbox-connection={s.state}>
         <div className="flex flex-wrap items-center gap-2">{pill}</div>
 
@@ -60,6 +65,14 @@ function ConnectionCard({ data }: { data: InboxSettings }) {
           <p className="rounded-xl bg-canvas px-4 py-3 text-sm text-charcoal">The Business Inbox database update (0082) needs applying first.</p>
         ) : null}
 
+        {readOnly && (
+          <div className="rounded-xl bg-status-attentionBg px-4 py-3 text-sm text-charcoal" data-upgrade-needed>
+            <p className="font-medium">This mailbox was connected read-only.</p>
+            <p className="mt-1 text-charcoal/80">
+              Reconnect it with Google and approve the new permission to send, archive and move to Trash from Earlydesk. What&apos;s shared and who can see it stay the same.
+            </p>
+          </div>
+        )}
         {c ? (
           <dl className="grid grid-cols-1 gap-x-6 gap-y-2 text-sm sm:grid-cols-[10rem_1fr]">
             <dt className="text-charcoal/70">Connected mailbox</dt>
@@ -91,7 +104,7 @@ function ConnectionCard({ data }: { data: InboxSettings }) {
 
         {ready && (
           <div className="flex flex-wrap items-center gap-2">
-            <a href="/api/inbox/google/connect" className={c && s.state !== "needs_reconnect" ? "btn-secondary" : "btn-primary"}>
+            <a href="/api/inbox/google/connect" className={c && s.state !== "needs_reconnect" && !readOnly ? "btn-secondary" : "btn-primary"}>
               {c ? "Reconnect mailbox" : "Connect mailbox"}
             </a>
             {c &&
