@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 
 const STATE_COOKIE = "inbox_oauth_state";
 
-// "Connect mailbox" / "Reconnect mailbox" in Settings → Business Inbox.
+// "Connect with Google" / "Reconnect with Google" in Settings → Business Inbox.
 // Admins only. Sends the browser to Google's own sign-in page — the
 // mailbox's password is typed there, never into Earlydesk — asking for
 // gmail.modify (read, send, mark read/unread, archive, Trash; never

@@ -17,10 +17,10 @@ function getKey(): Buffer {
   const raw = process.env.INBOX_TOKEN_ENCRYPTION_KEY;
   if (!raw) {
     throw new Error(
-      "INBOX_TOKEN_ENCRYPTION_KEY is not set. Generate one with `openssl rand -base64 32` and add it as a Vercel environment variable before connecting the Business Inbox."
+      "INBOX_TOKEN_ENCRYPTION_KEY is not set. Generate one with `node -e \"console.log(require('crypto').randomBytes(32).toString('base64'))\"` and add it as a Vercel environment variable before connecting the Business Inbox."
     );
   }
-  const key = Buffer.from(raw, "base64");
+  const key = Buffer.from(raw.trim(), "base64");
   if (key.length !== 32) {
     throw new Error("INBOX_TOKEN_ENCRYPTION_KEY must decode to exactly 32 bytes (base64-encoded).");
   }
@@ -48,4 +48,12 @@ export function decryptToken(encoded: string): string {
   decipher.setAuthTag(Buffer.from(authTagB64, "base64"));
   const plaintext = Buffer.concat([decipher.update(Buffer.from(ciphertextB64, "base64")), decipher.final()]);
   return plaintext.toString("utf8");
+}
+
+/** Null when INBOX_TOKEN_ENCRYPTION_KEY is usable; otherwise what's wrong,
+ * for Settings → Business Inbox (never shows the key itself). */
+export function tokenKeyProblem(): "missing" | "wrong_length" | null {
+  const raw = process.env.INBOX_TOKEN_ENCRYPTION_KEY;
+  if (!raw || !raw.trim()) return "missing";
+  return Buffer.from(raw.trim(), "base64").length === 32 ? null : "wrong_length";
 }

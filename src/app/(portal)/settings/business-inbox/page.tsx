@@ -15,7 +15,7 @@ export default async function BusinessInboxSettingsPage({ searchParams }: { sear
       <Link href="/settings#connections" className="text-sm font-medium text-lilac-700 underline-offset-4 hover:underline">
         ← Settings
       </Link>
-      <PageHeader title="Business Inbox" description="Show the Beach Kids business mailbox in Earlydesk, read-only." />
+      <PageHeader title="Business Inbox" description="Read, reply to and tidy the Beach Kids business mailbox inside Earlydesk." />
     </div>
   );
   if (!data) {

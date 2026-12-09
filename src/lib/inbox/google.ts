@@ -16,8 +16,10 @@ import "server-only";
 //
 // Needs, as Vercel environment variables:
 //   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET — from the Google Cloud OAuth
-//     client (Web application) whose authorised redirect URI is
+//     client (Web application) whose authorised redirect URI is exactly
 //     https://www.earlydesk.nz/api/inbox/google/callback
+//     (the connect/callback routes build it from the address the site is
+//     served on; earlydesk.nz redirects to www.earlydesk.nz, so it's www).
 //   INBOX_TOKEN_ENCRYPTION_KEY — see lib/inbox/token-crypto.ts
 
 export const GMAIL_READONLY_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";

@@ -51,7 +51,7 @@ export default async function InboxPage({ searchParams }: { searchParams: { filt
       <InboxAutoRefresh />
       <PageHeader
         title="Business Inbox"
-        description={status.email ? `${status.email}${status.viewLabel ? ` · ${status.viewLabel}` : ""}` : "The Beach Kids business mailbox, read-only."}
+        description={status.email ? `${status.email}${status.viewLabel ? ` · ${status.viewLabel}` : ""}` : "The Beach Kids business mailbox."}
         actions={
           status.email ? (
             <>

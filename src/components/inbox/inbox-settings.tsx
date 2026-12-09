@@ -56,10 +56,17 @@ function ConnectionCard({ data }: { data: InboxSettings }) {
         {!data.configured.google || !data.configured.key ? (
           <div className="rounded-xl bg-canvas px-4 py-3 text-sm text-charcoal">
             <p className="font-medium">Google sign-in isn&apos;t set up on the server yet.</p>
-            <p className="mt-1 text-charcoal/70">
-              Missing in Vercel:{" "}
-              {[!data.configured.google && "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET", !data.configured.key && "INBOX_TOKEN_ENCRYPTION_KEY"].filter(Boolean).join(", ")}.
-            </p>
+            {(!data.configured.google || data.configured.keyProblem === "missing") && (
+              <p className="mt-1 text-charcoal/70" data-inbox-missing-settings>
+                Missing in Vercel:{" "}
+                {[!data.configured.google && "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET", data.configured.keyProblem === "missing" && "INBOX_TOKEN_ENCRYPTION_KEY"].filter(Boolean).join(", ")}.
+              </p>
+            )}
+            {data.configured.keyProblem === "wrong_length" && (
+              <p className="mt-1 text-charcoal/70" data-inbox-key-invalid>
+                INBOX_TOKEN_ENCRYPTION_KEY is set but isn&apos;t a 32-byte base64 key. Generate a new one and replace it in Vercel.
+              </p>
+            )}
           </div>
         ) : data.notReady ? (
           <p className="rounded-xl bg-canvas px-4 py-3 text-sm text-charcoal">The Business Inbox database update (0082) needs applying first.</p>
@@ -99,13 +106,13 @@ function ConnectionCard({ data }: { data: InboxSettings }) {
             )}
           </dl>
         ) : (
-          <p className="text-sm text-charcoal">No mailbox is connected.</p>
+          <p className="text-sm text-charcoal" data-inbox-no-mailbox>No mailbox is connected.</p>
         )}
 
         {ready && (
           <div className="flex flex-wrap items-center gap-2">
             <a href="/api/inbox/google/connect" className={c && s.state !== "needs_reconnect" && !readOnly ? "btn-secondary" : "btn-primary"}>
-              {c ? "Reconnect mailbox" : "Connect mailbox"}
+              {c ? "Reconnect with Google" : "Connect with Google"}
             </a>
             {c &&
               (confirming ? (

@@ -1,7 +1,7 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getCurrentProfile } from "@/lib/data/profiles";
-import { decryptToken, encryptToken } from "@/lib/inbox/token-crypto";
+import { decryptToken, encryptToken, tokenKeyProblem } from "@/lib/inbox/token-crypto";
 import { GmailError, GoogleReconnectNeeded, gmailGet, googleConfigured, refreshGoogleToken, scopesAllowChanges } from "@/lib/inbox/google";
 import { htmlToText, replyRecipients, quoteText, forwardBlock, replySubject, forwardSubject } from "@/lib/inbox/mime";
 import {
@@ -509,7 +509,7 @@ export async function getComposeSetup(): Promise<{ status: InboxStatus; send: Se
 // ---------------------------------------------------------------------------
 
 export type InboxSettings = {
-  configured: { google: boolean; key: boolean };
+  configured: { google: boolean; key: boolean; keyProblem: "missing" | "wrong_length" | null };
   notReady: boolean;
   status: InboxStatus;
   connection: null | {
@@ -530,7 +530,8 @@ export async function getInboxSettings(): Promise<InboxSettings | null> {
   const access = await getInboxAccess(profile);
   if (!access.canManage || !profile) return null;
   const admin = createAdminClient();
-  const configured = { google: Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET), key: Boolean(process.env.INBOX_TOKEN_ENCRYPTION_KEY) };
+  const keyProblem = tokenKeyProblem();
+  const configured = { google: Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET), key: keyProblem === null, keyProblem };
 
   let loaded: Awaited<ReturnType<typeof loadConnection>> = { row: null, notReady: false };
   try {
