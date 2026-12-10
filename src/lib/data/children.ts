@@ -119,6 +119,9 @@ export async function getChildrenList(
     search?: string;
     status?: string;
     roomId?: string;
+    /** false = skip signing photo links (lists that never show photos,
+     * like fees) — saves a round trip. */
+    photos?: boolean;
   },
   // Optional — only the weekly-invoices cron passes one (its service-role
   // client), because a cron request has no signed-in session and RLS would
@@ -141,14 +144,17 @@ export async function getChildrenList(
     query = query.ilike("full_name", `%${term}%`);
   }
 
-  const { data: rows } = await query;
-  if (!rows || rows.length === 0) return [];
-
-  const [{ data: rooms }, { data: billPayers }, { data: winzRows }] = await Promise.all([
+  // The lookups don't depend on which children come back, so they're asked
+  // for at the same time as the children (one round trip, not two).
+  const lookups = Promise.all([
     supabase.from("roster_rooms").select("id, name, color"),
     supabase.from("bill_payers").select("id, full_name"),
     supabase.from("child_winz_subsidies").select("child_id"),
   ]);
+  const { data: rows } = await query;
+  if (!rows || rows.length === 0) return [];
+
+  const [{ data: rooms }, { data: billPayers }, { data: winzRows }] = await lookups;
 
   const roomNameById = new Map((rooms ?? []).map((r) => [r.id, r.name]));
   const roomColorById = new Map((rooms ?? []).map((r) => [r.id, r.color]));
@@ -162,7 +168,7 @@ export async function getChildrenList(
     .map((r) => r.photo_storage_path)
     .filter((p): p is string => Boolean(p));
   const photoUrlByPath = new Map<string, string>();
-  if (photoPaths.length > 0) {
+  if (photoPaths.length > 0 && options?.photos !== false) {
     const { data: signed } = await supabase.storage
       .from(PHOTO_BUCKET)
       .createSignedUrls(photoPaths, PHOTO_SIGNED_URL_TTL_SECONDS);

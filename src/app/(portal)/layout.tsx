@@ -13,16 +13,18 @@ export default async function PortalLayout({ children }: { children: React.React
   // if the code ever ships to Vercel slightly before that migration is run
   // in Supabase, this would otherwise 500 every single page. Caught and
   // defaulted to 0 (badge just doesn't show yet) instead.
-  const [profile, emailReminderCount] = await Promise.all([
-    getCurrentProfile(),
+  const profileP = getCurrentProfile();
+  const [profile, emailReminderCount, inboxStatus] = await Promise.all([
+    profileP,
     countOutstandingReminders().catch(() => 0),
+    // Business Inbox: null for anyone without inbox access, so they get no
+    // sidebar item, badge or Home card, and their browser never asks for it.
+    // Only the saved numbers are read here (no call to Gmail), so pages never
+    // wait on Google; the browser asks for fresh numbers once it's loaded.
+    // Started as soon as the profile is known, alongside the reminders.
+    profileP.then((p) => getInboxStatus({ profile: p })).catch(() => null),
   ]);
   const userName = profile?.full_name ?? "Manager";
-  // Business Inbox: null for anyone without inbox access, so they get no
-  // sidebar item, badge or Home card, and their browser never asks for it.
-  // Only the saved numbers are read here (no call to Gmail), so pages never
-  // wait on Google; the browser asks for fresh numbers once it's loaded.
-  const inboxStatus = await getInboxStatus({ profile }).catch(() => null);
 
   return (
     <InboxLiveProvider initial={inboxStatus}>

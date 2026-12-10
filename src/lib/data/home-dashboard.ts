@@ -129,7 +129,9 @@ export async function getTodayOverview(): Promise<TodayOverview> {
   const weekStart = mondayOfDateString(today);
   const weekdayKey = weekdayKeyOfDateString(today);
 
-  const [rooms, week, monthGrid, roll, checkStatuses] = await Promise.all([
+  // Staff names are read alongside everything else (a small table) rather
+  // than in a second round trip after the roster.
+  const [rooms, week, monthGrid, roll, checkStatuses, { data: staffRows }] = await Promise.all([
     getRosterRooms(),
     getRosterWeekByStartDate(weekStart),
     getCalendarMonth(today.slice(0, 7)),
@@ -137,6 +139,7 @@ export async function getTodayOverview(): Promise<TodayOverview> {
       ? getWeekdayRoomRoll(weekdayKey, new Date(`${today}T12:00:00Z`))
       : Promise.resolve([] as Awaited<ReturnType<typeof getWeekdayRoomRoll>>),
     getThisWeeksHazardCheckStatus(weekStart, today).catch(() => [] as RoomWeekStatus[]),
+    supabase.from("staff").select("id, full_name"),
   ]);
 
   const holiday = monthGrid
@@ -157,10 +160,6 @@ export async function getTodayOverview(): Promise<TodayOverview> {
   const todayShifts = weekShifts.filter((s) => s.shift_date === today);
   const staffIdsToday = Array.from(new Set(todayShifts.map((s) => s.staff_id)));
 
-  const { data: staffRows } =
-    staffIdsToday.length > 0
-      ? await supabase.from("staff").select("id, full_name").in("id", staffIdsToday)
-      : { data: [] as { id: string; full_name: string }[] };
   const staffNameById = new Map((staffRows ?? []).map((s) => [s.id as string, s.full_name as string]));
 
   const staffByRoom = new Map<string, Set<string>>();

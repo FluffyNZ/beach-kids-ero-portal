@@ -45,7 +45,14 @@ export async function getFeeSettings(client?: FeesReadClient): Promise<FeeSettin
  * fee is an estimate (20 Hours ECE not confirmed) is counted and flagged;
  * one that needs checking is never counted as $0 in the totals. */
 export async function getWeeklyFeesSummary(weekStartDate: string, client?: FeesReadClient): Promise<WeeklyFeesSummary> {
-  const children = await getChildrenList({ status: "active" }, client);
+  return (await weeklyFees(weekStartDate, client)).summary;
+}
+
+/** The week's fees once, with the children list they came from (so the
+ * family rollup doesn't load and calculate everything a second time). */
+async function weeklyFees(weekStartDate: string, client?: FeesReadClient) {
+  // Fees never show photos, so photo links aren't signed (one less round trip).
+  const children = await getChildrenList({ status: "active", photos: false }, client);
   const inputs = await loadFeeInputs(children, weekStartDate, client);
 
   const fees: ChildWeeklyFee[] = children.map((child) => {
@@ -78,7 +85,7 @@ export async function getWeeklyFeesSummary(weekStartDate: string, client?: FeesR
 
   // Estimates are counted (labelled as such); only "needs checking" is left out.
   const ok = fees.filter((f) => f.fee_status !== "needs_checking");
-  return {
+  const summary: WeeklyFeesSummary = {
     weekStartDate,
     hasAnyHoursEntered: inputs.hasAnyHoursEntered,
     closures: { days: inputs.centre, complete: inputs.closuresComplete },
@@ -88,6 +95,7 @@ export async function getWeeklyFeesSummary(weekStartDate: string, client?: FeesR
     totalWinz: ok.reduce((sum, f) => sum + f.winz_payment, 0),
     totalParentPays: ok.reduce((sum, f) => sum + f.parent_pays, 0),
   };
+  return { summary, children };
 }
 
 /** The same week's fees as getWeeklyFeesSummary, rolled up to one total per
@@ -100,10 +108,15 @@ export async function getWeeklyFeesSummary(weekStartDate: string, client?: FeesR
  * payer set are returned separately under unassignedChildren rather than
  * silently folded into a family or dropped from the totals. */
 export async function getWeeklyFeesByFamily(weekStartDate: string, client?: FeesReadClient): Promise<WeeklyFeesByFamily> {
-  const [summary, children] = await Promise.all([
-    getWeeklyFeesSummary(weekStartDate, client),
-    getChildrenList({ status: "active" }, client),
-  ]);
+  return (await getWeeklyFeesWithFamilies(weekStartDate, client)).byFamily;
+}
+
+/** Both views of the week from ONE load and calculation — Finance → Fees
+ * needs the per-child detail and the family totals together. */
+export async function getWeeklyFeesWithFamilies(weekStartDate: string, client?: FeesReadClient): Promise<{ summary: WeeklyFeesSummary; byFamily: WeeklyFeesByFamily }> {
+  // Family emails are read at the same time as the fees, not afterwards.
+  const emailsP = (client ?? createClient()).from("bill_payers").select("id, email");
+  const { summary, children } = await weeklyFees(weekStartDate, client);
 
   const billPayerByChildId = new Map(
     children.map((c) => [c.id, { bill_payer_id: c.bill_payer_id, bill_payer_name: c.bill_payer_name }])
@@ -168,8 +181,7 @@ export async function getWeeklyFeesByFamily(weekStartDate: string, client?: Fees
   // WINZ-payment batch above — avoids a query per family.
   const billPayerIds = Array.from(familiesById.keys());
   if (billPayerIds.length > 0) {
-    const supabase = client ?? createClient();
-    const { data: billPayerRows } = await supabase.from("bill_payers").select("id, email").in("id", billPayerIds);
+    const { data: billPayerRows } = await emailsP;
     (billPayerRows ?? []).forEach((row) => {
       const family = familiesById.get(row.id);
       if (family) family.bill_payer_email = row.email;
@@ -178,7 +190,7 @@ export async function getWeeklyFeesByFamily(weekStartDate: string, client?: Fees
 
   const families = Array.from(familiesById.values()).sort((a, b) => a.bill_payer_name.localeCompare(b.bill_payer_name));
 
-  return {
+  const byFamily: WeeklyFeesByFamily = {
     weekStartDate,
     hasAnyHoursEntered: summary.hasAnyHoursEntered,
     closures: summary.closures,
@@ -188,4 +200,5 @@ export async function getWeeklyFeesByFamily(weekStartDate: string, client?: Fees
     totalParentPays: families.reduce((sum, f) => sum + f.totalParentPays, 0) +
       unassignedChildren.reduce((sum, c) => sum + c.parent_pays, 0),
   };
+  return { summary, byFamily };
 }

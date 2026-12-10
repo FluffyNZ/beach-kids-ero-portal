@@ -440,45 +440,9 @@ export async function getUpcomingFamilyReminders(daysAhead = 7): Promise<Upcomin
   const windowEnd = addDays(today, daysAhead);
 
   const children = await getChildrenList({ status: "active" });
-
-  const slots: ReminderSlot[] = [];
-
-  children.forEach((c) => {
-    if (c.date_of_birth) {
-      const monthDay = c.date_of_birth.slice(5, 10);
-      const occurrence = nextOccurrence(today, monthDay);
-      if (occurrence <= windowEnd) {
-        const turningAge = Number(occurrence.slice(0, 4)) - Number(c.date_of_birth.slice(0, 4));
-        slots.push({ kind: "birthday", date: occurrence, childId: c.id, turningAge });
-      }
-    }
-    if (c.start_date && c.start_date >= today && c.start_date <= windowEnd) {
-      slots.push({ kind: "welcome", date: c.start_date, childId: c.id, turningAge: null });
-    }
-    if (c.leaving_date && c.leaving_date >= today && c.leaving_date <= windowEnd) {
-      slots.push({ kind: "farewell", date: c.leaving_date, childId: c.id, turningAge: null });
-    }
-  });
-
+  const slots = reminderSlots(children, today, windowEnd);
   if (slots.length === 0) return [];
-
-  const supabase = createClient();
-  const childIds = Array.from(new Set(slots.map((s) => s.childId)));
-  const { data: existingRows } = await supabase
-    .from("email_messages")
-    .select("id, child_id, reminder_kind, reminder_event_date, status")
-    .in("child_id", childIds)
-    .not("reminder_kind", "is", null)
-    .in("status", ["draft", "sent"]);
-
-  const existingBySlot = new Map<string, { id: string; status: EmailMessageStatus }>();
-  (existingRows ?? []).forEach((r) => {
-    existingBySlot.set(`${r.child_id}|${r.reminder_kind}|${r.reminder_event_date}`, {
-      id: r.id,
-      status: r.status as EmailMessageStatus,
-    });
-  });
-
+  const existingBySlot = await existingReminderEmails(slots);
   const childById = new Map(children.map((c) => [c.id, c]));
 
   return slots
@@ -500,11 +464,63 @@ export async function getUpcomingFamilyReminders(daysAhead = 7): Promise<Upcomin
     .sort((a, b) => a.date.localeCompare(b.date));
 }
 
+type ReminderChild = { id: string; date_of_birth: string | null; start_date: string | null; leaving_date: string | null };
+
+/** Birthdays, first days and last days in the window. */
+function reminderSlots(children: ReminderChild[], today: string, windowEnd: string): ReminderSlot[] {
+  const slots: ReminderSlot[] = [];
+  children.forEach((c) => {
+    if (c.date_of_birth) {
+      const monthDay = c.date_of_birth.slice(5, 10);
+      const occurrence = nextOccurrence(today, monthDay);
+      if (occurrence <= windowEnd) {
+        const turningAge = Number(occurrence.slice(0, 4)) - Number(c.date_of_birth.slice(0, 4));
+        slots.push({ kind: "birthday", date: occurrence, childId: c.id, turningAge });
+      }
+    }
+    if (c.start_date && c.start_date >= today && c.start_date <= windowEnd) {
+      slots.push({ kind: "welcome", date: c.start_date, childId: c.id, turningAge: null });
+    }
+    if (c.leaving_date && c.leaving_date >= today && c.leaving_date <= windowEnd) {
+      slots.push({ kind: "farewell", date: c.leaving_date, childId: c.id, turningAge: null });
+    }
+  });
+  return slots;
+}
+
+/** Reminder emails already drafted or sent, by child|kind|date. */
+async function existingReminderEmails(slots: ReminderSlot[]): Promise<Map<string, { id: string; status: EmailMessageStatus }>> {
+  const supabase = createClient();
+  const childIds = Array.from(new Set(slots.map((s) => s.childId)));
+  const { data: existingRows } = await supabase
+    .from("email_messages")
+    .select("id, child_id, reminder_kind, reminder_event_date, status")
+    .in("child_id", childIds)
+    .not("reminder_kind", "is", null)
+    .in("status", ["draft", "sent"]);
+
+  const existingBySlot = new Map<string, { id: string; status: EmailMessageStatus }>();
+  (existingRows ?? []).forEach((r) => {
+    existingBySlot.set(`${r.child_id}|${r.reminder_kind}|${r.reminder_event_date}`, {
+      id: r.id,
+      status: r.status as EmailMessageStatus,
+    });
+  });
+  return existingBySlot;
+}
+
 /** How many of the next 7 days' reminders are genuinely outstanding (no
  * draft or sent email yet) — the small sidebar badge count. */
 export async function countOutstandingReminders(): Promise<number> {
-  const reminders = await getUpcomingFamilyReminders(7);
-  return reminders.filter((r) => r.alreadyHandled === null).length;
+  // Runs on every page (the sidebar badge), so it reads only the dates it
+  // needs — no full children list or photo links — in two round trips.
+  const today = nzTodayDateString();
+  const windowEnd = addDays(today, 7);
+  const { data } = await createClient().from("children").select("id, date_of_birth, start_date, leaving_date").eq("status", "active");
+  const slots = reminderSlots((data ?? []) as ReminderChild[], today, windowEnd);
+  if (slots.length === 0) return 0;
+  const existing = await existingReminderEmails(slots);
+  return slots.filter((s) => !existing.has(`${s.childId}|${s.kind}|${s.date}`)).length;
 }
 
 // ---------------------------------------------------------------------------

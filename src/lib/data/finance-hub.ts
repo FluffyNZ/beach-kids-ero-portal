@@ -8,7 +8,7 @@ import {
   getMonthRange,
 } from "@/lib/data/finances";
 import { getFamilyCredits, getInvoicesList } from "@/lib/data/invoices";
-import { getWeeklyFeesByFamily, getWeeklyFeesSummary } from "@/lib/data/fees";
+import { getWeeklyFeesByFamily, getWeeklyFeesSummary, getWeeklyFeesWithFamilies } from "@/lib/data/fees";
 import { getXeroConnectionStatus } from "@/lib/data/xero";
 import { FINANCE_INCOME_SOURCE_LABEL } from "@/lib/constants";
 import { addDays, formatCurrency, mondayOfDateString, nzTodayDateString } from "@/lib/utils";
@@ -366,12 +366,12 @@ export type FeeReviewData = {
 
 export async function getFeeReview(weekStart: string): Promise<FeeReviewData> {
   const today = nzTodayDateString();
-  const [summary, byFamily, invoices] = await Promise.all([
-    getWeeklyFeesSummary(weekStart),
-    getWeeklyFeesByFamily(weekStart),
-    getInvoicesList(),
-  ]);
-  const detailById = new Map(summary.children.map((c) => [c.child_id, c]));
+  // One load and calculation for both the per-child detail and the family
+  // totals (they used to be worked out twice, side by side).
+  const [{ summary, byFamily }, invoices] = await Promise.all([getWeeklyFeesWithFamilies(weekStart), getInvoicesList({ weekStart })]);
+  // The table shows each child's figures, not the full day-by-day working
+  // (calc), so that isn't sent to the browser — it was most of the page.
+  const detailById = new Map(summary.children.map(({ calc: _calc, ...c }) => [c.child_id, c as ChildWeeklyFee]));
   const weekInvoices = invoices.filter((i) => i.week_start_date === weekStart && i.status !== "void");
 
   const rows: FeeReviewRow[] = byFamily.families.map((f) => {

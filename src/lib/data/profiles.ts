@@ -1,20 +1,27 @@
 import "server-only";
+import * as React from "react";
 import { createClient } from "@/lib/supabase/server";
+
+// Per-request memo (React's server `cache`): the layout, the page and the
+// data helpers all ask "who is signed in?", and each ask used to be two more
+// round trips to Supabase. This is NOT a shared cache — it lasts for one
+// request only, so nothing is ever served to a different person.
+const perRequest: <F extends (...args: any[]) => any>(fn: F) => F = (React as any).cache ?? ((fn: any) => fn);
 
 /**
  * Small management team (v1: one login) — cheap to load in full and look
  * up by id in memory rather than relying on PostgREST embed/FK-name
  * guessing for every query that needs a display name.
  */
-export async function getProfilesMap(): Promise<Map<string, { id: string; full_name: string }>> {
+export const getProfilesMap = perRequest(async function getProfilesMap(): Promise<Map<string, { id: string; full_name: string }>> {
   const supabase = createClient();
   const { data } = await supabase.from("profiles").select("id, full_name");
   const map = new Map<string, { id: string; full_name: string }>();
   (data ?? []).forEach((p) => map.set(p.id, { id: p.id, full_name: p.full_name }));
   return map;
-}
+});
 
-export async function getCurrentProfile() {
+export const getCurrentProfile = perRequest(async function getCurrentProfile() {
   const supabase = createClient();
   const {
     data: { user },
@@ -26,7 +33,7 @@ export async function getCurrentProfile() {
   // restrictive "manager" role, not "admin" — see isAuthorisedManagement
   // below, which this fallback feeds into.
   return data ?? { id: user.id, full_name: user.email ?? "Manager", email: user.email ?? "", role: "manager" as const };
-}
+});
 
 /**
  * Whether the CURRENT logged-in user is "authorised management" for the

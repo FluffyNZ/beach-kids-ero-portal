@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { TodayOverview } from "@/lib/data/home-dashboard";
 
-function Metric({
+export function Metric({
   label,
   value,
   note,
@@ -40,12 +40,13 @@ function Metric({
  * sign-in/out isn't recorded in Earlydesk, so no attendance figure is shown. */
 export function TodayPanel({
   overview,
-  attentionCount,
-  urgentCount,
+  attentionMetric,
 }: {
   overview: TodayOverview;
-  attentionCount: number;
-  urgentCount: number;
+  /** The "Needs attention" figure — streamed in separately (see
+   * NeedsAttentionMetric) so the rest of the panel and the rooms don't wait
+   * for it. */
+  attentionMetric: React.ReactNode;
 }) {
   const closed = overview.closedReason;
 
@@ -88,12 +89,7 @@ export function TodayPanel({
           value={closed ? "—" : `${overview.roomsOperating} of ${overview.roomsTotal}`}
           note={closed ? "Centre closed" : "With bookings or staff today"}
         />
-        <Metric
-          label="Needs attention"
-          value={attentionCount}
-          note={attentionCount === 0 ? "Nothing outstanding" : urgentCount > 0 ? `${urgentCount} urgent` : "Nothing urgent"}
-          link={attentionCount > 0 ? { label: "See list", href: "#needs-attention" } : undefined}
-        />
+        {attentionMetric}
       </div>
 
       <div className="flex flex-col gap-1 px-5 py-3 text-sm text-charcoal/70 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-6">
@@ -115,5 +111,17 @@ export function TodayPanel({
         <p>Children numbers are bookings — sign-in and sign-out aren&apos;t recorded in Earlydesk.</p>
       </div>
     </section>
+  );
+}
+
+/** The "Needs attention" figure, once the list is worked out. */
+export function NeedsAttentionMetric({ attentionCount, urgentCount }: { attentionCount: number; urgentCount: number }) {
+  return (
+    <Metric
+      label="Needs attention"
+      value={attentionCount}
+      note={attentionCount === 0 ? "Nothing outstanding" : urgentCount > 0 ? `${urgentCount} urgent` : "Nothing urgent"}
+      link={attentionCount > 0 ? { label: "See list", href: "#needs-attention" } : undefined}
+    />
   );
 }

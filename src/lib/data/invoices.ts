@@ -9,11 +9,13 @@ import type { FamilyCredit, Invoice, InvoiceLineItem, InvoicePayment, InvoiceSta
  * collections joined in JS by id, the same approach used for the
  * attendance roll and the Fees by family rollup, rather than a nested
  * Supabase select (nothing else in this codebase relies on those). */
-export async function getInvoicesList(filters?: { status?: InvoiceStatus }): Promise<Invoice[]> {
+export async function getInvoicesList(filters?: { status?: InvoiceStatus; weekStart?: string }): Promise<Invoice[]> {
   const supabase = createClient();
 
   let query = supabase.from("invoices").select("*").order("issued_date", { ascending: false });
   if (filters?.status) query = query.eq("status", filters.status);
+  // One billing week only (Finance → Fees) — not every invoice ever issued.
+  if (filters?.weekStart) query = query.eq("week_start_date", filters.weekStart);
   const { data: invoiceRows, error } = await query;
   if (error) throw new Error(`Could not load invoices: ${error.message}`);
   if (!invoiceRows || invoiceRows.length === 0) return [];
