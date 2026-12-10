@@ -6,9 +6,9 @@ import { searchMarketingChildren, tagChildOnMedia, untagChildFromMedia, setMedia
 import type { MarketingPostMedia } from "@/lib/types";
 
 const CONSENT_SOURCE_LABEL: Record<string, string> = {
-  on_file: "Marked OK to use on their profile",
-  declined: "Marked NOT OK to use on their profile",
-  unknown: "No permission confirmed on their profile yet",
+  on_file: "Facebook photos: Yes",
+  declined: "Facebook photos: No",
+  unknown: "Facebook photos: Not recorded — can't be used",
 };
 
 /** The photo-permission review step for one piece of media — tag which
@@ -69,7 +69,12 @@ export function PhotoPermissionReview({ postId, media }: { postId: string; media
                 })
               }
             >
-              <span>{child.full_name}</span>
+              <span>
+                {child.full_name}
+                <span className={`ml-2 text-xs ${child.marketing_photo_consent === false ? "rounded-full bg-status-action px-2 py-0.5 font-semibold text-white" : "text-charcoal/60"}`}>
+                  {child.marketing_photo_consent === true ? "Facebook photos: Yes" : child.marketing_photo_consent === false ? "Facebook photos: No" : "Facebook photos: Not recorded"}
+                </span>
+              </span>
               <span className="text-xs font-medium text-burgundy-500">+ Tag</span>
             </button>
           ))}

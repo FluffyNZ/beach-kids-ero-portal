@@ -290,6 +290,69 @@ export function nextDecisions(state: PermissionState): PermissionDecision[] {
 }
 
 // ---------------------------------------------------------------------------
+// The Yes / No checklist
+// ---------------------------------------------------------------------------
+
+/** The question on each checklist row. */
+export const PERMISSION_QUESTION: Record<PurposeKey, string> = {
+  local_walks: "Attend walks with the centre",
+  medical_centre: "Be taken to a medical centre",
+  health_nurse: "Be seen by the health nurse",
+  image_facebook: "Use the child\u2019s image on Facebook",
+  image_newsletter: "Use the child\u2019s image in newsletters",
+  image_centre_notices: "Use the child\u2019s image in centre notices",
+  image_programme_planning: "Use the child\u2019s image for programme planning",
+  image_study_training: "Use the child\u2019s image for study purposes",
+};
+
+/** Short name for flags, e.g. "Facebook photos: No". */
+export const PERMISSION_SHORT: Record<PurposeKey, string> = {
+  local_walks: "Walks",
+  medical_centre: "Medical centre",
+  health_nurse: "Health nurse",
+  image_facebook: "Facebook photos",
+  image_newsletter: "Newsletter photos",
+  image_centre_notices: "Centre notice photos",
+  image_programme_planning: "Planning photos",
+  image_study_training: "Study photos",
+};
+
+export type PermissionAnswer = "yes" | "no";
+
+export function questionFor(key: string): string {
+  return (PERMISSION_QUESTION as Record<string, string>)[key] ?? key;
+}
+export function shortFor(key: string): string {
+  return (PERMISSION_SHORT as Record<string, string>)[key] ?? key;
+}
+
+/** Yes = a current grant. No = declined or withdrawn. Anything else is
+ * Not recorded — never treated as Yes. */
+export function answerOf(state: PermissionState): PermissionAnswer | null {
+  return state === "granted" ? "yes" : state === "declined" || state === "withdrawn" ? "no" : null;
+}
+
+export const ANSWER_LABEL = { yes: "Yes", no: "No", none: "Not recorded" } as const;
+
+export function answerLabel(state: PermissionState): string {
+  const a = answerOf(state);
+  return a ? ANSWER_LABEL[a] : ANSWER_LABEL.none;
+}
+
+/** "Facebook photos: No" for one permission, or null if it isn't a No. */
+export function permissionFlag(key: string, state: PermissionState): string | null {
+  return answerOf(state) === "no" ? `${shortFor(key)}: No` : null;
+}
+
+/** What to record when the answer changes — or null for no change.
+ * No after a current Yes is recorded as a withdrawal. */
+export function decisionFor(state: PermissionState, answer: PermissionAnswer | null | undefined): PermissionDecision | null {
+  if (!answer || answerOf(state) === answer) return null;
+  if (answer === "yes") return "granted";
+  return state === "granted" ? "withdrawn" : "declined";
+}
+
+// ---------------------------------------------------------------------------
 // What still needs confirming
 // ---------------------------------------------------------------------------
 

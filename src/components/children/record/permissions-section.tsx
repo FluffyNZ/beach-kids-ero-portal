@@ -1,103 +1,181 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { recordPermission, savePurposeWording, type PermissionInput } from "@/lib/actions/child-records";
-import { PERMISSION_STATE_LABEL, nextDecisions, type ContactRow, type PermissionDecision, type PermissionState } from "@/lib/children/records";
+import { recordPermissions, savePurposeWording } from "@/lib/actions/child-records";
+import {
+  ANSWER_LABEL,
+  PURPOSE_KEYS,
+  answerOf,
+  permissionFlag,
+  questionFor,
+  type ContactRow,
+  type PermissionAnswer,
+  type PermissionState,
+} from "@/lib/children/records";
 import type { PermissionView } from "@/lib/data/child-records";
 import { Field, Notice, RecordSection, fmtDate } from "./shared";
 import { cn } from "@/lib/utils";
 
-const TONE: Record<PermissionState, string> = {
-  not_recorded: "bg-charcoal/[0.06] text-charcoal",
-  granted: "bg-status-readyBg text-charcoal",
-  declined: "bg-status-actionBg text-charcoal",
-  withdrawn: "bg-status-attentionBg text-charcoal",
+// Permissions as a Yes / No checklist: one row per permission, two large
+// boxes, tick through the list and save once. Unanswered rows stay
+// "Not recorded" — never Yes. Each save is a new entry in the permission
+// history (who, when, from where), so nothing earlier is overwritten.
+
+const TONE: Record<"yes" | "no" | "none", string> = {
+  yes: "bg-status-readyBg text-charcoal",
+  no: "bg-status-actionBg text-charcoal",
+  none: "bg-charcoal/[0.06] text-charcoal",
 };
 
+/** Yes / No / Not recorded, for summaries. */
 export function PermissionPill({ state }: { state: PermissionState }) {
-  return <span className={cn("inline-flex shrink-0 items-center rounded-full px-2.5 py-1 text-xs font-semibold", TONE[state])}>{PERMISSION_STATE_LABEL[state]}</span>;
+  const a = answerOf(state) ?? "none";
+  return (
+    <span className={cn("inline-flex shrink-0 items-center rounded-full px-2.5 py-1 text-xs font-semibold", TONE[a])}>
+      {a === "none" ? ANSWER_LABEL.none : ANSWER_LABEL[a]}
+      {state === "withdrawn" ? " (withdrawn)" : ""}
+    </span>
+  );
 }
 
-function DecisionForm({
-  childId,
-  view,
-  contacts,
-  today,
-  onDone,
-}: {
-  childId: string;
-  view: PermissionView;
-  contacts: ContactRow[];
-  today: string;
-  onDone: (msg: string) => void;
-}) {
-  const options = nextDecisions(view.state);
-  const guardians = contacts.filter((c) => c.is_parent_guardian && !c.forbidden_access);
-  const [f, setF] = useState<PermissionInput>({ purpose: view.purpose.key, decision: options[0], given_by: guardians[0]?.full_name ?? "", given_by_contact_id: guardians[0]?.id ?? null, decided_on: today, evidence_reference: "", notes: "" });
-  const [error, setError] = useState<string | null>(null);
-  const [pending, start] = useTransition();
-  const id = `perm-${view.purpose.key}`;
+const WHEN = new Intl.DateTimeFormat("en-NZ", { timeZone: "Pacific/Auckland", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
+
+export type ChecklistRow = {
+  key: string;
+  question: string;
+  state: PermissionState;
+  updated?: { by: string | null; at: string; givenBy: string; source: string } | null;
+};
+
+type Answers = Record<string, PermissionAnswer | null>;
+
+/** The rows themselves — two big boxes per row, only one can be chosen. */
+export function PermissionChecklist({ rows, answers, onAnswer, idPrefix = "perm" }: { rows: ChecklistRow[]; answers: Answers; onAnswer: (key: string, a: PermissionAnswer | null) => void; idPrefix?: string }) {
   return (
-    <form
-      className="mt-2 flex flex-col gap-3 rounded-xl border border-lilac-200 bg-lilac-50/40 p-3"
-      data-permission-form={view.purpose.key}
-      onSubmit={(e) => {
-        e.preventDefault();
-        setError(null);
-        start(async () => {
-          const res = await recordPermission(childId, f);
-          if (!res.ok) return setError(res.error);
-          onDone(`${view.purpose.label}: ${PERMISSION_STATE_LABEL[f.decision]}.`);
-        });
-      }}
-    >
-      <fieldset className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-        <legend className="label">Decision</legend>
-        {options.map((d) => (
-          <label key={d} className="flex items-center gap-1.5">
-            <input type="radio" name={`${id}-decision`} value={d} checked={f.decision === d} onChange={() => setF({ ...f, decision: d as PermissionDecision })} />
-            {PERMISSION_STATE_LABEL[d]}
-          </label>
-        ))}
-      </fieldset>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <Field label="Decision given by" htmlFor={`${id}-by`} hint="The parent or guardian who decided.">
-          <input
-            id={`${id}-by`}
-            name="given_by"
-            className="input"
-            list={`${id}-people`}
-            value={f.given_by}
-            onChange={(e) => {
-              const c = contacts.find((x) => x.full_name === e.target.value);
-              setF({ ...f, given_by: e.target.value, given_by_contact_id: c?.id ?? null });
-            }}
-          />
-          <datalist id={`${id}-people`}>
-            {contacts.filter((c) => !c.forbidden_access).map((c) => (
-              <option key={c.id} value={c.full_name} />
-            ))}
-          </datalist>
-        </Field>
-        <Field label="Date of the decision" htmlFor={`${id}-date`}>
-          <input id={`${id}-date`} name="decided_on" type="date" max={today} className="input" value={f.decided_on} onChange={(e) => setF({ ...f, decided_on: e.target.value })} />
-        </Field>
-        <Field label="Evidence" htmlFor={`${id}-evidence`} hint="e.g. “Signed enrolment form, p.3 — office file” or “Email from Mum, 9 Dec”." className="sm:col-span-2">
-          <input id={`${id}-evidence`} name="evidence_reference" className="input" required value={f.evidence_reference} onChange={(e) => setF({ ...f, evidence_reference: e.target.value })} />
-        </Field>
-        <Field label="Notes (optional)" htmlFor={`${id}-notes`} className="sm:col-span-2">
-          <input id={`${id}-notes`} name="notes" className="input" value={f.notes ?? ""} onChange={(e) => setF({ ...f, notes: e.target.value })} />
-        </Field>
-      </div>
-      {error && <Notice tone="error">{error}</Notice>}
-      <div className="flex justify-end">
-        <button type="submit" className="btn-primary" disabled={pending || !f.given_by.trim() || !f.evidence_reference.trim()} data-save="permission">
-          {pending ? "Saving…" : `Record ${PERMISSION_STATE_LABEL[f.decision].toLowerCase()}`}
-        </button>
-      </div>
-    </form>
+    <ul className="flex flex-col divide-y divide-charcoal/10 rounded-xl border border-charcoal/10" aria-label="Permissions" data-permission-checklist>
+      {rows.map((r) => {
+        const saved = answerOf(r.state);
+        const chosen = answers[r.key] ?? null;
+        const changed = chosen !== saved && chosen !== null;
+        const flag = permissionFlag(r.key, r.state);
+        const name = `${idPrefix}-${r.key}`;
+        const pick = (a: PermissionAnswer) => {
+          // Tapping your own unsaved choice again undoes it.
+          if (chosen === a && a !== saved) onAnswer(r.key, saved);
+          else onAnswer(r.key, a);
+        };
+        return (
+          <li key={r.key} className={cn("flex flex-col gap-2.5 px-3 py-3 sm:flex-row sm:items-center sm:gap-4 sm:px-4", flag && !changed && "bg-status-actionBg/40")} data-permission={r.key} data-state={r.state}>
+            <div className="min-w-0 flex-1">
+              <p className="text-[15px] font-medium text-charcoal" id={`${name}-q`}>
+                {r.question}
+              </p>
+              <p className="mt-0.5 text-xs text-charcoal/70" data-permission-status>
+                {changed ? (
+                  <span className="font-medium text-charcoal">
+                    Changing to {chosen === "yes" ? "Yes" : "No"} — not saved yet
+                  </span>
+                ) : saved ? (
+                  <>
+                    {flag ? <span className="mr-1 rounded-full bg-status-action px-2 py-0.5 font-semibold text-white" data-flag>{flag}</span> : <span className="font-medium text-charcoal">Yes</span>}
+                    {r.state === "withdrawn" && " (withdrawn)"}
+                    {r.updated && (
+                      <>
+                        {" "}
+                        · updated by {r.updated.by ?? "unknown"}, {WHEN.format(new Date(r.updated.at))}
+                      </>
+                    )}
+                  </>
+                ) : (
+                  "Not recorded"
+                )}
+              </p>
+            </div>
+            <div role="radiogroup" aria-labelledby={`${name}-q`} className="grid shrink-0 grid-cols-2 gap-2 sm:w-[13.5rem]">
+              {(["yes", "no"] as const).map((a) => (
+                <label
+                  key={a}
+                  className={cn(
+                    "flex h-12 cursor-pointer select-none items-center justify-center gap-2 rounded-xl border-2 text-base font-semibold transition-colors focus-within:ring-2 focus-within:ring-charcoal focus-within:ring-offset-1",
+                    chosen === a
+                      ? a === "yes"
+                        ? "border-status-ready bg-status-readyBg text-charcoal"
+                        : "border-status-action bg-status-actionBg text-charcoal"
+                      : "border-charcoal/15 bg-white text-charcoal/80 hover:border-charcoal/30"
+                  )}
+                  data-answer={a}
+                  data-checked={chosen === a}
+                >
+                  <input
+                    type="radio"
+                    className="sr-only"
+                    name={name}
+                    value={a}
+                    checked={chosen === a}
+                    onChange={() => pick(a)}
+                    onClick={() => chosen === a && pick(a)}
+                  />
+                  <span aria-hidden="true" className={cn("flex h-5 w-5 items-center justify-center rounded-md border-2 text-xs", chosen === a ? (a === "yes" ? "border-status-ready bg-status-ready text-white" : "border-status-action bg-status-action text-white") : "border-charcoal/30")}>
+                    {chosen === a ? (a === "yes" ? "✓" : "✕") : ""}
+                  </span>
+                  {a === "yes" ? "Yes" : "No"}
+                </label>
+              ))}
+            </div>
+          </li>
+        );
+      })}
+    </ul>
   );
+}
+
+export type AnswerSource = { given_by: string; given_by_contact_id: string | null; evidence_reference: string; decided_on: string };
+
+/** Who gave the answers, where from and when — once per save. */
+export function AnswerSourceFields({ value, onChange, contacts, today, idPrefix = "perm" }: { value: AnswerSource; onChange: (v: AnswerSource) => void; contacts: Array<{ id: string | null; full_name: string }>; today: string; idPrefix?: string }) {
+  return (
+    <div className="grid grid-cols-1 gap-3 rounded-xl bg-canvas p-3 sm:grid-cols-3" data-answer-source>
+      <Field label="Answers given by" htmlFor={`${idPrefix}-by`} hint="The parent or guardian.">
+        <input
+          id={`${idPrefix}-by`}
+          className="input"
+          list={`${idPrefix}-people`}
+          value={value.given_by}
+          autoComplete="off"
+          onChange={(e) => {
+            const c = contacts.find((x) => x.full_name === e.target.value);
+            onChange({ ...value, given_by: e.target.value, given_by_contact_id: c?.id ?? null });
+          }}
+        />
+        <datalist id={`${idPrefix}-people`}>
+          {contacts.map((c) => (
+            <option key={c.id ?? c.full_name} value={c.full_name} />
+          ))}
+        </datalist>
+      </Field>
+      <Field label="From" htmlFor={`${idPrefix}-from`} hint="e.g. Enrolment form, or an email.">
+        <input id={`${idPrefix}-from`} className="input" value={value.evidence_reference} onChange={(e) => onChange({ ...value, evidence_reference: e.target.value })} />
+      </Field>
+      <Field label="Date given" htmlFor={`${idPrefix}-date`}>
+        <input id={`${idPrefix}-date`} type="date" max={today} className="input" value={value.decided_on} onChange={(e) => onChange({ ...value, decided_on: e.target.value })} />
+      </Field>
+    </div>
+  );
+}
+
+export function changedAnswers(rows: ChecklistRow[], answers: Answers): Record<string, PermissionAnswer> {
+  const out: Record<string, PermissionAnswer> = {};
+  for (const r of rows) {
+    const a = answers[r.key];
+    if (a && a !== answerOf(r.state)) out[r.key] = a;
+  }
+  return out;
+}
+
+/** Add child: the same checklist, saved with the child. */
+export function newChildChecklistRows(): ChecklistRow[] {
+  return PURPOSE_KEYS.map((key) => ({ key, question: questionFor(key), state: "not_recorded" as PermissionState }));
 }
 
 function WordingEditor({ view, onDone }: { view: PermissionView; onDone: (msg: string) => void }) {
@@ -108,13 +186,13 @@ function WordingEditor({ view, onDone }: { view: PermissionView; onDone: (msg: s
   const [pending, start] = useTransition();
   return (
     <form
-      className="mt-2 flex flex-col gap-2 rounded-xl bg-canvas p-3"
+      className="mt-2 flex flex-col gap-2 rounded-xl bg-white p-3"
       onSubmit={(e) => {
         e.preventDefault();
         start(async () => {
           const res = await savePurposeWording(view.purpose.key, { enrolment_wording: w, who_sees: who || null, confirmed });
           if (!res.ok) return setError(res.error);
-          onDone(`Wording for “${view.purpose.label}” saved for every child.`);
+          onDone(`Wording for “${questionFor(view.purpose.key)}” saved for every child.`);
         });
       }}
     >
@@ -138,86 +216,163 @@ function WordingEditor({ view, onDone }: { view: PermissionView; onDone: (msg: s
   );
 }
 
-/** Section 5 — permissions, one decision per purpose, with history. */
+/** Section 5 — the checklist on a child's profile and enrolment record. */
 export function PermissionsSection({ childId, permissions, contacts, isAdmin, today }: { childId: string; permissions: PermissionView[]; contacts: ContactRow[]; isAdmin: boolean; today: string }) {
   const router = useRouter();
-  const [open, setOpen] = useState<string | null>(null);
-  const [wording, setWording] = useState<string | null>(null);
-  const [history, setHistory] = useState<string | null>(null);
+  const rows: ChecklistRow[] = useMemo(
+    () =>
+      permissions.map((p) => ({
+        key: p.purpose.key,
+        question: questionFor(p.purpose.key),
+        state: p.state,
+        updated: p.current ? { by: p.history[0]?.entered_by_name ?? null, at: p.current.entered_at, givenBy: p.current.given_by, source: p.current.evidence_reference } : null,
+      })),
+    [permissions]
+  );
+  const saved = useMemo(() => Object.fromEntries(rows.map((r) => [r.key, answerOf(r.state)])) as Answers, [rows]);
+  const [answers, setAnswers] = useState<Answers>(saved);
+  useEffect(() => setAnswers(saved), [saved]);
+  const guardians = contacts.filter((c) => !c.forbidden_access);
+  const firstGuardian = guardians.find((c) => c.is_parent_guardian) ?? null;
+  const [source, setSource] = useState<AnswerSource>({ given_by: firstGuardian?.full_name ?? "", given_by_contact_id: firstGuardian?.id ?? null, evidence_reference: "Enrolment form", decided_on: today });
+  const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  const [wording, setWording] = useState<string | null>(null);
+  const changes = changedAnswers(rows, answers);
+  const count = Object.keys(changes).length;
   const unconfirmed = permissions.filter((p) => !p.purpose.wording_confirmed).length;
-  const done = (msg: string) => {
-    setOpen(null);
-    setWording(null);
-    setNotice(msg);
-    router.refresh();
+  const flags = rows.map((r) => permissionFlag(r.key, r.state)).filter(Boolean) as string[];
+
+  // Don't lose ticks by leaving the page part-way through.
+  useEffect(() => {
+    if (count === 0) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [count]);
+
+  const save = () => {
+    setError(null);
+    setNotice(null);
+    if (!source.given_by.trim()) {
+      setError("Add who gave these answers (the parent or guardian).");
+      document.getElementById("perm-by")?.focus();
+      return;
+    }
+    start(async () => {
+      const res = await recordPermissions(childId, { answers: changes, ...source });
+      if (!res.ok) return setError(res.error);
+      setNotice(res.changed === 1 ? "1 permission saved." : `${res.changed} permissions saved.`);
+      router.refresh();
+    });
   };
 
   return (
     <RecordSection
       id="permissions"
       title="5. Permissions"
-      description="Each permission is its own decision. Only a current “Granted” for that exact purpose counts — one never covers another."
+      description="Tick Yes or No for each one, then save once. Each permission is separate — a No to one never changes another. Rows left blank stay Not recorded."
+      status={
+        flags.length > 0 ? (
+          <ul className="flex flex-wrap gap-1.5" aria-label="Permissions declined" data-permission-flags>
+            {flags.map((f) => (
+              <li key={f} className="rounded-full bg-status-action px-2.5 py-1 text-xs font-semibold text-white">
+                {f}
+              </li>
+            ))}
+          </ul>
+        ) : undefined
+      }
     >
       <div className="flex flex-col gap-3">
-        {unconfirmed > 0 && (
-          <Notice tone="attention">
-            {unconfirmed === permissions.length ? "The wording below is a placeholder" : `${unconfirmed} wordings are placeholders`} — it needs replacing with the exact wording on Beach Kids&apos; enrolment form.{isAdmin ? " Use “Edit wording” on each one." : " An admin can update it."}
-          </Notice>
-        )}
-        <ul className="flex flex-col divide-y divide-charcoal/10 rounded-xl border border-charcoal/10" aria-label="Permissions">
-          {permissions.map((p) => (
-            <li key={p.purpose.key} className="px-3 py-3 sm:px-4" data-permission={p.purpose.key} data-state={p.state}>
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-semibold text-charcoal">{p.purpose.label}</p>
-                  <p className="mt-0.5 text-sm text-charcoal/80">“{p.purpose.enrolment_wording}”</p>
-                  {p.purpose.who_sees && (
-                    <p className="mt-1 text-xs text-charcoal/70">
-                      <span className="font-medium">Who will see these images:</span> {p.purpose.who_sees}
-                    </p>
-                  )}
-                  {p.purpose.staff_guidance && <p className="mt-1 text-xs font-medium text-charcoal">{p.purpose.staff_guidance}</p>}
-                  {p.current && (
-                    <p className="mt-1 text-xs text-charcoal/70">
-                      {PERMISSION_STATE_LABEL[p.state]} by {p.current.given_by} on {fmtDate(p.current.decided_on)} · Evidence: {p.current.evidence_reference}
-                    </p>
-                  )}
+        <PermissionChecklist rows={rows} answers={answers} onAnswer={(k, a) => setAnswers((cur) => ({ ...cur, [k]: a }))} />
+
+        {count > 0 && <AnswerSourceFields value={source} onChange={setSource} contacts={guardians.map((c) => ({ id: c.id, full_name: c.full_name }))} today={today} />}
+        {error && <Notice tone="error">{error}</Notice>}
+        {notice && count === 0 && <Notice tone="ok">{notice}</Notice>}
+
+        <div className="sticky bottom-24 z-20 flex items-center justify-between gap-3 rounded-xl border border-charcoal/10 bg-white/95 px-3 py-2 shadow-card backdrop-blur md:bottom-3" data-permission-savebar>
+          <span className="whitespace-nowrap text-sm text-charcoal/80">
+            {count === 0 ? "No changes" : count === 1 ? "1 change" : `${count} changes`}
+            <span className="hidden sm:inline">{count > 0 ? " to save" : ""}</span>
+          </span>
+          <div className="flex gap-1.5">
+            {count > 0 && (
+              <button type="button" className="btn-ghost h-11 whitespace-nowrap px-3" onClick={() => setAnswers(saved)} disabled={pending}>
+                Undo
+              </button>
+            )}
+            <button type="button" className="btn-primary h-11 whitespace-nowrap px-4" onClick={save} disabled={pending || count === 0} data-save="permissions">
+              {pending ? "Saving…" : "Save permissions"}
+            </button>
+          </div>
+        </div>
+
+        <details className="rounded-xl border border-charcoal/10 px-3 py-2 text-sm" data-permission-details>
+          <summary className="cursor-pointer font-medium text-lilac-700">Enrolment form wording and history</summary>
+          {unconfirmed > 0 && (
+            <div className="mt-2">
+              <Notice tone="attention">
+                {unconfirmed === permissions.length ? "The wording is a placeholder" : `${unconfirmed} wordings are placeholders`} — it needs replacing with the exact wording on Beach Kids&apos; enrolment form.
+                {isAdmin ? " Use “Edit wording” on each one." : " An admin can update it."}
+              </Notice>
+            </div>
+          )}
+          <ul className="mt-2 flex flex-col gap-3">
+            {permissions.map((p) => (
+              <li key={p.purpose.key} className="rounded-xl bg-canvas p-3" data-permission-history={p.purpose.key}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-semibold text-charcoal">{questionFor(p.purpose.key)}</p>
+                  <PermissionPill state={p.state} />
                 </div>
-                <PermissionPill state={p.state} />
-              </div>
-              <div className="mt-2 flex flex-wrap gap-3 text-sm">
-                <button type="button" className="font-medium text-lilac-700 underline-offset-4 hover:underline" onClick={() => setOpen(open === p.purpose.key ? null : p.purpose.key)} data-record={p.purpose.key}>
-                  {p.state === "granted" ? "Record a change (e.g. withdrawn)" : "Record a decision"}
-                </button>
+                <p className="mt-1 text-charcoal/80">“{p.purpose.enrolment_wording}”</p>
+                {p.purpose.who_sees && (
+                  <p className="mt-1 text-xs text-charcoal/70">
+                    <span className="font-medium">Who will see these images:</span> {p.purpose.who_sees}
+                  </p>
+                )}
+                {p.purpose.staff_guidance && <p className="mt-1 text-xs font-medium text-charcoal">{p.purpose.staff_guidance}</p>}
                 {p.history.length > 0 && (
-                  <button type="button" className="font-medium text-lilac-700 underline-offset-4 hover:underline" onClick={() => setHistory(history === p.purpose.key ? null : p.purpose.key)}>
-                    History ({p.history.length})
-                  </button>
+                  <ol className="mt-2 flex flex-col gap-1 text-xs text-charcoal">
+                    {p.history.map((e) => (
+                      <li key={e.id}>
+                        <span className="font-semibold">
+                          {answerOf(e.decision) === "yes" ? "Yes" : "No"}
+                          {e.decision === "withdrawn" ? " (withdrawn)" : ""}
+                        </span>{" "}
+                        — given by {e.given_by} on {fmtDate(e.decided_on)} · From: {e.evidence_reference}
+                        {e.notes && <> · {e.notes}</>}
+                        <span className="text-charcoal/60">
+                          {" "}
+                          · updated by {e.entered_by_name ?? "unknown"}, {WHEN.format(new Date(e.entered_at))}
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
                 )}
                 {isAdmin && (
-                  <button type="button" className="font-medium text-lilac-700 underline-offset-4 hover:underline" onClick={() => setWording(wording === p.purpose.key ? null : p.purpose.key)}>
+                  <button type="button" className="mt-2 text-xs font-medium text-lilac-700 underline-offset-4 hover:underline" onClick={() => setWording(wording === p.purpose.key ? null : p.purpose.key)}>
                     Edit wording
                   </button>
                 )}
-              </div>
-              {open === p.purpose.key && <DecisionForm childId={childId} view={p} contacts={contacts} today={today} onDone={done} />}
-              {wording === p.purpose.key && <WordingEditor view={p} onDone={done} />}
-              {history === p.purpose.key && (
-                <ol className="mt-2 flex flex-col gap-1 rounded-xl bg-canvas p-3 text-xs text-charcoal" data-history={p.purpose.key}>
-                  {p.history.map((e) => (
-                    <li key={e.id}>
-                      <span className="font-semibold">{PERMISSION_STATE_LABEL[e.decision]}</span> — by {e.given_by} on {fmtDate(e.decided_on)} · Evidence: {e.evidence_reference}
-                      {e.notes && <> · {e.notes}</>}
-                      <span className="text-charcoal/60"> · entered by {e.entered_by_name ?? "unknown"} {new Date(e.entered_at).toLocaleString("en-NZ", { timeZone: "Pacific/Auckland", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</span>
-                    </li>
-                  ))}
-                </ol>
-              )}
-            </li>
-          ))}
-        </ul>
-        {notice && <Notice tone="ok">{notice}</Notice>}
+                {wording === p.purpose.key && (
+                  <WordingEditor
+                    view={p}
+                    onDone={(msg) => {
+                      setWording(null);
+                      setNotice(msg);
+                      router.refresh();
+                    }}
+                  />
+                )}
+              </li>
+            ))}
+          </ul>
+        </details>
       </div>
     </RecordSection>
   );

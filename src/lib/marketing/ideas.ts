@@ -70,7 +70,7 @@ function evergreen(todayNz: string): Omit<Idea, "key">[] {
       title: "A moment from this week",
       why: "Real moments from the rooms build trust with local families.",
       angle: "One small, real moment from a room this week, and what the children were exploring or learning.",
-      media: "A photo where every child shown has “Images on Facebook” permission, or one without faces (hands, artwork, the activity itself).",
+      media: "A photo where every child shown has Facebook photos: Yes, or one without faces (hands, artwork, the activity itself).",
       needs: ["Which room and what happened, from the teacher involved", "Who's in the photo, so permissions can be checked"],
       startCaption: "",
       draftTitle: "A moment from this week",
@@ -227,7 +227,7 @@ export function buildIdeas(inputs: IdeaInputs): Idea[] {
       title: `${e.title} — ${when}`,
       why: `From the Calendar: ${closure ? "the centre is closed" : "a centre event"} on ${when}.`,
       angle: closure ? "Let families know the centre will be closed, and when it reopens." : "Let families know what's happening and whether they're invited.",
-      media: closure ? "A simple graphic or a photo without children." : "A photo from a past event where every child shown has “Images on Facebook” permission, or a simple graphic.",
+      media: closure ? "A simple graphic or a photo without children." : "A photo from a past event where every child shown has Facebook photos: Yes, or a simple graphic.",
       needs: closure
         ? ["Check the closure dates on the Calendar are final", "Anything families need to arrange"]
         : ["Check the event details on the Calendar are final and OK to share publicly", "What families need to know: time, who's welcome, what to bring"],

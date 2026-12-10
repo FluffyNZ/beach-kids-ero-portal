@@ -314,7 +314,7 @@ export async function setMediaChildConsentConfirmed(mediaId: string, childId: st
   if (confirmed) {
     const current = (await marketingConsentFor(supabase, [childId])).get(childId) ?? null;
     if (current !== true) {
-      return { ok: false, error: "This child's record doesn't have a current “Images on Facebook” permission, so they can't be confirmed for a post." };
+      return { ok: false, error: "This child's record doesn't have Facebook photos: Yes, so they can't be confirmed for a post." };
     }
   }
   const { error } = await supabase

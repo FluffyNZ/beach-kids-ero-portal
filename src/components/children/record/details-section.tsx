@@ -3,6 +3,8 @@
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { createChildRecord, saveChildDetails } from "@/lib/actions/child-records";
+import { AnswerSourceFields, PermissionChecklist, changedAnswers, newChildChecklistRows, type AnswerSource } from "./permissions-section";
+import type { PermissionAnswer } from "@/lib/children/records";
 import { ETHNICITY_OPTIONS, GENDER_OPTIONS, LANGUAGE_OPTIONS } from "@/lib/children/records";
 import { getCurrentAge } from "@/lib/age";
 import { formatAgeParts } from "@/lib/child-format";
@@ -51,6 +53,12 @@ export function DetailsSection({
   const [saved, setSaved] = useState(false);
   const [feeChange, setFeeChange] = useState<string | null>(null);
   const [pending, start] = useTransition();
+  // Add child only: the permissions checklist, saved with the child.
+  const permRows = useMemo(() => newChildChecklistRows(), []);
+  const [permAnswers, setPermAnswers] = useState<Record<string, PermissionAnswer | null>>({});
+  const [permSource, setPermSource] = useState<AnswerSource>({ given_by: "", given_by_contact_id: null, evidence_reference: "Enrolment form", decided_on: today });
+  const permChanges = changedAnswers(permRows, permAnswers);
+  const permCount = Object.keys(permChanges).length;
   const set = <K extends keyof DetailsValues>(k: K, val: DetailsValues[K]) => {
     setSaved(false);
     setFeeChange(null);
@@ -72,9 +80,10 @@ export function DetailsSection({
           start_date: extra.start_date || null,
           bill_payer_name: extra.bill_payer_name || null,
           special_weekly_override: num(extra.special),
+          permissions: permCount ? { answers: permChanges, ...permSource } : null,
         });
         if (!res.ok) return setError(res.error);
-        router.push(`/children/${res.childId}/record?new=1`);
+        router.push(`/children/${res.childId}/record?new=1${res.permissionsError ? "&permissions=unsaved" : ""}`);
         return;
       }
       const res = await saveChildDetails(childId!, v, { confirmFeeChange });
@@ -178,6 +187,27 @@ export function DetailsSection({
               <input id="special_weekly_override" type="number" min={0} step="0.01" className="input" value={extra.special} onChange={(e) => setExtra({ ...extra, special: e.target.value })} />
             </Field>
           </div>
+        )}
+
+        {mode === "create" && (
+          <section className="flex flex-col gap-3 border-t border-charcoal/10 pt-4" aria-labelledby="new-permissions-title" data-new-child-permissions>
+            <div>
+              <h3 id="new-permissions-title" className="text-sm font-semibold text-charcoal">
+                Permissions
+              </h3>
+              <p className="mt-0.5 text-sm text-charcoal/70">Tick Yes or No from the enrolment form. Leave a row blank if it wasn&apos;t answered — it stays Not recorded.</p>
+            </div>
+            <PermissionChecklist rows={permRows} answers={permAnswers} onAnswer={(k, a) => setPermAnswers((cur) => ({ ...cur, [k]: a }))} idPrefix="new-perm" />
+            {permCount > 0 && (
+              <AnswerSourceFields
+                value={permSource}
+                onChange={setPermSource}
+                contacts={extra.bill_payer_name.trim() ? [{ id: null, full_name: extra.bill_payer_name.trim() }] : []}
+                today={today}
+                idPrefix="new-perm"
+              />
+            )}
+          </section>
         )}
 
         {feeChange && (

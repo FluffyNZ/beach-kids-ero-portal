@@ -22,7 +22,7 @@ const NAV = [
 // A child's enrolment record — the same record Add child creates and the
 // profile shows. Each section saves on its own, so it can be filled in
 // over several visits; "Still to confirm" lists what's missing.
-export default async function ChildRecordPage({ params, searchParams }: { params: { id: string }; searchParams: { new?: string } }) {
+export default async function ChildRecordPage({ params, searchParams }: { params: { id: string }; searchParams: { new?: string; permissions?: string } }) {
   const res = await getChildRecord(params.id);
   if (!res.ok) {
     if (res.error === "Child not found.") notFound();
@@ -62,6 +62,11 @@ export default async function ChildRecordPage({ params, searchParams }: { params
       {searchParams.new === "1" && (
         <p role="status" className="rounded-2xl bg-status-readyBg px-4 py-3 text-sm text-charcoal">
           {c.full_name} has been added. Carry on with the sections below, or come back later from their profile.
+        </p>
+      )}
+      {searchParams.permissions === "unsaved" && (
+        <p role="alert" className="rounded-2xl bg-status-actionBg px-4 py-3 text-sm text-charcoal">
+          The permissions you ticked couldn&apos;t be saved. Please tick them again in Permissions below and save.
         </p>
       )}
       <nav aria-label="Sections" className="sticky top-0 z-10 -mx-1 flex gap-1.5 overflow-x-auto bg-canvas/95 px-1 py-2 backdrop-blur">

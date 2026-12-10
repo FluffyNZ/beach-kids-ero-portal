@@ -10,10 +10,12 @@ import { nzTodayDateString } from "@/lib/utils";
 import {
   cleanList,
   feeEffectOfDob,
+  decisionFor,
   isIsoDate,
   nextDecisions,
   PURPOSE_KEYS,
   type AllergyStatus,
+  type PermissionAnswer,
   type PermissionDecision,
   type PermissionState,
   type RestrictionKind,
@@ -126,13 +128,19 @@ export type NewChildInput = ChildDetailsInput & {
   start_date?: string | null;
   bill_payer_name?: string | null;
   special_weekly_override?: number | null;
+  /** Answers ticked on the Add child checklist (saved with the child). */
+  permissions?: PermissionChecklistInput | null;
 };
 
 /** Add child: creates the record from whatever has been filled in (only
  * the name is required); the rest of the record is completed afterwards. */
-export async function createChildRecord(input: NewChildInput): Promise<Result<{ childId: string }>> {
+export async function createChildRecord(input: NewChildInput): Promise<Result<{ childId: string; permissionsSaved?: number; permissionsError?: string }>> {
   const built = detailsRow(input);
   if (!built.ok) return built;
+  // Check the permission answers first, so a mistake there doesn't leave a
+  // half-saved child.
+  const perms = input.permissions && Object.values(input.permissions.answers ?? {}).some(Boolean) ? checkChecklist(input.permissions) : null;
+  if (perms && !perms.ok) return perms;
   const supabase = createClient();
   const { userId } = await who();
   const today = nzTodayDateString();
@@ -189,8 +197,15 @@ export async function createChildRecord(input: NewChildInput): Promise<Result<{ 
     .select("id")
     .single();
   if (error || !row) return { ok: false, error: `Couldn't add the child: ${error?.message ?? "unknown error"}` };
+  let permissionsSaved = 0;
+  let permissionsError: string | undefined;
+  if (perms && perms.ok) {
+    const res = await savePermissionAnswers(row.id, perms.value, userId);
+    if (res.ok) permissionsSaved = res.changed;
+    else permissionsError = res.error;
+  }
   refresh(row.id);
-  return { ok: true, childId: row.id };
+  return { ok: true, childId: row.id, permissionsSaved, permissionsError };
 }
 
 // ---------------------------------------------------------------------------
@@ -607,6 +622,76 @@ export async function recordPermission(childId: string, input: PermissionInput):
   refresh(childId);
   revalidatePath("/marketing");
   return { ok: true, state: input.decision };
+}
+
+/** The Yes / No checklist: one answer per permission, saved together. */
+export type PermissionChecklistInput = {
+  answers: Partial<Record<string, PermissionAnswer | null>>;
+  given_by: string;
+  given_by_contact_id?: string | null;
+  decided_on: string;
+  evidence_reference: string;
+};
+
+type CheckedChecklist = { answers: Array<[string, PermissionAnswer]>; given_by: string; given_by_contact_id: string | null; decided_on: string; evidence: string };
+
+function checkChecklist(input: PermissionChecklistInput): Result<{ value: CheckedChecklist }> {
+  const answers = Object.entries(input.answers ?? {}).filter((e): e is [string, PermissionAnswer] => e[1] === "yes" || e[1] === "no");
+  for (const [key] of answers) if (!(PURPOSE_KEYS as readonly string[]).includes(key)) return { ok: false, error: "Unknown permission." };
+  const given_by = text(input.given_by, 120);
+  if (answers.length && !given_by) return { ok: false, error: "Add who gave these answers (the parent or guardian)." };
+  const evidence = text(input.evidence_reference, 300);
+  if (answers.length && !evidence) return { ok: false, error: "Add where the answers came from, e.g. Enrolment form." };
+  if (!isIsoDate(input.decided_on)) return { ok: false, error: "Check the date the answers were given." };
+  if (input.decided_on > nzTodayDateString()) return { ok: false, error: "The date can't be in the future." };
+  return { ok: true, value: { answers, given_by: given_by ?? "", given_by_contact_id: text(input.given_by_contact_id), decided_on: input.decided_on, evidence: evidence ?? "" } };
+}
+
+/** Records only the answers that change something. Each child is saved on
+ * its own — nothing is copied to siblings. */
+async function savePermissionAnswers(childId: string, v: CheckedChecklist, userId: string | null): Promise<Result<{ changed: number }>> {
+  const supabase = createClient();
+  if (v.given_by_contact_id) {
+    const { data: c } = await supabase.from("child_contacts").select("child_id").eq("id", v.given_by_contact_id).maybeSingle();
+    if (!c || (c as any).child_id !== childId) v = { ...v, given_by_contact_id: null };
+  }
+  const { data: prev, error: readError } = await supabase.from("child_permission_events").select("purpose, decision, seq").eq("child_id", childId);
+  if (readError) return { ok: false, error: `Couldn't check the current permissions: ${readError.message}` };
+  const current = new Map<string, { seq: number; decision: PermissionState }>();
+  for (const e of (prev ?? []) as any[]) {
+    const had = current.get(e.purpose);
+    if (!had || Number(e.seq) > had.seq) current.set(e.purpose, { seq: Number(e.seq), decision: e.decision });
+  }
+  const rows = v.answers
+    .map(([purpose, answer]) => ({ purpose, decision: decisionFor(current.get(purpose)?.decision ?? "not_recorded", answer) }))
+    .filter((r): r is { purpose: string; decision: PermissionDecision } => r.decision !== null)
+    .map((r) => ({
+      child_id: childId,
+      purpose: r.purpose,
+      decision: r.decision,
+      given_by: v.given_by,
+      given_by_contact_id: v.given_by_contact_id,
+      decided_on: v.decided_on,
+      evidence_reference: v.evidence,
+      entered_by: userId,
+    }));
+  if (rows.length === 0) return { ok: true, changed: 0 };
+  // One insert: all of this child's changes are saved together, or none are.
+  const { error } = await supabase.from("child_permission_events").insert(rows as any);
+  if (error) return { ok: false, error: `Couldn't save the permissions: ${error.message}` };
+  return { ok: true, changed: rows.length };
+}
+
+export async function recordPermissions(childId: string, input: PermissionChecklistInput): Promise<Result<{ changed: number }>> {
+  if (!(await childExists(childId))) return { ok: false, error: "Child not found." };
+  const checked = checkChecklist(input);
+  if (!checked.ok) return checked;
+  const { userId } = await who();
+  const res = await savePermissionAnswers(childId, checked.value, userId);
+  if (!res.ok) return res;
+  refresh(childId);
+  revalidatePath("/marketing");
+  return res;
 }
 
 /** Admins: replace the placeholder wording with Beach Kids' own enrolment

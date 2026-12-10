@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ALLERGY_STATUS_LABEL, INSTRUCTIONS_SOURCE_LABEL, PERMISSION_STATE_LABEL, RESTRICTION_KIND_LABEL, restrictionActive, type ToConfirm } from "@/lib/children/records";
+import { ALLERGY_STATUS_LABEL, INSTRUCTIONS_SOURCE_LABEL, RESTRICTION_KIND_LABEL, answerLabel, answerOf, permissionFlag, restrictionActive, shortFor, type ToConfirm } from "@/lib/children/records";
 import type { ChildRecord } from "@/lib/data/child-records";
 import { cn } from "@/lib/utils";
 
@@ -121,20 +121,30 @@ export function ChildQuickCards({ record, recordHref }: { record: ChildRecord; r
 
       {/* Permissions */}
       <Card id="quick-permissions" title="Permissions" href={`${recordHref}#permissions`}>
+        {permissions.some((p) => permissionFlag(p.purpose.key, p.state)) && (
+          <ul className="mb-2 flex flex-wrap gap-1.5" aria-label="Permissions declined" data-permission-flags>
+            {permissions
+              .map((p) => permissionFlag(p.purpose.key, p.state))
+              .filter(Boolean)
+              .map((f) => (
+                <li key={f} className="rounded-full bg-status-action px-2.5 py-1 text-xs font-semibold text-white">
+                  {f}
+                </li>
+              ))}
+          </ul>
+        )}
         <ul className="flex flex-col gap-1" data-permissions-summary>
-          {permissions.map((p) => (
-            <li key={p.purpose.key} className="flex items-center justify-between gap-2 text-sm" data-permission-summary={p.purpose.key} data-state={p.state}>
-              <span className="min-w-0 truncate text-charcoal">{p.purpose.label}</span>
-              <span
-                className={cn(
-                  "shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold text-charcoal",
-                  p.state === "granted" ? "bg-status-readyBg" : p.state === "declined" ? "bg-status-actionBg" : p.state === "withdrawn" ? "bg-status-attentionBg" : "bg-charcoal/[0.06]"
-                )}
-              >
-                {PERMISSION_STATE_LABEL[p.state]}
-              </span>
-            </li>
-          ))}
+          {permissions.map((p) => {
+            const a = answerOf(p.state);
+            return (
+              <li key={p.purpose.key} className="flex items-center justify-between gap-2 text-sm" data-permission-summary={p.purpose.key} data-state={p.state}>
+                <span className="min-w-0 truncate text-charcoal">{shortFor(p.purpose.key)}</span>
+                <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold", a === "yes" ? "bg-status-readyBg text-charcoal" : a === "no" ? "bg-status-action text-white" : "bg-charcoal/[0.06] text-charcoal")}>
+                  {answerLabel(p.state)}
+                </span>
+              </li>
+            );
+          })}
         </ul>
       </Card>
     </div>
