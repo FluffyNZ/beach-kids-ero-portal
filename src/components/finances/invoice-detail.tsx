@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { StatusPill } from "@/components/ui/status-pill";
 import { markInvoicePaid, sendInvoice, sendTestInvoiceEmail, voidInvoice } from "@/lib/actions/invoices";
+import { RecalculateDraftButton } from "@/components/finances/recalculate-draft-button";
 import { formatCurrency, cn } from "@/lib/utils";
 import {
   INVOICE_STATE_LABEL,
@@ -49,6 +50,14 @@ export function InvoiceDetailBody({ invoice, today, result }: { invoice: Invoice
         <StatusPill tone={INVOICE_STATE_TONE[state]}>{INVOICE_STATE_LABEL[state]}</StatusPill>
         {sentAsTest(invoice) && invoice.status === "sent" && <StatusPill tone="attention">Sent as a test</StatusPill>}
       </div>
+
+      {invoice.status === "draft" && invoice.hold_reason && (
+        <div role="alert" className="rounded-xl border border-status-attention/50 bg-status-attentionBg px-3 py-2 text-sm text-charcoal" data-invoice-hold>
+          <p className="font-semibold">On hold — can&apos;t be sent yet</p>
+          <p className="mt-0.5">{invoice.hold_reason}</p>
+          <p className="mt-0.5 text-charcoal/80">These children aren&apos;t on the invoice yet. Check their fee, then recalculate this draft.</p>
+        </div>
+      )}
 
       {result && (
         <p
@@ -265,7 +274,9 @@ export function InvoiceActions({
         <a href={`/finances/invoices/${invoice.id}`} target="_blank" rel="noreferrer" className="btn-secondary">
           Printable invoice
         </a>
+        {invoice.status === "draft" && invoice.hold_reason && <RecalculateDraftButton invoiceId={invoice.id} className="btn-primary" />}
         {invoice.status === "draft" &&
+          !invoice.hold_reason &&
           (invoice.bill_payer_email ? (
             <button type="button" className="btn-primary" onClick={() => setConfirm("send")}>
               Send invoice
@@ -294,7 +305,13 @@ export function InvoiceActions({
           </button>
           {more && (
             <div className="mt-2 flex flex-col gap-3 rounded-xl border border-charcoal/10 p-3">
-              {invoice.status === "draft" && (
+              {invoice.status === "draft" && !invoice.hold_reason && (
+                <div className="flex flex-col gap-1">
+                  <span className="text-sm text-charcoal/80">Fees changed since this draft was made?</span>
+                  <RecalculateDraftButton invoiceId={invoice.id} />
+                </div>
+              )}
+              {invoice.status === "draft" && !invoice.hold_reason && (
                 <div className="flex flex-col gap-2">
                   <label htmlFor="test-email" className="text-sm font-medium text-charcoal">
                     Send a test copy to

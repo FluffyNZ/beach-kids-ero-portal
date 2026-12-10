@@ -9,7 +9,7 @@ import { reducedHoursLabel } from "@/lib/centre-days";
 
 export const dynamic = "force-dynamic";
 
-const FILTERS = ["estimated", "ready", "invoiced", "changed", "unlinked"] as const;
+const FILTERS = ["estimated", "ready", "invoiced", "changed", "unlinked", "on_hold"] as const;
 const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri"] as const;
 const dayFmt = new Intl.DateTimeFormat("en-NZ", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 
@@ -29,6 +29,23 @@ export default async function FeesPage({ searchParams }: { searchParams: { week?
   return (
     <FinancePage title="Fees" description="Review each family account's fees for a billing week before invoicing.">
       <FinanceWeekPicker weekStart={weekStart} thisWeek={thisWeek} basePath="/finances/fees" />
+
+      {data.rows.some((r) => r.children.some((c) => c.fee_status && c.fee_status !== "ok")) && (
+        <div role="note" className="rounded-xl border border-status-attention/40 bg-status-attentionBg px-4 py-3 text-sm text-charcoal" data-fees-on-hold>
+          <p className="font-medium">
+            {(() => {
+              const n = data.rows.reduce((s, r) => s + r.children.filter((c) => c.fee_status && c.fee_status !== "ok").length, 0);
+              return `${n} ${n === 1 ? "child's fee is" : "children's fees are"} on hold or need checking this week.`;
+            })()}
+          </p>
+          <p className="mt-0.5">
+            They aren&apos;t in the totals, and their family&apos;s invoice stays a draft until checked.{" "}
+            <Link href="/finances/fees/ece-review" className="font-medium text-lilac-700 underline-offset-4 hover:underline">
+              Open the 20 Hours ECE review
+            </Link>
+          </p>
+        </div>
+      )}
 
       {!data.hoursConfirmed && (
         <div role="note" className="rounded-xl border border-status-attention/40 bg-status-attentionBg px-4 py-3 text-sm text-charcoal">

@@ -338,7 +338,7 @@ export async function getFinanceOverviewData(key: FinancePeriodKey): Promise<Fin
 // Fees review
 // ---------------------------------------------------------------------------
 
-export type FeeReviewStatus = "estimated" | "ready" | "invoiced" | "changed" | "unlinked";
+export type FeeReviewStatus = "estimated" | "ready" | "invoiced" | "changed" | "unlinked" | "on_hold";
 
 export type FeeReviewRow = {
   key: string;
@@ -383,13 +383,13 @@ export async function getFeeReview(weekStart: string): Promise<FeeReviewData> {
       billPayerId: f.bill_payer_id,
       familyName: f.bill_payer_name,
       email: f.bill_payer_email,
-      children: f.children.map((c) => detailById.get(c.child_id)!).filter(Boolean),
+      children: [...f.children, ...(f.heldChildren ?? [])].map((c) => detailById.get(c.child_id)!).filter(Boolean),
       feeTotal: f.totalFeeTotal,
       winz: f.totalWinz,
       parentPays: f.totalParentPays,
       isEstimated: f.isEstimated,
       invoice,
-      status: invoice ? (changed ? "changed" : "invoiced") : f.isEstimated ? "estimated" : "ready",
+      status: invoice ? (changed ? "changed" : "invoiced") : (f.heldChildren ?? []).length > 0 ? "on_hold" : f.isEstimated ? "estimated" : "ready",
     };
   });
 
@@ -401,9 +401,9 @@ export async function getFeeReview(weekStart: string): Promise<FeeReviewData> {
       familyName: "No family account linked",
       email: null,
       children: kids,
-      feeTotal: kids.reduce((s, c) => s + c.fee_total, 0),
-      winz: kids.reduce((s, c) => s + c.winz_payment, 0),
-      parentPays: kids.reduce((s, c) => s + c.parent_pays, 0),
+      feeTotal: kids.filter((c) => (c.fee_status ?? "ok") === "ok").reduce((s, c) => s + c.fee_total, 0),
+      winz: kids.filter((c) => (c.fee_status ?? "ok") === "ok").reduce((s, c) => s + c.winz_payment, 0),
+      parentPays: kids.filter((c) => (c.fee_status ?? "ok") === "ok").reduce((s, c) => s + c.parent_pays, 0),
       isEstimated: kids.some((c) => c.is_estimated),
       invoice: null,
       status: "unlinked",

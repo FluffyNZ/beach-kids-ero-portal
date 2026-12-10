@@ -65,7 +65,7 @@ export function ChildrenGrid({ children, rooms }: { children: ChildMember[]; roo
                     <div className="flex flex-wrap justify-center gap-1">
                       {!c.bill_payer_id && <StatusBadge tone="attention">No bill payer</StatusBadge>}
                       {c.sibling_discount_eligible && <StatusBadge tone="neutral">Siblings</StatusBadge>}
-                      {c.twenty_hours_ece && <StatusBadge tone="ready">20 Hrs</StatusBadge>}
+                      {c.twenty_hours_ece && <StatusBadge tone="neutral">Age 3+</StatusBadge>}
                       {c.has_winz_subsidy && <StatusBadge tone="neutral">WINZ</StatusBadge>}
                       {c.special_weekly_override !== null && <StatusBadge tone="attention">Special</StatusBadge>}
                     </div>

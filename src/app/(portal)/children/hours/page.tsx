@@ -51,6 +51,7 @@ export default async function WeeklyHoursPage({
       feeTotal: c.fee_total,
       parentPays: c.parent_pays,
       specialRate: c.is_special_override,
+      feeStatus: c.fee_status,
     };
   });
   rows.sort(

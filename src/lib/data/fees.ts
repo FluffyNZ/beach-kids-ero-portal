@@ -1,13 +1,11 @@
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import { getChildrenList } from "@/lib/data/children";
-import { calculateChildWeeklyFee, scheduleToWeekdayHours } from "@/lib/fees";
-import { isEceEligible } from "@/lib/constants";
-import { getCentreDays } from "@/lib/data/centre-days";
-import { centreWeek } from "@/lib/centre-days";
-import { addDays } from "@/lib/utils";
+import { calculateFee } from "@/lib/fees/agreement";
+import { loadFeeInputs } from "@/lib/data/fee-agreements";
 import type {
-  ChildEnrolledSchedule,
+  ChildWeeklyFee,
+  WeekdayHours,
   FamilyWeeklyFee,
   FamilyWeeklyFeeChild,
   FeeSettings,
@@ -40,120 +38,54 @@ export async function getFeeSettings(client?: FeesReadClient): Promise<FeeSettin
 }
 
 /** Every active child's fees for the week starting `weekStartDate` (a
- * Monday). A child with an actual child_weekly_hours row for this week
- * uses those real hours; anyone else falls back to their enrolled
- * schedule (their usual booked days/times, less any time the centre is
- * closed that week) so the totals reflect a
- * sensible estimate of what's owed even before this week's attendance has
- * been confirmed — each such child is flagged `is_estimated`.
- * `hasAnyHoursEntered` tells the page whether ANY child has confirmed
- * actual hours for this week yet. */
+ * Monday), from each child's recorded fee agreement (lib/fees/agreement.ts
+ * — the same calculation the child's Bookings and Fee settings show).
+ * Confirmed attendance is used where it's been entered; otherwise booked
+ * hours less any closure (flagged `is_estimated`). A child whose fee is on
+ * hold (20 Hours ECE not verified) or needs checking has fee_status set
+ * and is never counted as $0 in the totals. */
 export async function getWeeklyFeesSummary(weekStartDate: string, client?: FeesReadClient): Promise<WeeklyFeesSummary> {
-  const supabase = client ?? createClient();
+  const children = await getChildrenList({ status: "active" }, client);
+  const inputs = await loadFeeInputs(children, weekStartDate, client);
 
-  const [children, settings, { data: week }, centre] = await Promise.all([
-    getChildrenList({ status: "active" }, client),
-    getFeeSettings(client),
-    supabase.from("fee_weeks").select("id").eq("week_start_date", weekStartDate).maybeSingle(),
-    // Closures and reduced hours from the Calendar, the Christmas break in
-    // Settings and public holidays — the same source as the Sunblock charts.
-    getCentreDays(weekStartDate, addDays(weekStartDate, 4), client),
-  ]);
-  const closedThisWeek = centreWeek(weekStartDate, centre.days);
-
-  const hoursByChildId = new Map<
-    string,
-    { mon_hours: number; tue_hours: number; wed_hours: number; thu_hours: number; fri_hours: number }
-  >();
-
-  if (week) {
-    const { data: hoursRows } = await supabase
-      .from("child_weekly_hours")
-      .select("child_id, mon_hours, tue_hours, wed_hours, thu_hours, fri_hours")
-      .eq("week_id", week.id);
-
-    (hoursRows ?? []).forEach((row) => {
-      hoursByChildId.set(row.child_id, {
-        mon_hours: row.mon_hours,
-        tue_hours: row.tue_hours,
-        wed_hours: row.wed_hours,
-        thu_hours: row.thu_hours,
-        fri_hours: row.fri_hours,
-      });
-    });
-  }
-
-  const scheduleByChildId = new Map<string, ChildEnrolledSchedule>();
-  const { data: scheduleRows } = await supabase
-    .from("child_enrolled_schedule")
-    .select("child_id, mon_start, mon_end, tue_start, tue_end, wed_start, wed_end, thu_start, thu_end, fri_start, fri_end, tbc, updated_at")
-    .in(
-      "child_id",
-      children.map((c) => c.id)
-    );
-  (scheduleRows ?? []).forEach((row) => {
-    scheduleByChildId.set(row.child_id, row);
-  });
-
-  const zeroWeek = { mon_hours: 0, tue_hours: 0, wed_hours: 0, thu_hours: 0, fri_hours: 0 };
-
-  const fees = children.map((child) => {
-    const actualHours = hoursByChildId.get(child.id);
-    const schedule = scheduleByChildId.get(child.id);
-    // Confirmed hours are used exactly as saved. Only an estimate from
-    // booked hours leaves out the time the centre is closed.
-    const hours = actualHours ?? (schedule ? scheduleToWeekdayHours(schedule, closedThisWeek) : zeroWeek);
-
-    return calculateChildWeeklyFee({
-      childId: child.id,
-      fullName: child.full_name,
-      roomName: child.room_name,
-      roomColor: child.room_color,
+  const fees: ChildWeeklyFee[] = children.map((child) => {
+    const input = inputs.byChild.get(child.id)!;
+    const calc = calculateFee(input.agreement, input.booking, input.ctx, "week");
+    const hours = Object.fromEntries(calc.days.map((d) => [`${d.day}_hours`, d.countedHours])) as unknown as WeekdayHours;
+    return {
+      child_id: child.id,
+      full_name: child.full_name,
+      room_name: child.room_name,
+      room_color: child.room_color,
       hours,
-      hourlyRateOverride: child.hourly_rate,
-      // Derived from age rather than the stored column, so this is correct
-      // immediately even before a DB sync migration has run.
-      twentyHoursEce: isEceEligible(child.age_years),
-      siblingDiscountEligible: child.sibling_discount_eligible,
-      specialWeeklyOverride: child.special_weekly_override,
-      // WINZ weekly payment isn't loaded in the list query — only whether
-      // one exists — so it's fetched separately below.
-      winzWeeklyPayment: null,
-      settings,
-      isEstimated: !actualHours,
-    });
+      weekly_hours: calc.countedHours,
+      ece_free_hours: calc.fundedHours,
+      chargeable_hours: calc.chargedHours,
+      hourly_rate: calc.hourlyRate,
+      base_fee: calc.baseFee,
+      sibling_discount_amount: calc.siblingDiscount,
+      fee_total: calc.feeTotal ?? 0,
+      is_special_override: calc.feeType === "fixed",
+      winz_payment: calc.status === "ok" ? calc.winz : 0,
+      parent_pays: calc.parentPays ?? 0,
+      is_estimated: !input.ctx.actualHours,
+      fee_status: calc.status,
+      fee_problems: calc.problems,
+      ece_status: calc.eceStatus,
+      calc,
+    };
   });
 
-  // Fill in the real WINZ weekly payment for anyone who has a subsidy —
-  // done as one batched query rather than per-child, same reasoning as the
-  // photo-signing batch in getChildrenList.
-  const winzChildIds = children.filter((c) => c.has_winz_subsidy).map((c) => c.id);
-  if (winzChildIds.length > 0) {
-    const { data: winzRows } = await supabase
-      .from("child_winz_subsidies")
-      .select("child_id, weekly_payment")
-      .in("child_id", winzChildIds);
-
-    const winzByChildId = new Map((winzRows ?? []).map((w) => [w.child_id, w.weekly_payment]));
-    fees.forEach((fee) => {
-      const payment = winzByChildId.get(fee.child_id);
-      if (payment) {
-        fee.winz_payment = payment;
-        fee.parent_pays = Math.max(0, fee.fee_total - payment);
-      }
-    });
-  }
-
-  const hasAnyHoursEntered = hoursByChildId.size > 0;
-
+  const ok = fees.filter((f) => f.fee_status === "ok");
   return {
     weekStartDate,
-    hasAnyHoursEntered,
-    closures: { days: closedThisWeek, complete: centre.complete },
+    hasAnyHoursEntered: inputs.hasAnyHoursEntered,
+    closures: { days: inputs.centre, complete: inputs.closuresComplete },
     children: fees,
-    totalFees: fees.reduce((sum, f) => sum + f.fee_total, 0),
-    totalWinz: fees.reduce((sum, f) => sum + f.winz_payment, 0),
-    totalParentPays: fees.reduce((sum, f) => sum + f.parent_pays, 0),
+    agreementsReady: inputs.agreementsReady,
+    totalFees: ok.reduce((sum, f) => sum + f.fee_total, 0),
+    totalWinz: ok.reduce((sum, f) => sum + f.winz_payment, 0),
+    totalParentPays: ok.reduce((sum, f) => sum + f.parent_pays, 0),
   };
 }
 
@@ -189,7 +121,10 @@ export async function getWeeklyFeesByFamily(weekStartDate: string, client?: Fees
       winz_payment: fee.winz_payment,
       parent_pays: fee.parent_pays,
       is_estimated: fee.is_estimated,
+      fee_status: fee.fee_status,
+      fee_problems: fee.fee_problems,
     };
+    const held = fee.fee_status !== undefined && fee.fee_status !== "ok";
 
     const billPayer = billPayerByChildId.get(fee.child_id);
     if (!billPayer?.bill_payer_id) {
@@ -197,25 +132,31 @@ export async function getWeeklyFeesByFamily(weekStartDate: string, client?: Fees
       return;
     }
 
-    const existing = familiesById.get(billPayer.bill_payer_id);
-    if (existing) {
-      existing.children.push(line);
-      existing.totalFeeTotal += line.fee_total;
-      existing.totalWinz += line.winz_payment;
-      existing.totalParentPays += line.parent_pays;
-      existing.isEstimated = existing.isEstimated || line.is_estimated;
-    } else {
-      familiesById.set(billPayer.bill_payer_id, {
+    let family = familiesById.get(billPayer.bill_payer_id);
+    if (!family) {
+      family = {
         bill_payer_id: billPayer.bill_payer_id,
         bill_payer_name: billPayer.bill_payer_name ?? "Unnamed bill payer",
         bill_payer_email: null,
-        children: [line],
-        totalFeeTotal: line.fee_total,
-        totalWinz: line.winz_payment,
-        totalParentPays: line.parent_pays,
-        isEstimated: line.is_estimated,
-      });
+        children: [],
+        totalFeeTotal: 0,
+        totalWinz: 0,
+        totalParentPays: 0,
+        isEstimated: false,
+        heldChildren: [],
+      };
+      familiesById.set(billPayer.bill_payer_id, family);
     }
+    // A held fee is never added in as $0 — the family's invoice waits.
+    if (held) {
+      family.heldChildren!.push(line);
+      return;
+    }
+    family.children.push(line);
+    family.totalFeeTotal += line.fee_total;
+    family.totalWinz += line.winz_payment;
+    family.totalParentPays += line.parent_pays;
+    family.isEstimated = family.isEstimated || line.is_estimated;
   });
 
   // Fill in each family's email in one batched query, same reasoning as the
@@ -238,6 +179,7 @@ export async function getWeeklyFeesByFamily(weekStartDate: string, client?: Fees
     closures: summary.closures,
     families,
     unassignedChildren,
+    agreementsReady: summary.agreementsReady,
     totalParentPays: families.reduce((sum, f) => sum + f.totalParentPays, 0) +
       unassignedChildren.reduce((sum, c) => sum + c.parent_pays, 0),
   };

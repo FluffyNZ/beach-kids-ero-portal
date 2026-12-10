@@ -107,8 +107,8 @@ export async function saveChildDetails(childId: string, input: ChildDetailsInput
     return {
       ok: false,
       error: effect.after
-        ? "With this date of birth the child is 3 or older, so 20 Hours ECE would start applying to their fees."
-        : "With this date of birth the child is under 3, so 20 Hours ECE would stop applying to their fees.",
+        ? "With this date of birth the child is 3 or older. Their fee goes on hold until their signed 20 Hours ECE allocation is recorded in Fee settings (no hours are assumed)."
+        : "With this date of birth the child is under 3, so 20 Hours ECE no longer needs verifying for their fees.",
       feeChange: { before: effect.before, after: effect.after },
     };
   }

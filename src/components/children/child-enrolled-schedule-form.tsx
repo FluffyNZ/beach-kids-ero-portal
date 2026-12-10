@@ -1,10 +1,13 @@
 "use client";
 
 import { useId, useMemo, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import type { ChildEnrolledSchedule } from "@/lib/types";
 import { formatHours, formatNzDate, hoursBetween, WEEKDAYS } from "@/lib/child-format";
 import { sessionProblem, sessionProblemMessage, type SessionProblem } from "@/lib/booking-times";
 import { SaveStatus, FormError, useSaveState } from "@/components/ui/save-status";
+import { calculateFee, type BookingVersion, type FeeAgreement, type FeeContext } from "@/lib/fees/agreement";
+import { FeeHeadline, weekLabel } from "@/components/children/fees/weekly-fee-summary";
 
 type ScheduleFields = {
   mon_start?: string | null;
@@ -36,12 +39,16 @@ export function ChildEnrolledScheduleForm({
   schedule,
   onSave,
   onToggleTbc,
+  fee,
 }: {
   schedule: ChildEnrolledSchedule | null;
-  onSave: (fields: ScheduleFields) => Promise<{ error?: string } | void>;
+  onSave: (fields: ScheduleFields, effectiveFrom?: string | null) => Promise<{ error?: string } | void>;
   onToggleTbc: (tbc: boolean) => Promise<void>;
+  /** When given: preview the weekly fee before saving (same calculation as invoices). */
+  fee?: { agreement: FeeAgreement | null; ctx: FeeContext; thisWeek: string };
 }) {
   const id = useId();
+  const router = useRouter();
   const save = useSaveState();
   const [validation, setValidation] = useState<string | null>(null);
 
@@ -60,6 +67,37 @@ export function ChildEnrolledScheduleForm({
       ])
     )
   );
+
+  const [effectiveFrom, setEffectiveFrom] = useState(fee?.thisWeek ?? "");
+  const savedTimes = useMemo(
+    () =>
+      Object.fromEntries(
+        WEEKDAYS.map((d) => [
+          d.key,
+          {
+            start: toInputTime(schedule?.[`${d.key}_start` as keyof ChildEnrolledSchedule] as string | null),
+            end: toInputTime(schedule?.[`${d.key}_end` as keyof ChildEnrolledSchedule] as string | null),
+          },
+        ])
+      ) as Record<string, { start: string; end: string }>,
+    [schedule]
+  );
+  const changed = WEEKDAYS.some((d) => times[d.key].start !== savedTimes[d.key].start || times[d.key].end !== savedTimes[d.key].end);
+  const asBooking = (t: Record<string, { start: string; end: string }>): BookingVersion => ({
+    id: null,
+    effective_from: null,
+    created_at: new Date().toISOString(),
+    tbc: false,
+    times: Object.fromEntries(WEEKDAYS.map((d) => [d.key, { start: t[d.key].start || null, end: t[d.key].end || null }])) as BookingVersion["times"],
+  });
+  const preview = useMemo(() => {
+    if (!fee || !changed) return null;
+    return {
+      now: calculateFee(fee.agreement, asBooking(savedTimes), fee.ctx, "usual"),
+      next: calculateFee(fee.agreement, asBooking(times), fee.ctx, "usual"),
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fee, changed, times, savedTimes]);
 
   const weeklyTotal = useMemo(
     () => WEEKDAYS.reduce((sum, d) => sum + hoursBetween(times[d.key].start, times[d.key].end), 0),
@@ -110,8 +148,10 @@ export function ChildEnrolledScheduleForm({
       fields[`${d.key}_end` as keyof ScheduleFields] = times[d.key].end || null;
     }
     await save.run(async () => {
-      const result = await onSave(fields);
+      const result = await onSave(fields, fee ? effectiveFrom || fee.thisWeek : undefined);
       if (result && result.error) throw new Error(`Not saved. ${result.error}`);
+      // Show the new weekly fee straight away.
+      if (fee) router.refresh();
     }, "Something went wrong saving this schedule.");
   }
 
@@ -236,6 +276,39 @@ export function ChildEnrolledScheduleForm({
         <p className="text-sm font-medium text-charcoal">Weekly total: {formatHours(weeklyTotal)}</p>
         {schedule?.updated_at && <p className="text-xs text-charcoal/70">Last updated {formatNzDate(schedule.updated_at)}</p>}
       </div>
+
+      {fee && changed && (
+        <div className="flex flex-col gap-2 rounded-xl border border-lilac-200 bg-lilac-50/40 p-3" data-booking-preview>
+          <p className="text-sm font-semibold text-charcoal">Weekly fee with these times — before you save</p>
+          {preview && (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <FeeHeadline calc={preview.now} label="Now" winzWeekly={fee.ctx.winzWeekly} compact />
+              <FeeHeadline calc={preview.next} label="With these times" winzWeekly={fee.ctx.winzWeekly} compact />
+            </div>
+          )}
+          <label className="flex flex-col gap-1 text-sm sm:max-w-xs">
+            <span className="font-medium text-charcoal">Fees use the new times from the week starting</span>
+            <input
+              type="date"
+              className="input"
+              max={fee.thisWeek}
+              value={effectiveFrom}
+              onChange={(e) => {
+                const v = e.target.value;
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return setEffectiveFrom(v);
+                const x = new Date(`${v}T00:00:00Z`);
+                const dow = x.getUTCDay();
+                x.setUTCDate(x.getUTCDate() - (dow === 0 ? 6 : dow - 1));
+                setEffectiveFrom(x.toISOString().slice(0, 10));
+              }}
+              data-booking-effective
+            />
+            <span className="text-xs text-charcoal/70">
+              {effectiveFrom ? `The ${weekLabel(effectiveFrom)}. ` : ""}Rolls and ratios change straight away; earlier weeks&apos; fees keep the old times. Issued invoices never change.
+            </span>
+          </label>
+        </div>
+      )}
 
       <FormError message={validation ?? save.error} />
 

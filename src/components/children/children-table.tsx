@@ -47,7 +47,7 @@ export function ChildrenTable({ children }: { children: ChildMember[] }) {
                 <StatusBadge tone="attention">No bill payer</StatusBadge>
               )}
               {c.sibling_discount_eligible && <StatusBadge tone="neutral">Sibling discount</StatusBadge>}
-              {c.twenty_hours_ece && <StatusBadge tone="ready">20 Hrs ECE</StatusBadge>}
+              {c.twenty_hours_ece && <StatusBadge tone="neutral">Age 3+</StatusBadge>}
               {c.has_winz_subsidy && <StatusBadge tone="neutral">WINZ</StatusBadge>}
               {c.special_weekly_override !== null && <StatusBadge tone="attention">Special rate</StatusBadge>}
               <ChevronRightIcon className="h-4 w-4 text-charcoal/20 transition-transform group-hover:translate-x-0.5 group-hover:text-charcoal/50" />

@@ -614,6 +614,15 @@ export type ChildWeeklyFee = {
   // attendance yet — false once a real child_weekly_hours row exists,
   // even if its values happen to match the schedule exactly.
   is_estimated: boolean;
+  /** "ok" — the fee can be stated and invoiced. "on_hold" — 20 Hours ECE
+   * not verified for a child aged 3+. "needs_checking" — something the
+   * calculation needs is missing. fee_total / parent_pays are 0 unless ok
+   * and must never be shown as the fee. */
+  fee_status?: "ok" | "on_hold" | "needs_checking";
+  fee_problems?: string[];
+  ece_status?: "not_verified" | "confirmed_allocation" | "confirmed_not_using";
+  /** The full calculation (lib/fees/agreement.ts) for this week. */
+  calc?: import("@/lib/fees/agreement").FeeCalc;
 };
 
 export type WeeklyFeesSummary = {
@@ -624,6 +633,8 @@ export type WeeklyFeesSummary = {
    * (public holidays are still left out). */
   closures: { days: import("@/lib/centre-days").CentreWeek; complete: boolean };
   children: ChildWeeklyFee[];
+  /** Whether the 0089 fee agreements update is in place. */
+  agreementsReady?: boolean;
   totalFees: number;
   totalWinz: number;
   totalParentPays: number;
@@ -640,6 +651,8 @@ export type FamilyWeeklyFeeChild = {
   winz_payment: number;
   parent_pays: number;
   is_estimated: boolean;
+  fee_status?: "ok" | "on_hold" | "needs_checking";
+  fee_problems?: string[];
 };
 
 // One family's (one bill payer's) weekly fee total — this is the number
@@ -656,6 +669,9 @@ export type FamilyWeeklyFee = {
   // true if any child in this family is on an estimated (not yet
   // confirmed) week — the family total should be read as provisional.
   isEstimated: boolean;
+  /** Children whose fee is on hold or needs checking — not in the totals;
+   * the family's invoice stays a draft until they're sorted. */
+  heldChildren?: FamilyWeeklyFeeChild[];
 };
 
 export type WeeklyFeesByFamily = {
@@ -668,6 +684,7 @@ export type WeeklyFeesByFamily = {
   // dropped from the totals.
   unassignedChildren: FamilyWeeklyFeeChild[];
   totalParentPays: number;
+  agreementsReady?: boolean;
 };
 
 // ---------------------------------------------------------------------------
@@ -718,6 +735,10 @@ export type Invoice = {
   paid_amount?: number;
   /** The family's payment reference (e.g. BK1042), once 0088 has given them one. */
   bill_payer_reference?: string | null;
+  /** 0089: why this draft can't be sent yet (a child's fee on hold). */
+  hold_reason?: string | null;
+  held_child_ids?: string[];
+  recalculated_at?: string | null;
 };
 
 /** Part (or all) of a bank payment, approved against an invoice. */

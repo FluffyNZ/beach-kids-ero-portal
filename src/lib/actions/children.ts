@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { validateBookingFields } from "@/lib/booking-times";
 import { randomUUID } from "crypto";
 import { createClient } from "@/lib/supabase/server";
+import { mondayOfDateString, nzTodayDateString } from "@/lib/utils";
 import type { ChildStatus } from "@/lib/supabase/database.types";
 import { isEceEligible } from "@/lib/constants";
 
@@ -324,7 +325,9 @@ export async function updateChildEnrolledSchedule(
     thu_end?: string | null;
     fri_start?: string | null;
     fri_end?: string | null;
-  }
+  },
+  /** Monday of the week the change applies from (fees). Defaults to this week. */
+  effectiveFrom?: string | null
 ): Promise<{ error?: string }> {
   // Same rule as the booking form: a session needs both times and must
   // finish after it starts on the same day. Checked here too so nothing
@@ -337,11 +340,20 @@ export async function updateChildEnrolledSchedule(
   const supabase = createClient();
   const userId = await currentUserId();
 
-  const { error } = await (supabase
+  const thisMonday = mondayOfDateString(nzTodayDateString());
+  const from = effectiveFrom && /^\d{4}-\d{2}-\d{2}$/.test(effectiveFrom) ? mondayOfDateString(effectiveFrom) : thisMonday;
+  if (from > thisMonday) return { error: "Booking changes apply from this week or an earlier week, not a future one." };
+
+  let { error } = await (supabase
     .from("child_enrolled_schedule") as any)
-    .upsert({ child_id: childId, ...fields, updated_by: userId } as any, { onConflict: "child_id" });
+    .upsert({ child_id: childId, ...fields, updated_by: userId, effective_from: from } as any, { onConflict: "child_id" });
+  // Before the 0089 update there's no effective_from column yet.
+  if (error && /effective_from/.test(error.message)) {
+    ({ error } = await (supabase.from("child_enrolled_schedule") as any).upsert({ child_id: childId, ...fields, updated_by: userId } as any, { onConflict: "child_id" }));
+  }
 
   if (error) {
+    if (/booking_effective_future/.test(error.message)) return { error: "Booking changes apply from this week or an earlier week, not a future one." };
     throw new Error(`Could not save this child's enrolled schedule: ${error.message}`);
   }
 

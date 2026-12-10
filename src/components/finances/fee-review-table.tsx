@@ -17,6 +17,7 @@ const STATUS: Record<FeeReviewStatus, { label: string; tone: PillTone }> = {
   invoiced: { label: "Invoiced", tone: "neutral" },
   changed: { label: "Changed since invoiced", tone: "attention" },
   unlinked: { label: "No family account", tone: "action" },
+  on_hold: { label: "Fee on hold — check 20 Hours ECE", tone: "attention" },
 };
 
 type Filter = "all" | FeeReviewStatus;
@@ -25,7 +26,7 @@ function hrs(n: number) {
   return `${Number.isInteger(n) ? n : n.toFixed(2).replace(/0$/, "")} h`;
 }
 
-function DraftButton({ billPayerId, weekStart }: { billPayerId: string; weekStart: string }) {
+function DraftButton({ billPayerId, weekStart, held = false }: { billPayerId: string; weekStart: string; held?: boolean }) {
   const router = useRouter();
   const busy = useRef(false);
   const [state, setState] = useState<"idle" | "saving" | "error">("idle");
@@ -49,7 +50,7 @@ function DraftButton({ billPayerId, weekStart }: { billPayerId: string; weekStar
   return (
     <div className="flex flex-col items-start gap-1">
       <button type="button" className="btn-primary px-3 py-1.5" disabled={state === "saving"} onClick={draft}>
-        {state === "saving" ? "Drafting…" : "Draft invoice"}
+        {state === "saving" ? "Drafting…" : held ? "Draft invoice (held until checked)" : "Draft invoice"}
       </button>
       {error && (
         <p role="alert" className="text-sm text-charcoal">
@@ -79,7 +80,23 @@ function Breakdown({ row, weekStart }: { row: FeeReviewRow; weekStart: string })
             </tr>
           </thead>
           <tbody className="divide-y divide-charcoal/10">
-            {row.children.map((c) => (
+            {row.children.map((c) =>
+              c.fee_status && c.fee_status !== "ok" ? (
+                <tr key={c.child_id} className="bg-status-attentionBg/50" data-held-child={c.child_id}>
+                  <th scope="row" className="px-3 py-2 text-left font-medium text-charcoal">
+                    <Link href={`/children/${c.child_id}?tab=invoices#fee-settings`} className="hover:underline">
+                      {c.full_name}
+                    </Link>
+                    <span className="block text-xs font-normal text-charcoal/70">{c.room_name ?? "No room"}</span>
+                  </th>
+                  <td colSpan={8} className="px-3 py-2 text-sm text-charcoal">
+                    <span className="font-semibold">{c.fee_status === "on_hold" ? "Fee on hold" : "Fee needs checking"}</span> — {(c.fee_problems ?? []).join(" ")} Not included in the totals.{" "}
+                    <Link href={`/children/${c.child_id}?tab=invoices#fee-settings`} className="font-medium text-lilac-700 underline-offset-4 hover:underline">
+                      Fee settings
+                    </Link>
+                  </td>
+                </tr>
+              ) : (
               <tr key={c.child_id}>
                 <th scope="row" className="px-3 py-2 text-left font-medium text-charcoal">
                   <Link href={`/children/${c.child_id}?tab=bookings`} className="hover:underline">
@@ -98,12 +115,13 @@ function Breakdown({ row, weekStart }: { row: FeeReviewRow; weekStart: string })
                 </td>
                 <td className="px-3 py-2 text-right tabular-nums">
                   {formatCurrency(c.fee_total)}
-                  {c.is_special_override && <span className="block text-xs text-charcoal/70">Special weekly fee</span>}
+                  {c.is_special_override && <span className="block text-xs text-charcoal/70">Fixed weekly fee</span>}
                 </td>
                 <td className="px-3 py-2 text-right tabular-nums">{c.winz_payment > 0 ? `−${formatCurrency(c.winz_payment)}` : "—"}</td>
                 <td className="px-3 py-2 text-right font-semibold tabular-nums">{formatCurrency(c.parent_pays)}</td>
               </tr>
-            ))}
+              )
+            )}
           </tbody>
           <tfoot>
             <tr className="border-t border-charcoal/20">
@@ -126,7 +144,7 @@ function Breakdown({ row, weekStart }: { row: FeeReviewRow; weekStart: string })
       )}
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        {row.billPayerId && !row.invoice && <DraftButton billPayerId={row.billPayerId} weekStart={weekStart} />}
+        {row.billPayerId && !row.invoice && <DraftButton billPayerId={row.billPayerId} weekStart={weekStart} held={row.status === "on_hold"} />}
         {row.invoice && (
           <Link href={`/finances/invoices?invoice=${row.invoice.id}`} className="btn-secondary px-3 py-1.5">
             Open {row.invoice.number}
@@ -159,7 +177,7 @@ export function FeeReviewTable({ rows, weekStart, initialFilter }: { rows: FeeRe
   const [open, setOpen] = useState<Set<string>>(() => new Set(initialFilter === "unlinked" ? ["unlinked"] : []));
 
   const counts = useMemo(() => {
-    const c: Record<Filter, number> = { all: rows.length, estimated: 0, ready: 0, invoiced: 0, changed: 0, unlinked: 0 };
+    const c: Record<Filter, number> = { all: rows.length, estimated: 0, ready: 0, invoiced: 0, changed: 0, unlinked: 0, on_hold: 0 };
     rows.forEach((r) => (c[r.status] += 1));
     return c;
   }, [rows]);
@@ -181,6 +199,7 @@ export function FeeReviewTable({ rows, weekStart, initialFilter }: { rows: FeeRe
 
   const filterOptions: Array<{ value: Filter; label: string; count: number }> = [
     { value: "all", label: "All", count: counts.all },
+    { value: "on_hold", label: "Fee on hold", count: counts.on_hold },
     { value: "estimated", label: "Estimated", count: counts.estimated },
     { value: "ready", label: "Ready to invoice", count: counts.ready },
     { value: "invoiced", label: "Invoiced", count: counts.invoiced },

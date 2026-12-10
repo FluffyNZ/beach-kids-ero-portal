@@ -14,7 +14,6 @@ import { HealthSection } from "@/components/children/record/health-section";
 import { PermissionsSection } from "@/components/children/record/permissions-section";
 import {
   updateChildDetails,
-  updateChildFeeSettings,
   updateChildWinzSubsidy,
   updateChildEnrolledSchedule,
   setChildScheduleTbc,
@@ -29,13 +28,15 @@ import { ChildOverview, ChildAlerts } from "@/components/children/child-overview
 import { ChildContactsEditor } from "@/components/children/child-contacts-manager";
 import { ChildEnrolledScheduleForm } from "@/components/children/child-enrolled-schedule-form";
 import { ChildHealthPanel } from "@/components/children/child-health-panel";
-import { ChildFeeSettingsForm } from "@/components/children/child-fee-settings-form";
+import { WeeklyFeeSummary } from "@/components/children/fees/weekly-fee-summary";
+import { FeeAgreementEditor, FeeWaivers } from "@/components/children/fees/fee-agreement-editor";
+import { getChildFeeView } from "@/lib/data/fee-agreements";
 import { ChildWinzForm } from "@/components/children/child-winz-form";
 import { ChildInvoicesPanel } from "@/components/children/child-invoices-panel";
 import { ChildEmailsPanel } from "@/components/children/child-emails-panel";
 import { ChevronRightIcon, EditIcon, MailIcon } from "@/components/icons";
 import { childAgeInfo, enrolmentStatus } from "@/lib/child-format";
-import { nzTodayDateString } from "@/lib/utils";
+import { mondayOfDateString, nzTodayDateString } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -46,7 +47,7 @@ export default async function ChildDetailPage({
   searchParams,
 }: {
   params: { id: string };
-  searchParams: { tab?: string };
+  searchParams: { tab?: string; feeWeek?: string };
 }) {
   const [child, rooms, billPayerOptions] = await Promise.all([
     getChildById(params.id),
@@ -69,6 +70,25 @@ export default async function ChildDetailPage({
   );
 
   const today = nzTodayDateString();
+  const thisWeek = mondayOfDateString(today);
+  const feeWeek = searchParams.feeWeek && /^\d{4}-\d{2}-\d{2}$/.test(searchParams.feeWeek) ? mondayOfDateString(searchParams.feeWeek) : thisWeek;
+  // One fee calculation for both Bookings and Fee settings (and the same
+  // one Finance → Fees and invoices use).
+  const fee = await getChildFeeView(child as any, feeWeek, thisWeek);
+  const feeSummary = {
+    weekStart: fee.weekStart,
+    thisWeek: fee.thisWeek,
+    effectiveFrom: fee.effectiveFrom,
+    usual: fee.usual,
+    week: fee.week,
+    winzWeekly: fee.ctx.winzWeekly,
+    turnsThreeOn: fee.ctx.turnsThreeOn,
+    eceReference: fee.agreement?.ece_reference ?? null,
+    discountReason: fee.agreement?.discount_kind
+      ? `${fee.agreement.discount_kind === "percent" ? `${fee.agreement.discount_value}%` : `$${Number(fee.agreement.discount_value).toFixed(2)}`} off each week — ${fee.agreement.discount_reason}`
+      : null,
+    invoiceLine: fee.invoiceLine,
+  };
   const age = childAgeInfo(child, today);
   const enrolment = enrolmentStatus(child, today);
   const emailHref = `/email?childId=${child.id}`;
@@ -175,19 +195,29 @@ export default async function ChildDetailPage({
       key: "bookings",
       label: "Bookings",
       content: (
-        <Panel
-          id="bookings"
-          title="Booked sessions"
-          description="Usual days and times, Monday to Friday. These feed the booked sessions roll, ratios and fee estimates."
-          bodyClassName="border-t border-charcoal/10 px-5 py-5"
-          className="max-w-3xl"
-        >
-          <ChildEnrolledScheduleForm
-            schedule={child.enrolled_schedule}
-            onSave={updateChildEnrolledSchedule.bind(null, child.id)}
-            onToggleTbc={setChildScheduleTbc.bind(null, child.id)}
-          />
-        </Panel>
+        <div className="flex max-w-3xl flex-col gap-5">
+          <Panel id="bookings-fee" title="Weekly fee" bodyClassName="border-t border-charcoal/10 px-4 py-4 sm:px-5 sm:py-5">
+            <WeeklyFeeSummary data={feeSummary} idPrefix="bookings-fee" weekHref={(w) => `/children/${child.id}?tab=bookings&feeWeek=${w}`} />
+            <p className="mt-3 text-sm">
+              <Link href={`/children/${child.id}?tab=invoices#fee-settings`} className="font-medium text-lilac-700 underline-offset-4 hover:underline">
+                Fee settings — fee agreement, 20 Hours ECE and waivers
+              </Link>
+            </p>
+          </Panel>
+          <Panel
+            id="bookings"
+            title="Booked sessions"
+            description="Usual days and times, Monday to Friday. These feed the booked sessions roll, ratios and the weekly fee."
+            bodyClassName="border-t border-charcoal/10 px-5 py-5"
+          >
+            <ChildEnrolledScheduleForm
+              schedule={child.enrolled_schedule}
+              onSave={updateChildEnrolledSchedule.bind(null, child.id)}
+              onToggleTbc={setChildScheduleTbc.bind(null, child.id)}
+              fee={{ agreement: fee.agreement, ctx: fee.ctx, thisWeek }}
+            />
+          </Panel>
+        </div>
       ),
     },
     {
@@ -228,16 +258,35 @@ export default async function ChildDetailPage({
               Open Finance → Fees
             </Link>
           </p>
-          <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
-            <Panel id="fee-settings" title="Fee settings" bodyClassName="border-t border-charcoal/10 px-5 py-5">
-              <ChildFeeSettingsForm
-                hourlyRate={child.hourly_rate}
-                ageYears={child.age_years}
-                specialWeeklyOverride={child.special_weekly_override}
-                siblingDiscountEligible={child.sibling_discount_eligible}
-                onSave={updateChildFeeSettings.bind(null, child.id)}
+          <Panel id="fee-settings" title="Fee settings" bodyClassName="flex flex-col gap-5 border-t border-charcoal/10 px-4 py-4 sm:px-5 sm:py-5">
+            {!fee.agreementsReady && (
+              <p role="alert" className="rounded-xl bg-status-attentionBg px-3 py-2 text-sm text-charcoal">
+                Fee agreements need the 0089 database update. Until then, fees use what&apos;s on the child&apos;s record and 20 Hours ECE is treated as not yet verified.
+              </p>
+            )}
+            <WeeklyFeeSummary data={feeSummary} idPrefix="settings-fee" weekHref={(w) => `/children/${child.id}?tab=invoices&feeWeek=${w}`} />
+            <section className="flex flex-col gap-3" aria-labelledby="fee-agreement-heading">
+              <h3 id="fee-agreement-heading" className="text-base font-semibold text-charcoal">
+                Fee agreement and 20 Hours ECE
+              </h3>
+              <FeeAgreementEditor
+                childId={child.id}
+                current={fee.agreement}
+                bookings={fee.bookings}
+                ctx={fee.ctx}
+                thisWeek={thisWeek}
+                canEdit={fee.canEdit}
+                history={fee.agreements}
               />
-            </Panel>
+            </section>
+            <section className="flex flex-col gap-3" aria-labelledby="fee-waivers-heading">
+              <h3 id="fee-waivers-heading" className="text-base font-semibold text-charcoal">
+                Waivers for a week
+              </h3>
+              <FeeWaivers childId={child.id} canEdit={fee.canEdit} thisWeek={feeWeek} waivers={fee.waivers} />
+            </section>
+          </Panel>
+          <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
             <Panel id="winz" title="WINZ Childcare Subsidy" bodyClassName="border-t border-charcoal/10 px-5 py-5">
               <ChildWinzForm subsidy={child.winz_subsidy} onSave={updateChildWinzSubsidy.bind(null, child.id)} />
             </Panel>

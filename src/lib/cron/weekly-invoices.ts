@@ -2,6 +2,7 @@ import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getWeeklyFeesByFamily, type FeesReadClient } from "@/lib/data/fees";
 import { addDays, mondayOfDateString, nzTodayDateString } from "@/lib/utils";
+import { invoiceLines, invoiceTotals } from "@/lib/invoice-build";
 
 // Same billing terms as the manual draft flow (src/lib/actions/invoices.ts)
 // — kept as a separate constant here rather than importing that file's,
@@ -19,6 +20,8 @@ export type WeeklyAutoDraftResult = {
   /** Active children with no family (bill payer) set — never invoiced
    * automatically, same as on Fees by family. */
   unassignedChildren: number;
+  /** Drafted but held: a child's fee is on hold or needs checking. */
+  held: number;
   failed: { billPayerName: string; error: string }[];
 };
 
@@ -71,6 +74,7 @@ export async function createWeeklyDraftInvoices(weekStartDate = currentBillingWe
     skippedNoFee: 0,
     alreadyExisted: 0,
     unassignedChildren: summary.unassignedChildren.length,
+    held: 0,
     failed: [],
   };
 
@@ -80,10 +84,16 @@ export async function createWeeklyDraftInvoices(weekStartDate = currentBillingWe
   const dueDate = addDays(issuedDate, INVOICE_DUE_DAYS);
 
   for (const family of summary.families) {
+    const totals = invoiceTotals(family);
     // Nothing to invoice this family for this week (e.g. fully WINZ-covered,
-    // or zero hours entered yet) — skip rather than draft a $0 invoice.
-    if (family.totalParentPays <= 0) {
+    // or zero hours entered yet) — skip rather than draft a $0 invoice. A
+    // family with a held fee is still drafted (on hold), so it's seen.
+    if (totals.total_due <= 0 && !totals.hold_reason) {
       result.skippedNoFee++;
+      continue;
+    }
+    if (totals.hold_reason && !summary.agreementsReady) {
+      result.failed.push({ billPayerName: family.bill_payer_name, error: "fees need checking and the 0089 update isn't in place to hold the draft" });
       continue;
     }
 
@@ -92,15 +102,16 @@ export async function createWeeklyDraftInvoices(weekStartDate = currentBillingWe
       .insert({
         bill_payer_id: family.bill_payer_id,
         week_start_date: weekStartDate,
-        subtotal: family.totalFeeTotal,
-        winz_total: family.totalWinz,
-        total_due: family.totalParentPays,
+        subtotal: totals.subtotal,
+        winz_total: totals.winz_total,
+        total_due: totals.total_due,
         issued_date: issuedDate,
         due_date: dueDate,
         // No logged-in user triggered this — left null rather than
         // attributed to whoever happens to be signed in when it runs.
         created_by: null,
-      })
+        ...(totals.hold_reason ? { hold_reason: totals.hold_reason, held_child_ids: totals.held_child_ids } : {}),
+      } as any)
       .select("id")
       .single();
 
@@ -116,23 +127,16 @@ export async function createWeeklyDraftInvoices(weekStartDate = currentBillingWe
       continue;
     }
 
-    const lineItems = family.children.map((child) => ({
-      invoice_id: invoiceRow.id,
-      child_id: child.child_id,
-      child_name: child.full_name,
-      room_name: child.room_name,
-      fee_total: child.fee_total,
-      winz_payment: child.winz_payment,
-      parent_pays: child.parent_pays,
-      is_estimated: child.is_estimated,
-    }));
-
-    const { error: lineError } = await supabase.from("invoice_line_items").insert(lineItems);
-    if (lineError) {
-      result.failed.push({ billPayerName: family.bill_payer_name, error: `line items: ${lineError.message}` });
-      continue;
+    const lineItems = invoiceLines((invoiceRow as any).id, family);
+    if (lineItems.length) {
+      const { error: lineError } = await supabase.from("invoice_line_items").insert(lineItems as any);
+      if (lineError) {
+        result.failed.push({ billPayerName: family.bill_payer_name, error: `line items: ${lineError.message}` });
+        continue;
+      }
     }
 
+    if (totals.hold_reason) result.held++;
     result.created++;
   }
 

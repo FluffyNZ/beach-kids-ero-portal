@@ -6,6 +6,7 @@ import { getWeeklyFeesByFamily } from "@/lib/data/fees";
 import { getInvoiceById, getFamilyStatements, hasPriorInvoiceForBillPayer } from "@/lib/data/invoices";
 import { getResendClient, getInvoiceFromAddress } from "@/lib/email/resend-client";
 import { renderInvoiceEmail, renderStatementEmail } from "@/lib/email/invoice-email";
+import { invoiceLines, invoiceTotals } from "@/lib/invoice-build";
 
 async function currentUserId(): Promise<string | null> {
   const supabase = createClient();
@@ -36,17 +37,23 @@ export async function createDraftInvoice(billPayerId: string, weekStartDate: str
   const issuedDate = new Date().toISOString().slice(0, 10);
   const dueDate = new Date(Date.now() + INVOICE_DUE_DAYS * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
+  const totals = invoiceTotals(family);
+  if (totals.hold_reason && !summary.agreementsReady) {
+    throw new Error("Some fees in this family need checking, and the 0089 database update (fee agreements) isn't in place yet to hold the draft. Apply it first.");
+  }
   const { data: invoiceRow, error } = await supabase
     .from("invoices")
     .insert({
       bill_payer_id: billPayerId,
       week_start_date: weekStartDate,
-      subtotal: family.totalFeeTotal,
-      winz_total: family.totalWinz,
-      total_due: family.totalParentPays,
+      subtotal: totals.subtotal,
+      winz_total: totals.winz_total,
+      total_due: totals.total_due,
       issued_date: issuedDate,
       due_date: dueDate,
       created_by: userId,
+      // Only sent when there's something held, so this still works before 0089.
+      ...(totals.hold_reason ? { hold_reason: totals.hold_reason, held_child_ids: totals.held_child_ids } : {}),
     } as any)
     .select("id")
     .single<{ id: string }>();
@@ -58,26 +65,51 @@ export async function createDraftInvoice(billPayerId: string, weekStartDate: str
     throw new Error(`Could not create the invoice: ${error?.message ?? "unknown error"}`);
   }
 
-  const lineItems = family.children.map((child) => ({
-    invoice_id: invoiceRow.id,
-    child_id: child.child_id,
-    child_name: child.full_name,
-    room_name: child.room_name,
-    fee_total: child.fee_total,
-    winz_payment: child.winz_payment,
-    parent_pays: child.parent_pays,
-    is_estimated: child.is_estimated,
-  }));
-
-  const { error: lineError } = await supabase.from("invoice_line_items").insert(lineItems as any);
-  if (lineError) {
-    throw new Error(`The invoice was created but its line items failed to save: ${lineError.message}`);
+  const lineItems = invoiceLines(invoiceRow.id, family);
+  if (lineItems.length) {
+    const { error: lineError } = await supabase.from("invoice_line_items").insert(lineItems as any);
+    if (lineError) {
+      throw new Error(`The invoice was created but its line items failed to save: ${lineError.message}`);
+    }
   }
 
   revalidatePath("/finances/invoices");
   revalidatePath("/finances/statements");
   revalidatePath("/finances/fees");
   return { id: invoiceRow.id };
+}
+
+/** Recalculates a DRAFT invoice from the current fee agreements (e.g. once
+ * a held child's 20 Hours ECE allocation is verified). Issued invoices are
+ * never recalculated. */
+export async function recalculateDraftInvoice(invoiceId: string): Promise<{ held: boolean; total: number }> {
+  const supabase = createClient();
+  const { data: inv } = await (supabase.from("invoices") as any).select("id, status, bill_payer_id, week_start_date").eq("id", invoiceId).maybeSingle();
+  if (!inv) throw new Error("Invoice not found.");
+  if (inv.status !== "draft") throw new Error("Only a draft can be recalculated — issued invoices are never changed.");
+  const week = String(inv.week_start_date).slice(0, 10);
+  const summary = await getWeeklyFeesByFamily(week);
+  const family = summary.families.find((f) => f.bill_payer_id === inv.bill_payer_id);
+  if (!family) throw new Error("This family has no active children with fees for that week.");
+  const totals = invoiceTotals(family);
+
+  const { error: delError } = await supabase.from("invoice_line_items").delete().eq("invoice_id", invoiceId);
+  if (delError) throw new Error(`Couldn't update the invoice lines: ${delError.message}`);
+  const lines = invoiceLines(invoiceId, family);
+  if (lines.length) {
+    const { error: lineError } = await supabase.from("invoice_line_items").insert(lines as any);
+    if (lineError) throw new Error(`Couldn't update the invoice lines: ${lineError.message}`);
+  }
+  const { error } = await (supabase.from("invoices") as any)
+    .update({ ...totals, recalculated_at: new Date().toISOString() })
+    .eq("id", invoiceId)
+    .eq("status", "draft");
+  if (error) throw new Error(`Couldn't update the invoice: ${error.message}`);
+
+  revalidatePath("/finances/invoices");
+  revalidatePath("/finances/fees", "layout");
+  revalidatePath("/finances/statements");
+  return { held: !!totals.hold_reason, total: totals.total_due };
 }
 
 /** Emails one invoice to its family via Resend, then marks it sent. Will
@@ -88,6 +120,7 @@ export async function sendInvoice(invoiceId: string) {
   const invoice = await getInvoiceById(invoiceId);
   if (!invoice) throw new Error("Invoice not found.");
   if (invoice.status === "void") throw new Error("This invoice has been voided.");
+  if (invoice.hold_reason) throw new Error(`This draft is on hold — ${invoice.hold_reason}. Recalculate it once the fee is checked.`);
   if (!invoice.bill_payer_email) {
     throw new Error("This family has no email address on file — add one to their family account first.");
   }
@@ -128,6 +161,7 @@ export async function sendTestInvoiceEmail(invoiceId: string, testEmail: string)
   const invoice = await getInvoiceById(invoiceId);
   if (!invoice) throw new Error("Invoice not found.");
   if (invoice.status === "void") throw new Error("This invoice has been voided.");
+  if (invoice.hold_reason) throw new Error("This draft is on hold until the held fees are checked and it's recalculated.");
 
   const trimmed = testEmail.trim();
   if (!trimmed || !trimmed.includes("@")) {
