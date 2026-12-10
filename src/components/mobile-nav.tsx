@@ -27,6 +27,7 @@ import {
   MegaphoneIcon,
   AttendanceIcon,
   InboxIcon,
+  CreditCardIcon,
 } from "@/components/icons";
 import { inboxBadge, useInboxStatus } from "@/components/inbox/inbox-live";
 
@@ -46,6 +47,7 @@ const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   inbox: InboxIcon,
   marketing: MegaphoneIcon,
   stock: StockIcon,
+  fees: CreditCardIcon,
   finances: FinancesIcon,
   actions: ActionsIcon,
   pack: PackIcon,
@@ -59,7 +61,11 @@ const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
 const PRIMARY_HREFS = ["/dashboard", "/checklist", "/records", "/actions"];
 
 // Attendance also owns the printable booked roll under /roster.
-const ALSO_ACTIVE_FOR: Record<string, string[]> = { "/children/hours": ["/roster/attendance-roll"], "/records": ["/emergency-drills"] };
+const ALSO_ACTIVE_FOR: Record<string, string[]> = {
+  "/children/hours": ["/roster/attendance-roll"],
+  "/records": ["/emergency-drills"],
+  "/finances/fees": ["/finances/clients", "/finances/invoices", "/finances/statements", "/finances/payments", "/fees"],
+};
 
 // Bottom-bar labels that don't shorten well to their first word.
 const SHORT_LABELS: Record<string, string> = { "/records": "H&S" };

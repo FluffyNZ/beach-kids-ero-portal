@@ -21,7 +21,13 @@ const API_BASE = "https://api.xero.com/api.xro/2.0";
 // so the old broad scope name is rejected outright with invalid_scope.
 // accounting.banktransactions.read is the correct read-only scope for
 // reading bank transactions under the new model.
-export const XERO_SCOPES = "offline_access accounting.banktransactions.read accounting.settings.read";
+//
+// accounting.payments.read (added for Fees → Match payments) lets Earlydesk
+// READ payments applied to Xero invoices. Still read-only — nothing here
+// writes back to Xero. Existing connections must be reconnected once so
+// Xero asks for the extra permission.
+export const XERO_SCOPES =
+  "offline_access accounting.banktransactions.read accounting.payments.read accounting.settings.read";
 
 function requireXeroEnv(): { clientId: string; clientSecret: string } {
   const clientId = process.env.XERO_CLIENT_ID;
@@ -119,7 +125,9 @@ async function xeroApiGet(path: string, accessToken: string, tenantId: string): 
   });
   if (!res.ok) {
     const body = await res.text().catch(() => "");
-    throw new Error(`Xero API request failed (${res.status}): ${body.slice(0, 300)}`);
+    const err = new Error(`Xero API request failed (${res.status}): ${body.slice(0, 300)}`) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
   }
   return res.json();
 }
@@ -168,4 +176,119 @@ export async function getXeroReceivedPayments(
     reference: t.Reference || null,
     contactName: t.Contact?.Name || null,
   }));
+}
+
+// ---------------------------------------------------------------------------
+// Fees → Match payments (read-only)
+
+export type XeroFeeTransaction = {
+  source: "bank_transaction" | "invoice_payment";
+  xeroId: string;
+  xeroType: string | null;
+  bankAccountId: string | null;
+  date: string;
+  amount: number;
+  payerName: string | null;
+  reference: string | null;
+  details: string | null;
+  xeroInvoiceNumber: string | null;
+  status: string | null;
+  isReconciled: boolean | null;
+  updatedAt: string | null;
+};
+
+function parseXeroTimestamp(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const match = /\/Date\((\d+)/.exec(value);
+  if (match) return new Date(Number(match[1])).toISOString();
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+function xeroDateTime(isoDate: string): string {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  return `DateTime(${y},${String(m).padStart(2, "0")},${String(d).padStart(2, "0")})`;
+}
+
+/** Most pages read in one sync, per source (100 records a page). Keeps a
+ * sync well inside Xero's 60-calls-a-minute limit. */
+export const XERO_SYNC_PAGE_LIMIT = 20;
+
+/** Every bank transaction (money in, money out and transfers — the caller
+ * classifies them) in one bank account dated on or after `fromDate`.
+ * Paged, oldest first. Returns `truncated` if the page limit was hit. */
+export async function getXeroBankTransactionsSince(
+  accessToken: string,
+  tenantId: string,
+  bankAccountId: string,
+  fromDate: string
+): Promise<{ rows: XeroFeeTransaction[]; truncated: boolean }> {
+  const where = encodeURIComponent(`BankAccount.AccountID==Guid("${bankAccountId}")&&Date>=${xeroDateTime(fromDate)}`);
+  const rows: XeroFeeTransaction[] = [];
+  for (let page = 1; page <= XERO_SYNC_PAGE_LIMIT; page++) {
+    const data = await xeroApiGet(`/BankTransactions?where=${where}&order=Date ASC&page=${page}`, accessToken, tenantId);
+    const list: any[] = data.BankTransactions ?? [];
+    for (const t of list) {
+      const lineText = (t.LineItems ?? [])
+        .map((li: any) => li?.Description)
+        .filter(Boolean)
+        .join("; ");
+      rows.push({
+        source: "bank_transaction",
+        xeroId: t.BankTransactionID,
+        xeroType: t.Type ?? null,
+        bankAccountId: t.BankAccount?.AccountID ?? bankAccountId,
+        date: parseXeroDate(t.Date),
+        amount: typeof t.Total === "number" ? t.Total : Number(t.Total ?? 0),
+        payerName: t.Contact?.Name || null,
+        reference: t.Reference || null,
+        details: lineText ? lineText.slice(0, 500) : null,
+        xeroInvoiceNumber: null,
+        status: t.Status ?? null,
+        isReconciled: typeof t.IsReconciled === "boolean" ? t.IsReconciled : null,
+        updatedAt: parseXeroTimestamp(t.UpdatedDateUTC),
+      });
+    }
+    if (list.length < 100) return { rows, truncated: false };
+  }
+  return { rows, truncated: true };
+}
+
+/** Payments applied to Xero sales invoices (ACCRECPAYMENT) on or after
+ * `fromDate`, limited to the chosen bank account. Needs the
+ * accounting.payments.read scope — a 401/403 here means Xero needs to be
+ * reconnected to grant it. */
+export async function getXeroInvoicePaymentsSince(
+  accessToken: string,
+  tenantId: string,
+  bankAccountId: string,
+  fromDate: string
+): Promise<{ rows: XeroFeeTransaction[]; truncated: boolean }> {
+  const where = encodeURIComponent(`PaymentType=="ACCRECPAYMENT"&&Date>=${xeroDateTime(fromDate)}`);
+  const rows: XeroFeeTransaction[] = [];
+  for (let page = 1; page <= XERO_SYNC_PAGE_LIMIT; page++) {
+    const data = await xeroApiGet(`/Payments?where=${where}&order=Date ASC&page=${page}`, accessToken, tenantId);
+    const list: any[] = data.Payments ?? [];
+    for (const p of list) {
+      const accountId = p.Account?.AccountID ?? null;
+      if (accountId && accountId !== bankAccountId) continue;
+      rows.push({
+        source: "invoice_payment",
+        xeroId: p.PaymentID,
+        xeroType: p.PaymentType ?? "ACCRECPAYMENT",
+        bankAccountId: accountId,
+        date: parseXeroDate(p.Date),
+        amount: typeof p.Amount === "number" ? p.Amount : Number(p.Amount ?? 0),
+        payerName: p.Invoice?.Contact?.Name || null,
+        reference: p.Reference || null,
+        details: null,
+        xeroInvoiceNumber: p.Invoice?.InvoiceNumber || null,
+        status: p.Status ?? null,
+        isReconciled: typeof p.IsReconciled === "boolean" ? p.IsReconciled : null,
+        updatedAt: parseXeroTimestamp(p.UpdatedDateUTC),
+      });
+    }
+    if (list.length < 100) return { rows, truncated: false };
+  }
+  return { rows, truncated: true };
 }

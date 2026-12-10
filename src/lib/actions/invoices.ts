@@ -165,6 +165,17 @@ export async function sendTestInvoiceEmail(invoiceId: string, testEmail: string)
  * since there's no live bank/Xero reconciliation wired in yet. */
 export async function markInvoicePaid(invoiceId: string, paid: boolean) {
   const supabase = createClient();
+  if (!paid) {
+    // A bank payment approved (or linked) in Fees → Match payments is part of
+    // the approval history: undo it there, so the history stays right.
+    const [allocs, links] = await Promise.all([
+      (supabase.from("fee_payment_allocations") as any).select("id").eq("invoice_id", invoiceId).is("reversed_at", null).limit(1),
+      (supabase.from("fee_payment_approvals") as any).select("id").eq("linked_invoice_id", invoiceId).is("reversed_at", null).limit(1),
+    ]);
+    if ((!allocs.error && allocs.data?.length) || (!links.error && links.data?.length)) {
+      throw new Error("This invoice was paid by a bank payment approved in Fees → Match payments. Reverse that match there instead.");
+    }
+  }
   const { error } = await (supabase.from("invoices") as any)
     .update({
       status: paid ? "paid" : "sent",
@@ -188,7 +199,12 @@ export async function markInvoicePaid(invoiceId: string, paid: boolean) {
 export async function voidInvoice(invoiceId: string) {
   const supabase = createClient();
   const { error } = await (supabase.from("invoices") as any).update({ status: "void" }).eq("id", invoiceId);
-  if (error) throw new Error(`Could not void this invoice: ${error.message}`);
+  if (error) {
+    if (/invoice_has_payments/.test(error.message)) {
+      throw new Error("This invoice has bank payments matched to it. Reverse them in Fees → Match payments before voiding it.");
+    }
+    throw new Error(`Could not void this invoice: ${error.message}`);
+  }
 
   revalidatePath("/finances/invoices");
   revalidatePath("/finances/statements");

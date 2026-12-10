@@ -2,7 +2,7 @@ import { FinancePage } from "@/components/finances/finance-page";
 import { Panel } from "@/components/ui/panel";
 import { StatusPill } from "@/components/ui/status-pill";
 import { XeroBankAccountPicker } from "@/components/finances/xero-bank-account-picker";
-import { XeroSyncPanel } from "@/components/finances/xero-sync-panel";
+import Link from "next/link";
 import { XeroDisconnectButton } from "@/components/finances/xero-disconnect-button";
 import { getXeroConnectionStatus, listXeroBankAccountOptions } from "@/lib/data/xero";
 import { getEmailSendingStatus } from "@/lib/data/finance-hub";
@@ -23,8 +23,8 @@ export default async function ConnectionsPage({ searchParams }: { searchParams: 
       )}
 
       <Panel
-        title="Xero bank feed"
-        description="Reads payments from one Xero bank account and matches them to unpaid invoices. Nothing is written back to Xero."
+        title="Xero (read-only)"
+        description="Earlydesk reads transactions from one Xero bank account when you sync. It isn't a live bank feed, and nothing is written back to Xero."
         headerAction={
           <StatusPill tone={status.connected && status.bankAccountId ? "ready" : status.connected ? "attention" : "neutral"}>
             {status.connected ? (status.bankAccountId ? "Connected" : "Choose a bank account") : "Not connected"}
@@ -53,7 +53,23 @@ export default async function ConnectionsPage({ searchParams }: { searchParams: 
               </dl>
               <XeroDisconnectButton />
             </div>
-            {!status.bankAccountId ? <BankAccountStep /> : <XeroSyncPanel />}
+            {!status.bankAccountId ? (
+              <BankAccountStep />
+            ) : (
+              <div className="flex flex-col gap-2 rounded-xl border border-charcoal/10 bg-lilac-50/60 px-4 py-3 text-sm text-charcoal">
+                <p>
+                  Family payments are reviewed and approved in{" "}
+                  <Link href="/finances/payments" className="font-medium text-lilac-700 underline-offset-4 hover:underline">
+                    Fees → Match payments
+                  </Link>
+                  .
+                </p>
+                <p className="text-charcoal/70">
+                  Connected before December 2026? Disconnect and connect again once, so Xero can grant read-only access to payments on Xero
+                  invoices as well as bank transactions.
+                </p>
+              </div>
+            )}
           </div>
         )}
       </Panel>

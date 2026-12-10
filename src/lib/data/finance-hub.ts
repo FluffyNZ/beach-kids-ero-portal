@@ -7,14 +7,14 @@ import {
   getFundingRoundRange,
   getMonthRange,
 } from "@/lib/data/finances";
-import { getInvoicesList } from "@/lib/data/invoices";
+import { getFamilyCredits, getInvoicesList } from "@/lib/data/invoices";
 import { getWeeklyFeesByFamily, getWeeklyFeesSummary } from "@/lib/data/fees";
 import { getXeroConnectionStatus } from "@/lib/data/xero";
 import { FINANCE_INCOME_SOURCE_LABEL } from "@/lib/constants";
 import { addDays, formatCurrency, mondayOfDateString, nzTodayDateString } from "@/lib/utils";
 import { fmtDate, fmtRange, fmtWeek, invoiceState, nzDateOf, plural, sentAsTest } from "@/lib/finance-format";
 import { accountBalances, buildStatement, ledgerEntries, round2, type LedgerEntry, type StatementSummary } from "@/lib/finance-ledger";
-import type { BillPayer, ChildWeeklyFee, FeeRevenueForPeriod, FinanceIncomeEntry, Invoice, WeeklyFeesSummary } from "@/lib/types";
+import type { BillPayer, ChildWeeklyFee, FamilyCredit, FeeRevenueForPeriod, FinanceIncomeEntry, Invoice, WeeklyFeesSummary } from "@/lib/types";
 import { displayName } from "@/lib/name-format";
 
 // Read-only views for the Finance area, built on the existing loaders
@@ -75,18 +75,41 @@ export type PaymentEvent = {
 
 /** Every recorded payment: invoices marked paid (on their NZ paid date) and
  * other income marked received (on its received date). */
-function paymentEvents(invoices: Invoice[], income: FinanceIncomeEntry[]): PaymentEvent[] {
+function paymentEvents(invoices: Invoice[], income: FinanceIncomeEntry[], credits: FamilyCredit[] = []): PaymentEvent[] {
+  // Payments matched in Fees → Match payments (each part on its own date),
+  // plus anything marked paid by hand that they don't cover.
+  const fromMatched: PaymentEvent[] = invoices.flatMap((i) =>
+    (i.allocations ?? []).map((a) => ({
+      id: `alloc-${a.id}`,
+      date: a.date,
+      payer: i.bill_payer_name,
+      amount: a.amount,
+      kind: "invoice" as const,
+      detail: `${i.invoice_number} · bank payment matched`,
+      href: `/finances/invoices?invoice=${i.id}`,
+    }))
+  );
   const fromInvoices: PaymentEvent[] = invoices
-    .filter((i) => i.status === "paid" && i.paid_at)
+    .filter((i) => i.status === "paid" && i.paid_at && round2(i.total_due - (i.paid_amount ?? 0)) > 0)
     .map((i) => ({
       id: `invoice-${i.id}`,
       date: nzDateOf(i.paid_at!),
       payer: i.bill_payer_name,
-      amount: i.total_due,
+      amount: round2(i.total_due - (i.paid_amount ?? 0)),
       kind: "invoice",
       detail: `${i.invoice_number} · ${i.xero_transaction_id ? "Xero bank transaction" : "Recorded in Earlydesk"}`,
       href: `/finances/invoices?invoice=${i.id}`,
     }));
+  const payerOf = new Map(invoices.map((i) => [i.bill_payer_id, i.bill_payer_name]));
+  const fromCredit: PaymentEvent[] = credits.map((c) => ({
+    id: `credit-${c.id}`,
+    date: c.date,
+    payer: payerOf.get(c.billPayerId) ?? "Family account",
+    amount: c.amount,
+    kind: "invoice" as const,
+    detail: "Kept as family credit",
+    href: `/finances/clients/${c.billPayerId}`,
+  }));
   const fromIncome: PaymentEvent[] = income
     .filter((r) => r.status === "received" && r.received_date)
     .map((r) => ({
@@ -98,7 +121,7 @@ function paymentEvents(invoices: Invoice[], income: FinanceIncomeEntry[]): Payme
       detail: FINANCE_INCOME_SOURCE_LABEL[r.source],
       href: "/finances/income",
     }));
-  return [...fromInvoices, ...fromIncome].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  return [...fromMatched, ...fromInvoices, ...fromCredit, ...fromIncome].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
 }
 
 export type ChartBucket = { label: string; start: string; end: string; amount: number; future: boolean };
@@ -178,7 +201,7 @@ export async function getFinanceOverviewData(key: FinancePeriodKey): Promise<Fin
   const supabase = createClient();
   const thisWeek = mondayOfDateString(today);
 
-  const [invoices, income, expected, xero, { data: unlinked }, { data: billedNoEmail }, { data: feeWeek }] = await Promise.all([
+  const [invoices, income, expected, xero, { data: unlinked }, { data: billedNoEmail }, { data: feeWeek }, credits] = await Promise.all([
     getInvoicesList(),
     getFinanceIncome(),
     getFeeRevenueForPeriod(period.start, period.end),
@@ -186,9 +209,10 @@ export async function getFinanceOverviewData(key: FinancePeriodKey): Promise<Fin
     supabase.from("children").select("id").eq("status", "active").is("bill_payer_id", null),
     supabase.from("children").select("bill_payer_id").eq("status", "active").not("bill_payer_id", "is", null),
     supabase.from("fee_weeks").select("id").eq("week_start_date", thisWeek).maybeSingle(),
+    getFamilyCredits(),
   ]);
 
-  const payments = paymentEvents(invoices, income);
+  const payments = paymentEvents(invoices, income, credits);
   const inPeriod = payments.filter((p) => p.date >= period.start && p.date <= period.end);
   const fromInvoices = round2(inPeriod.filter((p) => p.kind === "invoice").reduce((s, p) => s + p.amount, 0));
   const fromOtherIncome = round2(inPeriod.filter((p) => p.kind === "income").reduce((s, p) => s + p.amount, 0));
@@ -419,16 +443,21 @@ export type FamilyAccountRow = {
   invoiceCount: number;
   outstanding: number;
   overdue: number;
+  /** Payment kept as family credit (0088). */
+  credit?: number;
+  /** Family payment reference (0088). */
+  reference?: string | null;
   lastPayment: string | null;
 };
 
 export async function getFamilyAccounts(): Promise<{ today: string; rows: FamilyAccountRow[] }> {
   const today = nzTodayDateString();
   const supabase = createClient();
-  const [{ data: payers, error }, { data: kids }, invoices] = await Promise.all([
+  const [{ data: payers, error }, { data: kids }, invoices, credits] = await Promise.all([
     supabase.from("bill_payers").select("*").order("full_name", { ascending: true }),
     supabase.from("children").select("full_name, bill_payer_id, status").not("bill_payer_id", "is", null),
     getInvoicesList(),
+    getFamilyCredits(),
   ]);
   if (error) throw new Error(`Could not load family accounts: ${error.message}`);
 
@@ -444,8 +473,12 @@ export async function getFamilyAccounts(): Promise<{ today: string; rows: Family
 
   const rows = (payers ?? []).map((p: BillPayer) => {
     const inv = invByPayer.get(p.id) ?? [];
-    const b = accountBalances(inv, today);
-    const paidDates = inv.filter((i) => i.status === "paid" && i.paid_at).map((i) => nzDateOf(i.paid_at!)).sort();
+    const b = accountBalances(inv, today, credits.filter((c) => c.billPayerId === p.id));
+    const paidDates = [
+      ...inv.filter((i) => i.status === "paid" && i.paid_at).map((i) => nzDateOf(i.paid_at!)),
+      ...inv.flatMap((i) => (i.allocations ?? []).map((a) => a.date)),
+      ...credits.filter((c) => c.billPayerId === p.id).map((c) => c.date),
+    ].sort();
     return {
       id: p.id,
       name: p.full_name,
@@ -456,6 +489,8 @@ export async function getFamilyAccounts(): Promise<{ today: string; rows: Family
       invoiceCount: inv.length,
       outstanding: b.outstanding,
       overdue: b.overdue,
+      credit: b.credit,
+      reference: (p as any).payment_reference ?? null,
       lastPayment: paidDates.length ? paidDates[paidDates.length - 1] : null,
     };
   });
@@ -510,19 +545,20 @@ export async function getFamilyAccountDetail(id: string): Promise<FamilyAccountD
   const supabase = createClient();
   const { data: account } = await supabase.from("bill_payers").select("*").eq("id", id).maybeSingle();
   if (!account) return null;
-  const [{ data: kids }, invoices, statements] = await Promise.all([
+  const [{ data: kids }, invoices, statements, credits] = await Promise.all([
     supabase.from("children").select("id, full_name, status").eq("bill_payer_id", id).order("full_name"),
     getInvoicesList().then((all) => all.filter((i) => i.bill_payer_id === id)),
     getStatementHistory(id),
+    getFamilyCredits(id),
   ]);
   return {
     today,
     account: account as BillPayer,
     children: (kids ?? []) as Array<{ id: string; full_name: string; status: string }>,
     invoices,
-    ledger: ledgerEntries(invoices),
-    balances: accountBalances(invoices, today),
-    payments: paymentEvents(invoices, []),
+    ledger: ledgerEntries(invoices, credits),
+    balances: accountBalances(invoices, today, credits),
+    payments: paymentEvents(invoices, [], credits),
     statements,
   };
 }
@@ -545,15 +581,16 @@ export async function getStatementData(billPayerId: string, from: string, to: st
   const supabase = createClient();
   const { data: account } = await supabase.from("bill_payers").select("*").eq("id", billPayerId).maybeSingle();
   if (!account) return null;
-  const [{ data: kids }, invoices] = await Promise.all([
+  const [{ data: kids }, invoices, credits] = await Promise.all([
     supabase.from("children").select("full_name").eq("bill_payer_id", billPayerId).eq("status", "active").order("full_name"),
     getInvoicesList().then((all) => all.filter((i) => i.bill_payer_id === billPayerId)),
+    getFamilyCredits(billPayerId),
   ]);
   return {
     today,
     account: account as BillPayer,
     children: (kids ?? []).map((k: { full_name: string }) => k.full_name),
-    statement: buildStatement(invoices, from, to),
+    statement: buildStatement(invoices, from, to, credits),
     unpaid: invoices.filter((i) => i.status === "sent").sort((a, b) => (a.issued_date < b.issued_date ? -1 : 1)),
   };
 }

@@ -37,6 +37,7 @@ export const NAV_ITEMS = [
   { href: "/email", label: "Email", icon: "email" },
   { href: "/marketing", label: "Marketing", icon: "marketing" },
   { href: "/stock-orders", label: "Stock Orders", icon: "stock" },
+  { href: "/finances/fees", label: "Fees", icon: "fees" },
   { href: "/finances", label: "Finances", icon: "finances" },
   { href: "/actions", label: "Tasks", icon: "actions" },
   { href: "/audit-pack", label: "Audit Pack", icon: "pack" },
@@ -162,6 +163,15 @@ export const NAV_GROUPS: ShellNavGroup[] = [
     label: "Operations",
     items: [
       { href: "/actions", label: "Tasks", icon: "actions", status: "active" },
+      // Fees keeps its pages' original /finances/... addresses (so old links
+      // and bookmarks still work); it just has its own place in the sidebar.
+      {
+        href: "/finances/fees",
+        label: "Fees",
+        icon: "fees",
+        status: "active",
+        alsoActiveFor: ["/finances/clients", "/finances/invoices", "/finances/statements", "/finances/payments", "/fees"],
+      },
       { href: "/finances", label: "Finance", icon: "finances", status: "active" },
       // Not in the brief's list, but a real, already-built feature that
       // needs a home somewhere so it isn't dropped from the nav entirely --

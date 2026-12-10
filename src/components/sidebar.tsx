@@ -33,6 +33,7 @@ import {
   ChevronDownIcon,
   LogoutIcon,
   InboxIcon,
+  CreditCardIcon,
 } from "@/components/icons";
 
 const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
@@ -48,6 +49,7 @@ const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   calendar: CalendarIcon,
   actions: ActionsIcon,
   recordsFolder: RecordsFolderIcon,
+  fees: CreditCardIcon,
   finances: FinancesIcon,
   stock: StockIcon,
   checklist: ChecklistIcon,

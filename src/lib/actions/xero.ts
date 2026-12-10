@@ -219,46 +219,11 @@ export async function syncXeroPayments(): Promise<XeroSyncResult> {
   };
 }
 
-/** The one place a Xero payment actually gets applied to an invoice —
- * always a specific invoice + a specific bank transaction, always a
- * deliberate click, never inferred automatically. Double-checks the
- * amount still matches and the invoice is still outstanding, in case
- * something changed since the sync was displayed. */
-export async function confirmXeroMatch(invoiceId: string, payment: XeroReceivedPayment) {
-  const supabase = createClient();
-  const { data: invoice, error: fetchError } = await supabase
-    .from("invoices")
-    .select("id, status, total_due, xero_transaction_id")
-    .eq("id", invoiceId)
-    .maybeSingle();
-  if (fetchError || !invoice) throw new Error("Could not find that invoice.");
-  if (invoice.status !== "sent") {
-    throw new Error("This invoice is no longer outstanding — it may have already been marked paid or voided.");
-  }
-  if (invoice.xero_transaction_id) {
-    throw new Error("This invoice has already been matched to a Xero payment.");
-  }
-  if (!amountsMatch(invoice.total_due, payment.amount)) {
-    throw new Error("The amounts no longer match — re-sync before confirming this match.");
-  }
-
-  const { error } = await (supabase.from("invoices") as any)
-    .update({
-      status: "paid",
-      paid_at: new Date().toISOString(),
-      xero_transaction_id: payment.bankTransactionId,
-      xero_matched_at: new Date().toISOString(),
-    })
-    .eq("id", invoiceId)
-    .is("xero_transaction_id", null);
-  if (error) {
-    if (error.code === "23505") {
-      throw new Error("That Xero payment has already been matched to a different invoice.");
-    }
-    throw new Error(`Could not confirm this match: ${error.message}`);
-  }
-
-  revalidatePath("/finances/xero");
-  revalidatePath("/finances/invoices");
-  revalidatePath("/finances/statements");
+/** Retired: Xero payments are now matched in Fees → Match payments, which
+ * supports part-payments and several invoices, checks for payments already
+ * recorded by hand, can't credit a family twice, and keeps an approval
+ * history with reversal. Kept (and refusing) so an old open tab can't
+ * mark an invoice paid behind that history. */
+export async function confirmXeroMatch(_invoiceId: string, _payment: XeroReceivedPayment): Promise<never> {
+  throw new Error("Payments are now matched in Fees → Match payments. Open that page to review and approve this payment.");
 }

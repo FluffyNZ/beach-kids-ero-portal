@@ -34,7 +34,7 @@ export default async function InvoicePrintPage({ params }: { params: { id: strin
                 accountName={BANK_ACCOUNT_NAME}
                 accountNumber={BANK_ACCOUNT_NUMBER}
                 phone={ADMIN_PHONE}
-                reference={reference(invoice.line_items.map((l) => l.child_name))}
+                reference={invoice.bill_payer_reference ?? reference(invoice.line_items.map((l) => l.child_name))}
               />
             )
           }

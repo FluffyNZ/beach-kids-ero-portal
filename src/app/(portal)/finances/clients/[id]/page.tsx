@@ -41,7 +41,12 @@ export default async function FamilyAccountPage({ params }: { params: { id: stri
 
       <FigureStrip
         figures={[
-          { label: "Outstanding", value: formatCurrency(balances.outstanding), scope: `As of ${fmtDate(today)}`, detail: plural(balances.unpaidCount, "unpaid invoice") },
+          {
+            label: "Outstanding",
+            value: formatCurrency(balances.outstanding),
+            scope: `As of ${fmtDate(today)}`,
+            detail: `${plural(balances.unpaidCount, "unpaid invoice")}${balances.credit > 0 ? ` · ${formatCurrency(balances.credit)} credit held` : ""}`,
+          },
           { label: "Overdue", value: formatCurrency(balances.overdue), scope: "Part of outstanding", emphasis: balances.overdue > 0 ? "action" : undefined },
           {
             label: "Last payment",
@@ -55,6 +60,14 @@ export default async function FamilyAccountPage({ params }: { params: { id: stri
       <div className="grid gap-4 lg:grid-cols-3">
         <Panel title="Contact" bodyClassName="px-5 pb-5">
           <dl className="grid grid-cols-[5rem_1fr] gap-x-3 gap-y-2 text-sm">
+            {account.payment_reference && (
+              <>
+                <dt className="text-charcoal/70">Pay ref</dt>
+                <dd className="font-semibold tracking-wide text-charcoal" data-payment-reference>
+                  {account.payment_reference}
+                </dd>
+              </>
+            )}
             <dt className="text-charcoal/70">Email</dt>
             <dd className="min-w-0 break-words text-charcoal">{account.email || <span className="text-charcoal/70">Not recorded — invoices can&apos;t be emailed</span>}</dd>
             <dt className="text-charcoal/70">Phone</dt>

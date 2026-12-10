@@ -151,7 +151,7 @@ export async function getSettingsData(): Promise<SettingsData | null> {
 
   const xeroRow: ConnectionRow = {
     key: "xero",
-    name: "Xero bank feed",
+    name: "Xero (read-only)",
     status: !xero ? "Couldn't check" : xero.connected ? (xero.bankAccountId ? "Connected" : "Choose a bank account") : "Not connected",
     tone: !xero ? "attention" : xero.connected ? (xero.bankAccountId ? "ready" : "attention") : "neutral",
     detail: !xero

@@ -1,7 +1,8 @@
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import { isOverdue } from "@/lib/utils";
-import type { Invoice, InvoiceLineItem, InvoiceStatus, FamilyStatement } from "@/lib/types";
+import { invoiceBalance } from "@/lib/finance-format";
+import type { FamilyCredit, Invoice, InvoiceLineItem, InvoicePayment, InvoiceStatus, FamilyStatement } from "@/lib/types";
 
 /** Loads invoices (optionally filtered by status) together with their line
  * items and bill payer name/email — three independently-fetched
@@ -20,10 +21,19 @@ export async function getInvoicesList(filters?: { status?: InvoiceStatus }): Pro
   const invoiceIds = invoiceRows.map((r) => r.id);
   const billPayerIds = Array.from(new Set(invoiceRows.map((r) => r.bill_payer_id)));
 
-  const [{ data: lineItemRows }, { data: billPayerRows }] = await Promise.all([
+  const [{ data: lineItemRows }, { data: billPayerRows }, allocRes] = await Promise.all([
     supabase.from("invoice_line_items").select("*").in("invoice_id", invoiceIds),
-    supabase.from("bill_payers").select("id, full_name, email").in("id", billPayerIds),
+    supabase.from("bill_payers").select("*").in("id", billPayerIds),
+    // Approved payments (0088) — before that migration there are none.
+    supabase.from("fee_payment_allocations").select("id, approval_id, invoice_id, amount, payment_date").in("invoice_id", invoiceIds).is("reversed_at", null),
   ]);
+  const paymentsByInvoiceId = new Map<string, InvoicePayment[]>();
+  ((allocRes as any).error ? [] : (((allocRes as any).data ?? []) as any[])).forEach((a) => {
+    if (!a.invoice_id) return;
+    const list = paymentsByInvoiceId.get(a.invoice_id) ?? [];
+    list.push({ id: a.id, approvalId: a.approval_id, amount: Number(a.amount), date: String(a.payment_date).slice(0, 10) });
+    paymentsByInvoiceId.set(a.invoice_id, list);
+  });
 
   const lineItemsByInvoiceId = new Map<string, InvoiceLineItem[]>();
   (lineItemRows ?? []).forEach((row) => {
@@ -66,8 +76,21 @@ export async function getInvoicesList(filters?: { status?: InvoiceStatus }): Pro
       line_items: lineItemsByInvoiceId.get(row.id) ?? [],
       xero_transaction_id: row.xero_transaction_id ?? null,
       xero_matched_at: row.xero_matched_at ?? null,
+      allocations: (paymentsByInvoiceId.get(row.id) ?? []).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)),
+      paid_amount: Math.round((paymentsByInvoiceId.get(row.id) ?? []).reduce((n, a) => n + a.amount, 0) * 100) / 100,
+      bill_payer_reference: (billPayer as any)?.payment_reference ?? null,
     };
   });
+}
+
+/** Payment kept as family credit (approved in Fees → Match payments), by family. Empty before 0088. */
+export async function getFamilyCredits(billPayerId?: string): Promise<FamilyCredit[]> {
+  const supabase = createClient();
+  let q = supabase.from("fee_payment_allocations").select("id, approval_id, bill_payer_id, amount, payment_date").is("invoice_id", null).is("reversed_at", null);
+  if (billPayerId) q = q.eq("bill_payer_id", billPayerId);
+  const { data, error } = await q;
+  if (error) return [];
+  return ((data ?? []) as any[]).map((a) => ({ id: a.id, approvalId: a.approval_id, billPayerId: a.bill_payer_id, amount: Number(a.amount), date: String(a.payment_date).slice(0, 10) }));
 }
 
 export async function getInvoiceById(id: string): Promise<Invoice | null> {
@@ -120,14 +143,14 @@ export async function getFamilyStatements(): Promise<FamilyStatement[]> {
     const existing = byBillPayer.get(invoice.bill_payer_id);
     if (existing) {
       existing.outstandingInvoices.push(invoice);
-      existing.totalOwing += invoice.total_due;
+      existing.totalOwing = Math.round((existing.totalOwing + (invoiceBalance(invoice) ?? 0)) * 100) / 100;
     } else {
       byBillPayer.set(invoice.bill_payer_id, {
         bill_payer_id: invoice.bill_payer_id,
         bill_payer_name: invoice.bill_payer_name,
         bill_payer_email: invoice.bill_payer_email,
         outstandingInvoices: [invoice],
-        totalOwing: invoice.total_due,
+        totalOwing: invoiceBalance(invoice) ?? 0,
       });
     }
   });

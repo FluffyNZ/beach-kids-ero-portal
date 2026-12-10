@@ -1,7 +1,7 @@
 import "server-only";
 import type { BillPayer, FamilyStatement, Invoice } from "@/lib/types";
 import type { StatementSummary } from "@/lib/finance-ledger";
-import { fmtDate, fmtRange } from "@/lib/finance-format";
+import { invoiceBalance, fmtDate, fmtRange } from "@/lib/finance-format";
 import { formatCurrency, formatShortDate } from "@/lib/utils";
 
 // Plain, email-client-safe inline styles — no external stylesheet, since
@@ -30,9 +30,11 @@ function firstName(fullName: string): string {
   return fullName.trim().split(/\s+/)[0] || fullName;
 }
 
-// What a parent should put as their payment reference — their child's
-// first name, or "or"-joined if the invoice bills more than one child.
+// What a parent should put as their payment reference — the family's own
+// payment reference (e.g. BK1042, migration 0088) so payments can be matched
+// reliably; before that, their child's first name ("or"-joined for siblings).
 function paymentReferenceSuggestion(invoice: Invoice): string {
+  if (invoice.bill_payer_reference) return invoice.bill_payer_reference;
   const names = Array.from(new Set(invoice.line_items.map((li) => firstName(li.child_name))));
   return names.join(" or ");
 }
@@ -166,7 +168,7 @@ export function renderStatementEmail(statement: FamilyStatement): string {
       <tr>
         <td style="${TD}">${escapeHtml(inv.invoice_number)}</td>
         <td style="${TD}">${formatShortDate(inv.week_start_date)}</td>
-        <td style="${TD} text-align: right;">${formatCurrency(inv.total_due)}</td>
+        <td style="${TD} text-align: right;">${formatCurrency(invoiceBalance(inv) ?? inv.total_due)}</td>
       </tr>`
     )
     .join("");
@@ -205,7 +207,7 @@ export function renderStatementEmail(statement: FamilyStatement): string {
 
 /** A statement for a chosen period: opening balance, the charges and
  * payments dated in the period, and the closing balance. */
-export function renderPeriodStatementEmail(account: Pick<BillPayer, "full_name">, statement: StatementSummary): string {
+export function renderPeriodStatementEmail(account: Pick<BillPayer, "full_name"> & { payment_reference?: string | null }, statement: StatementSummary): string {
   const rows = statement.entries
     .map(
       (e) => `
@@ -252,7 +254,7 @@ export function renderPeriodStatementEmail(account: Pick<BillPayer, "full_name">
       }
 
       <p style="${SECTION}">
-        Pay to ${escapeHtml(BANK_ACCOUNT_NAME)}, ${escapeHtml(BANK_ACCOUNT_NUMBER)}, using your child's first name as the reference.
+        Pay to ${escapeHtml(BANK_ACCOUNT_NAME)}, ${escapeHtml(BANK_ACCOUNT_NUMBER)}, ${account.payment_reference ? `using reference ${escapeHtml(account.payment_reference)}` : "using your child's first name as the reference"}.
         If you've paid recently it may not show yet — let us know and we'll check.
       </p>
       <p style="${SECTION}">Questions? Call/text Administration ${escapeHtml(ADMIN_PHONE)}, or reply to this email.</p>

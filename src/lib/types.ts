@@ -458,6 +458,8 @@ export type RosterWeekDetail = {
 export type BillPayer = {
   id: string;
   full_name: string;
+  /** Unique payment reference (0088), e.g. "BK1042". */
+  payment_reference?: string | null;
   phone: string | null;
   email: string | null;
   address: string | null;
@@ -710,7 +712,19 @@ export type Invoice = {
   // invoice (see migration 0043) — null for every invoice until then.
   xero_transaction_id: string | null;
   xero_matched_at: string | null;
+  /** Fees (0088): payments matched to this invoice and approved — none until then. */
+  allocations?: InvoicePayment[];
+  /** Total of those payments. */
+  paid_amount?: number;
+  /** The family's payment reference (e.g. BK1042), once 0088 has given them one. */
+  bill_payer_reference?: string | null;
 };
+
+/** Part (or all) of a bank payment, approved against an invoice. */
+export type InvoicePayment = { id: string; approvalId: string; amount: number; date: string };
+
+/** Part of a payment left as family credit (approved explicitly). */
+export type FamilyCredit = { id: string; approvalId: string; billPayerId: string; amount: number; date: string };
 
 // One family's running balance — every sent-but-not-yet-paid invoice,
 // totalled up. This is the "currently owing" figure for a statement.

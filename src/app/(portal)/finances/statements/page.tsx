@@ -100,7 +100,7 @@ export default async function StatementsPage({ searchParams }: { searchParams: {
               childNames={data.children}
               statement={data.statement}
               issuedOn={today}
-              payment={<PaymentDetails accountName={BANK_ACCOUNT_NAME} accountNumber={BANK_ACCOUNT_NUMBER} phone={ADMIN_PHONE} />}
+              payment={<PaymentDetails accountName={BANK_ACCOUNT_NAME} accountNumber={BANK_ACCOUNT_NUMBER} phone={ADMIN_PHONE} reference={data.account.payment_reference ?? undefined} />}
             />
           </div>
           <div className="flex flex-col gap-4 lg:sticky lg:top-6">

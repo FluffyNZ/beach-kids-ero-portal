@@ -148,16 +148,22 @@ export function InvoiceDetailBody({ invoice, today, result }: { invoice: Invoice
               detail={invoice.sent_to_email ?? undefined}
             />
           )}
-          {invoice.status === "paid" && (
+          {(invoice.allocations ?? []).map((a) => (
+            <HistoryItem key={a.id} when={fmtDate(a.date)} title={`Payment of ${formatCurrency(a.amount)}`} detail="Bank payment matched in Fees → Match payments" />
+          ))}
+          {invoice.status === "paid" && invoice.total_due - (invoice.paid_amount ?? 0) > 0.004 && (
             <HistoryItem
               when={invoice.paid_at ? fmtDate(nzDateOf(invoice.paid_at)) : "Date not recorded"}
-              title={`Payment of ${formatCurrency(invoice.total_due)}`}
+              title={`Payment of ${formatCurrency(Math.round((invoice.total_due - (invoice.paid_amount ?? 0)) * 100) / 100)}`}
               detail={paymentMethodLabel(invoice)}
             />
           )}
           {invoice.status === "void" && <HistoryItem when="Date not recorded" title="Voided" detail={invoice.notes ?? undefined} />}
         </ol>
-        {invoice.status === "sent" && <p className="mt-3 text-sm text-charcoal/70">No payment recorded yet.</p>}
+        {invoice.status === "sent" && !(invoice.allocations ?? []).length && <p className="mt-3 text-sm text-charcoal/70">No payment recorded yet.</p>}
+        {invoice.status === "sent" && (invoice.allocations ?? []).length > 0 && (
+          <p className="mt-3 text-sm text-charcoal/70">Part paid — {formatCurrency(balance ?? 0)} still owed.</p>
+        )}
       </section>
     </div>
   );
@@ -205,7 +211,7 @@ export function InvoiceActions({
     }
   }
 
-  const amount = formatCurrency(invoice.total_due);
+  const amount = formatCurrency(invoiceBalance(invoice) ?? invoice.total_due);
 
   if (confirm) {
     const copy: Record<Exclude<Confirm, null>, { text: string; button: string; danger?: boolean; go: () => void }> = {
@@ -215,7 +221,7 @@ export function InvoiceActions({
         go: () => run(() => sendInvoice(invoice.id), `${invoice.invoice_number} was emailed to ${invoice.bill_payer_email}.`),
       },
       pay: {
-        text: `Record a payment of ${amount} for ${invoice.invoice_number}, dated today (${fmtDate(today)})? The whole invoice will be marked paid — part payments aren't recorded.`,
+        text: `Record a payment of ${amount} for ${invoice.invoice_number}, dated today (${fmtDate(today)})? The invoice will be marked paid. To match a bank payment (including part payments), use Fees → Match payments instead.`,
         button: "Record payment",
         go: () => run(() => markInvoicePaid(invoice.id, true), `Payment of ${amount} recorded for ${invoice.invoice_number}.`),
       },

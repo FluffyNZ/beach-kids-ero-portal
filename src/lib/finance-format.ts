@@ -91,9 +91,11 @@ export function invoiceState(invoice: InvoiceLike, today: string): InvoiceStateK
 
 /** What's still owed on an invoice: the full amount while it's sent and
  * unpaid, nothing once paid. Drafts and void invoices aren't owed at all
- * (null). Part payments aren't recorded in Earlydesk. */
-export function invoiceBalance(invoice: Pick<Invoice, "status" | "total_due">): number | null {
-  if (invoice.status === "sent") return invoice.total_due;
+ * (null). Payments approved in Fees → Match payments can pay part of an
+ * invoice; what's left is still owed. */
+export function invoiceBalance(invoice: Pick<Invoice, "status" | "total_due"> & { paid_amount?: number }): number | null {
+  // Matched payments (Fees → Match payments) reduce what's owed — a part-paid invoice owes the rest.
+  if (invoice.status === "sent") return Math.max(0, Math.round((invoice.total_due - (invoice.paid_amount ?? 0)) * 100) / 100);
   if (invoice.status === "paid") return 0;
   return null;
 }

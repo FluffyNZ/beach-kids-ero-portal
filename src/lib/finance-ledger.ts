@@ -1,12 +1,16 @@
-import type { Invoice } from "@/lib/types";
-import { fmtWeek, invoiceBalance, isOverdueInvoice, isUnpaidInvoice, nzDateOf, sentAsTest } from "@/lib/finance-format";
+import type { FamilyCredit, Invoice } from "@/lib/types";
+import { fmtDate, fmtWeek, invoiceBalance, isOverdueInvoice, isUnpaidInvoice, nzDateOf, sentAsTest } from "@/lib/finance-format";
 
-// A family account's ledger, built only from its invoices:
+// A family account's ledger, built from its invoices and approved payments:
 // - a charge on each invoice's issue date, once it has been sent (status
 //   sent or paid) — drafts and void invoices are never charges;
-// - a payment on the NZ date the invoice was marked paid.
-// Part payments and credits aren't recorded in Earlydesk, so each payment
-// settles one whole invoice.
+// - each payment approved in Fees → Match payments, on the payment's date,
+//   for the amount it paid on that invoice (so part payments and one payment
+//   covering several invoices show exactly what was paid);
+// - payment left as family credit (approved explicitly), on its date;
+// - for an invoice marked paid by hand (no matched payment), one payment of
+//   the whole amount on the date it was marked paid — or of whatever the
+//   matched payments didn't cover, if it was marked paid after a part payment.
 
 export type LedgerEntry = {
   date: string;
@@ -19,7 +23,7 @@ export type LedgerEntry = {
   balance: number;
 };
 
-export function ledgerEntries(invoices: Invoice[]): LedgerEntry[] {
+export function ledgerEntries(invoices: Invoice[], credits: FamilyCredit[] = []): LedgerEntry[] {
   const raw: Omit<LedgerEntry, "balance">[] = [];
   for (const inv of invoices) {
     if (inv.status !== "sent" && inv.status !== "paid") continue;
@@ -31,16 +35,41 @@ export function ledgerEntries(invoices: Invoice[]): LedgerEntry[] {
       description: `Invoice ${inv.invoice_number} · week of ${fmtWeek(inv.week_start_date)}${sentAsTest(inv) ? " (sent as a test)" : ""}`,
       amount: inv.total_due,
     });
-    if (inv.status === "paid") {
+    const matched = inv.allocations ?? [];
+    for (const a of matched) {
       raw.push({
-        date: inv.paid_at ? nzDateOf(inv.paid_at) : inv.issued_date,
+        date: a.date,
         kind: "payment",
         invoiceId: inv.id,
         invoiceNumber: inv.invoice_number,
-        description: `Payment for ${inv.invoice_number}${inv.xero_transaction_id ? " · Xero bank transaction" : ""}${inv.paid_at ? "" : " · date not recorded"}`,
-        amount: inv.total_due,
+        description: `Payment for ${inv.invoice_number}${round2(a.amount) < round2(inv.total_due) ? " (part)" : ""} · bank payment`,
+        amount: a.amount,
       });
     }
+    if (inv.status === "paid") {
+      const covered = round2(matched.reduce((s, a) => s + a.amount, 0));
+      const rest = round2(inv.total_due - covered);
+      if (rest > 0) {
+        raw.push({
+          date: inv.paid_at ? nzDateOf(inv.paid_at) : inv.issued_date,
+          kind: "payment",
+          invoiceId: inv.id,
+          invoiceNumber: inv.invoice_number,
+          description: `Payment for ${inv.invoice_number}${matched.length ? " (rest, marked paid)" : ""}${inv.xero_transaction_id ? " · Xero bank transaction" : ""}${inv.paid_at ? "" : " · date not recorded"}`,
+          amount: rest,
+        });
+      }
+    }
+  }
+  for (const c of credits) {
+    raw.push({
+      date: c.date,
+      kind: "payment",
+      invoiceId: "",
+      invoiceNumber: "",
+      description: `Payment kept as credit · received ${fmtDate(c.date)}`,
+      amount: c.amount,
+    });
   }
   raw.sort((a, b) =>
     a.date !== b.date
@@ -68,8 +97,8 @@ export type StatementSummary = {
 
 /** Opening balance at the start of `from`, the charges and payments dated
  * `from`…`to` (inclusive) and the closing balance at the end of `to`. */
-export function buildStatement(invoices: Invoice[], from: string, to: string): StatementSummary {
-  const all = ledgerEntries(invoices);
+export function buildStatement(invoices: Invoice[], from: string, to: string, credits: FamilyCredit[] = []): StatementSummary {
+  const all = ledgerEntries(invoices, credits);
   const before = all.filter((e) => e.date < from);
   const within = all.filter((e) => e.date >= from && e.date <= to);
   const openingBalance = before.length ? before[before.length - 1].balance : 0;
@@ -86,8 +115,9 @@ export function buildStatement(invoices: Invoice[], from: string, to: string): S
   };
 }
 
-/** Current balance and overdue portion for one family account. */
-export function accountBalances(invoices: Invoice[], today: string) {
+/** Current balance and overdue portion for one family account. `credit` is
+ * payment kept as family credit; `net` is what's owed after it. */
+export function accountBalances(invoices: Invoice[], today: string, credits: FamilyCredit[] = []) {
   let outstanding = 0;
   let overdue = 0;
   let unpaidCount = 0;
@@ -103,7 +133,8 @@ export function accountBalances(invoices: Invoice[], today: string) {
       overdueCount += 1;
     }
   }
-  return { outstanding: round2(outstanding), overdue: round2(overdue), unpaidCount, overdueCount };
+  const credit = round2(credits.reduce((n, c) => n + c.amount, 0));
+  return { outstanding: round2(outstanding), overdue: round2(overdue), unpaidCount, overdueCount, credit, net: round2(outstanding - credit) };
 }
 
 export function round2(n: number) {
