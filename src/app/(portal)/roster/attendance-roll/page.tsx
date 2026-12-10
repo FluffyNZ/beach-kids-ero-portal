@@ -12,6 +12,8 @@ import { PageHeader } from "@/components/ui/page-header";
 import { addDays, mondayOfDateString, nzTodayDateString } from "@/lib/utils";
 import { HOME_ROOM_NAMES } from "@/lib/data/home";
 
+export const metadata = { title: "Booked sessions roll" };
+
 export const dynamic = "force-dynamic";
 
 const CAPTURE_ID = "attendance-roll-capture";

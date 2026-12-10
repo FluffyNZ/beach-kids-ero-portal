@@ -3,6 +3,8 @@ import { isAuthorisedManagement } from "@/lib/data/profiles";
 import { StockList } from "@/components/stock-orders/stock-list";
 import { StockSetupNeeded } from "@/components/stock-orders/setup-needed";
 
+export const metadata = { title: "Stock list" };
+
 export const dynamic = "force-dynamic";
 
 /** The products Beach Kids buys (not a shelf count). */

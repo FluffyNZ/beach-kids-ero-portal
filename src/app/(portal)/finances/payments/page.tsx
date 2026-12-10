@@ -2,6 +2,8 @@ import { FinancePage } from "@/components/finances/finance-page";
 import { PaymentMatching } from "@/components/finances/payment-matching";
 import { getMatchPaymentsData } from "@/lib/data/fee-payments";
 
+export const metadata = { title: "Match payments" };
+
 export const dynamic = "force-dynamic";
 
 export default async function MatchPaymentsPage({ searchParams }: { searchParams: { view?: string } }) {

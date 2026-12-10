@@ -23,6 +23,8 @@ import { mondayOfDateString } from "@/lib/utils";
 import { enquirySourceLabel } from "@/lib/enquiry-source";
 import type { EnquiryReportedSource } from "@/lib/types";
 
+export const metadata = { title: "Marketing" };
+
 export const dynamic = "force-dynamic";
 
 export default async function MarketingOverviewPage() {

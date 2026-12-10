@@ -11,6 +11,8 @@ import { RosterWeekNav } from "@/components/roster/roster-week-nav";
 import { RosterNav } from "@/components/roster/roster-nav";
 import { shiftRooms } from "@/lib/roster-activity";
 
+export const metadata = { title: "Roster" };
+
 export const dynamic = "force-dynamic";
 
 const STATUS_LABEL = { draft: "Draft", approved: "Approved" } as const;

@@ -4,6 +4,8 @@ import { getStocktake } from "@/lib/data/stocktake";
 import { StocktakeReview } from "@/components/stock-orders/stocktake/review";
 import { StocktakeFrame, StocktakeSetupNeeded, Notice } from "@/components/stock-orders/stocktake/shared";
 
+export const metadata = { title: "Stocktake review" };
+
 export const dynamic = "force-dynamic";
 
 /** Before finishing: what was counted, what was skipped, what's below target. */

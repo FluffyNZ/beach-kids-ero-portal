@@ -4,6 +4,8 @@ import { nzTodayDateString } from "@/lib/utils";
 import { isNeedKey } from "@/lib/checklist/attention";
 import { ChecklistView } from "@/components/checklist/checklist-view";
 
+export const metadata = { title: "ERO Checklist" };
+
 export const dynamic = "force-dynamic";
 
 export default async function ChecklistPage({

@@ -3,6 +3,8 @@ import { getInboxSettings } from "@/lib/data/inbox";
 import { PageHeader } from "@/components/ui/page-header";
 import { InboxSettingsView } from "@/components/inbox/inbox-settings";
 
+export const metadata = { title: "Business Inbox settings" };
+
 export const dynamic = "force-dynamic";
 
 // Settings → Business Inbox: connect the centre's mailbox through Google,

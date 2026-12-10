@@ -6,6 +6,8 @@ import { rosterHref, weekFromParam } from "@/lib/roster-links";
 import { RosterNav } from "@/components/roster/roster-nav";
 import { StaffLeaveManager } from "@/components/calendar/staff-leave-manager";
 
+export const metadata = { title: "Leave & availability" };
+
 export const dynamic = "force-dynamic";
 
 /** Reuses the same staff_leave table, actions and editor (StaffLeaveManager)

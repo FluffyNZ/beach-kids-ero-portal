@@ -41,7 +41,7 @@ export function QuickTaskButton() {
                   <li key={t.id}>{taskTitle(t.description)}{t.photos.length ? " (with photo)" : ""}</li>
                 ))}
               </ul>
-              <Link href="/actions" className="mt-1 inline-block font-medium text-lilac-700 underline-offset-4 hover:underline" data-open-inbox>
+              <Link href="/tasks" className="mt-1 inline-block font-medium text-lilac-700 underline-offset-4 hover:underline" data-open-inbox>
                 Open the Inbox
               </Link>
             </div>

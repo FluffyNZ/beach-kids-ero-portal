@@ -5,6 +5,8 @@ import { NewRecordPageClient } from "@/components/accident-illness/new-record-pa
 import { PageHeader } from "@/components/ui/page-header";
 import { Breadcrumb } from "@/components/health-safety/hs-ui";
 
+export const metadata = { title: "New accident & illness record" };
+
 export const dynamic = "force-dynamic";
 
 export default async function NewAccidentIllnessRecordPage() {

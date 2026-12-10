@@ -5,6 +5,8 @@ import { InvoiceDocument, PaymentDetails } from "@/components/finances/finance-d
 import { PrintPageButton } from "@/components/finances/print-page-button";
 import { ADMIN_PHONE, BANK_ACCOUNT_NAME, BANK_ACCOUNT_NUMBER } from "@/lib/email/invoice-email";
 
+export const metadata = { title: "Invoice" };
+
 export const dynamic = "force-dynamic";
 
 function reference(names: string[]) {

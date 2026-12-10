@@ -37,6 +37,12 @@ import { ChildEmailsPanel } from "@/components/children/child-emails-panel";
 import { ChevronRightIcon, EditIcon, MailIcon } from "@/components/icons";
 import { childAgeInfo, enrolmentStatus } from "@/lib/child-format";
 import { mondayOfDateString, nzTodayDateString } from "@/lib/utils";
+import { CHILD_TAB_TITLES, tabTitle } from "@/lib/page-titles";
+
+// The browser tab names the section shown, never the child.
+export async function generateMetadata({ searchParams }: { searchParams: { tab?: string } }) {
+  return { title: tabTitle(CHILD_TAB_TITLES, searchParams.tab, "overview") };
+}
 
 export const dynamic = "force-dynamic";
 
@@ -309,7 +315,7 @@ export default async function ChildDetailPage({
   ];
 
   return (
-    <ChildProfileShell initialTab={searchParams.tab ?? "overview"} tabKeys={TAB_KEYS}>
+    <ChildProfileShell initialTab={searchParams.tab ?? "overview"} tabKeys={TAB_KEYS} tabTitles={CHILD_TAB_TITLES}>
       <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
         <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-sm text-charcoal/70">
           <Link href="/children" className="rounded hover:text-charcoal hover:underline">

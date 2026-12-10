@@ -16,6 +16,10 @@ import { CURRICULUM_EVIDENCE_GUIDANCE } from "@/lib/evidence-guidance";
 import { ASSESSMENT_LABEL, EVIDENCE_LABEL, checklistQuery, shortDate } from "@/lib/checklist/attention";
 import { nzTodayDateString, cn } from "@/lib/utils";
 
+export async function generateMetadata({ params }: { params: { code: string } }) {
+  return { title: `ERO criterion ${decodeURIComponent(params.code).toUpperCase()}` };
+}
+
 export const dynamic = "force-dynamic";
 
 // One ERO criterion, in reading order: what the requirement is and where it

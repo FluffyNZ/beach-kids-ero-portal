@@ -6,6 +6,8 @@ import { UploadEvidenceButton } from "@/components/evidence/upload-button";
 import { PageHeader } from "@/components/ui/page-header";
 import { cn } from "@/lib/utils";
 
+export const metadata = { title: "Evidence Library" };
+
 export const dynamic = "force-dynamic";
 
 export default async function EvidenceLibraryPage({

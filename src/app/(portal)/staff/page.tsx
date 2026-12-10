@@ -8,6 +8,8 @@ import { StaffDirectory, type DirectoryStaff } from "@/components/staff/staff-di
 import { STAFF_CONTRACT_TYPE_LABEL } from "@/lib/constants";
 import { alertWords, documentStatus, missingRequiredDocuments, qualificationLabel } from "@/lib/staff-format";
 
+export const metadata = { title: "Staff" };
+
 export const dynamic = "force-dynamic";
 
 export default async function StaffPage({

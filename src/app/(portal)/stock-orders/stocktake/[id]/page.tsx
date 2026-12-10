@@ -5,6 +5,8 @@ import { StocktakeWalk } from "@/components/stock-orders/stocktake/walk";
 import { StocktakeReview } from "@/components/stock-orders/stocktake/review";
 import { StocktakeFrame, StocktakeSetupNeeded, Notice } from "@/components/stock-orders/stocktake/shared";
 
+export const metadata = { title: "Stocktake count" };
+
 export const dynamic = "force-dynamic";
 
 /** A count: the walk while it's in progress, the dated record once finished. */

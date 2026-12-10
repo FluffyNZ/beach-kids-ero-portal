@@ -40,6 +40,12 @@ import { getDeadlineAlert } from "@/lib/evidence-deadline";
 import { alertWords, documentStatus, hoursBetweenTimes } from "@/lib/staff-format";
 import { formatNzDate } from "@/lib/child-format";
 import { formatDate, mondayOfDateString, nzTodayDateString, teachingCouncilSearchUrl } from "@/lib/utils";
+import { STAFF_TAB_TITLES, tabTitle } from "@/lib/page-titles";
+
+// The browser tab names the section shown, never the staff member.
+export async function generateMetadata({ searchParams }: { searchParams: { tab?: string; week?: string } }) {
+  return { title: tabTitle(STAFF_TAB_TITLES, searchParams.tab ?? (searchParams.week ? "roster" : undefined), "overview") };
+}
 
 export const dynamic = "force-dynamic";
 
@@ -303,7 +309,7 @@ export default async function StaffDetailPage({
   ];
 
   return (
-    <RecordShell initialTab={searchParams.tab ?? (searchParams.week ? "roster" : "overview")} tabKeys={TAB_KEYS}>
+    <RecordShell initialTab={searchParams.tab ?? (searchParams.week ? "roster" : "overview")} tabKeys={TAB_KEYS} tabTitles={STAFF_TAB_TITLES}>
       <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
         <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-sm text-charcoal/70">
           <Link href="/staff" className="rounded hover:text-charcoal hover:underline">

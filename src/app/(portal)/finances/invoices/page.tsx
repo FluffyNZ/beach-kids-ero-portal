@@ -7,6 +7,8 @@ import { accountBalances } from "@/lib/finance-ledger";
 import { fmtDate, plural } from "@/lib/finance-format";
 import { formatCurrency, nzTodayDateString } from "@/lib/utils";
 
+export const metadata = { title: "Invoices" };
+
 export const dynamic = "force-dynamic";
 
 const FILTERS: InvoiceFilter[] = ["all", "draft", "unpaid", "overdue", "paid", "void"];

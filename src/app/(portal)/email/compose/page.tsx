@@ -9,6 +9,8 @@ import { fmtDate } from "@/lib/finance-format";
 import type { EmailReminderKind } from "@/lib/types";
 import type { MissingEntry, Recipient } from "@/components/email/recipient-picker";
 
+export const metadata = { title: "Compose email" };
+
 export const dynamic = "force-dynamic";
 // Sending to a group happens in small batches, each well inside this limit.
 export const maxDuration = 60;

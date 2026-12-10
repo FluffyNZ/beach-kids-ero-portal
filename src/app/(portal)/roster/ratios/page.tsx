@@ -9,6 +9,8 @@ import {
 import { getRoomColorClasses } from "@/lib/constants";
 import { formatTime } from "@/lib/utils";
 
+export const metadata = { title: "Room ratios" };
+
 export const dynamic = "force-dynamic";
 
 function isWeekday(value: string | undefined): value is Weekday {

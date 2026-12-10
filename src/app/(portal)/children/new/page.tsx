@@ -5,6 +5,8 @@ import { PageHeader } from "@/components/ui/page-header";
 import { DetailsSection } from "@/components/children/record/details-section";
 import { nzTodayDateString } from "@/lib/utils";
 
+export const metadata = { title: "Add child" };
+
 export const dynamic = "force-dynamic";
 
 // Add child — step 1 of the enrolment record. Only the name is required;

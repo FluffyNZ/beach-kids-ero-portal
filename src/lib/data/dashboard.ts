@@ -176,7 +176,7 @@ export async function getNeedsAttention(limit = 8): Promise<NeedsAttentionItem[]
         kind: "action_overdue",
         title: a.description,
         detail: `Overdue — was due ${a.due_date}${criterion ? ` (${criterion.code})` : ""}`,
-        href: criterion ? `/checklist/${criterion.code}` : "/actions",
+        href: criterion ? `/checklist/${criterion.code}` : "/tasks",
       });
     });
 

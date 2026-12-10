@@ -10,6 +10,8 @@ import { getStaffList } from "@/lib/data/staff";
 import { coverPeriod, floatRoomIdOf, shiftActivity, shiftRooms } from "@/lib/roster-activity";
 import { formatTime } from "@/lib/utils";
 
+export const metadata = { title: "Roster coverage" };
+
 export const dynamic = "force-dynamic";
 
 /** Phase 1 first pass only: compares how many distinct staff are actually

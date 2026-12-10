@@ -10,6 +10,8 @@ import { todayIso } from "@/lib/marketing/timezone";
 import { nzDay } from "@/lib/marketing/format";
 import { addDays, addMonths, cn, mondayOfDateString } from "@/lib/utils";
 
+export const metadata = { title: "Marketing planner" };
+
 export const dynamic = "force-dynamic";
 
 type View = "list" | "month";

@@ -8,6 +8,8 @@ import { UnsavedGuard } from "@/components/checklist/unsaved-guard";
 import { ChangePasswordForm } from "@/components/settings/change-password-form";
 import { CentreClosureForm, FeeDefaultsForm, MyNameForm } from "@/components/settings/settings-forms";
 
+export const metadata = { title: "Settings" };
+
 export const dynamic = "force-dynamic";
 
 const ROLE_LABEL = { admin: "Admin", manager: "Manager" } as const;

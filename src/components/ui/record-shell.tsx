@@ -33,10 +33,13 @@ export function useRecordEdit() {
 export function RecordShell({
   initialTab,
   tabKeys,
+  tabTitles,
   children,
 }: {
   initialTab: string;
   tabKeys: string[];
+  /** Browser tab title for each tab (without " · Earlydesk"). */
+  tabTitles?: Record<string, string>;
   children: React.ReactNode;
 }) {
   const [tab, setTabState] = useState(tabKeys.includes(initialTab) ? initialTab : tabKeys[0]);
@@ -50,9 +53,11 @@ export function RecordShell({
       if (next === tabKeys[0]) url.searchParams.delete("tab");
       else url.searchParams.set("tab", next);
       window.history.replaceState(window.history.state, "", url.pathname + url.search);
+      // Switching tabs doesn't load a new page, so update the browser tab's title here.
+      if (tabTitles?.[next]) document.title = `${tabTitles[next]} · Earlydesk`;
       if (options?.scroll) document.getElementById("profile-tabs")?.scrollIntoView({ behavior: "smooth", block: "start" });
     },
-    [tabKeys]
+    [tabKeys, tabTitles]
   );
 
   const value = useMemo(

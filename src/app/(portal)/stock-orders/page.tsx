@@ -4,6 +4,8 @@ import { isAuthorisedManagement } from "@/lib/data/profiles";
 import { OrderList } from "@/components/stock-orders/order-list";
 import { StockSetupNeeded } from "@/components/stock-orders/setup-needed";
 
+export const metadata = { title: "Order list" };
+
 export const dynamic = "force-dynamic";
 
 // The shared order list is the default Stock Orders screen. Suppliers (the

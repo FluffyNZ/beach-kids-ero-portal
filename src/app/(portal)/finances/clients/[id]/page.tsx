@@ -11,6 +11,8 @@ import { INVOICE_STATE_LABEL, INVOICE_STATE_TONE, fmtDate, fmtWeek, invoiceBalan
 import { formatCurrency } from "@/lib/utils";
 import { displayName } from "@/lib/name-format";
 
+export const metadata = { title: "Family account" };
+
 export const dynamic = "force-dynamic";
 
 export default async function FamilyAccountPage({ params }: { params: { id: string } }) {

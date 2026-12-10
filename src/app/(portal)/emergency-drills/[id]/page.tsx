@@ -9,6 +9,8 @@ import { Breadcrumb } from "@/components/health-safety/hs-ui";
 import { EMERGENCY_DRILL_TYPE_LABEL } from "@/lib/constants";
 import { formatDate, formatDateTime } from "@/lib/utils";
 
+export const metadata = { title: "Emergency drill record" };
+
 export const dynamic = "force-dynamic";
 
 function Field({ label, value }: { label: string; value: string | number | null }) {

@@ -9,6 +9,8 @@ import { XeroOrganisationPicker } from "@/components/finances/xero-organisation-
 import { getEmailSendingStatus } from "@/lib/data/finance-hub";
 import { fmtDateTime } from "@/lib/finance-format";
 
+export const metadata = { title: "Connections" };
+
 export const dynamic = "force-dynamic";
 
 export default async function ConnectionsPage({ searchParams }: { searchParams: { error?: string; change?: string } }) {

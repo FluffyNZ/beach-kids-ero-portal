@@ -3,6 +3,8 @@ import { HistoryList } from "@/components/email/history-list";
 import { getHistory, getMessage } from "@/lib/data/email-hub";
 import type { EmailMessageStatus } from "@/lib/types";
 
+export const metadata = { title: "Email history" };
+
 export const dynamic = "force-dynamic";
 
 const STATUSES: EmailMessageStatus[] = ["draft", "sending", "sent", "failed"];

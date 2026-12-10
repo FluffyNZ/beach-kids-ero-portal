@@ -6,6 +6,8 @@ import { AGENDA_DAYS, isValidDate, monthGrid, monthTitle, rangeTitle } from "@/l
 import { todayIso } from "@/lib/marketing/timezone";
 import { addDays, addMonths } from "@/lib/utils";
 
+export const metadata = { title: "Calendar" };
+
 export const dynamic = "force-dynamic";
 
 type Search = { view?: string; date?: string; month?: string; hide?: string; open?: string; add?: string };

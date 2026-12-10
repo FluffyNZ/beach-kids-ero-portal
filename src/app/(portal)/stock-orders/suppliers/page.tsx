@@ -4,6 +4,8 @@ import { nzTodayDateString } from "@/lib/utils";
 import { StockOverview } from "@/components/stock-orders/stock-overview";
 import { StockSetupNeeded } from "@/components/stock-orders/setup-needed";
 
+export const metadata = { title: "Suppliers" };
+
 export const dynamic = "force-dynamic";
 
 export default async function StockSuppliersPage({ searchParams }: { searchParams: { archived?: string } }) {

@@ -3,6 +3,8 @@ import { getPickupBoard } from "@/lib/data/child-records";
 import { PageHeader } from "@/components/ui/page-header";
 import { PickupBoard } from "@/components/children/record/pickup-board";
 
+export const metadata = { title: "Pickup check" };
+
 export const dynamic = "force-dynamic";
 
 // Pickup check for staff: who each enrolled child may be released to, and

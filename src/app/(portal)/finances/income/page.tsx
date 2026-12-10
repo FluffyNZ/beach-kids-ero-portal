@@ -5,6 +5,8 @@ import { getFinanceIncome } from "@/lib/data/finances";
 import { fmtDate, plural } from "@/lib/finance-format";
 import { formatCurrency, nzTodayDateString } from "@/lib/utils";
 
+export const metadata = { title: "Income" };
+
 export const dynamic = "force-dynamic";
 
 export default async function IncomePage() {

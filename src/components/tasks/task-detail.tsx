@@ -87,7 +87,7 @@ function TaskBody({ task, todayNz, context }: { task: TaskRow; todayNz: string; 
             </Link>
           ) : (
             <Link
-              href={`/actions?${done ? "view=completed&" : ""}open=${task.id}`}
+              href={`/tasks?${done ? "view=completed&" : ""}open=${task.id}`}
               className="btn-secondary mt-3 w-full sm:w-auto"
             >
               View in Tasks

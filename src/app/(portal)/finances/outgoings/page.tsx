@@ -4,6 +4,8 @@ import { AddOutgoingModal } from "@/components/finances/add-outgoing-modal";
 import { OutgoingsTable } from "@/components/finances/outgoings-table";
 import { ChevronRightIcon } from "@/components/icons";
 
+export const metadata = { title: "Outgoings" };
+
 export const dynamic = "force-dynamic";
 
 export default async function OutgoingsPage() {

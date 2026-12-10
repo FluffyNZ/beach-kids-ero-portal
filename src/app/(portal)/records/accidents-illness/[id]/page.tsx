@@ -10,6 +10,8 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Breadcrumb } from "@/components/health-safety/hs-ui";
 import { formatShortDate } from "@/lib/utils";
 
+export const metadata = { title: "Accident & illness record" };
+
 export const dynamic = "force-dynamic";
 
 export default async function AccidentIllnessRecordPage({ params }: { params: { id: string } }) {

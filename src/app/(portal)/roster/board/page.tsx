@@ -13,6 +13,8 @@ const ROLE_TONE: Record<ShiftRole, { bg: string; text: string; chip: string }> =
   event: { bg: "bg-orange-100", text: "text-orange-800", chip: "bg-orange-400" },
 };
 
+export const metadata = { title: "Room board" };
+
 export const dynamic = "force-dynamic";
 
 const WEEKDAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri"];

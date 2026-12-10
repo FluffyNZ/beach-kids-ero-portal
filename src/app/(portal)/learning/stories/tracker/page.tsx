@@ -6,6 +6,8 @@ import { MonthNav } from "@/components/learning-stories/month-nav";
 import { StatusBadge } from "@/components/status-badge";
 import { LEARNING_STORY_STATUS_LABEL, getRoomColorClasses, trackerCellTone } from "@/lib/constants";
 
+export const metadata = { title: "Story tracker" };
+
 export const dynamic = "force-dynamic";
 
 export default async function LearningStoriesTrackerPage({

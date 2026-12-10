@@ -11,6 +11,8 @@ import { ADMIN_PHONE, BANK_ACCOUNT_NAME, BANK_ACCOUNT_NUMBER } from "@/lib/email
 import { fmtDate } from "@/lib/finance-format";
 import { addDays, addMonths, formatCurrency, nzTodayDateString } from "@/lib/utils";
 
+export const metadata = { title: "Statements" };
+
 export const dynamic = "force-dynamic";
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;

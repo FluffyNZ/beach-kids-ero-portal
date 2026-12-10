@@ -12,6 +12,8 @@ import { StoryCard } from "@/components/learning-stories/story-card";
 import { CreateStoryButton } from "@/components/learning-stories/create-story-button";
 import type { LearningStoryStatus } from "@/lib/supabase/database.types";
 
+export const metadata = { title: "Learning Stories" };
+
 export const dynamic = "force-dynamic";
 
 export default async function LearningStoriesHomePage({

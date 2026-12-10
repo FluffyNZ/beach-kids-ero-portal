@@ -38,7 +38,7 @@ async function currentUserId(): Promise<string | null> {
 }
 
 function revalidateTasks() {
-  revalidatePath("/actions");
+  revalidatePath("/tasks");
   revalidatePath("/dashboard");
 }
 

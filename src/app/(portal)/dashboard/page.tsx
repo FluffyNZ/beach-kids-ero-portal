@@ -15,6 +15,8 @@ import { QuickActions } from "@/components/home/quick-actions";
 import { RecentActivity } from "@/components/home/recent-activity";
 import { NewEmailsCard } from "@/components/home/new-emails-card";
 
+export const metadata = { title: "Home" };
+
 export const dynamic = "force-dynamic";
 
 // The Earlydesk Home screen — the operational "what's happening today and

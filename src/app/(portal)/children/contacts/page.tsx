@@ -3,6 +3,8 @@ import { getContactDirectoryForManagement } from "@/lib/data/contact-directory";
 import { ChildContactsManager } from "@/components/children/child-contacts-manager";
 import { StatTile } from "@/components/dashboard/stat-tile";
 
+export const metadata = { title: "Contact numbers" };
+
 export const dynamic = "force-dynamic";
 
 export default async function ContactNumbersPage() {

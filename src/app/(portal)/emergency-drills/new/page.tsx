@@ -2,6 +2,8 @@ import { DrillForm } from "@/components/emergency-drills/drill-form";
 import { PageHeader } from "@/components/ui/page-header";
 import { Breadcrumb } from "@/components/health-safety/hs-ui";
 
+export const metadata = { title: "Log an emergency drill" };
+
 export default function NewEmergencyDrillPage() {
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-6">

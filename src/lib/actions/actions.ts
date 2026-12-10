@@ -27,7 +27,7 @@ async function currentUserId(): Promise<string | null> {
 
 /** Every page that shows tasks or counts open ones. */
 function revalidateTasks(criterionCode: string | null) {
-  revalidatePath("/actions");
+  revalidatePath("/tasks");
   revalidatePath("/checklist");
   if (criterionCode) revalidatePath(`/checklist/${criterionCode}`);
   revalidatePath("/dashboard");

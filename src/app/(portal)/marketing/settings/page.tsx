@@ -14,6 +14,8 @@ import {
 import { nzDayTime } from "@/lib/marketing/format";
 import { cn } from "@/lib/utils";
 
+export const metadata = { title: "Marketing settings" };
+
 export const dynamic = "force-dynamic";
 
 function Tick({ ok }: { ok: boolean }) {

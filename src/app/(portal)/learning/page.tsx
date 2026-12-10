@@ -1,5 +1,7 @@
 import { ParkedFeature } from "@/components/ui/parked-feature";
 
+export const metadata = { title: "Learning Stories" };
+
 export default function LearningPage() {
   return (
     <ParkedFeature

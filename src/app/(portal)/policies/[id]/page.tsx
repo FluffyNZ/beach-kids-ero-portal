@@ -5,6 +5,13 @@ import { nzTodayDateString } from "@/lib/utils";
 import { isPolicyFilter, policyQuery } from "@/lib/policies/status";
 import { PolicyView } from "@/components/policies/policy-view";
 
+// Policy names aren't personal, so the tab shows which policy it is.
+export async function generateMetadata({ params }: { params: { id: string } }) {
+  const { createClient } = await import("@/lib/supabase/server");
+  const { data } = await createClient().from("policies").select("title").eq("id", params.id).maybeSingle();
+  return { title: (data as { title?: string } | null)?.title?.trim() || "Policy" };
+}
+
 export const dynamic = "force-dynamic";
 
 export default async function PolicyDetailPage({ params, searchParams }: { params: { id: string }; searchParams?: { back?: string } }) {

@@ -1,5 +1,7 @@
 import { redirect } from "next/navigation";
 
+export const metadata = { title: "Marketing settings" };
+
 // Connections moved to Marketing settings. Keeps the Meta sign-in's
 // "pending" and "error" details so a connection already in progress
 // (or a bookmark) still lands in the right place.

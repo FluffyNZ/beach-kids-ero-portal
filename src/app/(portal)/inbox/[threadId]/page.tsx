@@ -5,6 +5,8 @@ import { InboxNotice } from "@/components/inbox/inbox-notice";
 import { ThreadView } from "@/components/inbox/thread-view";
 import { gmailThreadUrl } from "@/lib/inbox/view";
 
+export const metadata = { title: "Business Inbox email" };
+
 export const dynamic = "force-dynamic";
 
 const back = (

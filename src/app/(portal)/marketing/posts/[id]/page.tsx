@@ -5,6 +5,8 @@ import { getIdeaGuidance, getMarketingConnections, getMarketingPostById, getMark
 import { displayTitle, postState } from "@/lib/marketing/post-state";
 import { todayIso } from "@/lib/marketing/timezone";
 
+export const metadata = { title: "Marketing post" };
+
 export const dynamic = "force-dynamic";
 // "Publish now" and "Retry" call Facebook/Instagram from this page.
 export const maxDuration = 60;

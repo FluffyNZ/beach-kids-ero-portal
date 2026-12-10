@@ -4,6 +4,8 @@ import { getMarketingPosts } from "@/lib/data/marketing";
 import { summarisePost } from "@/lib/marketing/post-summary";
 import { todayIso } from "@/lib/marketing/timezone";
 
+export const metadata = { title: "Marketing posts" };
+
 export const dynamic = "force-dynamic";
 
 const FILTERS: PostsFilter[] = ["all", "draft", "scheduled", "published", "attention"];

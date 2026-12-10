@@ -5,6 +5,8 @@ import { PageHeader } from "@/components/ui/page-header";
 import { InboxNotice } from "@/components/inbox/inbox-notice";
 import { Composer } from "@/components/inbox/composer";
 
+export const metadata = { title: "New Business Inbox email" };
+
 export const dynamic = "force-dynamic";
 
 // Business Inbox → New email. Sent through the connected Gmail mailbox (so

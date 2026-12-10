@@ -3,6 +3,8 @@ import { PostEditor } from "@/components/marketing/post-editor";
 import { getMarketingConnections, getMarketingSchemaSupport, getPublishingSetup } from "@/lib/data/marketing";
 import { todayIso } from "@/lib/marketing/timezone";
 
+export const metadata = { title: "New marketing post" };
+
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 

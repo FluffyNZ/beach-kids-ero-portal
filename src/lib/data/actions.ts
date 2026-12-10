@@ -110,7 +110,7 @@ export async function getActionsList(filters?: ActionFilters): Promise<ActionIte
 }
 
 // ---------------------------------------------------------------------------
-// Tasks (the /actions page and each criterion's "Follow-up tasks" section)
+// Tasks (the /tasks page and each criterion's "Follow-up tasks" section)
 // ---------------------------------------------------------------------------
 //
 // Both places read the same `actions` rows through buildTaskRows, so a task

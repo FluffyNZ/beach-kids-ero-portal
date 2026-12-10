@@ -58,7 +58,7 @@ const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
 // labels become too small to read or tap reliably (this is what Ethan
 // flagged — all 14 sections were squeezed into one row). These four cover
 // day-to-day use; everything else lives one tap away behind "More".
-const PRIMARY_HREFS = ["/dashboard", "/checklist", "/records", "/actions"];
+const PRIMARY_HREFS = ["/dashboard", "/checklist", "/records", "/tasks"];
 
 // Attendance also owns the printable booked roll under /roster.
 const ALSO_ACTIVE_FOR: Record<string, string[]> = {

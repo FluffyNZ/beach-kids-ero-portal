@@ -9,6 +9,8 @@ import { PermissionsSection } from "@/components/children/record/permissions-sec
 import { ToConfirmPanel } from "@/components/children/record/quick-cards";
 import { ChevronRightIcon } from "@/components/icons";
 
+export const metadata = { title: "Enrolment record" };
+
 export const dynamic = "force-dynamic";
 
 const NAV = [

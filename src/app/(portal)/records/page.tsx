@@ -6,6 +6,8 @@ import { ChevronRightIcon } from "@/components/icons";
 import { NeedsAttention, TodayChecks, WeeklySignoffList } from "@/components/health-safety/today-checks";
 import { SectionHeading, SetupNote } from "@/components/health-safety/hs-ui";
 
+export const metadata = { title: "Health & Safety" };
+
 export const dynamic = "force-dynamic";
 
 export default async function HealthSafetyPage() {

@@ -5,6 +5,8 @@ import { FINANCE_PERIOD_OPTIONS, getFinanceOverviewData, parsePeriodKey } from "
 import { fmtDate, plural } from "@/lib/finance-format";
 import { formatCurrency, mondayOfDateString } from "@/lib/utils";
 
+export const metadata = { title: "Finance" };
+
 export const dynamic = "force-dynamic";
 
 export default async function FinanceOverviewPage({ searchParams }: { searchParams: { period?: string } }) {

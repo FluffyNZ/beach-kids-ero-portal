@@ -6,6 +6,8 @@ import { ECE_STATUS_LABEL } from "@/lib/fees/agreement";
 import { formatCurrency, mondayOfDateString, nzTodayDateString } from "@/lib/utils";
 import { fmtWeek } from "@/lib/finance-format";
 
+export const metadata = { title: "20 Hours ECE review" };
+
 export const dynamic = "force-dynamic";
 
 // Checklist for moving from the old age-based 20 Hours ECE rule to recorded

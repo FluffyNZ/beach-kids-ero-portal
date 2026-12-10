@@ -8,6 +8,8 @@ import { getRosterRooms } from "@/lib/data/roster";
 import { getStaffList } from "@/lib/data/staff";
 import { StoryEditor } from "@/components/learning-stories/story-editor";
 
+export const metadata = { title: "Learning story" };
+
 export const dynamic = "force-dynamic";
 
 export default async function LearningStoryDetailPage({ params }: { params: { id: string } }) {

@@ -5,6 +5,8 @@ import { getFamilyAccounts } from "@/lib/data/finance-hub";
 import { fmtDate } from "@/lib/finance-format";
 import { formatCurrency } from "@/lib/utils";
 
+export const metadata = { title: "Family accounts" };
+
 export const dynamic = "force-dynamic";
 
 const FILTERS: FamilyFilter[] = ["enrolled", "balance", "overdue", "no_email", "all"];

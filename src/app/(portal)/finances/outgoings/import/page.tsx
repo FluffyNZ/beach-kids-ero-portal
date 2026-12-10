@@ -2,6 +2,8 @@ import Link from "next/link";
 import { ImportOutgoingsForm } from "@/components/finances/import-outgoings-form";
 import { ChevronRightIcon } from "@/components/icons";
 
+export const metadata = { title: "Import outgoings" };
+
 export const dynamic = "force-dynamic";
 
 export default function ImportOutgoingsPage() {

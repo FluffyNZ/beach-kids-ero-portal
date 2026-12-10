@@ -5,6 +5,8 @@ import { getStaffInduction } from "@/lib/data/induction";
 import { InductionChecklist } from "@/components/staff/induction-checklist";
 import { ChevronRightIcon } from "@/components/icons";
 
+export const metadata = { title: "Staff induction" };
+
 export const dynamic = "force-dynamic";
 
 export default async function StaffInductionPage({ params }: { params: { id: string } }) {

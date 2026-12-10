@@ -7,6 +7,8 @@ import { PageHeader } from "@/components/ui/page-header";
 import { ChevronRightIcon } from "@/components/icons";
 import { Breadcrumb, RiskTag, Tag } from "@/components/health-safety/hs-ui";
 
+export const metadata = { title: "Hazard register" };
+
 export const dynamic = "force-dynamic";
 
 const STATUSES = [

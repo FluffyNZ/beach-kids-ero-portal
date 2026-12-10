@@ -7,6 +7,8 @@ import { fmtWeek, plural } from "@/lib/finance-format";
 import { addDays, formatCurrency, mondayOfDateString, nzTodayDateString } from "@/lib/utils";
 import { reducedHoursLabel } from "@/lib/centre-days";
 
+export const metadata = { title: "Fees" };
+
 export const dynamic = "force-dynamic";
 
 const FILTERS = ["estimated", "ready", "invoiced", "changed", "unlinked", "on_hold"] as const;

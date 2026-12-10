@@ -9,6 +9,8 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Breadcrumb } from "@/components/health-safety/hs-ui";
 import { PlusIcon } from "@/components/icons";
 
+export const metadata = { title: "Accident & illness records" };
+
 export const dynamic = "force-dynamic";
 
 export default async function AccidentIllnessListPage({

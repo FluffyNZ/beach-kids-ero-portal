@@ -5,6 +5,8 @@ import { nzTodayDateString } from "@/lib/utils";
 import { SupplierView } from "@/components/stock-orders/supplier-view";
 import { StockSetupNeeded } from "@/components/stock-orders/setup-needed";
 
+export const metadata = { title: "Supplier stock" };
+
 export const dynamic = "force-dynamic";
 
 // One supplier's list: items first (so a phone opens straight onto them and

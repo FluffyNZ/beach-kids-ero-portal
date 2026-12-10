@@ -5,6 +5,8 @@ import { getEnquiriesWithActivity } from "@/lib/data/email-hub";
 import { getRosterRooms } from "@/lib/data/roster";
 import { getMarketingSchemaSupport } from "@/lib/data/marketing";
 
+export const metadata = { title: "Enquiries" };
+
 export const dynamic = "force-dynamic";
 
 export default async function EnquiriesPage({ searchParams }: { searchParams: { open?: string } }) {

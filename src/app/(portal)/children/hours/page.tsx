@@ -7,6 +7,8 @@ import { PageHeader } from "@/components/ui/page-header";
 import { WeeklyHoursWorkspace, type HoursRow } from "@/components/attendance/weekly-hours-workspace";
 import { addDays, mondayOfDateString, nzTodayDateString } from "@/lib/utils";
 
+export const metadata = { title: "Attendance" };
+
 export const dynamic = "force-dynamic";
 
 /** Attendance → Weekly hours: the weekly review-and-confirm workflow.

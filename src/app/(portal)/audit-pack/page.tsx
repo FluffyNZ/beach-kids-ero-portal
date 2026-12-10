@@ -12,6 +12,8 @@ import {
 } from "@/lib/constants";
 import { formatDate, formatDateTime } from "@/lib/utils";
 
+export const metadata = { title: "Audit Pack" };
+
 export const dynamic = "force-dynamic";
 
 const H2 = "mb-3 text-lg font-semibold text-charcoal";

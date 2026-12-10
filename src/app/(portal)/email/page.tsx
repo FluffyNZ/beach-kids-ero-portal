@@ -8,6 +8,8 @@ import { EMAIL_REMINDER_TEMPLATE_KEY } from "@/lib/constants";
 import { MESSAGE_STATUS } from "@/lib/email-format";
 import { fmtDate, fmtDateTime } from "@/lib/finance-format";
 
+export const metadata = { title: "Email" };
+
 export const dynamic = "force-dynamic";
 
 const KIND_LABEL = { birthday: "Birthday", welcome: "Starting", farewell: "Leaving" } as const;

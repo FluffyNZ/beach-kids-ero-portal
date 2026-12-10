@@ -6,6 +6,8 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { getMarketingIdeas } from "@/lib/data/marketing";
 import { IDEA_GROUPS } from "@/lib/marketing/ideas";
 
+export const metadata = { title: "Marketing ideas" };
+
 export const dynamic = "force-dynamic";
 
 export default async function MarketingIdeasPage() {

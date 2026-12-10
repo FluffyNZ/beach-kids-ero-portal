@@ -7,6 +7,8 @@ import { ChildrenDirectory, type DirectoryChild } from "@/components/children/ch
 import { childAgeInfo, enrolmentStatus } from "@/lib/child-format";
 import { nzTodayDateString } from "@/lib/utils";
 
+export const metadata = { title: "Children" };
+
 export const dynamic = "force-dynamic";
 
 export default async function ChildrenPage({

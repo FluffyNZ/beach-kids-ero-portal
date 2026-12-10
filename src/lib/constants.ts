@@ -39,7 +39,7 @@ export const NAV_ITEMS = [
   { href: "/stock-orders", label: "Stock Orders", icon: "stock" },
   { href: "/finances/fees", label: "Fees", icon: "fees" },
   { href: "/finances", label: "Finances", icon: "finances" },
-  { href: "/actions", label: "Tasks", icon: "actions" },
+  { href: "/tasks", label: "Tasks", icon: "actions" },
   { href: "/audit-pack", label: "Audit Pack", icon: "pack" },
   { href: "/settings", label: "Settings", icon: "settings" },
 ] as const;
@@ -64,11 +64,12 @@ export const NAV_ITEMS = [
 //     of being dropped from the nav.
 //
 // A few labels intentionally point at an existing page whose current name
-// doesn't match the new label ("Tasks" -> /actions, "Attendance" ->
+// doesn't match the new label ("Attendance" ->
 // /children/hours, "Health & Safety" -> /records) -- see DESIGN_SYSTEM.md
 // for the reasoning behind each of those. ("Rooms" -> /roster used to be
 // one of these too, but Ethan asked for the nav label to just say "Roster"
-// since that's what the page actually is.)
+// since that's what the page actually is. Tasks moved from /actions to
+// /tasks in December 2026; /actions redirects there.)
 
 export type ShellNavStatus = "active" | "soon";
 
@@ -162,7 +163,7 @@ export const NAV_GROUPS: ShellNavGroup[] = [
   {
     label: "Operations",
     items: [
-      { href: "/actions", label: "Tasks", icon: "actions", status: "active" },
+      { href: "/tasks", label: "Tasks", icon: "actions", status: "active" },
       // Fees keeps its pages' original /finances/... addresses (so old links
       // and bookmarks still work); it just has its own place in the sidebar.
       {

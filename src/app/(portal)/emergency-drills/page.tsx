@@ -9,6 +9,8 @@ import { EMERGENCY_DRILL_TYPE_LABEL } from "@/lib/constants";
 import { getDeadlineAlert } from "@/lib/evidence-deadline";
 import { formatDate } from "@/lib/utils";
 
+export const metadata = { title: "Emergency drill register" };
+
 export const dynamic = "force-dynamic";
 
 export default async function EmergencyDrillsPage() {

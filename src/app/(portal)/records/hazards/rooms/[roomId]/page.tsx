@@ -7,6 +7,8 @@ import { HazardRoomCalendar } from "@/components/hazards/hazard-room-calendar";
 import { getRoomColorClasses } from "@/lib/constants";
 import { ChevronRightIcon } from "@/components/icons";
 
+export const metadata = { title: "Room hazard checks" };
+
 export const dynamic = "force-dynamic";
 
 export default async function HazardRoomCalendarPage({

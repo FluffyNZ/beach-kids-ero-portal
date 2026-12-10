@@ -14,6 +14,8 @@ import { HazardList } from "@/components/health-safety/hazard-list";
 import { WeekSignoff } from "@/components/health-safety/week-signoff";
 import { WeekBeingViewed } from "@/components/health-safety/week-being-viewed";
 
+export const metadata = { title: "Weekly hazard chart" };
+
 export const dynamic = "force-dynamic";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

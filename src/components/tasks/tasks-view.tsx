@@ -169,7 +169,7 @@ export function TasksView({
       setForm(null);
       setOpenId(id);
       setNotice({ message: mode === "created" ? "Task added." : "Changes saved." });
-      if (mode === "created" && view === "completed") router.push(`/actions?open=${id}`);
+      if (mode === "created" && view === "completed") router.push(`/tasks?open=${id}`);
     },
     [router, view]
   );
@@ -201,8 +201,8 @@ export function TasksView({
         <nav aria-label="Task views" className="inline-flex rounded-xl border border-charcoal/10 bg-white p-1">
           {(
             [
-              ["open", "Open", openCount, "/actions"],
-              ["completed", "Completed", completed.length, "/actions?view=completed"],
+              ["open", "Open", openCount, "/tasks"],
+              ["completed", "Completed", completed.length, "/tasks?view=completed"],
             ] as const
           ).map(([key, label, count, href]) => (
             <Link

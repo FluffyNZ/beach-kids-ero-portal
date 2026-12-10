@@ -9,6 +9,8 @@ import { AutoPrint } from "@/components/attendance-roll/auto-print";
 import { addDays, addMonths, mondayOfDateString, nzTodayDateString } from "@/lib/utils";
 import { getCentreDays } from "@/lib/data/centre-days";
 
+export const metadata = { title: "Sunblock charts" };
+
 export const dynamic = "force-dynamic";
 
 /** Every Mon–Fri week that overlaps `rangeStart`…`rangeEnd`, each once.

@@ -62,7 +62,7 @@ export function ActionsPanel({
     <div className="flex flex-col gap-3">
       <p className="text-sm text-charcoal/70">
         Follow-ups for this criterion also appear in{" "}
-        <Link href="/actions" className="font-medium text-lilac-700 underline-offset-4 hover:underline">
+        <Link href="/tasks" className="font-medium text-lilac-700 underline-offset-4 hover:underline">
           Tasks
         </Link>
         . Completing one doesn’t change the compliance status above.

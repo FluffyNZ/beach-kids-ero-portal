@@ -12,6 +12,8 @@ import { EarlierCheckPicker } from "@/components/health-safety/earlier-check-pic
 import { Breadcrumb, RoomBadge, SectionHeading, Tag } from "@/components/health-safety/hs-ui";
 import type { HazardCheckSummary } from "@/lib/types";
 
+export const metadata = { title: "Daily checks" };
+
 export const dynamic = "force-dynamic";
 
 export default async function DailyChecksPage() {

@@ -5,6 +5,8 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Breadcrumb } from "@/components/health-safety/hs-ui";
 import { DailyCheck } from "@/components/health-safety/daily-check";
 
+export const metadata = { title: "Daily hazard check" };
+
 export const dynamic = "force-dynamic";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

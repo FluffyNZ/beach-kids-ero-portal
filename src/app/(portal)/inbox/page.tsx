@@ -9,6 +9,8 @@ import { ExternalLinkIcon } from "@/components/icons";
 import { gmailInboxUrl, inboxFullTime, inboxTime, type InboxFilter } from "@/lib/inbox/view";
 import { cn } from "@/lib/utils";
 
+export const metadata = { title: "Business Inbox" };
+
 export const dynamic = "force-dynamic";
 
 // Business Inbox: the shared view of the connected Beach Kids mailbox,
