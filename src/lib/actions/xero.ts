@@ -2,8 +2,9 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
-import { ensureValidXeroAccessToken } from "@/lib/data/xero";
-import { getXeroReceivedPayments } from "@/lib/xero/client";
+import { ensureValidXeroAccessToken, ensureValidXeroToken } from "@/lib/data/xero";
+import { getCurrentProfile } from "@/lib/data/profiles";
+import { getXeroReceivedPayments, getXeroTenants } from "@/lib/xero/client";
 import { getInvoicesList } from "@/lib/data/invoices";
 import type { Invoice, XeroReceivedPayment, XeroSyncResult } from "@/lib/types";
 
@@ -23,6 +24,25 @@ export async function disconnectXero() {
     .eq("id", true);
   if (error) throw new Error(`Could not disconnect Xero: ${error.message}`);
   revalidatePath("/finances/xero");
+}
+
+/** Choose which connected Xero organisation Earlydesk reads from. The
+ * bank account is cleared, because accounts belong to one organisation. */
+export async function selectXeroOrganisation(tenantId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const profile = await getCurrentProfile();
+  if (profile?.role !== "admin") return { ok: false, error: "Only an admin can change the Xero organisation." };
+  const token = await ensureValidXeroToken();
+  if (!token) return { ok: false, error: "Xero isn't connected — connect it first." };
+  const org = (await getXeroTenants(token.accessToken)).find((t) => t.tenantId === tenantId);
+  if (!org) return { ok: false, error: "That organisation isn't connected to Earlydesk in Xero." };
+  const supabase = createClient();
+  const { error } = await (supabase.from("xero_connection") as any)
+    .update({ tenant_id: org.tenantId, tenant_name: org.tenantName, bank_account_id: null, bank_account_name: null })
+    .eq("id", true);
+  if (error) return { ok: false, error: `Could not save the organisation: ${error.message}` };
+  revalidatePath("/finances/xero");
+  revalidatePath("/finances/payments");
+  return { ok: true };
 }
 
 export async function selectXeroBankAccount(accountId: string, accountName: string) {

@@ -745,6 +745,7 @@ export type FamilyStatement = {
 
 export type XeroConnectionStatus = {
   connected: boolean;
+  tenantId?: string | null;
   tenantName: string | null;
   bankAccountId: string | null;
   bankAccountName: string | null;

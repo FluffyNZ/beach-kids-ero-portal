@@ -215,8 +215,11 @@ export async function syncFeePayments(): Promise<FeeResult<{ summary: SyncSummar
     return { ok: true, summary };
   } catch (e: any) {
     const status = e?.status;
+    const text = String(e?.message ?? e);
     const message =
-      status === 401 || status === 403
+      /invalid_grant|refresh token not found|didn't return a valid token \(400\)/i.test(text)
+        ? "Xero has ended Earlydesk's connection (it does this when a connection isn't used for 60 days). Reconnect in Finance → Connections: Disconnect, then Connect to Xero and choose the bank account again."
+        : status === 401 || status === 403
         ? "Xero refused the request — reconnect Xero in Finance → Connections and try again."
         : status === 429
           ? "Xero's rate limit was reached — wait a minute and sync again."

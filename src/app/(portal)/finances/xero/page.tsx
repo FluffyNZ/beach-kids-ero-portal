@@ -4,14 +4,27 @@ import { StatusPill } from "@/components/ui/status-pill";
 import { XeroBankAccountPicker } from "@/components/finances/xero-bank-account-picker";
 import Link from "next/link";
 import { XeroDisconnectButton } from "@/components/finances/xero-disconnect-button";
-import { getXeroConnectionStatus, listXeroBankAccountOptions } from "@/lib/data/xero";
+import { getXeroConnectionStatus, listXeroBankAccountOptions, listXeroOrganisations } from "@/lib/data/xero";
+import { XeroOrganisationPicker } from "@/components/finances/xero-organisation-picker";
 import { getEmailSendingStatus } from "@/lib/data/finance-hub";
 import { fmtDateTime } from "@/lib/finance-format";
 
 export const dynamic = "force-dynamic";
 
-export default async function ConnectionsPage({ searchParams }: { searchParams: { error?: string } }) {
+export default async function ConnectionsPage({ searchParams }: { searchParams: { error?: string; change?: string } }) {
   const status = await getXeroConnectionStatus();
+  // A Xero login can connect several organisations: list them so the right
+  // one is chosen explicitly (and can be changed).
+  let orgs: { tenantId: string; tenantName: string }[] = [];
+  let orgError: string | null = null;
+  if (status.connected) {
+    try {
+      orgs = await listXeroOrganisations();
+    } catch (err) {
+      orgError = err instanceof Error ? err.message : "Could not read your Xero organisations.";
+    }
+  }
+  const choosingOrg = status.connected && (!status.tenantId || searchParams.change === "org");
   const email = getEmailSendingStatus();
 
   return (
@@ -26,8 +39,8 @@ export default async function ConnectionsPage({ searchParams }: { searchParams: 
         title="Xero (read-only)"
         description="Earlydesk reads transactions from one Xero bank account when you sync. It isn't a live bank feed, and nothing is written back to Xero."
         headerAction={
-          <StatusPill tone={status.connected && status.bankAccountId ? "ready" : status.connected ? "attention" : "neutral"}>
-            {status.connected ? (status.bankAccountId ? "Connected" : "Choose a bank account") : "Not connected"}
+          <StatusPill tone={status.connected && status.tenantId && status.bankAccountId ? "ready" : status.connected ? "attention" : "neutral"}>
+            {status.connected ? (!status.tenantId ? "Choose an organisation" : status.bankAccountId ? "Connected" : "Choose a bank account") : "Not connected"}
           </StatusPill>
         }
         bodyClassName="px-5 pb-5"
@@ -45,7 +58,14 @@ export default async function ConnectionsPage({ searchParams }: { searchParams: 
             <div className="flex flex-wrap items-center justify-between gap-3">
               <dl className="grid grid-cols-[8rem_1fr] gap-x-3 gap-y-1 text-sm">
                 <dt className="text-charcoal/70">Organisation</dt>
-                <dd className="text-charcoal">{status.tenantName ?? "Not recorded"}</dd>
+                <dd className="text-charcoal">
+                  {status.tenantName ?? "Not chosen yet"}
+                  {status.tenantId && orgs.length > 1 && !choosingOrg && (
+                    <Link href="/finances/xero?change=org" className="ml-2 text-xs font-medium text-lilac-700 underline-offset-4 hover:underline">
+                      Change
+                    </Link>
+                  )}
+                </dd>
                 <dt className="text-charcoal/70">Bank account</dt>
                 <dd className="text-charcoal">{status.bankAccountName ?? "Not chosen yet"}</dd>
                 <dt className="text-charcoal/70">Connected</dt>
@@ -53,7 +73,14 @@ export default async function ConnectionsPage({ searchParams }: { searchParams: 
               </dl>
               <XeroDisconnectButton />
             </div>
-            {!status.bankAccountId ? (
+            {orgError && (
+              <p role="alert" className="rounded-xl border border-status-action/40 bg-status-actionBg px-3 py-2 text-sm text-charcoal">
+                {orgError}
+              </p>
+            )}
+            {choosingOrg ? (
+              <XeroOrganisationPicker options={orgs} currentId={status.tenantId ?? null} cancelHref={status.tenantId ? "/finances/xero" : undefined} />
+            ) : !status.bankAccountId ? (
               <BankAccountStep />
             ) : (
               <div className="flex flex-col gap-2 rounded-xl border border-charcoal/10 bg-lilac-50/60 px-4 py-3 text-sm text-charcoal">

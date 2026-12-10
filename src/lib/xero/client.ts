@@ -104,15 +104,21 @@ export async function refreshXeroTokens(refreshToken: string): Promise<XeroToken
   return parseTokenResponse(res);
 }
 
-export async function getXeroTenant(accessToken: string): Promise<{ tenantId: string; tenantName: string } | null> {
+export type XeroOrganisation = { tenantId: string; tenantName: string };
+
+/** Every Xero organisation this app is connected to. A Xero login can
+ * connect several (e.g. Beach Kids Limited and Beach Kids Waihi), so the
+ * one Earlydesk reads from is chosen explicitly — never just the first. */
+export async function getXeroTenants(accessToken: string): Promise<XeroOrganisation[]> {
   const res = await fetch(CONNECTIONS_URL, {
     headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/json" },
   });
-  if (!res.ok) throw new Error(`Could not read your Xero organisation (${res.status}).`);
+  if (!res.ok) throw new Error(`Could not read your Xero organisations (${res.status}).`);
   const connections = await res.json();
-  const first = Array.isArray(connections) ? connections[0] : null;
-  if (!first) return null;
-  return { tenantId: first.tenantId, tenantName: first.tenantName ?? "Your Xero organisation" };
+  return (Array.isArray(connections) ? connections : [])
+    .filter((c: any) => c?.tenantId && (c.tenantType ?? "ORGANISATION") === "ORGANISATION")
+    .map((c: any) => ({ tenantId: c.tenantId, tenantName: c.tenantName ?? "Xero organisation" }))
+    .sort((a: XeroOrganisation, b: XeroOrganisation) => a.tenantName.localeCompare(b.tenantName));
 }
 
 async function xeroApiGet(path: string, accessToken: string, tenantId: string): Promise<any> {

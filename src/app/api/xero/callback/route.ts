@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
-import { exchangeXeroCode, getXeroTenant } from "@/lib/xero/client";
+import { exchangeXeroCode, getXeroTenants } from "@/lib/xero/client";
 
 export const dynamic = "force-dynamic";
 
@@ -37,12 +37,17 @@ export async function GET(request: NextRequest) {
     // Xero's token exchange rejects it.
     const redirectUri = new URL("/api/xero/callback", request.url).toString();
     const tokens = await exchangeXeroCode(code, redirectUri);
-    const tenant = await getXeroTenant(tokens.accessToken);
-    if (!tenant) {
+    const tenants = await getXeroTenants(tokens.accessToken);
+    if (tenants.length === 0) {
       return fail("Connected, but Xero didn't return an organisation to use. Try again.");
     }
 
     const supabase = createClient();
+    // Several organisations connected → keep the one already chosen if it's
+    // still there, otherwise ask (on Connections) rather than guess.
+    const { data: existing } = await supabase.from("xero_connection").select("tenant_id").eq("id", true).maybeSingle();
+    const kept = tenants.find((t) => t.tenantId === (existing as any)?.tenant_id);
+    const tenant = tenants.length === 1 ? tenants[0] : kept ?? null;
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -52,8 +57,8 @@ export async function GET(request: NextRequest) {
         access_token: tokens.accessToken,
         refresh_token: tokens.refreshToken,
         token_expires_at: tokens.expiresAt,
-        tenant_id: tenant.tenantId,
-        tenant_name: tenant.tenantName,
+        tenant_id: tenant?.tenantId ?? null,
+        tenant_name: tenant?.tenantName ?? null,
         // A fresh connection means any previously-chosen bank account is
         // no longer guaranteed to exist/apply — make them re-pick it.
         bank_account_id: null,
