@@ -42,6 +42,8 @@ import {
  * twice-a-minute check asks Gmail again. */
 const SYNC_AFTER_MS = 25_000;
 const UNREAD_COUNT_LIMIT = 100;
+/** How many listed conversations are checked for a really-unread message on each sync. */
+const VERIFY_LIMIT = 30;
 const METADATA_HEADERS = ["From", "To", "Cc", "Subject", "Date", "Delivered-To", "X-Original-To"];
 
 type Profile = Awaited<ReturnType<typeof getCurrentProfile>>;
@@ -207,13 +209,23 @@ export async function syncInbox(row: ConnectionRow, opts: { force?: boolean } = 
         maxResults: UNREAD_COUNT_LIMIT,
       });
       const ids = (list.threads ?? []).map((t) => t.id);
-      const recent: InboxSummaryItem[] = [];
-      for (const id of ids) {
-        if (recent.length >= 3) break;
-        const item = summariseThread(await threadMetadata(token, id), view);
-        if (item && item.unread) recent.push(item);
+      // Gmail's list can include a conversation that has nothing unread in
+      // it any more (its labels are matched across the whole conversation,
+      // and its search index can lag behind). Count only conversations that
+      // really have an unread message in the shared view — the same rule the
+      // list uses to show a conversation as unread — so the number always
+      // matches what people can see. Up to VERIFY_LIMIT are checked; any
+      // beyond that are counted as Gmail reports them.
+      const toCheck = ids.slice(0, VERIFY_LIMIT);
+      const unreadItems: InboxSummaryItem[] = [];
+      for (let i = 0; i < toCheck.length; i += 5) {
+        const batch = await Promise.all(toCheck.slice(i, i + 5).map(async (id) => summariseThread(await threadMetadata(token, id), view)));
+        batch.forEach((item) => {
+          if (item && item.unread) unreadItems.push(item);
+        });
       }
-      return { unreadCount: ids.length, unreadCapped: Boolean(list.nextPageToken), recent };
+      const unchecked = Math.max(0, ids.length - toCheck.length);
+      return { unreadCount: unreadItems.length + unchecked, unreadCapped: Boolean(list.nextPageToken), recent: unreadItems.slice(0, 3) };
     });
     const syncedAt = new Date().toISOString();
     await patchConnection({ summary, last_synced_at: syncedAt, last_error: null, status: "connected" });
