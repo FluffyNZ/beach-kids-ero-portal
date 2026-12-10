@@ -231,10 +231,18 @@ export type ContactInput = {
   email?: string | null;
   call_priority?: number | null;
   is_parent_guardian?: boolean;
+  is_primary_caregiver?: boolean;
   is_emergency_contact?: boolean;
   can_pick_up?: boolean;
   notes?: string | null;
+  /** Postal address (migration 0091). Undefined = leave as it is. */
+  postal_address?: string | null;
 };
+
+/** Before migration 0091 there's no postal_address column. */
+function missingAddressColumn(error: { message?: string; code?: string } | null): boolean {
+  return Boolean(error && (error.code === "42703" || /postal_address/.test(error.message ?? "")));
+}
 
 function contactRow(input: ContactInput): Result<{ row: Record<string, unknown> }> {
   const full_name = String(input.full_name ?? "").replace(/\s+/g, " ").trim();
@@ -256,9 +264,11 @@ function contactRow(input: ContactInput): Result<{ row: Record<string, unknown> 
       email,
       call_priority: p ?? null,
       is_parent_guardian: Boolean(input.is_parent_guardian),
+      is_primary_caregiver: Boolean(input.is_primary_caregiver),
       is_emergency_contact: Boolean(input.is_emergency_contact),
       can_pick_up: Boolean(input.can_pick_up),
       notes: text(input.notes, 500),
+      ...(input.postal_address !== undefined ? { postal_address: text(input.postal_address, 300) } : {}),
     },
   };
 }
@@ -282,31 +292,39 @@ export async function saveContact(childId: string, contactId: string | null, inp
     }
     const row = { ...built.row };
     if (ex.forbidden_access) row.is_emergency_contact = false;
-    const { error } = await (supabase.from("child_contacts") as any).update(row).eq("id", contactId);
+    let addressSkipped = false;
+    let { error } = await (supabase.from("child_contacts") as any).update(row).eq("id", contactId);
+    if (error && "postal_address" in row && missingAddressColumn(error)) {
+      addressSkipped = Boolean(row.postal_address);
+      delete row.postal_address;
+      ({ error } = await (supabase.from("child_contacts") as any).update(row).eq("id", contactId));
+    }
     if (error) return { ok: false, error: `Couldn't save: ${error.message}` };
     if (ex.person_id) {
-      // Keep the shared details the same for every child they're linked to.
-      await (supabase.from("whanau_people") as any)
-        .update({ full_name: row.full_name, phone: row.phone, alt_phone: row.alt_phone, email: row.email })
-        .eq("id", ex.person_id);
-      // (The database trigger does this too.) Only who they are — never
-      // their roles for the other child.
-      await (supabase.from("child_contacts") as any)
-        .update({ full_name: row.full_name, phone: row.phone, alt_phone: row.alt_phone, email: row.email })
-        .eq("person_id", ex.person_id)
-        .neq("id", contactId);
+      // Keep the shared details the same for every child they're linked to:
+      // who they are and how to reach them — never their roles here.
+      const shared: Record<string, unknown> = { full_name: row.full_name, phone: row.phone, alt_phone: row.alt_phone, email: row.email };
+      if ("postal_address" in row) shared.postal_address = row.postal_address;
+      await (supabase.from("whanau_people") as any).update(shared).eq("id", ex.person_id);
+      // (The database trigger does this too.)
+      await (supabase.from("child_contacts") as any).update(shared).eq("person_id", ex.person_id).neq("id", contactId);
     }
     refresh(childId);
+    if (addressSkipped) return { ok: false, error: "Saved, except the postal address — that needs database update 0091 first." };
     return { ok: true, contactId };
   }
 
-  const { data: created, error } = await supabase
-    .from("child_contacts")
-    .insert({ ...built.row, child_id: childId, is_primary_caregiver: false, conditional_access: false, forbidden_access: false, created_by: userId } as any)
-    .select("id")
-    .single();
+  const insertRow: Record<string, unknown> = { ...built.row, child_id: childId, conditional_access: false, forbidden_access: false, created_by: userId };
+  let addressSkipped = false;
+  let { data: created, error } = await supabase.from("child_contacts").insert(insertRow as any).select("id").single();
+  if (error && "postal_address" in insertRow && missingAddressColumn(error)) {
+    addressSkipped = Boolean(insertRow.postal_address);
+    delete insertRow.postal_address;
+    ({ data: created, error } = await supabase.from("child_contacts").insert(insertRow as any).select("id").single());
+  }
   if (error || !created) return { ok: false, error: `Couldn't add the contact: ${error?.message ?? "unknown error"}` };
   refresh(childId);
+  if (addressSkipped) return { ok: false, error: "Added, except the postal address — that needs database update 0091 first." };
   return { ok: true, contactId: created.id };
 }
 
@@ -328,7 +346,7 @@ export async function linkFamilyContact(childId: string, sourceContactId: string
   if (!(await childExists(childId))) return { ok: false, error: "Child not found." };
   const supabase = createClient();
   const { userId } = await who();
-  const { data: src } = await supabase.from("child_contacts").select("id, child_id, full_name, relationship, phone, alt_phone, email, person_id, forbidden_access").eq("id", sourceContactId).maybeSingle();
+  const { data: src } = await supabase.from("child_contacts").select("*").eq("id", sourceContactId).maybeSingle();
   const s = src as any;
   if (!s || s.child_id === childId) return { ok: false, error: "That contact wasn't found." };
   if (s.forbidden_access) return { ok: false, error: "That person is marked “no access” for the sibling, so they can't be linked." };
@@ -337,7 +355,7 @@ export async function linkFamilyContact(childId: string, sourceContactId: string
   if (!personId) {
     const { data: person, error } = await supabase
       .from("whanau_people")
-      .insert({ full_name: s.full_name, phone: s.phone, alt_phone: s.alt_phone, email: s.email, created_by: userId } as any)
+      .insert({ full_name: s.full_name, phone: s.phone, alt_phone: s.alt_phone, email: s.email, ...(s.postal_address !== undefined ? { postal_address: s.postal_address } : {}), created_by: userId } as any)
       .select("id")
       .single();
     if (error || !person) return { ok: false, error: `Couldn't link: ${error?.message ?? "unknown error"}` };
@@ -357,6 +375,7 @@ export async function linkFamilyContact(childId: string, sourceContactId: string
       phone: s.phone,
       alt_phone: s.alt_phone,
       email: s.email,
+      ...(s.postal_address !== undefined ? { postal_address: s.postal_address } : {}),
       // Nothing is authorised for this child until someone says so.
       is_parent_guardian: false,
       is_primary_caregiver: false,

@@ -8,7 +8,7 @@ import type { LinkableContact } from "@/lib/data/child-records";
 import { Field, Notice, RecordSection, Toggle } from "./shared";
 import { cn } from "@/lib/utils";
 
-const EMPTY: ContactInput = { full_name: "", relationship: "", phone: "", alt_phone: "", email: "", call_priority: null, is_parent_guardian: false, is_emergency_contact: false, can_pick_up: false, notes: "" };
+const EMPTY: ContactInput = { full_name: "", relationship: "", phone: "", alt_phone: "", email: "", postal_address: "", call_priority: null, is_parent_guardian: false, is_primary_caregiver: false, is_emergency_contact: false, can_pick_up: false, notes: "" };
 
 function inputFrom(c: ContactRow): ContactInput {
   return {
@@ -17,8 +17,10 @@ function inputFrom(c: ContactRow): ContactInput {
     phone: c.phone ?? "",
     alt_phone: c.alt_phone ?? "",
     email: c.email ?? "",
+    postal_address: c.postal_address ?? "",
     call_priority: c.call_priority,
     is_parent_guardian: c.is_parent_guardian,
+    is_primary_caregiver: c.is_primary_caregiver,
     is_emergency_contact: c.is_emergency_contact,
     can_pick_up: c.can_pick_up,
     notes: c.notes ?? "",
@@ -44,7 +46,7 @@ function ContactForm({ idPrefix, initial, forbidden, onSave, onCancel, pending, 
         <Field label="Relationship to the child" htmlFor={`${idPrefix}-rel`}>
           <input id={`${idPrefix}-rel`} name="relationship" className="input" list="relationship-options" value={f.relationship ?? ""} onChange={(e) => set("relationship", e.target.value)} placeholder="e.g. Mum, Nana, Uncle" />
         </Field>
-        <Field label="Phone" htmlFor={`${idPrefix}-phone`}>
+        <Field label="Mobile" htmlFor={`${idPrefix}-phone`}>
           <input id={`${idPrefix}-phone`} name="phone" type="tel" className="input" value={f.phone ?? ""} onChange={(e) => set("phone", e.target.value)} />
         </Field>
         <Field label="Email (optional)" htmlFor={`${idPrefix}-email`}>
@@ -53,13 +55,18 @@ function ContactForm({ idPrefix, initial, forbidden, onSave, onCancel, pending, 
         <Field label="Call priority" htmlFor={`${idPrefix}-priority`} hint="1 = call first. Leave blank if it doesn't matter.">
           <input id={`${idPrefix}-priority`} name="call_priority" type="number" min={1} max={20} className="input" value={f.call_priority ?? ""} onChange={(e) => set("call_priority", e.target.value === "" ? null : Number(e.target.value))} />
         </Field>
-        <Field label="Other phone (optional)" htmlFor={`${idPrefix}-alt`}>
+        <Field label="Daytime phone (optional)" htmlFor={`${idPrefix}-alt`}>
           <input id={`${idPrefix}-alt`} name="alt_phone" type="tel" className="input" value={f.alt_phone ?? ""} onChange={(e) => set("alt_phone", e.target.value)} />
         </Field>
+        <Field label="Postal address (optional)" htmlFor={`${idPrefix}-address`} className="sm:col-span-2">
+          <input id={`${idPrefix}-address`} name="postal_address" className="input" value={f.postal_address ?? ""} onChange={(e) => set("postal_address", e.target.value)} autoComplete="off" />
+        </Field>
       </div>
+      <p className="-mt-1 text-xs text-charcoal/60">Recording an email here doesn&apos;t add this person to invoices, newsletters or any other emails.</p>
       <fieldset className="flex flex-col gap-2">
         <legend className="label">For this child only</legend>
         <Toggle id={`${idPrefix}-guardian`} label="Parent or legal guardian" checked={Boolean(f.is_parent_guardian)} onChange={(x) => set("is_parent_guardian", x)} />
+        <Toggle id={`${idPrefix}-primary`} label="Primary caregiver" checked={Boolean(f.is_primary_caregiver)} onChange={(x) => set("is_primary_caregiver", x)} />
         <Toggle id={`${idPrefix}-emergency`} label="Emergency contact" disabled={forbidden} checked={Boolean(f.is_emergency_contact)} onChange={(x) => set("is_emergency_contact", x)} />
         <Toggle
           id={`${idPrefix}-collect`}
@@ -88,6 +95,7 @@ function ContactForm({ idPrefix, initial, forbidden, onSave, onCancel, pending, 
 function Roles({ c, p }: { c: ContactRow; p: PickupEntry | undefined }) {
   const chips: Array<{ text: string; tone: string }> = [];
   if (c.is_parent_guardian) chips.push({ text: "Parent / guardian", tone: "bg-lilac-100" });
+  if (c.is_primary_caregiver) chips.push({ text: "Primary caregiver", tone: "bg-lilac-100" });
   if (c.is_emergency_contact) chips.push({ text: "Emergency contact", tone: "bg-lilac-100" });
   if (p?.cleared) chips.push({ text: "Cleared to collect", tone: "bg-status-readyBg" });
   if (p?.conflict) chips.push({ text: "Restricted — not cleared to collect", tone: "bg-status-actionBg" });
@@ -174,10 +182,25 @@ export function ContactsSection({
                         {c.relationship && <span className="font-normal text-charcoal/70"> · {c.relationship}</span>}
                         {c.person_id && <span className="ml-1.5 text-xs font-normal text-charcoal/60">(shared with a sibling)</span>}
                       </p>
-                      <p className="text-sm text-charcoal/80">
-                        {c.phone ? <a href={`tel:${c.phone.replace(/[^\d+]/g, "")}`} className="underline-offset-4 hover:underline">{c.phone}</a> : "No phone"}
-                        {c.email && <> · {c.email}</>}
-                      </p>
+                      <dl className="mt-0.5 grid grid-cols-[5.5rem_1fr] gap-x-2 gap-y-0.5 text-sm text-charcoal/80" data-contact-details>
+                        <dt className="text-charcoal/60">Mobile</dt>
+                        <dd data-field="mobile">{c.phone ? <a href={`tel:${c.phone.replace(/[^\d+]/g, "")}`} className="underline-offset-4 hover:underline">{c.phone}</a> : <span className="text-charcoal/60">Not recorded</span>}</dd>
+                        {c.alt_phone && (
+                          <>
+                            <dt className="text-charcoal/60">Daytime</dt>
+                            <dd data-field="daytime"><a href={`tel:${c.alt_phone.replace(/[^\d+]/g, "")}`} className="underline-offset-4 hover:underline">{c.alt_phone}</a></dd>
+                          </>
+                        )}
+                        <dt className="text-charcoal/60">Email</dt>
+                        <dd data-field="email" className="break-all">{c.email ? <a href={`mailto:${c.email}`} className="underline-offset-4 hover:underline">{c.email}</a> : <span className="text-charcoal/60">Not recorded</span>}</dd>
+                        {c.postal_address && (
+                          <>
+                            <dt className="text-charcoal/60">Address</dt>
+                            <dd data-field="address">{c.postal_address}</dd>
+                          </>
+                        )}
+                      </dl>
+                      {c.notes && <p className="mt-1 text-xs text-charcoal/70" data-field="notes">{c.notes}</p>}
                       <Roles c={c} p={p} />
                       {p?.conflict && p.restriction && <p className="mt-1 text-xs font-medium text-status-action">Restriction: {p.restriction.staff_instructions}</p>}
                     </div>

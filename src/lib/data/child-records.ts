@@ -24,8 +24,9 @@ import {
 // for restrictions are only loaded for admins, and only on the record
 // screen (never for lists, the pickup board or printouts).
 
-const CONTACT_COLUMNS =
-  "id, child_id, full_name, relationship, phone, alt_phone, email, call_priority, is_parent_guardian, is_primary_caregiver, is_emergency_contact, can_pick_up, conditional_access, forbidden_access, notes, person_id";
+// "*" so the postal address (migration 0091) is included once it exists,
+// without breaking the record before that update is applied.
+const CONTACT_COLUMNS = "*";
 
 export type RestrictionPrivate = { background_notes: string | null; document_name: string | null; has_document: boolean };
 

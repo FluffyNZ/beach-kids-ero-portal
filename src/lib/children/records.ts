@@ -104,6 +104,8 @@ export type ContactRow = {
   forbidden_access: boolean;
   notes: string | null;
   person_id: string | null;
+  /** Migration 0091 — undefined until that update is applied. */
+  postal_address?: string | null;
 };
 
 export type RestrictionKind = "must_not_collect" | "no_contact_or_collection" | "conditional_only";
