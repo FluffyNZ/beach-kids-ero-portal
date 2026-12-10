@@ -1,4 +1,5 @@
 import { QuickCreateMenu } from "@/components/dashboard/quick-create-menu";
+import { QuickTaskButton } from "@/components/home/quick-task-button";
 
 export function DashboardHeader({
   greeting,
@@ -22,7 +23,10 @@ export function DashboardHeader({
           </span>
         </p>
       </div>
-      <QuickCreateMenu />
+      <div className="flex items-center gap-2">
+        <QuickTaskButton />
+        <QuickCreateMenu />
+      </div>
     </header>
   );
 }

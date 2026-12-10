@@ -34,7 +34,7 @@ function revalidateTasks(criterionCode: string | null) {
   revalidatePath("/audit-pack");
 }
 
-type FoundTask = { id: string; criterion_id: string; status: string; description: string; code: string | null };
+type FoundTask = { id: string; criterion_id: string | null; status: string; description: string; code: string | null };
 
 /** The action plus its criterion code, or null if it no longer exists. */
 async function findTask(actionId: string): Promise<FoundTask | null> {
@@ -45,6 +45,8 @@ async function findTask(actionId: string): Promise<FoundTask | null> {
     .eq("id", actionId)
     .maybeSingle();
   if (error || !action) return null;
+  // Quick tasks (0086) have no criterion.
+  if (!(action as any).criterion_id) return { ...(action as any), criterion_id: null, code: null };
   const { data: criterion } = await supabase
     .from("ero_criteria")
     .select("code")

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { PageHeader } from "@/components/ui/page-header";
@@ -11,20 +11,27 @@ import { DUE_GROUP_LABEL, groupOpenTasks, sortCompletedTasks, taskTitle } from "
 import { TaskListRow } from "./task-list";
 import { TaskDetail, type TaskChange } from "./task-detail";
 import { TaskForm } from "./task-form";
-import type { CriterionOption, TaskRow, TaskView } from "@/lib/tasks/types";
+import { QuickCapture } from "./quick-capture";
+import { TaskInbox } from "./task-inbox";
+import { QuickTaskDetail, type QuickChange } from "./quick-task-detail";
+import { completeAction, reopenAction } from "@/lib/actions/actions";
+import { inboxTasks, organisedTasks } from "@/lib/tasks/quick";
+import type { CriterionOption, TaskOrganiseOptions, TaskRow, TaskView } from "@/lib/tasks/types";
 
-type Notice = { message: string; criterionCode?: string | null };
+type Notice = { message: string; criterionCode?: string | null; undo?: TaskRow; tone?: "error" };
 
 export function TasksView({
-  tasks,
+  tasks: serverTasks,
   loadError,
   criterionOptions,
   todayNz,
   view,
   initialOpenId,
   initialAdd,
+  organiseOptions,
 }: {
   tasks: TaskRow[];
+  organiseOptions: TaskOrganiseOptions;
   loadError: string | null;
   criterionOptions: CriterionOption[];
   todayNz: string;
@@ -36,10 +43,29 @@ export function TasksView({
   const [openId, setOpenId] = useState<string | null>(initialOpenId);
   const [form, setForm] = useState<{ task: TaskRow | null } | null>(initialAdd ? { task: null } : null);
   const [notice, setNotice] = useState<Notice | null>(null);
+  // Changes made on this screen show straight away; the next refresh from the server replaces them.
+  const [overrides, setOverrides] = useState<Record<string, TaskRow | null>>({});
+  const [pending, setPending] = useState<Set<string>>(new Set());
+  useEffect(() => setOverrides({}), [serverTasks]);
+  const tasks = useMemo(() => {
+    const seen = new Set<string>();
+    const list: TaskRow[] = [];
+    for (const t of serverTasks) {
+      seen.add(t.id);
+      const o = overrides[t.id];
+      if (o === null) continue;
+      list.push(o ?? t);
+    }
+    for (const [id, o] of Object.entries(overrides)) if (o && !seen.has(id)) list.unshift(o);
+    return list;
+  }, [serverTasks, overrides]);
+  const put = useCallback((t: TaskRow | null, id?: string) => setOverrides((o) => ({ ...o, [id ?? t!.id]: t })), []);
 
-  const openGroups = useMemo(() => groupOpenTasks(tasks, todayNz), [tasks, todayNz]);
+  const inbox = useMemo(() => inboxTasks(tasks), [tasks]);
+  const openGroups = useMemo(() => groupOpenTasks(organisedTasks(tasks), todayNz), [tasks, todayNz]);
   const completed = useMemo(() => sortCompletedTasks(tasks), [tasks]);
-  const openCount = openGroups.reduce((n, g) => n + g.tasks.length, 0);
+  const openCount = openGroups.reduce((n, g) => n + g.tasks.length, 0) + inbox.length;
+  const organisedCount = openCount - inbox.length;
   const overdueCount = openGroups.find((g) => g.group === "overdue")?.tasks.length ?? 0;
   const owners = useMemo(
     () => Array.from(new Set(tasks.map((t) => t.owner).filter((o): o is string => Boolean(o)))).sort(),
@@ -65,6 +91,74 @@ export function TasksView({
     }
   }, []);
 
+  const onQuickChanged = useCallback(
+    (task: TaskRow, change: QuickChange) => {
+      const title = `“${taskTitle(task.description)}”`;
+      if (change === "deleted") {
+        put(null, task.id);
+        setOpenId(null);
+        setNotice({ message: `${title} was removed.` });
+        return;
+      }
+      if (change === "completed") put({ ...task, status: "completed", completionDate: todayNz });
+      else if (change === "reopened") put({ ...task, status: "open", completionDate: null });
+      else put(task);
+      if (change === "completed") setNotice({ message: `${title} is complete.`, undo: task });
+      else if (change === "moved") setNotice({ message: `${title} moved out of the Inbox. It’s still open in the task list.` });
+      else if (change === "reopened") setNotice({ message: `${title} is open again.` });
+    },
+    [put, todayNz]
+  );
+
+  // Ticking a task off straight from the Inbox, with Undo.
+  const toggleFromInbox = useCallback(
+    async (task: TaskRow) => {
+      const title = `“${taskTitle(task.description)}”`;
+      setPending((p) => new Set(p).add(task.id));
+      put({ ...task, status: "completed", completionDate: todayNz });
+      try {
+        const res = await completeAction(task.id);
+        if (!res.success) {
+          put(task);
+          setNotice({ message: res.error, tone: "error" });
+          return;
+        }
+        setNotice({ message: `${title} is complete.`, undo: task });
+        router.refresh();
+      } catch {
+        put(task);
+        setNotice({ message: "That didn’t save — check your connection and try again.", tone: "error" });
+      } finally {
+        setPending((p) => {
+          const n = new Set(p);
+          n.delete(task.id);
+          return n;
+        });
+      }
+    },
+    [put, router, todayNz]
+  );
+
+  const undo = useCallback(
+    async (task: TaskRow) => {
+      setNotice(null);
+      put({ ...task, status: "open", completionDate: null });
+      try {
+        const res = await reopenAction(task.id);
+        if (!res.success) {
+          put({ ...task, status: "completed" });
+          setNotice({ message: res.error, tone: "error" });
+          return;
+        }
+        setNotice({ message: `“${taskTitle(task.description)}” is back${task.inInbox ? " in the Inbox" : " on the list"}.` });
+        router.refresh();
+      } catch {
+        setNotice({ message: "Undo didn’t save — check your connection and try again.", tone: "error", undo: task });
+      }
+    },
+    [put, router]
+  );
+
   const onEdit = useCallback((task: TaskRow) => {
     setOpenId(null);
     setForm({ task });
@@ -84,13 +178,23 @@ export function TasksView({
     <div className="mx-auto flex max-w-4xl flex-col gap-5">
       <PageHeader
         title="Tasks"
-        description="ERO follow-ups only — each task is linked to the criterion it was raised against."
+        description="Jot it down now, organise it later. ERO follow-ups stay linked to their criterion."
         actions={
-          <button type="button" className="btn-primary" onClick={() => setForm({ task: null })}>
+          // On phones the capture box comes first; this button moves below the lists.
+          <button type="button" className="btn-secondary hidden sm:inline-flex" onClick={() => setForm({ task: null })}>
             <PlusIcon className="h-4 w-4" />
             Add ERO follow-up
           </button>
         }
+      />
+
+      <QuickCapture
+        autoFocus={!initialOpenId && !initialAdd}
+        onSaved={(t) => {
+          put(t);
+          setNotice(null);
+          router.refresh();
+        }}
       />
 
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -122,9 +226,18 @@ export function TasksView({
       </div>
 
       {notice && (
-        <div role="status" className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-lilac-200 bg-lilac-50 px-4 py-3 text-sm text-charcoal">
+        <div
+          role={notice.tone === "error" ? "alert" : "status"}
+          className={cn("flex flex-wrap items-start justify-between gap-3 rounded-xl px-4 py-3 text-sm text-charcoal", notice.tone === "error" ? "bg-status-actionBg" : "border border-lilac-200 bg-lilac-50")}
+          data-task-notice
+        >
           <p className="min-w-0 flex-1">{notice.message}</p>
           <div className="flex items-center gap-3">
+            {notice.undo && (
+              <button type="button" className="font-semibold text-lilac-700 underline-offset-4 hover:underline" onClick={() => undo(notice.undo!)} data-undo>
+                Undo
+              </button>
+            )}
             {notice.criterionCode && (
               <Link href={`/checklist/${notice.criterionCode}`} className="font-medium text-lilac-700 underline-offset-4 hover:underline">
                 Go to {notice.criterionCode}
@@ -142,14 +255,16 @@ export function TasksView({
           {loadError}
         </div>
       ) : view === "open" ? (
-        openCount === 0 ? (
+        <>
+        <TaskInbox tasks={inbox} onOpen={setOpenId} onToggleComplete={toggleFromInbox} pendingIds={pending} />
+        {organisedCount === 0 ? (
           <div className="card">
             <EmptyState
               tone="positive"
-              title="No open tasks"
+              title={inbox.length ? "Nothing else open" : "No open tasks"}
               description={
                 <>
-                  Follow-ups are raised against an ERO criterion. Use <strong className="font-medium">Add ERO follow-up</strong>, or add one
+                  Tasks you move out of the Inbox, and ERO follow-ups, are listed here. Add a follow-up with <strong className="font-medium">Add ERO follow-up</strong>, or
                   from any criterion in the <Link href="/checklist" className="font-medium text-lilac-700 underline-offset-4 hover:underline">ERO Checklist</Link>.
                 </>
               }
@@ -176,7 +291,8 @@ export function TasksView({
               </section>
             ))}
           </div>
-        )
+        )}
+        </>
       ) : completed.length === 0 ? (
         <div className="card">
           <EmptyState title="No completed tasks yet" description="Tasks you mark complete are kept here as a record." />
@@ -191,17 +307,18 @@ export function TasksView({
         </section>
       )}
 
-      {!loadError && !(view === "open" && openCount === 0) && (
-      <p className="text-sm text-charcoal/70">
-        Every task here is a follow-up on an ERO criterion. You can also add one from the criterion itself in the{" "}
-        <Link href="/checklist" className="font-medium text-lilac-700 underline-offset-4 hover:underline">
-          ERO Checklist
-        </Link>
-        .
-      </p>
-      )}
+      <button type="button" className="btn-secondary self-start sm:hidden" onClick={() => setForm({ task: null })}>
+        <PlusIcon className="h-4 w-4" />
+        Add ERO follow-up
+      </button>
 
-      <TaskDetail task={selected} todayNz={todayNz} onClose={closeDetail} onEdit={onEdit} onChanged={onChanged} context="tasks" />
+      <p className="text-sm text-charcoal/70" data-task-visibility>
+        Tasks and their photos can be seen by everyone with an Earlydesk login ({organiseOptions.viewerCount}{" "}
+        {organiseOptions.viewerCount === 1 ? "person" : "people"}). Task photos stay in Tasks — they never appear in Marketing.
+      </p>
+
+      <TaskDetail task={selected?.criterion ? selected : null} todayNz={todayNz} onClose={closeDetail} onEdit={onEdit} onChanged={onChanged} context="tasks" />
+      <QuickTaskDetail task={selected && !selected.criterion ? selected : null} todayNz={todayNz} options={organiseOptions} onClose={closeDetail} onChanged={onQuickChanged} />
       <TaskForm
         open={form !== null}
         onClose={closeForm}

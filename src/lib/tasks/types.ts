@@ -1,10 +1,11 @@
 import type { ActionPriority, ActionStatusValue } from "@/lib/supabase/database.types";
 
 /**
- * A task as Earlydesk shows it. Every task today is a row in the `actions`
- * table — a follow-up raised against an ERO criterion — so the Tasks page
- * and the criterion page read exactly the same record and always agree.
- * (There is no separate general-task table; criterion_id is required.)
+ * A task as Earlydesk shows it. Every task is a row in the `actions` table,
+ * so the Tasks page and the criterion page read exactly the same record and
+ * always agree. Most are follow-ups raised against an ERO criterion; quick
+ * tasks (migration 0086) are captured from the Inbox box and have no
+ * criterion.
  */
 export type TaskRow = {
   id: string;
@@ -23,6 +24,33 @@ export type TaskRow = {
   /** From the activity log: who marked it complete most recently, if known. */
   completedByName: string | null;
   criterion: TaskCriterion | null;
+  /** Migration 0086 — quick tasks and the Inbox. All optional/empty for ERO follow-ups. */
+  inInbox: boolean;
+  /** "quick" when captured from the "What needs doing?" box. */
+  source: "quick" | null;
+  notes: string | null;
+  assignedStaffId: string | null;
+  roomId: string | null;
+  roomName: string | null;
+  area: string | null;
+  photos: TaskPhoto[];
+};
+
+/** A photo on a task. Links go through Earlydesk, which checks the reader can see the task. */
+export type TaskPhoto = {
+  id: string;
+  url: string;
+  thumbUrl: string;
+  capturedAt: string | null;
+  createdAt: string;
+};
+
+/** Choices when organising a task. */
+export type TaskOrganiseOptions = {
+  staff: { id: string; name: string }[];
+  rooms: { id: string; name: string }[];
+  /** Everyone with an Earlydesk login can see every task (same as today). */
+  viewerCount: number;
 };
 
 export type TaskCriterion = {

@@ -366,7 +366,7 @@ export async function getAttentionItems(overview: TodayOverview): Promise<Attent
       when,
       urgency,
       actionLabel: "Open task",
-      href: criterion ? `/checklist/${criterion.code}` : "/actions",
+      href: criterion ? `/checklist/${criterion.code}` : `/actions?open=${a.id}`,
       sortKey: 10 + days,
     });
   });

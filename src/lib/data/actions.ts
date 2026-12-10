@@ -3,7 +3,8 @@ import { createClient } from "@/lib/supabase/server";
 import type { ActionItem } from "@/lib/types";
 import type { ActionPriority, ActionStatusValue } from "@/lib/supabase/database.types";
 import { getProfilesMap } from "./profiles";
-import type { CriterionOption, TaskCriterion, TaskRow } from "@/lib/tasks/types";
+import type { CriterionOption, TaskCriterion, TaskOrganiseOptions, TaskPhoto, TaskRow } from "@/lib/tasks/types";
+import { taskPhotoUrl } from "@/lib/tasks/quick";
 
 export async function getActionsForCriterion(criterionId: string): Promise<ActionItem[]> {
   const supabase = createClient();
@@ -123,8 +124,12 @@ async function buildTaskRows(rows: any[]): Promise<TaskRow[]> {
   const criterionIds = Array.from(new Set(rows.map((r) => r.criterion_id)));
   const actionIds = rows.map((r) => r.id);
 
-  const [{ data: criteria }, { data: log }, profiles] = await Promise.all([
-    supabase.from("ero_criteria").select("id, code, title, section_id").in("id", criterionIds),
+  const staffIds = Array.from(new Set(rows.map((r) => r.assigned_staff_id).filter(Boolean)));
+  const roomIds = Array.from(new Set(rows.map((r) => r.room_id).filter(Boolean)));
+  const [{ data: criteria }, { data: log }, profiles, photoRes, staffRes, roomRes] = await Promise.all([
+    criterionIds.filter(Boolean).length
+      ? supabase.from("ero_criteria").select("id, code, title, section_id").in("id", criterionIds.filter(Boolean))
+      : Promise.resolve({ data: [] as any[] }),
     supabase
       .from("activity_log")
       .select("entity_id, event_type, performed_by, created_at")
@@ -132,7 +137,18 @@ async function buildTaskRows(rows: any[]): Promise<TaskRow[]> {
       .in("entity_id", actionIds)
       .order("created_at", { ascending: true }),
     getProfilesMap(),
+    // Photos (0086) — before that migration there are none.
+    supabase.from("action_photos").select("id, action_id, captured_at, created_at").in("action_id", actionIds).order("created_at", { ascending: true }),
+    staffIds.length ? supabase.from("staff").select("id, full_name").in("id", staffIds) : Promise.resolve({ data: [] as any[] }),
+    roomIds.length ? supabase.from("roster_rooms").select("id, name").in("id", roomIds) : Promise.resolve({ data: [] as any[] }),
   ]);
+  const photosByAction = new Map<string, TaskPhoto[]>();
+  ((photoRes as any).error ? [] : ((photoRes as any).data ?? [])).forEach((p: any) => {
+    const photo: TaskPhoto = { id: p.id, url: taskPhotoUrl(p.id), thumbUrl: taskPhotoUrl(p.id, true), capturedAt: p.captured_at ?? null, createdAt: p.created_at };
+    photosByAction.set(p.action_id, [...(photosByAction.get(p.action_id) ?? []), photo]);
+  });
+  const staffName = new Map<string, string>((((staffRes as any).data ?? []) as any[]).map((x) => [x.id, x.full_name]));
+  const roomName = new Map<string, string>((((roomRes as any).data ?? []) as any[]).map((x) => [x.id, x.name]));
 
   const sectionIds = Array.from(new Set((criteria ?? []).map((c: any) => c.section_id)));
   const { data: sections } = sectionIds.length
@@ -158,7 +174,7 @@ async function buildTaskRows(rows: any[]): Promise<TaskRow[]> {
   return rows.map((r) => ({
     id: r.id,
     description: r.description ?? "",
-    owner: r.responsible_person?.trim() ? r.responsible_person.trim() : null,
+    owner: (r.assigned_staff_id && staffName.get(r.assigned_staff_id)) || (r.responsible_person?.trim() ? r.responsible_person.trim() : null),
     dueDate: r.due_date ?? null,
     priority: r.priority,
     status: r.status,
@@ -166,8 +182,31 @@ async function buildTaskRows(rows: any[]): Promise<TaskRow[]> {
     createdAt: r.created_at,
     createdByName: nameOf(r.created_by),
     completedByName: r.status === "completed" ? nameOf(completedBy.get(r.id)) : null,
-    criterion: criterionById.get(r.criterion_id) ?? null,
+    criterion: r.criterion_id ? criterionById.get(r.criterion_id) ?? null : null,
+    inInbox: r.in_inbox === true,
+    source: r.source === "quick" ? "quick" : null,
+    notes: r.notes ?? null,
+    assignedStaffId: r.assigned_staff_id ?? null,
+    roomId: r.room_id ?? null,
+    roomName: r.room_id ? roomName.get(r.room_id) ?? null : null,
+    area: r.area ?? null,
+    photos: photosByAction.get(r.id) ?? [],
   }));
+}
+
+/** Staff and rooms for organising a task, and how many logins can see tasks. */
+export async function getTaskOrganiseOptions(): Promise<TaskOrganiseOptions> {
+  const supabase = createClient();
+  const [staff, rooms, profiles] = await Promise.all([
+    supabase.from("staff").select("id, full_name").eq("status", "active").order("full_name"),
+    supabase.from("roster_rooms").select("id, name, sort_order").order("sort_order"),
+    supabase.from("profiles").select("id"),
+  ]);
+  return {
+    staff: ((staff.data ?? []) as any[]).map((s) => ({ id: s.id, name: s.full_name })),
+    rooms: ((rooms.data ?? []) as any[]).map((r) => ({ id: r.id, name: r.name })),
+    viewerCount: (profiles.data ?? []).length,
+  };
 }
 
 /** Every task, open and completed. `error` is set when the list couldn't load. */
@@ -176,6 +215,14 @@ export async function getTasks(): Promise<{ tasks: TaskRow[]; error: string | nu
   const { data, error } = await supabase.from("actions").select("*").order("created_at", { ascending: false });
   if (error) return { tasks: [], error: "Tasks couldn't be loaded. Refresh the page to try again." };
   return { tasks: await buildTaskRows(data ?? []), error: null };
+}
+
+/** One task (null if it doesn't exist or can't be seen). */
+export async function getTaskById(id: string): Promise<TaskRow | null> {
+  const supabase = createClient();
+  const { data } = await supabase.from("actions").select("*").eq("id", id).maybeSingle();
+  if (!data) return null;
+  return (await buildTaskRows([data]))[0] ?? null;
 }
 
 /** The tasks raised against one criterion (newest first). */

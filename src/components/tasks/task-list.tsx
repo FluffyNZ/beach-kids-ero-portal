@@ -52,7 +52,8 @@ export function TaskListRow({
           </span>
           <span className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-charcoal/70">
             {showSource && <SourceTag task={task} />}
-            <span>{task.owner ?? "No owner recorded"}</span>
+            <span>{task.owner ?? (task.criterion ? "No owner recorded" : "Not assigned")}</span>
+            {task.photos.length > 0 && <span>{task.photos.length === 1 ? "1 photo" : `${task.photos.length} photos`}</span>}
             {task.status === "in_progress" && <span className="font-medium text-charcoal">In progress</span>}
             {!done && <PriorityTag priority={task.priority} />}
           </span>

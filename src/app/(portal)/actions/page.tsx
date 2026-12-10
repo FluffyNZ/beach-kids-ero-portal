@@ -1,19 +1,20 @@
-import { getCriterionOptions, getTasks } from "@/lib/data/actions";
+import { getCriterionOptions, getTaskOrganiseOptions, getTasks } from "@/lib/data/actions";
 import { TasksView } from "@/components/tasks/tasks-view";
 import { nzTodayDateString } from "@/lib/utils";
 import type { TaskView } from "@/lib/tasks/types";
 
 export const dynamic = "force-dynamic";
 
-// Tasks. Every task is a row in the `actions` table — a follow-up raised
-// against an ERO criterion — so this page and the criterion page always
-// show the same state. The route stays /actions so existing links work.
+// Tasks. Every task is a row in the `actions` table, so this page and the
+// criterion page always show the same state. Quick tasks (0086) are captured
+// at the top, land in the Inbox, and have no criterion. The route stays
+// /actions so existing links work.
 export default async function TasksPage({
   searchParams,
 }: {
   searchParams: { view?: string; open?: string; add?: string; status?: string };
 }) {
-  const [{ tasks, error }, criterionOptions] = await Promise.all([getTasks(), getCriterionOptions()]);
+  const [{ tasks, error }, criterionOptions, organiseOptions] = await Promise.all([getTasks(), getCriterionOptions(), getTaskOrganiseOptions()]);
   const todayNz = nzTodayDateString();
 
   const openTask = searchParams.open ? tasks.find((t) => t.id === searchParams.open) ?? null : null;
@@ -32,6 +33,7 @@ export default async function TasksPage({
       view={view}
       initialOpenId={openTask?.id ?? null}
       initialAdd={searchParams.add === "1" || searchParams.add === "task"}
+      organiseOptions={organiseOptions}
     />
   );
 }
