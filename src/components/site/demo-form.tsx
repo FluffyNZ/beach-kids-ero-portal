@@ -77,7 +77,7 @@ export function DemoForm({ reviewMode = false }: { reviewMode?: boolean }) {
         <textarea id="demo-simplify" rows={3} value={f.simplify} onChange={set("simplify")} className="input" placeholder="For example: covering the roster when someone's away" />
       </Field>
       <button type="submit" className="btn-primary min-h-[48px] w-full text-base sm:w-auto sm:px-6">
-        Request a demo
+        Book a demo
       </button>
       <p id="demo-form-note" className="text-sm text-charcoal/70">
         We&apos;ll only use your details to reply about Earlydesk.

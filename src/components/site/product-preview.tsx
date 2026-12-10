@@ -1,88 +1,140 @@
 "use client";
 
-// The clickable product preview on the public homepage. Everything here
-// runs in the visitor's browser against the fictional data in
-// sample-centre.ts: no requests, no sign-in, nothing saved. Changes reset
-// when the page is reloaded (or with "Reset sample").
+// The homepage product tour: five tabs, each with one workflow a visitor
+// can click through, plus the rest of that area listed so it's easy to
+// discover. Runs entirely in the browser on the fictional data in
+// sample-centre.ts — no requests, no sign-in, nothing saved.
 
 import { useRef, useState } from "react";
 import { cn } from "@/lib/utils";
+import { Panel, Pill, RoomBadge, Segmented, Tag, focusRing } from "./site-ui";
 import {
-  FRIDAY_COVER_OPTIONS,
-  FRIDAY_GAP,
-  NEXT_ORDER_DAY,
-  ORDER_ITEMS,
-  QUICK_ADD,
-  ROOM_CHECKS,
-  SAMPLE_CENTRE_NAME,
-  SAMPLE_DATE_LABEL,
-  SAMPLE_ROOMS,
-  TODAY_AWAY,
-  TODAY_SHIFTS,
-  WEEK_DAYS,
-  WEEK_ROSTER,
-  roomName,
-  type OrderItem,
-  type SampleRoomCheck,
-  type WeekDay,
+  CHILD,
+  ENQUIRY,
+  FAMILY,
+  INVOICE_LINES,
+  INVOICE_TOTAL,
+  OPS_MORE,
+  PLANNER,
+  ROOMS,
+  SAMPLE_CENTRE,
+  SUNBLOCK_CHART,
+  TEMPLATES,
+  TUI_COVER_OPTIONS,
+  WEEK,
+  WEEK_STAFF,
+  adultsNeeded,
 } from "./sample-centre";
 
-type TabId = "today" | "roster" | "checks" | "orders";
+type TabId = "children" | "staff" | "fees" | "ops" | "comms";
+type More = { label: string; body: string };
 
-const TABS: { id: TabId; label: string; hint: string }[] = [
-  { id: "today", label: "Today", hint: "Tap a room to see who's on and who's covering." },
-  { id: "roster", label: "Weekly roster", hint: "Kererū is short on Friday afternoon. Open Friday and arrange cover." },
-  { id: "checks", label: "Room checks", hint: "Kererū's morning check isn't finished. Tick the last items and sign it off." },
-  { id: "orders", label: "Order list", hint: "Add gloves to the next order and see which room asked for them." },
+const TABS: { id: TabId; label: string; title: string; intro: string; steps: string[]; more: More[] }[] = [
+  {
+    id: "children",
+    label: "Children & whānau",
+    title: "Everything about a child, in one profile",
+    intro: "Bookings, contacts, health information, allergies, permissions and invoices sit together, so a kaiako can check something in seconds.",
+    steps: ["Kererū is walking to the library at 10am. Check Ava's permission.", "Open the room's sunblock chart, with each child's own instructions."],
+    more: [
+      { label: "Bookings", body: "Each child's regular days and hours, which also drive fee estimates." },
+      { label: "Contacts & pickup", body: "Who can collect, who to call in an emergency, and anyone who mustn't collect." },
+      { label: "Attendance", body: "Mark who's in and confirm the week's hours." },
+      { label: "Enrolment details", body: "NSN, start date and enrolment schedule in the child's record." },
+    ],
+  },
+  {
+    id: "staff",
+    label: "Staff & rostering",
+    title: "Sort cover before the doors open",
+    intro: "When someone's away, see which room is short, choose who covers and keep ratios right. The weekly roster updates for everyone.",
+    steps: ["Grace has called in sick. Tūī is below ratio.", "Arrange cover from people who are free, then check the week."],
+    more: [
+      { label: "Leave", body: "Leave requests and approvals, shown on the roster." },
+      { label: "Room ratios", body: "Children booked against adults rostered, room by room." },
+      { label: "Roster history", body: "Look back at past weeks to see who worked when." },
+      { label: "Qualifications", body: "Qualifications and certificates, with review dates." },
+      { label: "Staff documents", body: "Safety checks, contracts and other documents on each staff profile." },
+    ],
+  },
+  {
+    id: "fees",
+    label: "Fees & finance",
+    title: "From booking to family statement",
+    intro: "Follow a family's week from booked hours to confirmed attendance, invoice and statement. Estimated fees stay separate from money received.",
+    steps: ["Step through the Thompson whānau's week.", "Approve the Xero payment match to credit the family."],
+    more: [
+      { label: "20 Hours ECE", body: "Funded hours worked out from each child's attendance and agreement." },
+      { label: "WINZ subsidies", body: "Childcare Subsidy amounts shown on the family's invoice." },
+      { label: "Family balances", body: "What each family has been invoiced and what they've paid." },
+      { label: "Statements", body: "Family statements you can review before sending." },
+    ],
+  },
+  {
+    id: "ops",
+    label: "Operations, safety & compliance",
+    title: "From a room check to the Audit Pack",
+    intro: "A problem found on the morning check becomes a follow-up with an owner. Once it's fixed, the record and evidence are ready for review.",
+    steps: ["Kererū's check found a loose paling. Follow it through.", "Tick off the fix, then see it land in the Audit Pack."],
+    more: OPS_MORE.map((m) => ({ label: m.label, body: m.body })),
+  },
+  {
+    id: "comms",
+    label: "Communication & marketing",
+    title: "Family email, enquiries and your posts",
+    intro: "Email families and staff, reply to enquiries with a template, keep the business inbox separate and plan your posts.",
+    steps: ["Reply to a new enquiry using a template.", "Switch to the marketing planner to see this week's posts and ideas."],
+    more: [
+      { label: "Family email", body: "Email one family, a room or the whole centre." },
+      { label: "Staff email", body: "Messages to the team, kept apart from families." },
+      { label: "Templates", body: "Reusable replies and notices you can edit before sending." },
+      { label: "Business inbox", body: "A separate shared inbox for suppliers, accounts and everything else." },
+    ],
+  },
 ];
 
 export function ProductPreview() {
-  const [tab, setTab] = useState<TabId>("today");
-  const [resetKey, setResetKey] = useState(0);
-  const tabRefs = useRef<Record<TabId, HTMLButtonElement | null>>({ today: null, roster: null, checks: null, orders: null });
+  const [tab, setTab] = useState<TabId>("children");
+  const [reset, setReset] = useState(0);
+  const [more, setMore] = useState<string | null>(null);
+  const refs = useRef<Partial<Record<TabId, HTMLButtonElement | null>>>({});
   const active = TABS.find((t) => t.id === tab)!;
 
-  const go = (id: TabId, focus = false) => {
+  const choose = (id: TabId, focus = false) => {
     setTab(id);
-    if (focus) tabRefs.current[id]?.focus();
+    setMore(null);
+    if (focus) refs.current[id]?.focus();
   };
-
   const onKey = (e: React.KeyboardEvent) => {
     const i = TABS.findIndex((t) => t.id === tab);
-    let next = -1;
-    if (e.key === "ArrowRight") next = (i + 1) % TABS.length;
-    if (e.key === "ArrowLeft") next = (i - 1 + TABS.length) % TABS.length;
-    if (e.key === "Home") next = 0;
-    if (e.key === "End") next = TABS.length - 1;
-    if (next >= 0) {
+    const n = { ArrowRight: (i + 1) % TABS.length, ArrowLeft: (i - 1 + TABS.length) % TABS.length, Home: 0, End: TABS.length - 1 }[e.key];
+    if (n !== undefined) {
       e.preventDefault();
-      go(TABS[next].id, true);
+      choose(TABS[n].id, true);
     }
   };
+  const moreItem = active.more.find((m) => m.label === more);
 
   return (
-    <div data-product-preview>
-      <div
-        role="tablist"
-        aria-label="Sample centre views"
-        onKeyDown={onKey}
-        className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:justify-center"
-      >
-        {TABS.map((t) => (
+    <div data-product-tour>
+      <div role="tablist" aria-label="Product tour" onKeyDown={onKey} className="grid grid-cols-2 gap-2 lg:flex lg:flex-wrap lg:justify-center">
+        {TABS.map((t, i) => (
           <button
             key={t.id}
             ref={(el) => {
-              tabRefs.current[t.id] = el;
+              refs.current[t.id] = el;
             }}
             type="button"
             role="tab"
-            id={`preview-tab-${t.id}`}
+            id={`tour-tab-${t.id}`}
             aria-selected={tab === t.id}
-            aria-controls="preview-panel"
+            aria-controls="tour-panel"
             tabIndex={tab === t.id ? 0 : -1}
-            onClick={() => go(t.id)}
+            onClick={() => choose(t.id)}
             className={cn(
-              "min-h-[44px] shrink-0 whitespace-nowrap rounded-full border px-4 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-charcoal/40 focus-visible:ring-offset-2",
+              "min-h-[48px] rounded-xl border px-4 text-sm font-medium transition-colors",
+              focusRing,
+              i === TABS.length - 1 && "col-span-2",
               tab === t.id ? "border-charcoal bg-charcoal text-white" : "border-charcoal/15 bg-white text-charcoal hover:bg-lilac-50"
             )}
           >
@@ -91,573 +143,816 @@ export function ProductPreview() {
         ))}
       </div>
 
-      <p className="mt-4 text-center text-sm text-charcoal/75" aria-live="polite" data-preview-hint>
-        <span className="font-medium text-charcoal">Try it:</span> {active.hint}
-      </p>
-
-      <div className="mt-5 overflow-hidden rounded-2xl border border-charcoal/10 bg-white shadow-[0_1px_2px_rgba(41,39,53,0.04),0_12px_32px_rgba(41,39,53,0.08)]">
-        <div className="flex items-center justify-between gap-3 border-b border-charcoal/10 bg-canvas px-4 py-2.5">
-          <div className="flex min-w-0 items-center gap-2 text-xs text-charcoal/70">
-            <span aria-hidden="true" className="flex gap-1">
-              <span className="h-2.5 w-2.5 rounded-full bg-charcoal/15" />
-              <span className="h-2.5 w-2.5 rounded-full bg-charcoal/15" />
-              <span className="h-2.5 w-2.5 rounded-full bg-charcoal/15" />
-            </span>
-            <span className="ml-2 truncate">Sample centre · fictional people and numbers</span>
+      <div role="tabpanel" id="tour-panel" aria-labelledby={`tour-tab-${tab}`} className="mt-8 grid gap-8 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] lg:gap-10">
+        <div className="lg:pt-2">
+          <h3 className="text-2xl font-bold tracking-[-0.02em] text-charcoal [text-wrap:balance]">{active.title}</h3>
+          <p className="mt-3 text-base leading-relaxed text-charcoal/80">{active.intro}</p>
+          <p className="mt-6 text-sm font-semibold text-charcoal">Try it</p>
+          <ol className="mt-2 space-y-2.5">
+            {active.steps.map((s, i) => (
+              <li key={s} className="flex gap-3 text-sm leading-relaxed text-charcoal/85">
+                <span aria-hidden="true" className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-lilac-100 text-[0.7rem] font-semibold text-lilac-700">
+                  {i + 1}
+                </span>
+                {s}
+              </li>
+            ))}
+          </ol>
+          <p className="mt-6 text-sm font-semibold text-charcoal">Also in {active.label}</p>
+          <div className="mt-2 flex flex-wrap gap-1.5" data-tour-more>
+            {active.more.map((m) => (
+              <button
+                key={m.label}
+                type="button"
+                aria-pressed={more === m.label}
+                onClick={() => setMore(more === m.label ? null : m.label)}
+                className={cn(
+                  "min-h-[36px] rounded-full border px-3 text-sm transition-colors",
+                  focusRing,
+                  more === m.label ? "border-lilac-600 bg-lilac-100 text-charcoal" : "border-charcoal/15 bg-white text-charcoal/85 hover:bg-lilac-50"
+                )}
+              >
+                {m.label}
+              </button>
+            ))}
           </div>
+          <p aria-live="polite" className="mt-3 min-h-[2.75rem] text-sm text-charcoal/75" data-tour-more-note>
+            {moreItem ? moreItem.body : null}
+          </p>
+        </div>
+
+        <div className="min-w-0">
+          <div className="overflow-hidden rounded-2xl border border-charcoal/10 bg-white shadow-[0_1px_2px_rgba(41,39,53,0.04),0_14px_36px_rgba(41,39,53,0.09)]">
+            <div className="flex items-center justify-between gap-3 border-b border-charcoal/10 bg-canvas px-4 py-2">
+              <span className="flex min-w-0 items-center gap-2 text-xs text-charcoal/70">
+                <span aria-hidden="true" className="flex gap-1">
+                  <span className="h-2.5 w-2.5 rounded-full bg-charcoal/15" />
+                  <span className="h-2.5 w-2.5 rounded-full bg-charcoal/15" />
+                  <span className="h-2.5 w-2.5 rounded-full bg-charcoal/15" />
+                </span>
+                <span className="ml-1 truncate">{SAMPLE_CENTRE} · fictional data</span>
+              </span>
+              <button type="button" onClick={() => setReset((r) => r + 1)} className={cn("shrink-0 rounded-md px-2 py-1 text-xs font-medium text-lilac-700 hover:bg-lilac-50", focusRing)}>
+                Reset sample
+              </button>
+            </div>
+            <div key={`${tab}-${reset}`} className="min-h-[34rem] bg-canvas/60 p-4 sm:p-5" data-tour-screen={tab}>
+              {tab === "children" && <ChildrenScreen />}
+              {tab === "staff" && <StaffScreen />}
+              {tab === "fees" && <FeesScreen />}
+              {tab === "ops" && <OpsScreen />}
+              {tab === "comms" && <CommsScreen />}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Note({ tone = "ready", children }: { tone?: "ready" | "lilac" | "attention"; children: React.ReactNode }) {
+  const bg = { ready: "bg-status-readyBg", lilac: "bg-lilac-100", attention: "bg-status-attentionBg" }[tone];
+  return (
+    <p role="status" className={cn("rounded-xl px-4 py-3 text-sm text-charcoal", bg)}>
+      {children}
+    </p>
+  );
+}
+
+function Stepper({ steps, step, onStep }: { steps: string[]; step: number; onStep: (n: number) => void }) {
+  return (
+    <ol className="grid grid-cols-2 gap-1.5 sm:grid-cols-4" aria-label="Steps">
+      {steps.map((s, i) => (
+        <li key={s}>
           <button
             type="button"
-            onClick={() => setResetKey((k) => k + 1)}
-            className="shrink-0 rounded-md px-2 py-1 text-xs font-medium text-lilac-700 hover:bg-lilac-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lilac-700"
+            aria-current={step === i ? "step" : undefined}
+            onClick={() => onStep(i)}
+            className={cn(
+              "flex min-h-[44px] w-full items-center gap-2 rounded-xl border px-2.5 text-left text-xs font-medium transition-colors sm:text-[0.8rem]",
+              focusRing,
+              step === i ? "border-charcoal bg-white text-charcoal" : i < step ? "border-transparent bg-lilac-100 text-charcoal" : "border-charcoal/10 bg-white/60 text-charcoal/65 hover:bg-white"
+            )}
           >
-            Reset sample
+            <span className={cn("flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[0.65rem] font-semibold", step === i ? "bg-charcoal text-white" : "bg-lilac-100 text-lilac-700")}>{i + 1}</span>
+            {s}
+          </button>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function StepNav({ step, last, onStep, nextLabel }: { step: number; last: number; onStep: (n: number) => void; nextLabel?: string }) {
+  return (
+    <div className="mt-4 flex flex-wrap gap-2">
+      {step > 0 && (
+        <button type="button" onClick={() => onStep(step - 1)} className="btn-secondary min-h-[44px]">
+          Back
+        </button>
+      )}
+      {step < last && (
+        <button type="button" onClick={() => onStep(step + 1)} className="btn-primary min-h-[44px]" data-step-next>
+          {nextLabel ?? "Next step"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/* ------------------------- Children & whānau ------------------------- */
+
+type ChildTab = "bookings" | "contacts" | "health" | "permissions" | "invoices";
+
+function ChildrenScreen() {
+  const [sub, setSub] = useState<ChildTab>("permissions");
+  const [chart, setChart] = useState(false);
+
+  if (chart) {
+    return (
+      <div data-sunblock-chart>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="text-lg font-semibold tracking-tight text-charcoal">Kererū sunblock chart</p>
+            <p className="text-sm text-charcoal/70">Thursday 12 March · from each child&apos;s permissions</p>
+          </div>
+          <button type="button" onClick={() => setChart(false)} className="btn-secondary min-h-[44px]">
+            Back to Ava&apos;s profile
           </button>
         </div>
-
-        <div className="flex">
-          <SampleSidebar tab={tab} />
-          <div
-            role="tabpanel"
-            id="preview-panel"
-            aria-labelledby={`preview-tab-${tab}`}
-            className="min-h-[30rem] min-w-0 flex-1 bg-canvas/60 p-4 sm:p-6"
-            key={`${tab}-${resetKey}`}
-          >
-            {tab === "today" && <TodayView onOpen={(id) => go(id)} />}
-            {tab === "roster" && <RosterView />}
-            {tab === "checks" && <ChecksView />}
-            {tab === "orders" && <OrdersView />}
-          </div>
+        <div className="mt-4 overflow-x-auto rounded-2xl border border-charcoal/10 bg-white">
+          <table className="w-full min-w-[30rem] text-left text-sm">
+            <thead className="border-b border-charcoal/10 text-xs text-charcoal/65">
+              <tr>
+                <th className="px-3 py-2 font-medium">Child</th>
+                <th className="px-3 py-2 font-medium">Instructions</th>
+                <th className="px-2 py-2 text-center font-medium">10am</th>
+                <th className="px-2 py-2 text-center font-medium">1pm</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-charcoal/10">
+              {SUNBLOCK_CHART.map((c) => (
+                <tr key={c.child} className={c.child === "Ava T." ? "bg-lilac-50" : undefined}>
+                  <td className="whitespace-nowrap px-3 py-2.5 font-medium text-charcoal">{c.child}</td>
+                  <td className="px-3 py-2.5 text-charcoal/85">{c.instructions}</td>
+                  <td className="px-2 py-2.5 text-center">
+                    <span aria-hidden="true" className="inline-block h-4 w-4 rounded border border-charcoal/30" />
+                  </td>
+                  <td className="px-2 py-2.5 text-center">
+                    <span aria-hidden="true" className="inline-block h-4 w-4 rounded border border-charcoal/30" />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
+        <p className="mt-3 text-sm text-charcoal/70">Print it for the room wall, with a box for each application.</p>
       </div>
-    </div>
-  );
-}
-
-/* ------------------------------------------------------------------ */
-
-function SampleSidebar({ tab }: { tab: TabId }) {
-  const items: { label: string; on: boolean }[] = [
-    { label: "Home", on: tab === "today" },
-    { label: "Roster", on: tab === "roster" },
-    { label: "Room checks", on: tab === "checks" },
-    { label: "Stock orders", on: tab === "orders" },
-    { label: "Tasks", on: false },
-  ];
-  return (
-    <div aria-hidden="true" className="hidden w-48 shrink-0 border-r border-charcoal/10 bg-white px-3 py-5 lg:block">
-      <div className="flex items-center gap-2 px-2">
-        <svg viewBox="0 0 360 360" className="h-6 w-6">
-          <g fill="#A393CB" transform="translate(25 79)">
-            <rect x="0" y="0" width="90" height="202" rx="40" />
-            <rect x="110" y="9" width="200" height="79" rx="32" />
-            <rect x="110" y="116" width="149" height="74" rx="31" />
-          </g>
-        </svg>
-        <span className="text-sm font-semibold text-charcoal">{SAMPLE_CENTRE_NAME}</span>
-      </div>
-      <ul className="mt-6 space-y-1">
-        {items.map((i) => (
-          <li key={i.label} className={cn("rounded-lg px-3 py-2 text-sm", i.on ? "bg-lilac-100 font-medium text-charcoal" : "text-charcoal/70")}>
-            {i.label}
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-function ViewHeader({ title, sub }: { title: string; sub?: React.ReactNode }) {
-  return (
-    <div className="mb-4">
-      <h3 className="text-xl font-semibold tracking-tight text-charcoal">{title}</h3>
-      <p className="mt-1 flex flex-wrap items-center gap-x-2 text-sm text-charcoal/70">
-        <span>{SAMPLE_DATE_LABEL}</span>
-        <span aria-hidden="true">·</span>
-        <span className="inline-flex items-center gap-1.5 font-medium text-charcoal">
-          <span aria-hidden="true" className="h-2 w-2 rounded-full bg-lilac-400" />
-          {SAMPLE_CENTRE_NAME}
-        </span>
-        {sub}
-      </p>
-    </div>
-  );
-}
-
-function RoomBadge({ name }: { name: string }) {
-  return (
-    <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-lilac-100 text-xs font-semibold text-lilac-700">
-      {name.slice(0, 2)}
-    </span>
-  );
-}
-
-function Pill({ tone, children }: { tone: "ready" | "attention" | "neutral" | "lilac" | "action"; children: React.ReactNode }) {
-  const bg = { ready: "bg-status-readyBg", attention: "bg-status-attentionBg", neutral: "bg-charcoal/[0.06]", lilac: "bg-lilac-100", action: "bg-status-actionBg" }[tone];
-  const dot = { ready: "bg-status-ready", attention: "bg-status-attention", neutral: "bg-charcoal/40", lilac: "bg-lilac-600", action: "bg-status-action" }[tone];
-  return (
-    <span className={cn("inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium text-charcoal", bg)}>
-      <span aria-hidden="true" className={cn("h-1.5 w-1.5 shrink-0 rounded-full", dot)} />
-      {children}
-    </span>
-  );
-}
-
-/* ------------------------------ Today ------------------------------ */
-
-function TodayView({ onOpen }: { onOpen: (tab: TabId) => void }) {
-  const [roomId, setRoomId] = useState("tui");
-  const room = SAMPLE_ROOMS.find((r) => r.id === roomId)!;
-  const shifts = TODAY_SHIFTS.filter((s) => s.roomId === roomId);
-  const away = TODAY_AWAY.filter((a) => a.roomId === roomId);
-  const totalBooked = SAMPLE_ROOMS.reduce((n, r) => n + r.booked, 0);
+    );
+  }
 
   return (
     <div>
-      <ViewHeader title="Good morning" />
-
-      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-charcoal/10 bg-charcoal/10 lg:grid-cols-4">
-        <MiniMetric label="Children booked" value={String(totalBooked)} note="From enrolment schedules" />
-        <MiniMetric label="Staff rostered" value={String(TODAY_SHIFTS.length)} note="1 away · cover arranged" />
-        <MiniMetric label="Rooms operating" value="3 of 3" note="With bookings or staff today" />
-        <MiniMetric label="Needs attention" value="2" note="Nothing urgent" />
+      <div className="flex flex-wrap items-center gap-3">
+        <span aria-hidden="true" className="flex h-12 w-12 items-center justify-center rounded-full bg-lilac-100 text-sm font-semibold text-lilac-700">
+          AT
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="text-lg font-semibold tracking-tight text-charcoal">{CHILD.name}</p>
+          <p className="text-sm text-charcoal/70">
+            {CHILD.room} · {CHILD.age}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          <Pill tone="attention">Allergy: kiwifruit</Pill>
+          <Pill tone="lilac">{CHILD.funding}</Pill>
+        </div>
       </div>
 
-      <div className="mt-5 grid gap-5 xl:grid-cols-[1fr_1fr]">
-        <section aria-label="Rooms today">
-          <h4 className="mb-2 text-sm font-semibold text-charcoal">Rooms today</h4>
-          <ul className="divide-y divide-charcoal/10 overflow-hidden rounded-2xl border border-charcoal/10 bg-white">
-            {SAMPLE_ROOMS.map((r) => {
-              const on = TODAY_SHIFTS.filter((s) => s.roomId === r.id);
-              const cover = on.find((s) => s.coveringFor);
-              const selected = r.id === roomId;
-              return (
-                <li key={r.id}>
-                  <button
-                    type="button"
-                    aria-pressed={selected}
-                    onClick={() => setRoomId(r.id)}
-                    data-room={r.name}
-                    className={cn(
-                      "flex min-h-[44px] w-full items-center gap-3 px-4 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-lilac-700",
-                      selected ? "bg-lilac-50" : "hover:bg-lilac-50/60"
-                    )}
-                  >
-                    <RoomBadge name={r.name} />
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-sm font-semibold text-charcoal">{r.name}</span>
-                      <span className="block text-sm text-charcoal/70">
-                        {r.ages} · {r.booked} booked · {on.length} staff
-                      </span>
-                      {cover && (
-                        <span className="mt-1 block sm:hidden">
-                          <Pill tone="lilac">Cover arranged</Pill>
-                        </span>
-                      )}
-                    </span>
-                    {cover && (
-                      <span className="hidden sm:block">
-                        <Pill tone="lilac">Cover arranged</Pill>
-                      </span>
-                    )}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
+      <Segmented
+        className="mt-4"
+        label="Ava's profile"
+        value={sub}
+        onChange={setSub}
+        options={[
+          { id: "bookings", label: "Bookings" },
+          { id: "contacts", label: "Contacts" },
+          { id: "health", label: "Health" },
+          { id: "permissions", label: "Permissions" },
+          { id: "invoices", label: "Invoices" },
+        ]}
+      />
 
-        <section aria-live="polite" aria-label={`Who's in ${room.name} today`} data-room-detail={room.name}>
-          <h4 className="mb-2 text-sm font-semibold text-charcoal">Who&apos;s in {room.name} today</h4>
-          <div className="rounded-2xl border border-charcoal/10 bg-white">
-            <ul className="divide-y divide-charcoal/10">
-              {shifts.map((s) => (
-                <li key={s.staff} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
-                  <span className="text-sm font-semibold text-charcoal">{s.staff}</span>
-                  <span className="text-sm text-charcoal/70">
-                    {s.start} – {s.end}
-                  </span>
-                  {s.coveringFor && <Pill tone="lilac">Covering for {s.coveringFor}</Pill>}
+      <div className="mt-4" data-child-section={sub}>
+        {sub === "bookings" && (
+          <Panel title="Regular bookings" aside={<Tag tone="lilac">24 hours a week</Tag>}>
+            <ul className="divide-y divide-charcoal/10 text-sm">
+              {CHILD.bookings.map((b) => (
+                <li key={b.day} className="flex justify-between px-4 py-2.5">
+                  <span className="font-medium text-charcoal">{b.day}</span>
+                  <span className="text-charcoal/80">{b.hours}</span>
                 </li>
               ))}
             </ul>
-            {away.map((a) => (
-              <p key={a.staff} className="border-t border-charcoal/10 px-4 py-3 text-sm text-charcoal/70">
-                <span className="font-medium text-charcoal">{a.staff}</span> is away today ({a.reason.toLowerCase()}).
-              </p>
-            ))}
-          </div>
-        </section>
-      </div>
-
-      <section aria-label="Needs attention" className="mt-5">
-        <h4 className="mb-2 text-sm font-semibold text-charcoal">Needs attention</h4>
-        <ul className="divide-y divide-charcoal/10 overflow-hidden rounded-2xl border border-charcoal/10 bg-white">
-          <AttentionRow
-            tone="attention"
-            title="Kererū room check isn't signed off"
-            detail="Saved by Tama at 8:40am · 2 items not checked"
-            action="Open room checks"
-            onClick={() => onOpen("checks")}
-          />
-          <AttentionRow
-            tone="lilac"
-            title={`Order list goes out ${NEXT_ORDER_DAY}`}
-            detail={`${ORDER_ITEMS.length} requests so far from 3 rooms`}
-            action="Open order list"
-            onClick={() => onOpen("orders")}
-          />
-        </ul>
-      </section>
-    </div>
-  );
-}
-
-function MiniMetric({ label, value, note }: { label: string; value: string; note: string }) {
-  return (
-    <div className="bg-white px-4 py-3">
-      <p className="text-sm text-charcoal/70">{label}</p>
-      <p className="mt-1 text-2xl font-semibold leading-none tracking-tight text-charcoal">{value}</p>
-      <p className="mt-1.5 text-xs text-charcoal/70">{note}</p>
-    </div>
-  );
-}
-
-function AttentionRow({ tone, title, detail, action, onClick }: { tone: "attention" | "lilac"; title: string; detail: string; action: string; onClick: () => void }) {
-  return (
-    <li className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center">
-      <span aria-hidden="true" className={cn("hidden h-2 w-2 shrink-0 rounded-full sm:block", tone === "attention" ? "bg-status-attention" : "bg-lilac-400")} />
-      <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-2 text-sm font-semibold text-charcoal">
-          <span aria-hidden="true" className={cn("h-2 w-2 shrink-0 rounded-full sm:hidden", tone === "attention" ? "bg-status-attention" : "bg-lilac-400")} />
-          {title}
-        </span>
-        <span className="block text-sm text-charcoal/70">{detail}</span>
-      </span>
-      <button type="button" onClick={onClick} className="btn-secondary min-h-[44px] w-full text-sm sm:w-auto">
-        {action}
-      </button>
-    </li>
-  );
-}
-
-/* ------------------------------ Roster ----------------------------- */
-
-function RosterView() {
-  const [day, setDay] = useState<WeekDay>("Thu");
-  const [coverOpen, setCoverOpen] = useState(false);
-  const [choice, setChoice] = useState<string>("");
-  const [cover, setCover] = useState<string | null>(null);
-
-  const shifts = WEEK_ROSTER[day];
-  const gapUnfilled = day === FRIDAY_GAP.day && !cover;
-
-  return (
-    <div>
-      <ViewHeader title="Weekly roster" sub={<span className="text-charcoal/70">· Week of 9 March</span>} />
-
-      <div role="group" aria-label="Choose a day" className="flex flex-wrap gap-2">
-        {WEEK_DAYS.map((d) => (
-          <button
-            key={d}
-            type="button"
-            aria-pressed={day === d}
-            onClick={() => setDay(d)}
-            className={cn(
-              "relative min-h-[44px] min-w-[3.5rem] rounded-xl border px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-charcoal/40",
-              day === d ? "border-charcoal bg-charcoal text-white" : "border-charcoal/15 bg-white text-charcoal hover:bg-lilac-50"
-            )}
-          >
-            {d}
-            {d === "Thu" && <span className="ml-1 text-xs opacity-75">(today)</span>}
-            {d === FRIDAY_GAP.day && !cover && (
-              <span aria-label="needs cover" className="absolute -right-1 -top-1 h-3 w-3 rounded-full border-2 border-white bg-status-attention" />
-            )}
-          </button>
-        ))}
-      </div>
-
-      <div className="mt-4 grid gap-3 md:grid-cols-3">
-        {SAMPLE_ROOMS.map((r) => {
-          const inRoom = shifts.filter((s) => s.roomId === r.id);
-          const isGapRoom = day === FRIDAY_GAP.day && r.id === FRIDAY_GAP.roomId;
-          return (
-            <section key={r.id} aria-label={`${r.name} on ${day}`} data-roster-room={r.name} className="rounded-2xl border border-charcoal/10 bg-white p-3">
-              <div className="flex items-center gap-2 px-1 pb-2">
-                <RoomBadge name={r.name} />
-                <div>
-                  <p className="text-sm font-semibold text-charcoal">{r.name}</p>
-                  <p className="text-xs text-charcoal/70">{r.ages}</p>
+          </Panel>
+        )}
+        {sub === "contacts" && (
+          <Panel title="Contacts">
+            <ul className="divide-y divide-charcoal/10 text-sm">
+              {CHILD.contacts.map((c) => (
+                <li key={c.name} className="flex flex-wrap items-center gap-2 px-4 py-2.5">
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-medium text-charcoal">{c.name}</span>
+                    <span className="block text-charcoal/70">{c.role}</span>
+                  </span>
+                  {c.pickup && <Tag tone="ready">Can collect</Tag>}
+                  {c.emergency && <Tag>Emergency contact</Tag>}
+                </li>
+              ))}
+            </ul>
+          </Panel>
+        )}
+        {sub === "health" && (
+          <div className="space-y-3">
+            <Panel title="Allergies">
+              {CHILD.health.allergies.map((a) => (
+                <div key={a.name} className="px-4 py-3 text-sm">
+                  <p className="font-medium text-charcoal">{a.name}</p>
+                  <p className="mt-0.5 text-charcoal/80">{a.detail}</p>
                 </div>
-              </div>
-              <ul className="space-y-1.5">
-                {inRoom.map((s) => (
-                  <li key={s.staff} className="rounded-lg bg-lilac-50 px-3 py-2">
-                    <p className="text-sm font-medium text-charcoal">{s.staff}</p>
-                    <p className="text-xs text-charcoal/70">
-                      {s.start} – {s.end}
-                    </p>
-                    {s.coveringFor && (
-                      <p className="mt-1">
-                        <Pill tone="lilac">Covering for {s.coveringFor}</Pill>
-                      </p>
-                    )}
+              ))}
+            </Panel>
+            <Panel title="Medical">
+              <p className="px-4 py-3 text-sm text-charcoal/80">
+                {CHILD.health.medical} Doctor: {CHILD.health.doctor}.
+              </p>
+            </Panel>
+          </div>
+        )}
+        {sub === "permissions" && (
+          <div className="space-y-3">
+            <Note tone="ready">
+              <b className="font-semibold">Library walk at 10am:</b> Ava has a Yes for walks and outings.
+            </Note>
+            <Panel title="Permissions">
+              <ul className="divide-y divide-charcoal/10 text-sm">
+                {CHILD.permissions.map((p) => (
+                  <li key={p.id} data-permission={p.id} className={cn("flex items-start gap-3 px-4 py-2.5", p.id === "walks" && "bg-status-readyBg/50")}>
+                    <span className="min-w-0 flex-1">
+                      <span className="block font-medium text-charcoal">{p.label}</span>
+                      <span className="block text-charcoal/70">{p.note}</span>
+                    </span>
+                    {p.answer ? <Pill tone="ready">Yes</Pill> : <Pill tone="neutral">No</Pill>}
                   </li>
                 ))}
-                {isGapRoom && cover && (
-                  <li className="rounded-lg bg-status-readyBg px-3 py-2" data-cover-filled>
-                    <p className="text-sm font-medium text-charcoal">{cover}</p>
-                    <p className="text-xs text-charcoal/70">
-                      {FRIDAY_GAP.start} – {FRIDAY_GAP.end}
-                    </p>
-                    <p className="mt-1">
-                      <Pill tone="ready">Covering for Sophie</Pill>
-                    </p>
-                  </li>
-                )}
-                {isGapRoom && gapUnfilled && (
-                  <li className="rounded-lg border border-dashed border-status-attention/60 bg-status-attentionBg/60 px-3 py-2" data-cover-gap>
-                    <p className="text-sm font-medium text-charcoal">Needs cover</p>
-                    <p className="text-xs text-charcoal/70">
-                      {FRIDAY_GAP.start} – {FRIDAY_GAP.end} · {FRIDAY_GAP.reason}
-                    </p>
-                    {!coverOpen && (
-                      <button type="button" onClick={() => setCoverOpen(true)} className="btn-primary mt-2 min-h-[44px] w-full text-sm">
-                        Arrange cover
-                      </button>
-                    )}
-                  </li>
-                )}
               </ul>
-            </section>
-          );
-        })}
-      </div>
-
-      {day === FRIDAY_GAP.day && coverOpen && !cover && (
-        <div className="mt-4 rounded-2xl border border-charcoal/10 bg-white p-4" data-cover-panel>
-          <p className="text-sm font-semibold text-charcoal">Who&apos;s covering Kererū, Friday {FRIDAY_GAP.start} – {FRIDAY_GAP.end}?</p>
-          <p className="mt-0.5 text-sm text-charcoal/70">People on leave can&apos;t be chosen. Anyone already rostered is flagged so you can check.</p>
-          <div role="radiogroup" aria-label="Who's covering" className="mt-3 grid gap-2 sm:grid-cols-2">
-            {FRIDAY_COVER_OPTIONS.map((o) => {
-              const blocked = o.state === "blocked";
-              return (
-                <button
-                  key={o.staff}
-                  type="button"
-                  role="radio"
-                  aria-checked={choice === o.staff}
-                  disabled={blocked}
-                  onClick={() => setChoice(o.staff)}
-                  className={cn(
-                    "flex min-h-[44px] items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-charcoal/40 disabled:cursor-not-allowed disabled:opacity-60",
-                    choice === o.staff ? "border-charcoal bg-lilac-50" : "border-charcoal/15 bg-white hover:bg-lilac-50/60"
-                  )}
-                >
-                  <span>
-                    <span className="block font-medium text-charcoal">{o.staff}</span>
-                    <span className="block text-xs text-charcoal/70">{o.note}</span>
+            </Panel>
+          </div>
+        )}
+        {sub === "invoices" && (
+          <Panel title={`Invoices · ${FAMILY}`}>
+            <ul className="divide-y divide-charcoal/10 text-sm">
+              {CHILD.invoices.map((i) => (
+                <li key={i.ref} className="flex flex-wrap items-center gap-2 px-4 py-2.5">
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-medium text-charcoal">{i.ref}</span>
+                    <span className="block text-charcoal/70">{i.week}</span>
                   </span>
-                  {o.state === "check" && <Pill tone="attention">Check</Pill>}
-                  {blocked && <Pill tone="neutral">Unavailable</Pill>}
-                </button>
-              );
-            })}
-          </div>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <button type="button" disabled={!choice} onClick={() => setCover(choice)} className="btn-primary min-h-[44px]">
-              Save cover
-            </button>
-            <button type="button" onClick={() => setCoverOpen(false)} className="btn-ghost min-h-[44px]">
-              Cancel
-            </button>
-          </div>
-        </div>
-      )}
-
-      {cover && day === FRIDAY_GAP.day && (
-        <p className="mt-4 rounded-xl bg-status-readyBg px-4 py-3 text-sm text-charcoal" role="status">
-          {cover} is now covering Kererū on Friday afternoon. Everyone sees the same roster, so there&apos;s no second copy to update.
-        </p>
-      )}
-    </div>
-  );
-}
-
-/* --------------------------- Room checks --------------------------- */
-
-function ChecksView() {
-  const [checks, setChecks] = useState<SampleRoomCheck[]>(() => ROOM_CHECKS.map((c) => ({ ...c, items: c.items.map((i) => ({ ...i })) })));
-  const [open, setOpen] = useState<string>("kereru");
-
-  const toggle = (roomId: string, itemId: string) =>
-    setChecks((cs) => cs.map((c) => (c.roomId !== roomId || c.state === "signed_off" ? c : { ...c, items: c.items.map((i) => (i.id === itemId ? { ...i, done: !i.done } : i)) })));
-  const signOff = (roomId: string) => setChecks((cs) => cs.map((c) => (c.roomId === roomId ? { ...c, state: "signed_off", by: "You", time: "just now" } : c)));
-
-  const signedOff = checks.filter((c) => c.state === "signed_off").length;
-
-  return (
-    <div>
-      <ViewHeader title="Room checks" sub={<span className="text-charcoal/70">· {signedOff} of {checks.length} rooms signed off</span>} />
-      <ul className="divide-y divide-charcoal/10 overflow-hidden rounded-2xl border border-charcoal/10 bg-white">
-        {checks.map((c) => {
-          const room = SAMPLE_ROOMS.find((r) => r.id === c.roomId)!;
-          const left = c.items.filter((i) => !i.done).length;
-          const isOpen = open === c.roomId;
-          return (
-            <li key={c.roomId} data-check-room={room.name} data-check-state={c.state}>
-              <div className="flex flex-wrap items-center gap-3 px-4 py-3">
-                <RoomBadge name={room.name} />
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-semibold text-charcoal">{room.name}</p>
-                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                    {c.state === "signed_off" ? <Pill tone="ready">Signed off</Pill> : <Pill tone="attention">Saved · not signed off</Pill>}
-                    {c.state !== "signed_off" && left > 0 && (
-                      <span className="rounded-md bg-status-attentionBg px-1.5 py-0.5 text-xs text-charcoal">
-                        {left} item{left === 1 ? "" : "s"} not checked
-                      </span>
-                    )}
-                  </div>
-                  <p className="mt-1 text-sm text-charcoal/70">
-                    By {c.by} · {c.time}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  aria-expanded={isOpen}
-                  onClick={() => setOpen(isOpen ? "" : c.roomId)}
-                  className={cn("min-h-[44px] shrink-0", c.state === "signed_off" ? "btn-secondary" : "btn-primary")}
-                >
-                  {isOpen ? "Close" : c.state === "signed_off" ? "View" : "Continue"}
-                </button>
-              </div>
-              {isOpen && (
-                <div className="border-t border-charcoal/10 bg-canvas/60 px-4 py-3">
-                  <ul className="space-y-1">
-                    {c.items.map((i) => (
-                      <li key={i.id}>
-                        <label className={cn("flex min-h-[44px] items-center gap-3 rounded-lg px-2", c.state === "signed_off" ? "cursor-default" : "cursor-pointer hover:bg-white")}>
-                          <input
-                            type="checkbox"
-                            checked={i.done}
-                            disabled={c.state === "signed_off"}
-                            onChange={() => toggle(c.roomId, i.id)}
-                            className="h-5 w-5 shrink-0 accent-[#292735]"
-                          />
-                          <span className={cn("text-sm", i.done ? "text-charcoal" : "font-medium text-charcoal")}>{i.label}</span>
-                          {!i.done && <span className="ml-auto text-xs text-status-attention">Not checked</span>}
-                        </label>
-                      </li>
-                    ))}
-                  </ul>
-                  {c.state !== "signed_off" && (
-                    <div className="mt-3 flex flex-wrap items-center gap-3">
-                      <button type="button" disabled={left > 0} onClick={() => signOff(c.roomId)} className="btn-primary min-h-[44px]">
-                        Sign off {room.name}
-                      </button>
-                      {left > 0 && <span className="text-sm text-charcoal/70">Tick every item to sign off.</span>}
-                    </div>
-                  )}
-                </div>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-      {signedOff === checks.length && (
-        <p role="status" className="mt-4 rounded-xl bg-status-readyBg px-4 py-3 text-sm text-charcoal">
-          All three rooms are signed off for today. The record shows who checked each room and when.
-        </p>
-      )}
-    </div>
-  );
-}
-
-/* ---------------------------- Order list --------------------------- */
-
-function OrdersView() {
-  const [items, setItems] = useState<OrderItem[]>(ORDER_ITEMS);
-  const [room, setRoom] = useState<string>("tui");
-  const [justAdded, setJustAdded] = useState<string | null>(null);
-  const [note, setNote] = useState<string | null>(null);
-
-  const add = (q: (typeof QUICK_ADD)[number]) => {
-    const roomId = room === "centre" ? null : room;
-    const dup = items.find((i) => i.name === q.name && i.roomId === roomId);
-    if (dup) {
-      setJustAdded(dup.id);
-      setNote(`${q.short} for ${roomName(roomId)} is already on the list.`);
-      return;
-    }
-    const id = `new-${items.length + 1}`;
-    setItems((xs) => [...xs, { id, name: q.name, qty: q.qty, roomId, addedBy: "You" }]);
-    setJustAdded(id);
-    setNote(`${q.short} added for ${roomName(roomId)}.`);
-  };
-
-  const rooms = new Set(items.map((i) => i.roomId ?? "centre")).size;
-
-  return (
-    <div>
-      <ViewHeader title="Order list" sub={<span className="text-charcoal/70">· goes out {NEXT_ORDER_DAY}</span>} />
-
-      <div className="rounded-2xl border border-charcoal/10 bg-white p-4">
-        <p className="text-sm font-semibold text-charcoal">Add to the next order</p>
-        <div role="group" aria-label="Which room is asking?" className="mt-2 flex flex-wrap gap-2">
-          {[...SAMPLE_ROOMS.map((r) => ({ id: r.id, name: r.name })), { id: "centre", name: "Whole centre" }].map((r) => (
-            <button
-              key={r.id}
-              type="button"
-              aria-pressed={room === r.id}
-              onClick={() => setRoom(r.id)}
-              className={cn(
-                "min-h-[44px] rounded-xl border px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-charcoal/40",
-                room === r.id ? "border-lilac-600 bg-lilac-100 text-charcoal" : "border-charcoal/15 bg-white text-charcoal hover:bg-lilac-50"
-              )}
-            >
-              {r.name}
-            </button>
-          ))}
-        </div>
-        <div className="mt-3 flex flex-wrap gap-2">
-          {QUICK_ADD.map((q) => (
-            <button key={q.short} type="button" onClick={() => add(q)} className="btn-primary min-h-[44px]">
-              + {q.short}
-            </button>
-          ))}
-        </div>
-        {note && (
-          <p role="status" className="mt-3 text-sm text-charcoal/80" data-order-note>
-            {note}
-          </p>
+                  <span className="text-charcoal">{i.amount}</span>
+                  <Tag tone="ready">{i.status}</Tag>
+                </li>
+              ))}
+            </ul>
+          </Panel>
         )}
       </div>
 
-      <div className="mt-4 overflow-hidden rounded-2xl border border-charcoal/10 bg-white">
-        <p className="border-b border-charcoal/10 px-4 py-2.5 text-sm text-charcoal/70">
-          {items.length} items from {rooms} {rooms === 1 ? "place" : "places"}
-        </p>
+      <div className="mt-4 flex flex-wrap items-center gap-3 rounded-2xl border border-charcoal/10 bg-white px-4 py-3">
+        <RoomBadge name="Kererū" small />
+        <p className="min-w-0 flex-1 text-sm text-charcoal/80">Hot day? Print Kererū&apos;s sunblock chart with each child&apos;s instructions.</p>
+        <button type="button" onClick={() => setChart(true)} className="btn-primary min-h-[44px]" data-open-sunblock>
+          Open sunblock chart
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------- Staff & rostering ------------------------- */
+
+function StaffScreen() {
+  const [open, setOpen] = useState(false);
+  const [choice, setChoice] = useState("");
+  const [cover, setCover] = useState<string | null>(null);
+
+  const rostered: Record<string, number> = { piwakawaka: 3, tui: cover ? 2 : 1, kereru: 3 };
+
+  return (
+    <div className="space-y-4">
+      {!cover ? (
+        <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-status-action/25 bg-status-actionBg px-4 py-3">
+          <span className="min-w-0 flex-1 text-sm text-charcoal">
+            <b className="font-semibold">Grace called in sick at 6:42am.</b> Tūī is one kaiako short, 7:30am – 3:30pm.
+          </span>
+          {!open && (
+            <button type="button" onClick={() => setOpen(true)} className="btn-primary min-h-[44px]" data-arrange-cover>
+              Arrange cover
+            </button>
+          )}
+        </div>
+      ) : (
+        <Note>
+          {cover} is covering Tūī for Grace, 7:30am – 3:30pm. The roster and today&apos;s ratios have updated.
+        </Note>
+      )}
+
+      {open && !cover && (
+        <Panel title="Who's covering Tūī?">
+          <div className="p-4">
+            <p className="text-sm text-charcoal/70">People on leave can&apos;t be chosen. Anyone already rostered is flagged so you can check.</p>
+            <div role="radiogroup" aria-label="Who's covering" className="mt-3 grid gap-2 sm:grid-cols-2">
+              {TUI_COVER_OPTIONS.map((o) => (
+                <button
+                  key={o.name}
+                  type="button"
+                  role="radio"
+                  aria-checked={choice === o.name}
+                  disabled={o.state === "blocked"}
+                  onClick={() => setChoice(o.name)}
+                  className={cn(
+                    "flex min-h-[48px] items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-60",
+                    focusRing,
+                    choice === o.name ? "border-charcoal bg-lilac-50" : "border-charcoal/15 bg-white hover:bg-lilac-50/60"
+                  )}
+                >
+                  <span>
+                    <span className="block font-medium text-charcoal">{o.name}</span>
+                    <span className="block text-xs text-charcoal/70">{o.note}</span>
+                  </span>
+                  {o.state === "check" && <Pill tone="attention">Check</Pill>}
+                  {o.state === "blocked" && <Pill>On leave</Pill>}
+                </button>
+              ))}
+            </div>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button type="button" disabled={!choice} onClick={() => setCover(choice)} className="btn-primary min-h-[44px]">
+                Save cover
+              </button>
+              <button type="button" onClick={() => setOpen(false)} className="btn-ghost min-h-[44px]">
+                Cancel
+              </button>
+            </div>
+          </div>
+        </Panel>
+      )}
+
+      <Panel title="Room ratios today" aside={<span className="text-xs text-charcoal/65">Under 2s 1:5 · over 2s 1:10</span>}>
         <ul className="divide-y divide-charcoal/10">
-          {items.map((i) => (
-            <li key={i.id} data-order-item={i.name} className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 transition-colors", justAdded === i.id && "bg-lilac-50")}>
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm font-medium text-charcoal">
-                  {i.name}
-                  <span className="ml-1.5 rounded-md bg-lilac-50 px-1.5 py-0.5 text-xs font-medium text-lilac-700" data-room-tag>
-                    {roomName(i.roomId)}
+          {ROOMS.map((r) => {
+            const need = adultsNeeded(r.id);
+            const ok = rostered[r.id] >= need;
+            return (
+              <li key={r.id} data-ratio-room={r.name} data-ratio-ok={ok} className="flex flex-wrap items-center gap-3 px-4 py-2.5">
+                <RoomBadge name={r.name} small />
+                <span className="min-w-0 flex-1 text-sm">
+                  <span className="block font-medium text-charcoal">{r.name}</span>
+                  <span className="block text-charcoal/70">
+                    {r.booked} children · {rostered[r.id]} of {need} kaiako needed
                   </span>
                 </span>
-                <span className="block text-xs text-charcoal/70">
-                  Requested by {i.addedBy}
-                  {justAdded === i.id && i.addedBy === "You" ? " · just now" : ""}
-                </span>
-              </span>
-              <span className="text-sm text-charcoal">{i.qty}</span>
-            </li>
-          ))}
+                {ok ? <Pill tone="ready">Ratio met</Pill> : <Pill tone="action">Short 1</Pill>}
+              </li>
+            );
+          })}
         </ul>
+      </Panel>
+
+      <Panel title="Weekly roster · week of 9 March">
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[34rem] text-left text-xs">
+            <thead className="border-b border-charcoal/10 text-charcoal/65">
+              <tr>
+                <th className="px-3 py-2 font-medium">Kaiako</th>
+                {WEEK.map((d) => (
+                  <th key={d} className={cn("px-2 py-2 font-medium", d === "Thu" && "bg-lilac-50 text-charcoal")}>
+                    {d}
+                    {d === "Thu" && " (today)"}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-charcoal/10">
+              {[...WEEK_STAFF, ...(cover ? [{ name: cover, room: "Tūī", days: ["", "", "", "7:30–3:30 · cover", ""] }] : [])].map((s) => (
+                <tr key={s.name}>
+                  <td className="whitespace-nowrap px-3 py-2">
+                    <span className="block font-medium text-charcoal">{s.name}</span>
+                    <span className="block text-charcoal/60">{s.room}</span>
+                  </td>
+                  {s.days.map((d, i) => (
+                    <td key={i} className={cn("whitespace-nowrap px-2 py-2", WEEK[i] === "Thu" && "bg-lilac-50/70")}>
+                      {d.includes("leave") ? <Tag tone={d.startsWith("Sick") ? "action" : "neutral"}>{d}</Tag> : d.includes("cover") ? <Tag tone="ready">{d}</Tag> : <span className="text-charcoal/85">{d || "–"}</span>}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Panel>
+    </div>
+  );
+}
+
+/* --------------------------- Fees & finance -------------------------- */
+
+function FeesScreen() {
+  const [step, setStep] = useState(0);
+  const [matched, setMatched] = useState(false);
+  const steps = ["Booking", "Attendance", "Invoice", "Statement"];
+
+  return (
+    <div>
+      <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
+        <p className="text-lg font-semibold tracking-tight text-charcoal">{FAMILY}</p>
+        <p className="text-sm text-charcoal/70">Ava (3) and Leo (1) · week of 9 March</p>
       </div>
-      <p className="mt-3 text-sm text-charcoal/70">Adding to the list doesn&apos;t place an order. You send the list to your supplier when you&apos;re ready.</p>
+      <Stepper steps={steps} step={step} onStep={setStep} />
+
+      <div className="mt-4" data-fees-step={step}>
+        {step === 0 && (
+          <div className="space-y-3">
+            <Panel title="Bookings this week">
+              <ul className="divide-y divide-charcoal/10 text-sm">
+                <li className="flex justify-between px-4 py-2.5">
+                  <span className="font-medium text-charcoal">Ava · Mon to Wed, 8am – 4pm</span>
+                  <span className="text-charcoal/80">24 hours</span>
+                </li>
+                <li className="flex justify-between px-4 py-2.5">
+                  <span className="font-medium text-charcoal">Leo · Thu and Fri, 8am – 4pm</span>
+                  <span className="text-charcoal/80">16 hours</span>
+                </li>
+              </ul>
+            </Panel>
+            <MoneyRow estimated matched={false} />
+          </div>
+        )}
+        {step === 1 && (
+          <div className="space-y-3">
+            <Panel title="Confirmed attendance" aside={<Tag tone="ready">Confirmed Friday</Tag>}>
+              <ul className="divide-y divide-charcoal/10 text-sm">
+                <li className="flex justify-between px-4 py-2.5">
+                  <span className="font-medium text-charcoal">Ava</span>
+                  <span className="text-charcoal/80">24 of 24 hours</span>
+                </li>
+                <li className="flex justify-between px-4 py-2.5">
+                  <span className="font-medium text-charcoal">Leo</span>
+                  <span className="text-charcoal/80">16 of 16 hours</span>
+                </li>
+              </ul>
+            </Panel>
+            <Note tone="lilac">
+              <b className="font-semibold">20 Hours ECE:</b> 18 of Ava&apos;s hours are funded (up to 6 a day), so 6 hours are charged.
+            </Note>
+          </div>
+        )}
+        {step === 2 && (
+          <Panel title="INV-0142 · Thompson whānau" aside={<Tag>Draft for review</Tag>}>
+            <ul className="divide-y divide-charcoal/10 text-sm">
+              {INVOICE_LINES.map((l) => (
+                <li key={l.label} className="flex items-start justify-between gap-3 px-4 py-2.5">
+                  <span>
+                    <span className="block text-charcoal">{l.label}</span>
+                    {l.note && <span className="block text-xs text-charcoal/65">{l.note}</span>}
+                  </span>
+                  <span className="whitespace-nowrap text-charcoal">{l.amount}</span>
+                </li>
+              ))}
+              <li className="flex justify-between px-4 py-3 font-semibold text-charcoal">
+                <span>Total to pay</span>
+                <span>{INVOICE_TOTAL}</span>
+              </li>
+            </ul>
+          </Panel>
+        )}
+        {step === 3 && (
+          <div className="space-y-3">
+            <MoneyRow estimated={false} matched={matched} />
+            <Panel title="From Xero · synced 13 March, 9:02am">
+              <div className="px-4 py-3 text-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    <span className="block font-medium text-charcoal">Deposit · H THOMPSON FEES</span>
+                    <span className="block text-charcoal/70">13 March</span>
+                  </span>
+                  <span className="font-semibold text-charcoal">$146.00</span>
+                </div>
+                {!matched ? (
+                  <div className="mt-3 rounded-xl border border-dashed border-lilac-600/40 bg-lilac-50 p-3">
+                    <p className="text-charcoal">
+                      Suggested match: <b className="font-semibold">INV-0142 · Thompson whānau · $146.00</b>
+                    </p>
+                    <p className="mt-0.5 text-charcoal/70">Nothing is credited until someone approves this.</p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <button type="button" onClick={() => setMatched(true)} className="btn-primary min-h-[44px]" data-approve-match>
+                        Approve match
+                      </button>
+                      <button type="button" className="btn-secondary min-h-[44px]">
+                        Not this one
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="mt-3">
+                    <Pill tone="ready">Matched to INV-0142 · approved by you</Pill>
+                  </p>
+                )}
+              </div>
+            </Panel>
+            <p className="text-sm text-charcoal/70">Earlydesk reads transactions from Xero when you sync. A person approves each match before a family is credited.</p>
+          </div>
+        )}
+      </div>
+      <StepNav step={step} last={steps.length - 1} onStep={setStep} />
+    </div>
+  );
+}
+
+function MoneyRow({ estimated, matched }: { estimated: boolean; matched: boolean }) {
+  return (
+    <div className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-charcoal/10 bg-charcoal/10" data-money-row>
+      <div className="bg-white px-4 py-3">
+        <p className="text-sm text-charcoal/70">{estimated ? "Estimated fees" : "Invoiced"}</p>
+        <p className="mt-1 text-2xl font-semibold leading-none tracking-tight text-charcoal">$146.00</p>
+        <p className="mt-1.5">{estimated ? <Tag tone="attention">Estimate</Tag> : <Tag>INV-0142</Tag>}</p>
+      </div>
+      <div className="bg-white px-4 py-3">
+        <p className="text-sm text-charcoal/70">Money received</p>
+        <p className="mt-1 text-2xl font-semibold leading-none tracking-tight text-charcoal" data-received>
+          {matched ? "$146.00" : "$0.00"}
+        </p>
+        <p className="mt-1.5">{matched ? <Tag tone="ready">Balance $0.00</Tag> : <Tag>Balance owing {estimated ? "–" : "$146.00"}</Tag>}</p>
+      </div>
+    </div>
+  );
+}
+
+/* --------------------- Operations, safety & compliance --------------- */
+
+function OpsScreen() {
+  const [step, setStep] = useState(0);
+  const [fixed, setFixed] = useState(false);
+  const steps = ["Room check", "Follow-up", "Evidence", "Audit Pack"];
+
+  return (
+    <div>
+      <Stepper steps={steps} step={step} onStep={setStep} />
+      <div className="mt-4" data-ops-step={step}>
+        {step === 0 && (
+          <Panel title="Kererū daily check · 12 March" aside={<Pill tone="attention">Hazard found</Pill>}>
+            <ul className="divide-y divide-charcoal/10 text-sm">
+              {[
+                ["Gates and doors latch properly", true],
+                ["Sandpit raked and checked", true],
+                ["Fence line checked", false],
+                ["Cleaning products locked away", true],
+              ].map(([l, ok]) => (
+                <li key={l as string} className="flex items-start gap-3 px-4 py-2.5">
+                  <span aria-hidden="true" className={cn("mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded text-[0.7rem] font-bold text-white", ok ? "bg-status-ready" : "bg-status-attention")}>
+                    {ok ? "✓" : "!"}
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-charcoal">{l}</span>
+                    {!ok && <span className="block text-charcoal/75">Loose paling by the sandpit. Area coned off.</span>}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </Panel>
+        )}
+        {step === 1 && (
+          <div className="space-y-3">
+            <Panel title="Hazard · loose fence paling" aside={fixed ? <Pill tone="ready">Resolved</Pill> : <Pill tone="action">Open</Pill>}>
+              <dl className="grid grid-cols-2 gap-x-4 gap-y-2 px-4 py-3 text-sm">
+                <dt className="text-charcoal/65">Room</dt>
+                <dd className="text-charcoal">Kererū, by the sandpit</dd>
+                <dt className="text-charcoal/65">Risk</dt>
+                <dd>
+                  <Tag tone="attention">Medium</Tag>
+                </dd>
+                <dt className="text-charcoal/65">In the meantime</dt>
+                <dd className="text-charcoal">Area coned off</dd>
+                <dt className="text-charcoal/65">Owner</dt>
+                <dd className="text-charcoal">Tama · due Friday</dd>
+              </dl>
+            </Panel>
+            <label className="flex min-h-[52px] cursor-pointer items-center gap-3 rounded-2xl border border-charcoal/10 bg-white px-4 text-sm">
+              <input type="checkbox" checked={fixed} onChange={() => setFixed((f) => !f)} className="h-5 w-5 accent-[#292735]" data-fix-hazard />
+              <span className="text-charcoal">Paling replaced and checked</span>
+              {fixed && <span className="ml-auto text-xs text-charcoal/65">Tama · 13 March</span>}
+            </label>
+          </div>
+        )}
+        {step === 2 && (
+          <Panel title="Evidence linked to this hazard">
+            <ul className="divide-y divide-charcoal/10 text-sm">
+              <li className="px-4 py-2.5 text-charcoal">Kererū daily check, 12 March</li>
+              <li className="px-4 py-2.5 text-charcoal">Hazard record with risk, owner and fix</li>
+              <li className="px-4 py-2.5 text-charcoal">{fixed ? "Photo of the repaired fence, 13 March" : <span className="text-charcoal/60">Photo of the repair (added once it&apos;s fixed)</span>}</li>
+            </ul>
+            <p className="border-t border-charcoal/10 px-4 py-3 text-sm text-charcoal/80">
+              Filed in the Evidence Library against the ERO checklist&apos;s hazard management criterion.
+            </p>
+          </Panel>
+        )}
+        {step === 3 && (
+          <Panel title="Audit Pack · March" aside={<Tag tone="lilac">Printable</Tag>}>
+            <ul className="divide-y divide-charcoal/10 text-sm">
+              {[
+                ["Daily room checks", "All rooms, every day this month"],
+                ["Hazard register", fixed ? "1 hazard found and resolved" : "1 open hazard"],
+                ["Accidents and illness", "Records and follow-ups"],
+                ["Emergency drills", "Fire drill, 4 March"],
+                ["Evidence Library", "Linked to the ERO checklist"],
+              ].map(([a, b]) => (
+                <li key={a} className="flex flex-wrap justify-between gap-2 px-4 py-2.5">
+                  <span className="font-medium text-charcoal">{a}</span>
+                  <span className="text-charcoal/75">{b}</span>
+                </li>
+              ))}
+            </ul>
+          </Panel>
+        )}
+      </div>
+      <StepNav step={step} last={steps.length - 1} onStep={setStep} />
+    </div>
+  );
+}
+
+/* ---------------------- Communication & marketing ------------------- */
+
+type Folder = "family" | "staff" | "enquiries" | "business";
+
+function CommsScreen() {
+  const [mode, setMode] = useState<"email" | "planner">("email");
+  const [folder, setFolder] = useState<Folder>("enquiries");
+  const [reply, setReply] = useState("");
+  const [tried, setTried] = useState(false);
+  const [planner, setPlanner] = useState(PLANNER);
+
+  const cycle = (i: number) =>
+    setPlanner((p) => p.map((x, j) => (j === i ? { ...x, status: x.status === "Idea" ? "Draft" : x.status === "Draft" ? "Ready" : "Idea" } : x)));
+
+  return (
+    <div>
+      <Segmented
+        label="Communication view"
+        value={mode}
+        onChange={setMode}
+        options={[
+          { id: "email", label: "Email" },
+          { id: "planner", label: "Marketing planner" },
+        ]}
+      />
+
+      {mode === "email" ? (
+        <div className="mt-4 grid gap-3 md:grid-cols-[11rem_minmax(0,1fr)]">
+          <nav aria-label="Mailboxes" className="flex gap-1.5 overflow-x-auto md:flex-col">
+            {(
+              [
+                ["family", "Family email"],
+                ["staff", "Staff email"],
+                ["enquiries", "Enquiries"],
+                ["business", "Business inbox"],
+              ] as [Folder, string][]
+            ).map(([id, l]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={folder === id}
+                onClick={() => setFolder(id)}
+                className={cn("flex min-h-[40px] shrink-0 items-center justify-between gap-2 rounded-lg px-3 text-left text-sm", focusRing, folder === id ? "bg-lilac-100 font-medium text-charcoal" : "text-charcoal/75 hover:bg-white")}
+              >
+                {l}
+                {id === "enquiries" && <span className="rounded-full bg-charcoal px-1.5 text-[0.65rem] font-semibold text-white">1</span>}
+              </button>
+            ))}
+          </nav>
+
+          <div className="min-w-0" data-folder={folder}>
+            {folder === "enquiries" && (
+              <Panel title={ENQUIRY.subject} aside={<Tag tone="lilac">New enquiry</Tag>}>
+                <div className="px-4 py-3 text-sm">
+                  <p className="text-charcoal/65">
+                    {ENQUIRY.from} · {ENQUIRY.received}
+                  </p>
+                  <p className="mt-2 text-charcoal">{ENQUIRY.body}</p>
+                </div>
+                <div className="border-t border-charcoal/10 px-4 py-3">
+                  <p className="text-sm font-medium text-charcoal">Reply with a template</p>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {TEMPLATES.map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => {
+                          setReply(t.body);
+                          setTried(false);
+                        }}
+                        className={cn("min-h-[40px] rounded-lg border border-charcoal/15 bg-white px-3 text-sm text-charcoal hover:bg-lilac-50", focusRing)}
+                        data-template={t.id}
+                      >
+                        {t.name}
+                      </button>
+                    ))}
+                  </div>
+                  <label htmlFor="tour-reply" className="sr-only">
+                    Reply
+                  </label>
+                  <textarea
+                    id="tour-reply"
+                    rows={6}
+                    value={reply}
+                    onChange={(e) => setReply(e.target.value)}
+                    placeholder="Choose a template, then edit it before sending."
+                    className="input mt-3 text-sm"
+                  />
+                  <div className="mt-2 flex flex-wrap items-center gap-3">
+                    <button type="button" disabled={!reply.trim()} onClick={() => setTried(true)} className="btn-primary min-h-[44px]">
+                      Send reply
+                    </button>
+                    {tried && (
+                      <span role="status" className="text-sm text-charcoal/75">
+                        This is a sample, so nothing was sent.
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </Panel>
+            )}
+            {folder !== "enquiries" && (
+              <Panel title={{ family: "Family email", staff: "Staff email", business: "Business inbox" }[folder]}>
+                <ul className="divide-y divide-charcoal/10 text-sm">
+                  {{
+                    family: [
+                      ["To Kererū whānau", "Library walk on Thursday", "Sent Mon"],
+                      ["To all families", "Autumn open morning", "Draft"],
+                      ["To Thompson whānau", "Statement for March", "Ready to review"],
+                    ],
+                    staff: [
+                      ["To all staff", "Team meeting moved to Wednesday", "Sent Tue"],
+                      ["To Tūī team", "Cover for Thursday", "Sent today"],
+                    ],
+                    business: [
+                      ["From Sample Supplies", "Your order has been dispatched", "Today"],
+                      ["From Ministry of Education", "Funding information update", "Yesterday"],
+                      ["From the accountant", "End of month", "Mon"],
+                    ],
+                  }[folder].map(([a, b, c]) => (
+                    <li key={b} className="flex flex-wrap items-center gap-2 px-4 py-2.5">
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-medium text-charcoal">{b}</span>
+                        <span className="block text-charcoal/65">{a}</span>
+                      </span>
+                      <Tag>{c}</Tag>
+                    </li>
+                  ))}
+                </ul>
+                {folder === "business" && <p className="border-t border-charcoal/10 px-4 py-3 text-sm text-charcoal/75">Kept separate from family and staff email.</p>}
+              </Panel>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="mt-4 space-y-3" data-planner>
+          <p className="text-sm text-charcoal/75">Tap a post to move it from idea to draft to ready.</p>
+          <div className="grid gap-2 sm:grid-cols-4">
+            {planner.map((p, i) => (
+              <button
+                key={p.title}
+                type="button"
+                onClick={() => cycle(i)}
+                className={cn("min-h-[96px] rounded-xl border border-charcoal/10 bg-white p-3 text-left hover:border-charcoal/25", focusRing)}
+                data-post={p.title}
+              >
+                <span className="block text-xs font-medium text-charcoal/60">{p.day}</span>
+                <span className="mt-1 block text-sm font-medium text-charcoal">{p.title}</span>
+                <span className="mt-2 block">
+                  <Pill tone={p.status === "Ready" ? "ready" : p.status === "Draft" ? "attention" : "lilac"}>{p.status}</Pill>
+                </span>
+              </button>
+            ))}
+          </div>
+          <Panel title="Ideas">
+            <ul className="divide-y divide-charcoal/10 text-sm">
+              {["Rainy-day play ideas for whānau", "Kaiako spotlight: why Aroha loves the babies' room", "What to pack for your first week"].map((x) => (
+                <li key={x} className="px-4 py-2.5 text-charcoal">
+                  {x}
+                </li>
+              ))}
+            </ul>
+          </Panel>
+        </div>
+      )}
     </div>
   );
 }
