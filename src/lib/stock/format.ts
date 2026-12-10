@@ -103,13 +103,47 @@ export function nzDateOf(timestamp: string): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Pacific/Auckland" }).format(new Date(timestamp));
 }
 
-/** The plain-text list used by "Copy order list". */
+/** The key that makes two order-list lines "the same thing" for the supplier: same product (or name), same purchase unit and pack. */
+export function supplierKey(i: Pick<StockItem, "itemName" | "unit"> & Partial<Pick<StockItem, "productId" | "packQuantity" | "packItem">>): string {
+  const n = (s: string | null | undefined) => (s ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+  return [i.productId ? `p:${i.productId}` : `n:${n(i.itemName)}`, n(i.unit), i.packQuantity ?? "", n(i.packItem)].join("|");
+}
+
+/**
+ * What the supplier needs to see: lines for the same product in the same
+ * purchase unit (e.g. glue sticks for Tainui and for Pukewa) added together.
+ * Supplier-facing notes are kept (joined if they differ). Order is kept.
+ */
+export function combineLines<T extends StockItem>(items: T[]): T[] {
+  const out: T[] = [];
+  const byKey = new Map<string, T>();
+  for (const i of items) {
+    const k = supplierKey(i);
+    const hit = byKey.get(k);
+    if (!hit) {
+      const copy = { ...i };
+      byKey.set(k, copy);
+      out.push(copy);
+      continue;
+    }
+    hit.quantity = Math.round((Number(hit.quantity) + Number(i.quantity)) * 100) / 100;
+    const notes = [hit.note && hit.noteForSupplier ? hit.note : null, i.note && i.noteForSupplier ? i.note : null].filter(Boolean) as string[];
+    const unique = Array.from(new Set(notes));
+    if (unique.length) {
+      hit.note = unique.join("; ");
+      hit.noteForSupplier = true;
+    }
+  }
+  return out;
+}
+
+/** The plain-text list used by "Copy order list". Lines for different rooms are combined. */
 export function orderListText(supplier: Pick<StockSupplier, "name">, items: StockItem[], dateNz: string): string {
   return [
     `${CENTRE_NAME} — order for ${supplier.name}`,
     plainNzDate(dateNz),
     "",
-    ...items.map((i) => `- ${supplierLine(i)}`),
+    ...combineLines(items).map((i) => `- ${supplierLine(i)}`),
   ].join("\n");
 }
 
@@ -125,7 +159,7 @@ export function orderEmailDraft(supplier: Pick<StockSupplier, "name" | "orderEma
       "",
       "Please could we order the following:",
       "",
-      ...items.map((i) => `- ${supplierLine(i)}`),
+      ...combineLines(items).map((i) => `- ${supplierLine(i)}`),
       "",
       "Thanks,",
       CENTRE_NAME,

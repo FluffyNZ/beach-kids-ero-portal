@@ -50,7 +50,15 @@ export function StockList({
   const [showRemoved, setShowRemoved] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const lineByProduct = useMemo(() => new Map(items.filter((i) => i.productId).map((i) => [i.productId!, i])), [items]);
+  // A product can be on the order list for several rooms (0087): show the total.
+  const lineByProduct = useMemo(() => {
+    const m = new Map<string, StockItem>();
+    items.filter((i) => i.productId).forEach((i) => {
+      const prev = m.get(i.productId!);
+      m.set(i.productId!, prev ? { ...prev, quantity: Math.round((prev.quantity + i.quantity) * 100) / 100 } : i);
+    });
+    return m;
+  }, [items]);
   const shown = filter.trim() ? searchProducts(products, filter, 500) : products;
   const groups = suppliers
     .map((s) => ({ supplier: s, products: shown.filter((p) => p.supplierId === s.id) }))
@@ -60,7 +68,12 @@ export function StockList({
     const res = await addProductToOrderList(p.id, 1);
     if (!res.success) return setNotice(res.error);
     router.refresh();
-    setNotice(res.combined ? `${p.name} was already on the order list — now ${amountLabel(res.quantity, p.orderUnit)}.` : `Added ${amountLabel(1, p.orderUnit)} of ${p.name} to the order list.`);
+    // Added without a room: it waits under "Needs a room" on the order list.
+    setNotice(
+      res.combined
+        ? `${p.name} was already waiting for a room on the order list — now ${amountLabel(res.quantity, p.orderUnit)}.`
+        : `Added ${amountLabel(1, p.orderUnit)} of ${p.name} to the order list, under Needs a room. Choose its room there.`
+    );
   }
 
   async function restore(p: StockProduct) {

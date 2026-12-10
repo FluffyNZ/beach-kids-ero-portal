@@ -47,6 +47,11 @@ export type StockItem = {
   /** Pack size on this line (0081), fixed once the order is placed. */
   packQuantity?: number | null;
   packItem?: string | null;
+  /** Who it's for (0087): a room, Centre, or neither yet ("Needs a room"). */
+  orderRoomId?: string | null;
+  forCentre?: boolean;
+  /** "Tainui", "Centre", or null when no room has been chosen. */
+  roomLabel?: string | null;
 };
 
 export type PlacedOrder = {

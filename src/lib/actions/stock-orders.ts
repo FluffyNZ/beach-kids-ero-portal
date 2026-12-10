@@ -19,6 +19,7 @@ import {
 } from "@/lib/stock/validate";
 import { ORDER_METHODS, type GstBasis, type OrderMethod, type PhotoChoice } from "@/lib/stock/types";
 import { parseProductPage, type ProductPageDetails } from "@/lib/stock/product-page";
+import type { OrderRoomInput } from "@/lib/stock/rooms";
 
 // Stock Orders server actions (tables from migration 0068).
 //   - Anyone signed in can add, change and remove items on a current list,
@@ -54,7 +55,26 @@ function friendly(error: { message?: string; code?: string } | null, fallback: s
   if (/stock_items_placed_locked/.test(m)) return "That item has already been ordered, so it can’t be changed. Refresh to see the current list.";
   if (/stock_order_nothing_to_place/.test(m)) return "These items have already been marked as placed — refresh to see the order in the history.";
   if (/stock_products|product_id/.test(m) && /does not exist|schema cache|could not find/i.test(m)) return "The stock list needs database update 0079 to be run in Supabase first.";
+  if (/order_room_id|for_centre|stock_item_set_room/.test(m) && /does not exist|schema cache|could not find/i.test(m)) return NEEDS_0087;
+  if (/stock_room_missing/.test(m)) return "That room no longer exists. Refresh and choose again.";
+  if (/stock_room_merge_too_many/.test(m)) return "That room already has this item, and together they'd be over 9,999. Lower one of the amounts first.";
+  if (/stock_item_missing/.test(m)) return "That item has already been ordered or removed. Refresh to see the current list.";
   return fallback;
+}
+
+const NEEDS_0087 = "Rooms on the order list need database update 0087 to be run in Supabase first.";
+
+/** The columns that say who a line is for (0087). null = no room yet. */
+function roomColumns(room: OrderRoomInput | undefined): { order_room_id: string | null; for_centre: boolean } {
+  if (room && "centre" in room) return { order_room_id: null, for_centre: true };
+  if (room && "roomId" in room) return { order_room_id: room.roomId, for_centre: false };
+  return { order_room_id: null, for_centre: false };
+}
+
+function validRoom(room: OrderRoomInput | undefined): boolean {
+  if (!room) return true;
+  if ("centre" in room) return room.centre === true;
+  return typeof room.roomId === "string" && /^[0-9a-f-]{36}$/i.test(room.roomId);
 }
 
 const NOT_AUTHORISED = { success: false as const, error: "Only authorised management can add, edit or archive suppliers." };
@@ -313,6 +333,8 @@ export async function reuseOrderItems(orderId: string, choices: ReuseChoice[]): 
         note: src.note,
         note_for_supplier: src.note_for_supplier,
         reused_from_item_id: src.id,
+        // Reusing a past order keeps who each line was for (0087).
+        ...("order_room_id" in src ? { order_room_id: src.order_room_id ?? null, for_centre: src.for_centre === true } : {}),
         created_by: userId,
         updated_by: userId,
       });
@@ -442,7 +464,8 @@ async function setProductPhoto(productId: string, choice: PhotoChoice | undefine
 export async function createStockProduct(
   input: ProductInput,
   addQuantity: number | null = null,
-  photo?: PhotoChoice
+  photo?: PhotoChoice,
+  room?: OrderRoomInput
 ): Promise<ProductSaveResult> {
   if (!(await signedIn())) return { success: false, error: "Sign in again to save stock items." };
   const fieldErrors = validateProduct(input);
@@ -483,7 +506,7 @@ export async function createStockProduct(
   const warning = await setProductPhoto(productId, photo);
   revalidateStock(input.supplierId);
   if (addQuantity === null) return { success: true, id: productId, warning: warning ?? undefined };
-  const added = await addProductToOrderList(productId, addQuantity);
+  const added = await addProductToOrderList(productId, addQuantity, room ?? undefined);
   if (!added.success) return { success: false, error: `Saved to the stock list, but not added to the order: ${added.error}` };
   return { success: true, id: productId, warning: warning ?? undefined, added: { itemId: added.itemId, quantity: added.quantity, combined: added.combined } };
 }
@@ -582,10 +605,20 @@ export async function restoreStockProduct(productId: string): Promise<StockResul
  * quantity is added to that line — never a second line. The line carries the
  * stock item's current price per unit. Nothing is sent to the supplier.
  */
-export async function addProductToOrderList(productId: string, quantity: number): Promise<AddToListResult> {
+export async function addProductToOrderList(productId: string, quantity: number, room?: OrderRoomInput): Promise<AddToListResult> {
   const q = Math.round(Number(quantity) * 100) / 100;
   if (!validListQuantity(q)) return { success: false, error: "Enter a quantity from 1 to 9,999." };
+  if (!validRoom(room)) return { success: false, error: "Choose a room or Centre." };
   const supabase = createClient();
+  if (room) {
+    const { error: roomError } = await supabase.from("stock_items").select("order_room_id").limit(1);
+    if (roomError) return { success: false, error: NEEDS_0087 };
+    if ("roomId" in room) {
+      const { data: r } = await supabase.from("roster_rooms").select("id").eq("id", room.roomId).maybeSingle();
+      if (!r) return { success: false, error: "That room no longer exists. Refresh and choose again." };
+    }
+  }
+  const cols = roomColumns(room);
   const { data: product, error: readError } = await supabase.from("stock_products").select("*").eq("id", productId).maybeSingle();
   if (readError) return { success: false, error: friendly(readError, "The item couldn’t be added. Check your connection and try again.") };
   if (!product || (product as any).archived_at) return { success: false, error: "That item isn’t on the stock list any more. Refresh and try again." };
@@ -596,9 +629,12 @@ export async function addProductToOrderList(productId: string, quantity: number)
   const price =
     "price_nzd" in p ? { unit_price_nzd: p.price_nzd ?? null, unit_price_gst: p.price_nzd === null || p.price_nzd === undefined ? null : p.price_gst ?? "unknown" } : {};
 
+  // Same product for the same room (or Centre, or no room yet): add to that line. Other rooms keep their own.
   const combine = async (): Promise<AddToListResult | null> => {
-    const { data: lines } = await supabase.from("stock_items").select("id, quantity").eq("product_id", productId).is("order_id", null);
-    const line = ((lines ?? []) as any[])[0];
+    const { data: lines } = await supabase.from("stock_items").select("*").eq("product_id", productId).is("order_id", null);
+    const line = ((lines ?? []) as any[]).find(
+      (l) => (l.order_room_id ?? null) === cols.order_room_id && (l.for_centre === true) === cols.for_centre
+    );
     if (!line) return null;
     const total = Math.min(9999, Math.round((Number(line.quantity) + q) * 100) / 100);
     const { error } = await (supabase.from("stock_items") as any).update({ quantity: total, updated_by: userId }).eq("id", line.id).is("order_id", null);
@@ -610,7 +646,7 @@ export async function addProductToOrderList(productId: string, quantity: number)
   const existing = await combine();
   if (existing) return existing;
 
-  const row = { supplier_id: p.supplier_id, product_id: productId, item_name: p.name, unit: p.order_unit, quantity: q, created_by: userId, updated_by: userId };
+  const row = { supplier_id: p.supplier_id, product_id: productId, item_name: p.name, unit: p.order_unit, quantity: q, created_by: userId, updated_by: userId, ...(room ? cols : {}) };
   const pack = "pack_quantity" in p ? { pack_quantity: p.pack_quantity ?? null, pack_item: p.pack_item ?? null } : {};
   let { data, error } = await supabase.from("stock_items").insert({ ...row, ...price, ...pack } as any).select("id").single();
   if (error && missing0081(error.message)) ({ data, error } = await supabase.from("stock_items").insert({ ...row, ...price } as any).select("id").single());
@@ -623,6 +659,23 @@ export async function addProductToOrderList(productId: string, quantity: number)
   if (error || !data) return { success: false, error: friendly(error, "The item couldn’t be added. Check your connection and try again.") };
   revalidateStock(p.supplier_id);
   return { success: true, itemId: (data as any).id, quantity: q, combined: false, message: `Added ${p.name}.` };
+}
+
+/**
+ * Changes who a line is for — a room, Centre, or back to "Needs a room" —
+ * without deleting and re-adding it. If that room already has the same
+ * product, the two are combined.
+ */
+export async function setOrderLineRoom(itemId: string, room: OrderRoomInput): Promise<{ success: true; itemId: string; quantity: number; merged: boolean } | { success: false; error: string }> {
+  if (!/^[0-9a-f-]{36}$/i.test(itemId)) return { success: false, error: "Refresh the page and try again." };
+  if (!validRoom(room ?? undefined)) return { success: false, error: "Choose a room or Centre." };
+  if (!(await signedIn())) return { success: false, error: "Sign in again to change the room." };
+  const cols = roomColumns(room ?? undefined);
+  const supabase = createClient();
+  const { data, error } = await (supabase as any).rpc("stock_item_set_room", { p_item_id: itemId, p_room_id: cols.order_room_id, p_centre: cols.for_centre });
+  if (error || !data) return { success: false, error: friendly(error, "The room couldn’t be changed. Check your connection and try again.") };
+  revalidateStock();
+  return { success: true, itemId: String((data as any).item_id), quantity: Number((data as any).quantity), merged: Boolean((data as any).merged) };
 }
 
 /** Sets the quantity of a line already on the order list (e.g. "Already on list: 2 cartons" → 3). */

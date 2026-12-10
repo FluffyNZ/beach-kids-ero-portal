@@ -327,7 +327,7 @@ export async function addStocktakeToOrderList(stocktakeId: string, items: OrderA
     const unit = p?.order_unit ?? "";
     const status = r.status as OrderAddOutcome["status"];
     const msg: Record<string, string> = {
-      added: `${label}: added ${Number(r.quantity)} — the order list now has ${Number(r.line_quantity)} ${unit}.`,
+      added: `${label}: added ${Number(r.quantity)} — the order list now has ${Number(r.line_quantity)} ${unit}${r.needs_room ? " (the new amount is under Needs a room — choose a room on the order list)" : ""}.`,
       already_added: `${label}: this count already added ${Number(r.quantity)} — the order list had ${Number(r.line_quantity)} ${unit} after that.`,
       list_changed: `${label}: the order list changed (now ${Number(r.on_list)} ${unit}). Nothing added — check the amount and try again.`,
       product_archived: `${label}: no longer on the stock list, so it wasn't added.`,

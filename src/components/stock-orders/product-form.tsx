@@ -6,6 +6,7 @@ import { Modal } from "@/components/ui/modal";
 import { cn, nzTodayDateString } from "@/lib/utils";
 import { createClient as createBrowserClient } from "@/lib/supabase/client";
 import { createStockProduct, createSupplier, getProductDetailsFromLink, updateStockProduct } from "@/lib/actions/stock-orders";
+import type { OrderRoomInput } from "@/lib/stock/rooms";
 import { soldAsLabel, unitWord } from "@/lib/stock/format";
 import { saleUnitFromText } from "@/lib/stock/product-page";
 import { formatNzd, priceLabel } from "@/lib/stock/price";
@@ -67,6 +68,7 @@ export function ProductForm({
   product = null,
   initialName = "",
   addToOrder = false,
+  orderRoom = null,
   onSaved,
   onUseExisting,
 }: {
@@ -77,6 +79,8 @@ export function ProductForm({
   product?: StockProduct | null;
   initialName?: string;
   addToOrder?: boolean;
+  /** With addToOrder: which room (or Centre) it's added for (0087). */
+  orderRoom?: OrderRoomInput;
   onSaved: (saved: ProductSaved) => void;
   onUseExisting?: (productId: string) => void;
 }) {
@@ -330,7 +334,7 @@ export function ProductForm({
         packQuantity: showPack ? full.packQuantity : null,
         packItem: showPack && full.packQuantity ? packItem.trim() : "",
       };
-      const res = product ? await updateStockProduct(product.id, payload, photoChoice) : await createStockProduct(payload, addToOrder ? qty : null, photoChoice);
+      const res = product ? await updateStockProduct(product.id, payload, photoChoice) : await createStockProduct(payload, addToOrder ? qty : null, photoChoice, addToOrder ? orderRoom : null);
       if (!res.success) {
         setServerErrors(res.fieldErrors ?? {});
         setError(res.error);

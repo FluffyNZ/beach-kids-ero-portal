@@ -21,6 +21,8 @@ export default async function StockOrdersPage({ searchParams }: { searchParams: 
       stockListReady={data.stockListReady}
       canManage={canManage}
       loadError={data.error}
+      orderRooms={data.orderRooms}
+      roomsReady={data.roomsReady}
     />
   );
 }

@@ -7,7 +7,21 @@ import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState } from "@/components/ui/empty-state";
 import { CloseIcon, PlusIcon, TrashIcon } from "@/components/icons";
 import { cn } from "@/lib/utils";
-import { addProductToOrderList, removeStockItem, setOrderLineQuantity, updateStockItemQuantity } from "@/lib/actions/stock-orders";
+import { addProductToOrderList, removeStockItem, setOrderLineRoom, updateStockItemQuantity } from "@/lib/actions/stock-orders";
+import {
+  CENTRE,
+  NO_ROOM,
+  combineByProduct,
+  groupByRoom,
+  orderSections,
+  roomBreakdown,
+  roomInputOf,
+  roomKeyOf,
+  roomLabel,
+  type OrderSection,
+  type RoomKey,
+  type RoomRef,
+} from "@/lib/stock/rooms";
 import { amountLabel, formatQuantity, packDetail, soldAsLabel, unitWord } from "@/lib/stock/format";
 import { searchProducts } from "@/lib/stock/search";
 import type { StockItem, StockProduct, StockSupplier } from "@/lib/stock/types";
@@ -17,13 +31,17 @@ import { ProductThumb } from "./product-thumb";
 import { estimate, estimateLabel, formatNzd, priceLabel } from "@/lib/stock/price";
 import { GST_LABEL } from "@/lib/stock/types";
 
-type Notice = { text: string; undo?: { productId: string; quantity: number } } | null;
+type Undo = { productId: string; quantity: number; room: RoomKey };
+type Notice = { text: string; undo?: Undo } | null;
+type ViewMode = "room" | "supplier";
+const VIEW_KEY = "earlydesk-order-list-view";
 
 /**
- * The shared order list (the default Stock Orders screen). "+ Add to order
- * list" goes straight to "What do you need?"; items are grouped by supplier,
- * and each supplier's group has its own Prepare order. Adding never sends an
- * order.
+ * The shared order list (the default Stock Orders screen). Room view groups
+ * what's needed by room (Tainui, Ohinemuri, Pukewa) and Centre, each with its
+ * own + Add item; Supplier view adds the same product up across rooms for
+ * ordering, with the room breakdown underneath. Switching views only changes
+ * how the list is shown. Adding never sends an order.
  */
 export function OrderList({
   suppliers,
@@ -32,6 +50,8 @@ export function OrderList({
   stockListReady,
   canManage,
   loadError,
+  orderRooms = [],
+  roomsReady = false,
 }: {
   suppliers: StockSupplier[];
   products: StockProduct[];
@@ -39,28 +59,79 @@ export function OrderList({
   stockListReady: boolean;
   canManage: boolean;
   loadError: string | null;
+  orderRooms?: RoomRef[];
+  roomsReady?: boolean;
 }) {
   const router = useRouter();
-  const [adding, setAdding] = useState(false);
-  const [creating, setCreating] = useState<{ name: string } | null>(null);
+  // Which add panel is open: the main one ("main"), or one section's (its room key).
+  const [adding, setAdding] = useState<string | null>(null);
+  const [creating, setCreating] = useState<{ name: string; room: RoomKey } | null>(null);
   const [notice, setNotice] = useState<Notice>(null);
-  const [pendingSelect, setPendingSelect] = useState<string | null>(null);
+  const [pendingSelect, setPendingSelect] = useState<{ id: string; room: RoomKey | null; panel: string } | null>(null);
+  const [view, setView] = useState<ViewMode>("room");
+  const sections = useMemo(() => orderSections(orderRooms), [orderRooms]);
 
-  const lineByProduct = useMemo(() => new Map(items.filter((i) => i.productId).map((i) => [i.productId!, i])), [items]);
-  const groups = useMemo(() => {
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(VIEW_KEY);
+      if (saved === "room" || saved === "supplier") setView(saved);
+    } catch {
+      /* no storage: default view */
+    }
+  }, []);
+  const effectiveView: ViewMode = roomsReady ? view : "supplier";
+  function chooseView(v: ViewMode) {
+    setView(v);
+    setAdding(null);
+    try {
+      localStorage.setItem(VIEW_KEY, v);
+    } catch {
+      /* fine */
+    }
+  }
+
+  const supplierGroups = useMemo(() => {
     const bySupplier = new Map<string, StockItem[]>();
     items.forEach((i) => bySupplier.set(i.supplierId, [...(bySupplier.get(i.supplierId) ?? []), i]));
     return suppliers
       .filter((s) => bySupplier.has(s.id))
-      .map((s) => ({ supplier: s, lines: bySupplier.get(s.id)!.sort((a, b) => a.itemName.localeCompare(b.itemName, "en-NZ", { sensitivity: "base" })) }));
+      .map((s) => ({ supplier: s, lines: bySupplier.get(s.id)!, products: combineByProduct(bySupplier.get(s.id)!) }));
   }, [items, suppliers]);
-  const total = items.length;
+  const roomGroups = useMemo(() => groupByRoom(items, orderRooms), [items, orderRooms]);
+  const needsRoom = items.filter((i) => roomKeyOf(i) === NO_ROOM).length;
+  const productCount = supplierGroups.reduce((n, g) => n + g.products.length, 0);
 
-  async function undoRemove(u: { productId: string; quantity: number }) {
-    const res = await addProductToOrderList(u.productId, u.quantity);
+  async function undoRemove(u: Undo) {
+    const res = await addProductToOrderList(u.productId, u.quantity, roomInputOf(u.room) ?? undefined);
     setNotice({ text: res.success ? "Put back on the order list." : res.error });
     if (res.success) router.refresh();
   }
+
+  const lineHandlers = {
+    onRemoved: (text: string, undo?: Undo) => setNotice({ text, undo }),
+    onError: (text: string) => setNotice({ text }),
+    onMessage: (text: string) => setNotice({ text }),
+  };
+
+  const panel = (panelKey: string, room: RoomKey | null, lockRoom: boolean) => (
+    <AddPanel
+      key={`${panelKey}:${pendingSelect?.panel === panelKey ? pendingSelect.id : "search"}`}
+      products={products}
+      items={items}
+      sections={sections}
+      rooms={orderRooms}
+      roomsReady={roomsReady}
+      initialRoom={pendingSelect?.panel === panelKey ? pendingSelect.room ?? room : room}
+      lockRoom={lockRoom}
+      initialSelectId={pendingSelect?.panel === panelKey ? pendingSelect.id : null}
+      onClose={() => {
+        setAdding(null);
+        setPendingSelect(null);
+      }}
+      onCreate={(name, chosenRoom) => setCreating({ name, room: chosenRoom })}
+      onMessage={(text) => setNotice({ text })}
+    />
+  );
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 pb-24 sm:pb-6">
@@ -73,37 +144,53 @@ export function OrderList({
           <p className="mt-1 text-charcoal/70">Run migration 0079 (supabase/migrations/0079_stock_list.sql) in Supabase, then refresh. Supplier lists still work.</p>
         </div>
       )}
+      {stockListReady && !roomsReady && (
+        <div role="status" className="card px-4 py-3 text-sm text-charcoal" data-rooms-not-ready>
+          <p className="font-medium">Room view needs a database update.</p>
+          <p className="mt-1 text-charcoal/70">Run migration 0087 (supabase/migrations/0087_order_list_rooms.sql) in Supabase, then refresh. Until then the list is shown by supplier.</p>
+        </div>
+      )}
       {loadError && (
         <p role="alert" className="rounded-xl bg-status-actionBg px-4 py-3 text-sm text-charcoal">
           {loadError}
         </p>
       )}
 
-      {adding ? (
-        <AddPanel
-          key={pendingSelect ?? "search"}
-          products={products}
-          lineByProduct={lineByProduct}
-          initialSelectId={pendingSelect}
-          onClose={() => {
-            setAdding(false);
-            setPendingSelect(null);
-          }}
-          onCreate={(name) => setCreating({ name })}
-          onMessage={(text) => setNotice({ text })}
-        />
-      ) : (
-        <button
-          type="button"
-          className="btn-primary h-12 w-full justify-center text-base sm:h-11 sm:w-auto sm:self-start"
-          onClick={() => setAdding(true)}
-          disabled={!stockListReady}
-          data-add-to-list
-        >
-          <PlusIcon className="h-5 w-5" />
-          Add to order list
-        </button>
-      )}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="inline-flex self-start rounded-xl border border-charcoal/10 bg-white p-1" role="group" aria-label="Show the order list by">
+          {(["room", "supplier"] as const).map((v) => (
+            <button
+              key={v}
+              type="button"
+              aria-pressed={effectiveView === v}
+              disabled={v === "room" && !roomsReady}
+              onClick={() => chooseView(v)}
+              className={cn(
+                "min-h-[40px] rounded-lg px-4 text-sm font-medium transition-colors",
+                effectiveView === v ? "bg-lilac-100 text-charcoal" : "text-charcoal/70 hover:bg-charcoal/5 hover:text-charcoal",
+                v === "room" && !roomsReady && "opacity-50"
+              )}
+              data-view={v}
+            >
+              {v === "room" ? "Room" : "Supplier"}
+            </button>
+          ))}
+        </div>
+        {adding !== "main" && (
+          <button
+            type="button"
+            className="btn-primary h-12 w-full justify-center text-base sm:h-11 sm:w-auto"
+            onClick={() => setAdding("main")}
+            disabled={!stockListReady}
+            data-add-to-list
+          >
+            <PlusIcon className="h-5 w-5" />
+            Add item
+          </button>
+        )}
+      </div>
+
+      {adding === "main" && panel("main", null, false)}
 
       {notice && (
         <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-lilac-200 bg-lilac-50 px-4 py-3 text-sm text-charcoal" data-notice>
@@ -123,21 +210,76 @@ export function OrderList({
 
       <div className="flex items-baseline justify-between gap-2">
         <h2 className="text-base font-semibold text-charcoal">
-          On the order list {total > 0 && <span className="font-normal text-charcoal/60">· {total} item{total === 1 ? "" : "s"}</span>}
+          On the order list{" "}
+          {items.length > 0 && (
+            <span className="font-normal text-charcoal/60" data-list-count>
+              · {effectiveView === "supplier" ? `${productCount} item${productCount === 1 ? "" : "s"}` : `${items.length} line${items.length === 1 ? "" : "s"}`}
+            </span>
+          )}
         </h2>
+        {roomsReady && needsRoom > 0 && (
+          <span className="text-sm font-medium text-status-attention" data-needs-room-count>
+            {needsRoom} need{needsRoom === 1 ? "s" : ""} a room
+          </span>
+        )}
       </div>
 
-      {groups.length === 0 ? (
+      {effectiveView === "room" ? (
+        roomGroups.map((sec) => (
+          <section
+            key={sec.key}
+            aria-labelledby={`room-${sec.key}`}
+            className={cn("card overflow-hidden", sec.key === NO_ROOM && "border-status-attention/40")}
+            data-room-section={sec.label}
+          >
+            <div className={cn("flex items-center justify-between gap-2 border-b border-charcoal/10 px-4 py-3 sm:px-5", sec.key === NO_ROOM && "bg-status-attentionBg/50")}>
+              <div className="min-w-0">
+                <h3 id={`room-${sec.key}`} className="text-base font-semibold text-charcoal">
+                  {sec.label} <span className="font-normal text-charcoal/60">· {sec.lines.length}</span>
+                </h3>
+                {sec.key === CENTRE && <p className="text-xs text-charcoal/60">Used across Beach Kids — baking, toilet tissue, hand soap…</p>}
+                {sec.key === NO_ROOM && <p className="text-xs text-charcoal/70">Added before rooms, or from the stock list or a stocktake. Choose who each one is for.</p>}
+              </div>
+              {sec.key !== NO_ROOM && adding !== sec.key && (
+                <button type="button" className="btn-secondary h-10 shrink-0 px-3 text-sm" onClick={() => setAdding(sec.key)} disabled={!stockListReady} data-add-in-room={sec.label}>
+                  <PlusIcon className="h-4 w-4" />
+                  Add item
+                </button>
+              )}
+            </div>
+            {adding === sec.key && <div className="border-b border-charcoal/10 p-2 sm:p-3">{panel(sec.key, sec.key, true)}</div>}
+            {sec.lines.length === 0 ? (
+              <p className="px-4 py-3 text-sm text-charcoal/60 sm:px-5" data-room-empty>
+                Nothing for {sec.label} yet.
+              </p>
+            ) : (
+              <ul className="divide-y divide-charcoal/10">
+                {sec.lines.map((line) => (
+                  <OrderLine
+                    key={line.id}
+                    line={line}
+                    detail={suppliers.find((x) => x.id === line.supplierId)?.name ?? null}
+                    roomControl={
+                      <RoomControl line={line} sections={sections} quick={sec.key === NO_ROOM} onMessage={lineHandlers.onMessage} onError={lineHandlers.onError} rooms={orderRooms} />
+                    }
+                    {...lineHandlers}
+                  />
+                ))}
+              </ul>
+            )}
+          </section>
+        ))
+      ) : supplierGroups.length === 0 ? (
         <div className="card">
-          <EmptyState title="Nothing on the order list" description="Tap + Add to order list when something’s running low." />
+          <EmptyState title="Nothing on the order list" description="Tap + Add item when something’s running low." />
         </div>
       ) : (
-        groups.map(({ supplier, lines }) => (
+        supplierGroups.map(({ supplier, lines, products: combined }) => (
           <section key={supplier.id} aria-labelledby={`grp-${supplier.id}`} className="card overflow-hidden" data-group={supplier.name}>
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-charcoal/10 px-4 py-3 sm:px-5">
               <div className="min-w-0">
                 <h3 id={`grp-${supplier.id}`} className="text-base font-semibold text-charcoal">
-                  {supplier.name} <span className="font-normal text-charcoal/60">· {lines.length}</span>
+                  {supplier.name} <span className="font-normal text-charcoal/60">· {combined.length}</span>
                 </h3>
                 <GroupEstimate lines={lines} />
               </div>
@@ -146,21 +288,38 @@ export function OrderList({
               </Link>
             </div>
             <ul className="divide-y divide-charcoal/10">
-              {lines.map((line) => (
-                <OrderLine
-                  key={line.id}
-                  line={line}
-                  onRemoved={(text, undo) => setNotice({ text, undo })}
-                  onError={(text) => setNotice({ text })}
-                />
-              ))}
+              {combined.map((c) =>
+                c.lines.length === 1 ? (
+                  <OrderLine key={c.key} line={c.lines[0]} detail={roomsReady ? roomLabel(roomKeyOf(c.lines[0]), orderRooms) ?? "Needs a room" : null} {...lineHandlers} />
+                ) : (
+                  <li key={c.key} className="px-4 py-3 sm:px-5" data-combined={c.itemName}>
+                    <div className="flex items-start gap-3">
+                      <ProductThumb src={c.lines[0].photoUrl} size="sm" className="hidden min-[380px]:flex" />
+                      <div className="min-w-0 flex-1">
+                        <p className="break-words text-base font-medium text-charcoal">
+                          {c.itemName} <span className="font-semibold">— {amountLabel(c.total, c.unit)} total</span>
+                        </p>
+                        <p className="text-sm text-charcoal/70" data-breakdown>
+                          {roomBreakdown(c.lines, orderRooms)}
+                        </p>
+                        <ul className="mt-1.5 flex flex-col divide-y divide-charcoal/5 rounded-xl bg-canvas">
+                          {c.lines.map((l) => (
+                            <OrderLine key={l.id} line={l} compact detail={roomLabel(roomKeyOf(l), orderRooms) ?? "Needs a room"} {...lineHandlers} />
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+                  </li>
+                )
+              )}
             </ul>
           </section>
         ))
       )}
 
       <p className="text-sm text-charcoal/60">
-        Marking an order as placed (in Prepare order) moves only that supplier’s items into its history. Everything else stays here.
+        Room is only who it’s for — it doesn’t change the item’s category on the stock list or where it’s counted in a stocktake. Prepare order sends the supplier one combined
+        line per product. Marking an order as placed moves only that supplier’s items into its history.
       </p>
 
       {creating && (
@@ -168,18 +327,22 @@ export function OrderList({
           open
           addToOrder
           initialName={creating.name}
+          orderRoom={roomInputOf(creating.room)}
           suppliers={suppliers}
           canManage={canManage}
           onClose={() => setCreating(null)}
           onUseExisting={(id) => {
+            const room = creating.room;
             setCreating(null);
-            setPendingSelect(id);
-            setAdding(true);
+            const panelKey = adding ?? "main";
+            setPendingSelect({ id, room, panel: panelKey });
+            setAdding(panelKey);
           }}
           onSaved={(saved: ProductSaved) => {
+            const where = roomLabel(creating.room, orderRooms);
             setCreating(null);
             if (saved.kind === "added") {
-              setNotice({ text: `Saved ${saved.name} to the stock list and added ${amountLabel(saved.quantity, saved.unit)} to the order list.${saved.warning ? ` ${saved.warning}` : ""}` });
+              setNotice({ text: `Saved ${saved.name} to the stock list and added ${amountLabel(saved.quantity, saved.unit)}${where ? ` for ${where}` : ""}.${saved.warning ? ` ${saved.warning}` : ""}` });
             }
           }}
         />
@@ -188,20 +351,95 @@ export function OrderList({
   );
 }
 
+/** Who a line is for. "Needs a room" lines get one-tap buttons; others a compact Room menu. */
+function RoomControl({
+  line,
+  sections,
+  rooms,
+  quick,
+  onMessage,
+  onError,
+}: {
+  line: StockItem;
+  sections: OrderSection[];
+  rooms: RoomRef[];
+  quick: boolean;
+  onMessage: (text: string) => void;
+  onError: (text: string) => void;
+}) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const current = roomKeyOf(line);
+
+  async function move(key: RoomKey) {
+    if (key === current || busy) return;
+    setBusy(true);
+    try {
+      const res = await setOrderLineRoom(line.id, roomInputOf(key));
+      if (!res.success) return onError(res.error);
+      router.refresh();
+      const where = roomLabel(key, rooms) ?? "Needs a room";
+      onMessage(res.merged ? `${line.itemName} moved to ${where} and combined with what was already there — now ${amountLabel(res.quantity, line.unit)}.` : `${line.itemName} is now for ${where}.`);
+    } catch {
+      onError("The room couldn’t be changed. Check your connection and try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (quick) {
+    return (
+      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={`Choose who ${line.itemName} is for`} data-assign={line.itemName}>
+        <span className="mr-0.5 text-xs font-medium text-charcoal/70">For:</span>
+        {sections.map((s) => (
+          <button key={s.key} type="button" className="min-h-[36px] rounded-full border border-charcoal/15 bg-white px-3 text-sm font-medium text-charcoal hover:bg-lilac-50" disabled={busy} onClick={() => move(s.key)} data-assign-to={s.label}>
+            {s.label}
+          </button>
+        ))}
+      </div>
+    );
+  }
+  return (
+    <label className="inline-flex items-center gap-1.5 text-xs text-charcoal/70">
+      <span>Room</span>
+      <select className="rounded-lg border border-charcoal/15 bg-white px-2 py-1 text-sm text-charcoal" value={current} disabled={busy} onChange={(e) => move(e.target.value)} aria-label={`Room for ${line.itemName}`} data-room-select={line.itemName}>
+        {sections.map((s) => (
+          <option key={s.key} value={s.key}>
+            {s.label}
+          </option>
+        ))}
+        {!sections.some((s) => s.key === current) && current !== NO_ROOM && <option value={current}>{roomLabel(current, rooms)}</option>}
+        <option value={NO_ROOM}>Needs a room</option>
+      </select>
+    </label>
+  );
+}
+
 /** "What do you need?" — search the stock list, choose, set how many, Add. */
 function AddPanel({
   products,
-  lineByProduct,
+  items,
+  sections,
+  rooms,
+  roomsReady,
+  initialRoom,
+  lockRoom,
   initialSelectId,
   onClose,
   onCreate,
   onMessage,
 }: {
   products: StockProduct[];
-  lineByProduct: Map<string, StockItem>;
+  items: StockItem[];
+  sections: OrderSection[];
+  rooms: RoomRef[];
+  roomsReady: boolean;
+  /** The room this panel adds to (a section's own + Add item), or null to choose. */
+  initialRoom: RoomKey | null;
+  lockRoom: boolean;
   initialSelectId: string | null;
   onClose: () => void;
-  onCreate: (name: string) => void;
+  onCreate: (name: string, room: RoomKey) => void;
   onMessage: (text: string) => void;
 }) {
   const uid = useId();
@@ -214,9 +452,14 @@ function AddPanel({
   const [qtyText, setQtyText] = useState("1");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The room stays chosen between items, so several things can be added to Tainui in a row.
+  const [room, setRoom] = useState<RoomKey | null>(roomsReady ? initialRoom : NO_ROOM);
+  const roomName = room ? roomLabel(room, rooms) : null;
 
   const results = useMemo(() => searchProducts(products, query), [products, query]);
-  const existing = selected ? lineByProduct.get(selected.id) ?? null : null;
+  const linesFor = (productId: string) => items.filter((i) => i.productId === productId);
+  const existing = selected && room ? linesFor(selected.id).find((l) => roomKeyOf(l) === room) ?? null : null;
+  const elsewhere = selected ? linesFor(selected.id).filter((l) => roomKeyOf(l) !== room) : [];
 
   useEffect(() => {
     if (selected) choose(selected);
@@ -227,8 +470,7 @@ function AddPanel({
   function choose(p: StockProduct) {
     setSelected(p);
     setError(null);
-    const line = lineByProduct.get(p.id);
-    setQtyText(line ? formatQuantity(line.quantity) : "1");
+    setQtyText("1");
     setTimeout(() => {
       qtyRef.current?.focus();
       qtyRef.current?.select();
@@ -246,6 +488,10 @@ function AddPanel({
   async function add(e?: React.FormEvent) {
     e?.preventDefault();
     if (!selected || saving) return;
+    if (!room) {
+      setError("Choose who it’s for: a room or Centre.");
+      return;
+    }
     const q = Number(qtyText);
     if (!Number.isFinite(q) || q < 1 || q > 9999) {
       setError("Enter a quantity from 1 to 9,999.");
@@ -254,19 +500,15 @@ function AddPanel({
     setSaving(true);
     setError(null);
     try {
-      if (existing) {
-        const res = await setOrderLineQuantity(existing.id, q);
-        if (!res.success) return setError(res.error);
-        onMessage(`${selected.name} is now ${amountLabel(q, selected.orderUnit)} on the list.`);
-      } else {
-        const res = await addProductToOrderList(selected.id, q);
-        if (!res.success) return setError(res.error);
-        onMessage(
-          res.combined
-            ? `${selected.name} was already on the list — now ${amountLabel(res.quantity, selected.orderUnit)}.`
-            : `Added ${amountLabel(q, selected.orderUnit)} of ${selected.name} (${selected.supplierName}).`
-        );
-      }
+      // Same product, same room: adds to that line. Another room: its own line.
+      const res = await addProductToOrderList(selected.id, q, roomInputOf(room) ?? undefined);
+      if (!res.success) return setError(res.error);
+      const forWhom = roomName ? ` for ${roomName}` : "";
+      onMessage(
+        res.combined
+          ? `Added ${amountLabel(q, selected.orderUnit)} more ${selected.name}${forWhom} — now ${amountLabel(res.quantity, selected.orderUnit)}.`
+          : `Added ${amountLabel(q, selected.orderUnit)} of ${selected.name}${forWhom} (${selected.supplierName}).`
+      );
       router.refresh();
       reset();
     } catch {
@@ -288,7 +530,10 @@ function AddPanel({
     } else if (e.key === "Enter") {
       e.preventDefault();
       if (results[active]) choose(results[active]);
-      else if (query.trim()) onCreate(query.trim());
+      else if (query.trim()) {
+        if (!room) setError("Choose who it’s for first: a room or Centre.");
+        else onCreate(query.trim(), room);
+      }
     } else if (e.key === "Escape") {
       if (query) setQuery("");
       else onClose();
@@ -299,13 +544,35 @@ function AddPanel({
   const optionId = (i: number) => `${uid}-opt-${i}`;
 
   return (
-    <section aria-label="Add to order list" className="card overflow-hidden border-lilac-200 shadow-cardHover" data-add-panel>
+    <section aria-label="Add to order list" className="card overflow-hidden border-lilac-200 shadow-cardHover" data-add-panel={lockRoom ? roomName ?? "" : "main"}>
       <div className="flex items-center justify-between gap-2 border-b border-charcoal/10 px-4 py-2.5 sm:px-5">
-        <h2 className="text-base font-semibold text-charcoal">Add to order list</h2>
-        <button type="button" className="rounded-lg p-2 text-charcoal/60 hover:bg-charcoal/5 hover:text-charcoal" onClick={onClose} aria-label="Done adding">
+        <h2 className="text-base font-semibold text-charcoal">{lockRoom && roomName ? `Add to ${roomName}` : "Add to order list"}</h2>
+        <button type="button" className="rounded-lg p-2 text-charcoal/60 hover:bg-charcoal/5 hover:text-charcoal" onClick={onClose} aria-label="Done adding" data-close-add>
           <CloseIcon className="h-4 w-4" />
         </button>
       </div>
+      {roomsReady && !lockRoom && (
+        <fieldset className="border-b border-charcoal/10 px-4 py-3 sm:px-5" data-room-choice>
+          <legend className="mb-1.5 text-sm font-medium text-charcoal">Who is it for?</legend>
+          <div className="flex flex-wrap gap-2">
+            {sections.map((sec) => (
+              <button
+                key={sec.key}
+                type="button"
+                aria-pressed={room === sec.key}
+                onClick={() => {
+                  setRoom(sec.key);
+                  setError(null);
+                }}
+                className={cn("min-h-[44px] rounded-full border px-4 text-sm font-medium", room === sec.key ? "border-charcoal bg-charcoal text-white" : "border-charcoal/15 bg-white text-charcoal hover:bg-lilac-50")}
+                data-choose-room={sec.label}
+              >
+                {sec.label}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+      )}
 
       {!selected ? (
         <div className="px-4 py-4 sm:px-5">
@@ -337,7 +604,7 @@ function AddPanel({
           {query.trim() && (
             <ul id={listId} role="listbox" aria-label="Matching stock items" className="mt-2 overflow-hidden rounded-xl border border-charcoal/10" data-results>
               {results.map((p, i) => {
-                const line = lineByProduct.get(p.id);
+                const mine = room ? linesFor(p.id).find((l) => roomKeyOf(l) === room) : undefined;
                 return (
                   <li key={p.id} id={optionId(i)} role="option" aria-selected={i === active}>
                     <button
@@ -358,7 +625,7 @@ function AddPanel({
                       <span className={cn("text-xs", p.priceNzd === null || p.priceNzd === undefined ? "text-charcoal/50" : "text-charcoal/80")} data-result-price>
                         {priceLabel(p.priceNzd, p.orderUnit)}
                       </span>
-                      {line && <span className="text-xs font-medium text-status-attention">Already on list: {amountLabel(line.quantity, line.unit)}</span>}
+                      {mine && <span className="text-xs font-medium text-status-attention">Already on the list{roomName ? ` for ${roomName}` : ""}: {amountLabel(mine.quantity, mine.unit)}</span>}
                       </span>
                     </button>
                   </li>
@@ -367,7 +634,7 @@ function AddPanel({
               <li id={optionId(results.length)} role="option" aria-selected={active === results.length}>
                 <button
                   type="button"
-                  onClick={() => onCreate(query.trim())}
+                  onClick={() => (room ? onCreate(query.trim(), room) : setError("Choose who it’s for first: a room or Centre."))}
                   onMouseEnter={() => setActive(results.length)}
                   className={cn("flex w-full items-center gap-2 px-3.5 py-3 text-left text-sm font-medium text-lilac-700", active === results.length ? "bg-lilac-50" : "hover:bg-lilac-50/60")}
                   data-create
@@ -398,7 +665,12 @@ function AddPanel({
               </p>
               {existing && (
                 <p className="mt-1 text-sm font-medium text-status-attention" data-already>
-                  Already on list: {amountLabel(existing.quantity, existing.unit)}. Change the amount below to adjust that line.
+                  {roomName} already has {amountLabel(existing.quantity, existing.unit)}. This adds to it.
+                </p>
+              )}
+              {elsewhere.length > 0 && (
+                <p className="mt-1 text-xs text-charcoal/70" data-elsewhere>
+                  Also on the list: {roomBreakdown(elsewhere, rooms)}
                 </p>
               )}
             </div>
@@ -442,8 +714,12 @@ function AddPanel({
             </p>
           )}
           <div className="flex gap-2">
-            <button type="submit" className="btn-primary h-12 flex-1 justify-center text-base sm:flex-none" disabled={saving} data-add>
-              {saving ? "Saving…" : existing ? `Update to ${amountLabel(Number(qtyText) || 1, selected.orderUnit)}` : `Add ${amountLabel(Number(qtyText) || 1, selected.orderUnit)}`}
+            <button type="submit" className="btn-primary h-12 flex-1 justify-center text-base sm:flex-none" disabled={saving || !room} data-add>
+              {saving
+                ? "Saving…"
+                : !room
+                  ? "Choose a room first"
+                  : `Add ${amountLabel(Number(qtyText) || 1, selected.orderUnit)}${roomName ? ` for ${roomName}` : ""}${existing ? ` (→ ${amountLabel(Math.round((existing.quantity + (Number(qtyText) || 1)) * 100) / 100, selected.orderUnit)})` : ""}`}
             </button>
           </div>
         </form>
@@ -455,12 +731,21 @@ function AddPanel({
 /** One line: name, amount, − / + and remove (from today's list only). */
 function OrderLine({
   line,
+  detail = null,
+  roomControl = null,
+  compact = false,
   onRemoved,
   onError,
 }: {
   line: StockItem;
-  onRemoved: (text: string, undo?: { productId: string; quantity: number }) => void;
+  /** Supplier name (Room view) or room (Supplier view). */
+  detail?: string | null;
+  roomControl?: React.ReactNode;
+  /** A room's share inside a combined product (Supplier view). */
+  compact?: boolean;
+  onRemoved: (text: string, undo?: Undo) => void;
   onError: (text: string) => void;
+  onMessage?: (text: string) => void;
 }) {
   const router = useRouter();
   const [qty, setQty] = useState(line.quantity);
@@ -498,18 +783,33 @@ function OrderLine({
       line.productId
         ? `Removed ${line.itemName} from the order list. It’s still on the stock list.`
         : `Removed ${line.itemName} from the order list.`,
-      line.productId ? { productId: line.productId, quantity: line.quantity } : undefined
+      line.productId ? { productId: line.productId, quantity: line.quantity, room: roomKeyOf(line) } : undefined
+    );
+  }
+
+  if (compact) {
+    return (
+      <li className="flex items-center gap-2 px-3 py-1.5" data-line={line.itemName} data-line-room={detail ?? ""}>
+        <p className="min-w-0 flex-1 text-sm text-charcoal">
+          <span className="font-medium">{detail}</span>
+          <span className="text-charcoal/70"> · {amountLabel(qty, line.unit)}</span>
+          {saving && <span className="text-charcoal/50"> · Saving…</span>}
+        </p>
+        <QtyButtons name={line.itemName} qty={qty} onChange={change} onRemove={remove} small />
+      </li>
     );
   }
 
   return (
-    <li className="flex items-center gap-3 px-4 py-3 sm:px-5" data-line={line.itemName}>
-      <ProductThumb src={line.photoUrl} size="sm" className="hidden min-[380px]:flex" />
-      <div className="min-w-0 flex-1">
+    // On a phone the − / + buttons drop under the name rather than squeezing it.
+    <li className="flex flex-wrap items-start gap-x-3 gap-y-2 px-4 py-3 sm:px-5" data-line={line.itemName} data-line-room={line.roomLabel ?? ""}>
+      <ProductThumb src={line.photoUrl} size="sm" className="mt-0.5 hidden min-[380px]:flex" />
+      <div className="min-w-0 flex-1 basis-[13rem]">
         <p className="break-words text-base font-medium text-charcoal">{line.itemName}</p>
         <p className="text-sm text-charcoal/70" data-amount>
           {amountLabel(qty, line.unit)}
           {line.packQuantity ? <span className="text-charcoal/60"> · {packDetail(line.packQuantity, line.packItem)} per {unitWord(1, line.unit)}</span> : null}
+          {detail && <span className="text-charcoal/60"> · {detail}</span>}
           {line.productCode && <span className="text-charcoal/50"> · Code {line.productCode}</span>}
           {saving && <span className="text-charcoal/50"> · Saving…</span>}
         </p>
@@ -517,27 +817,31 @@ function OrderLine({
           {line.unitPriceNzd === null || line.unitPriceNzd === undefined ? "Price not set" : `${formatNzd(qty * line.unitPriceNzd)} (${priceLabel(line.unitPriceNzd, line.unit)})`}
         </p>
       </div>
-      <div className="flex shrink-0 items-center gap-1">
-        <button type="button" className="btn-secondary h-11 w-11 p-0 text-lg" aria-label={`One fewer ${line.itemName}`} onClick={() => change(qty - 1)} disabled={qty <= 1}>
-          −
-        </button>
-        <span className="w-8 text-center text-base font-semibold tabular-nums text-charcoal" aria-live="polite">
-          {formatQuantity(qty)}
-        </span>
-        <button type="button" className="btn-secondary h-11 w-11 p-0 text-lg" aria-label={`One more ${line.itemName}`} onClick={() => change(qty + 1)}>
-          +
-        </button>
-        <button
-          type="button"
-          className="ml-1 rounded-lg p-2.5 text-charcoal/50 hover:bg-status-actionBg hover:text-status-action"
-          aria-label={`Remove ${line.itemName} from today’s list`}
-          onClick={remove}
-          data-remove
-        >
-          <TrashIcon className="h-5 w-5" />
-        </button>
+      <div className="ml-auto">
+        <QtyButtons name={line.itemName} qty={qty} onChange={change} onRemove={remove} />
       </div>
+      {roomControl && <div className="basis-full min-[380px]:pl-[3.25rem]">{roomControl}</div>}
     </li>
+  );
+}
+
+function QtyButtons({ name, qty, onChange, onRemove, small = false }: { name: string; qty: number; onChange: (n: number) => void; onRemove: () => void; small?: boolean }) {
+  const size = small ? "h-10 w-10" : "h-11 w-11";
+  return (
+    <div className="flex shrink-0 items-center gap-1">
+      <button type="button" className={cn("btn-secondary p-0 text-lg", size)} aria-label={`One fewer ${name}`} onClick={() => onChange(qty - 1)} disabled={qty <= 1} data-minus>
+        −
+      </button>
+      <span className="w-8 text-center text-base font-semibold tabular-nums text-charcoal" aria-live="polite" data-qty-value>
+        {formatQuantity(qty)}
+      </span>
+      <button type="button" className={cn("btn-secondary p-0 text-lg", size)} aria-label={`One more ${name}`} onClick={() => onChange(qty + 1)} data-plus>
+        +
+      </button>
+      <button type="button" className={cn("ml-1 rounded-lg text-charcoal/50 hover:bg-status-actionBg hover:text-status-action", small ? "p-3" : "p-2.5")} aria-label={`Remove ${name} from today’s list`} onClick={onRemove} data-remove>
+        <TrashIcon className={small ? "h-4 w-4" : "h-5 w-5"} />
+      </button>
+    </div>
   );
 }
 

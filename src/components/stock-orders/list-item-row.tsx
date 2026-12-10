@@ -106,7 +106,10 @@ export function ListItemRow({
     <li className="px-4 py-3 sm:px-5" aria-label={`${item.itemName}, ${formatQuantity(qty)}${item.unit ? ` × ${item.unit}` : ""}`}>
       <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
         <div className="min-w-0 flex-1 basis-48">
-          <p className="break-words text-sm font-semibold text-charcoal">{item.itemName}</p>
+          <p className="break-words text-sm font-semibold text-charcoal">
+            {item.itemName}
+            {item.roomLabel && <span className="ml-1.5 rounded-md bg-lilac-50 px-1.5 py-0.5 text-xs font-medium text-lilac-700" data-room-tag>{item.roomLabel}</span>}
+          </p>
           <p className="text-sm text-charcoal">
             <span className="font-medium">{formatQuantity(qty)}</span>
             {item.unit ? (

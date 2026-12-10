@@ -6,7 +6,7 @@ import { Modal } from "@/components/ui/modal";
 import { cn } from "@/lib/utils";
 import { placeStockOrder } from "@/lib/actions/stock-orders";
 import { estimate, estimateLabel } from "@/lib/stock/price";
-import { mailtoHref, orderEmailDraft, orderListText, shortNzDate, supplierLine, websiteLabel, type EmailDraft } from "@/lib/stock/format";
+import { combineLines, mailtoHref, orderEmailDraft, orderListText, shortNzDate, supplierLine, websiteLabel, type EmailDraft } from "@/lib/stock/format";
 import { ORDER_METHODS, ORDER_METHOD_LABEL, type OrderMethod, type StockItem, type StockSupplier } from "@/lib/stock/types";
 
 /** Copy text, with a fallback for browsers that block the clipboard API. */
@@ -59,6 +59,8 @@ export function PrepareOrder({
   const closeEmail = useCallback(() => setEmailOpen(false), []);
   const closePlace = useCallback(() => setPlaceOpen(false), []);
   const text = orderListText(supplier, items, todayNz);
+  // The supplier sees each product once: lines for different rooms are added together.
+  const forSupplier = combineLines(items);
 
   if (items.length === 0) {
     return <p className="text-sm text-charcoal/70">Add items to the list and the order will be ready to copy or send from here.</p>;
@@ -68,10 +70,10 @@ export function PrepareOrder({
     <div className="flex flex-col gap-4">
       <div className="rounded-xl border border-charcoal/10 bg-charcoal/[0.02] p-4">
         <p className="text-sm font-semibold text-charcoal">
-          {items.length} item{items.length === 1 ? "" : "s"} for {supplier.name}
+          {forSupplier.length} item{forSupplier.length === 1 ? "" : "s"} for {supplier.name}
         </p>
-        <ol className="mt-2 flex list-decimal flex-col gap-1 pl-5 text-sm text-charcoal">
-          {items.map((i) => (
+        <ol className="mt-2 flex list-decimal flex-col gap-1 pl-5 text-sm text-charcoal" data-prepare-lines>
+          {forSupplier.map((i) => (
             <li key={i.id} className="break-words">
               {supplierLine(i)}
             </li>
@@ -260,6 +262,7 @@ function PlaceOrderModal({
           {items.map((i) => (
             <li key={i.id} className="py-0.5">
               {supplierLine(i)}
+              {i.roomLabel && <span className="text-charcoal/60"> · {i.roomLabel}</span>}
             </li>
           ))}
         </ul>

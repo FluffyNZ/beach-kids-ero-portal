@@ -47,9 +47,13 @@ async function signPhotos(paths: string[]): Promise<Map<string, string>> {
 
 const num = (v: unknown) => (v === null || v === undefined || v === "" ? null : Number(v));
 
-function mapItem(r: any, names: Map<string, { full_name: string }>, products?: Map<string, ProductInfo>): StockItem {
+function mapItem(r: any, names: Map<string, { full_name: string }>, products?: Map<string, ProductInfo>, roomNames?: Map<string, string>): StockItem {
   const product = r.product_id ? products?.get(r.product_id) : undefined;
   return {
+    // Room (0087) — before that migration every line simply has none.
+    orderRoomId: r.order_room_id ?? null,
+    forCentre: r.for_centre === true,
+    roomLabel: r.for_centre === true ? "Centre" : r.order_room_id ? roomNames?.get(r.order_room_id) ?? "Room removed" : null,
     productId: r.product_id ?? null,
     supplierProductName: product?.supplier_product_name ?? null,
     productCode: product?.product_code ?? null,
@@ -132,16 +136,18 @@ export async function getSupplierPage(supplierId: string): Promise<SupplierPageD
   if (isMissingTable(error)) return { setupNeeded: true };
   if (!supplierRow) return { setupNeeded: false, notFound: true };
 
-  const [items, orders, names, productRows] = await Promise.all([
+  const [items, orders, names, productRows, roomRows] = await Promise.all([
     supabase.from("stock_items").select("*").eq("supplier_id", supplierId).order("created_at", { ascending: true }),
     supabase.from("stock_orders").select("*").eq("supplier_id", supplierId).order("placed_at", { ascending: false }),
     getProfilesMap(),
     // Stock list (0079) — before it's run there are simply no product details.
     supabase.from("stock_products").select("id, supplier_product_name, product_code").eq("supplier_id", supplierId),
+    supabase.from("roster_rooms").select("id, name"),
   ]);
   const products = new Map<string, ProductInfo>(((productRows.data ?? []) as any[]).map((p) => [p.id, p]));
+  const roomNames = new Map<string, string>(((roomRows.data ?? []) as any[]).map((r) => [r.id, r.name]));
 
-  const all = (items.data ?? []).map((r: any) => mapItem(r, names, products));
+  const all = (items.data ?? []).map((r: any) => mapItem(r, names, products, roomNames));
   const byOrder = new Map<string, StockItem[]>();
   all.filter((i: StockItem) => i.orderId).forEach((i: StockItem) => byOrder.set(i.orderId!, [...(byOrder.get(i.orderId!) ?? []), i]));
 
@@ -207,18 +213,27 @@ export type StockWorkspace =
       archivedProducts: StockProduct[];
       /** Everything on the shared order list (not yet ordered), for active suppliers. */
       items: StockItem[];
+      /** Roster rooms (for the Room view). */
+      orderRooms: { id: string; name: string }[];
+      /** False until migration 0087 (rooms on the order list) has been run. */
+      roomsReady: boolean;
       error: string | null;
     };
 
 /** The shared order list and the stock list, for every active supplier. */
 export async function getStockWorkspace(): Promise<StockWorkspace> {
   const supabase = createClient();
-  const [suppliers, items, products, names] = await Promise.all([
+  const [suppliers, items, products, names, roomRows, roomCheck] = await Promise.all([
     supabase.from("stock_suppliers").select("*").order("name"),
     supabase.from("stock_items").select("*").is("order_id", null).order("created_at", { ascending: true }),
     supabase.from("stock_products").select("*").order("name"),
     getProfilesMap(),
+    supabase.from("roster_rooms").select("id, name, sort_order").order("sort_order"),
+    supabase.from("stock_items").select("order_room_id, for_centre").limit(1),
   ]);
+  const orderRooms = ((roomRows.data ?? []) as any[]).map((r) => ({ id: r.id as string, name: r.name as string }));
+  const roomNames = new Map(orderRooms.map((r) => [r.id, r.name]));
+  const roomsReady = !roomCheck.error;
   if (isMissingTable(suppliers.error) || isMissingTable(items.error)) return { setupNeeded: true };
   const stockListReady = !isMissingTable(products.error);
   if (suppliers.error || items.error || (stockListReady && products.error)) {
@@ -229,6 +244,8 @@ export async function getStockWorkspace(): Promise<StockWorkspace> {
       products: [],
       archivedProducts: [],
       items: [],
+      orderRooms,
+      roomsReady,
       error: "Stock Orders couldn’t be loaded. Refresh the page to try again.",
     };
   }
@@ -254,7 +271,9 @@ export async function getStockWorkspace(): Promise<StockWorkspace> {
     // A stock item whose supplier is archived can't be ordered until it's restored.
     products: mapped.filter((p) => !p.archivedAt && activeIds.has(p.supplierId)).sort(byName),
     archivedProducts: mapped.filter((p) => p.archivedAt || !activeIds.has(p.supplierId)).sort(byName),
-    items: ((items.data ?? []) as any[]).filter((r) => activeIds.has(r.supplier_id)).map((r) => mapItem(r, names, productInfo)),
+    items: ((items.data ?? []) as any[]).filter((r) => activeIds.has(r.supplier_id)).map((r) => mapItem(r, names, productInfo, roomNames)),
+    orderRooms,
+    roomsReady,
     error: null,
   };
 }

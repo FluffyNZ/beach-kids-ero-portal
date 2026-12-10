@@ -222,7 +222,7 @@ export type CurrentProductInfo = {
   archived: boolean;
   supplierArchived: boolean;
   orderUnit: string;
-  /** Quantity on the draft order list now (order units), and that line's id. */
+  /** Quantity on the draft order list now (order units, all rooms together), and one of its lines. */
   onList: number;
   onListItemId: string | null;
   /** Most recent placed order containing this product (not tracked as received). */
@@ -307,7 +307,10 @@ export async function getStocktake(id: string): Promise<StocktakeDetail> {
     const placedOn = new Map(((orders.data ?? []) as any[]).map((o) => [o.id, o.placed_on as string]));
     const supplierArchived = new Map(((suppliers.data ?? []) as any[]).map((s) => [s.id, Boolean(s.archived_at)]));
     for (const p of (prods.data ?? []) as any[]) {
-      const line = ((open.data ?? []) as any[]).find((r) => r.product_id === p.id);
+      // A product can be on the order list for several rooms (0087): "on the list" is the total.
+      const mine = ((open.data ?? []) as any[]).filter((r) => r.product_id === p.id);
+      const line = mine[0];
+      const onListTotal = Math.round(mine.reduce((n, r) => n + Number(r.quantity), 0) * 100) / 100;
       const last = ((placed.data ?? []) as any[])
         .filter((r) => r.product_id === p.id && placedOn.has(r.order_id))
         .map((r) => ({ placedOn: placedOn.get(r.order_id)!, quantity: Number(r.quantity), unit: r.unit ?? null }))
@@ -316,7 +319,7 @@ export async function getStocktake(id: string): Promise<StocktakeDetail> {
         archived: Boolean(p.archived_at),
         supplierArchived: supplierArchived.get(p.supplier_id) ?? false,
         orderUnit: p.order_unit,
-        onList: line ? Number(line.quantity) : 0,
+        onList: onListTotal,
         onListItemId: line?.id ?? null,
         lastOrdered: last ?? null,
       };
