@@ -32,8 +32,8 @@ export type HoursRow = {
   feeTotal: number;
   parentPays: number;
   specialRate: boolean;
-  /** "on_hold" / "needs_checking": no fee can be stated yet. */
-  feeStatus?: "ok" | "on_hold" | "needs_checking";
+  /** "estimate": 20 Hours ECE suggested, not confirmed. "needs_checking": no fee can be stated yet. */
+  feeStatus?: "ok" | "estimate" | "needs_checking";
 };
 
 type Room = { id: string; name: string; color: string | null };
@@ -614,16 +614,16 @@ export function WeeklyHoursWorkspace({
                         )}
                         {showFees && (
                           <>
-                            {row.feeStatus && row.feeStatus !== "ok" ? (
+                            {row.feeStatus === "needs_checking" ? (
                               <td colSpan={2} className="border-b border-charcoal/10 px-3 py-2 text-right align-top text-xs font-medium text-charcoal">
-                                {row.feeStatus === "on_hold" ? "Fee on hold — 20 Hours ECE not verified" : "Fee needs checking"}
+                                Fee needs checking
                               </td>
                             ) : (
                               <>
                                 <td className="border-b border-charcoal/10 px-3 py-2 text-right align-top tabular-nums text-charcoal">
                                   {formatCurrency(row.feeTotal)}
                                   <span className="block text-[0.6875rem] text-charcoal/70">
-                                    {saving ? "updates after saving" : row.specialRate ? "fixed weekly fee" : row.confirmed ? "from confirmed hours" : "estimate from booking"}
+                                    {saving ? "updates after saving" : row.feeStatus === "estimate" ? "estimate — 20 Hours ECE not confirmed" : row.specialRate ? "fixed weekly fee" : row.confirmed ? "from confirmed hours" : "estimate from booking"}
                                   </span>
                                 </td>
                                 <td className="border-b border-charcoal/10 px-3 py-2 text-right align-top tabular-nums text-charcoal">

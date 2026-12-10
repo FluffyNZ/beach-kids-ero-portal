@@ -42,8 +42,8 @@ export async function getFeeSettings(client?: FeesReadClient): Promise<FeeSettin
  * — the same calculation the child's Bookings and Fee settings show).
  * Confirmed attendance is used where it's been entered; otherwise booked
  * hours less any closure (flagged `is_estimated`). A child whose fee is on
- * hold (20 Hours ECE not verified) or needs checking has fee_status set
- * and is never counted as $0 in the totals. */
+ * fee is an estimate (20 Hours ECE not confirmed) is counted and flagged;
+ * one that needs checking is never counted as $0 in the totals. */
 export async function getWeeklyFeesSummary(weekStartDate: string, client?: FeesReadClient): Promise<WeeklyFeesSummary> {
   const children = await getChildrenList({ status: "active" }, client);
   const inputs = await loadFeeInputs(children, weekStartDate, client);
@@ -66,7 +66,7 @@ export async function getWeeklyFeesSummary(weekStartDate: string, client?: FeesR
       sibling_discount_amount: calc.siblingDiscount,
       fee_total: calc.feeTotal ?? 0,
       is_special_override: calc.feeType === "fixed",
-      winz_payment: calc.status === "ok" ? calc.winz : 0,
+      winz_payment: calc.status !== "needs_checking" ? calc.winz : 0,
       parent_pays: calc.parentPays ?? 0,
       is_estimated: !input.ctx.actualHours,
       fee_status: calc.status,
@@ -76,7 +76,8 @@ export async function getWeeklyFeesSummary(weekStartDate: string, client?: FeesR
     };
   });
 
-  const ok = fees.filter((f) => f.fee_status === "ok");
+  // Estimates are counted (labelled as such); only "needs checking" is left out.
+  const ok = fees.filter((f) => f.fee_status !== "needs_checking");
   return {
     weekStartDate,
     hasAnyHoursEntered: inputs.hasAnyHoursEntered,
@@ -124,7 +125,8 @@ export async function getWeeklyFeesByFamily(weekStartDate: string, client?: Fees
       fee_status: fee.fee_status,
       fee_problems: fee.fee_problems,
     };
-    const held = fee.fee_status !== undefined && fee.fee_status !== "ok";
+    const held = fee.fee_status === "needs_checking";
+    const estimate = fee.fee_status === "estimate";
 
     const billPayer = billPayerByChildId.get(fee.child_id);
     if (!billPayer?.bill_payer_id) {
@@ -144,14 +146,17 @@ export async function getWeeklyFeesByFamily(weekStartDate: string, client?: Fees
         totalParentPays: 0,
         isEstimated: false,
         heldChildren: [],
+        estimateChildren: [],
       };
       familiesById.set(billPayer.bill_payer_id, family);
     }
-    // A held fee is never added in as $0 — the family's invoice waits.
+    // A fee that needs checking is never added in as $0 — the invoice waits.
     if (held) {
       family.heldChildren!.push(line);
       return;
     }
+    // An estimate is included, and the draft is flagged until confirmed.
+    if (estimate) family.estimateChildren!.push(line);
     family.children.push(line);
     family.totalFeeTotal += line.fee_total;
     family.totalWinz += line.winz_payment;

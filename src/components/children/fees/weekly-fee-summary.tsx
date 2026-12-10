@@ -3,12 +3,11 @@ import { cn } from "@/lib/utils";
 import {
   DAY_LABEL,
   DAY_SHORT,
-  ECE_STATUS_LABEL,
-  ON_HOLD_TEXT,
   fmtHours,
   type FeeCalc,
 } from "@/lib/fees/agreement";
 import { clock } from "@/lib/centre-days";
+import { EceConfirm } from "./ece-confirm";
 
 // "Current weekly fee" — the same summary on a child's Bookings tab and in
 // Fee settings, from the same calculation as Finance → Fees and invoices.
@@ -30,29 +29,68 @@ export type FeeSummaryData = {
   eceReference: string | null;
   discountReason: string | null;
   invoiceLine: { invoiceId: string; invoiceNumber: string; status: "draft" | "sent" | "paid"; held: boolean; feeTotal: number; parentPays: number } | null;
+  /** For confirming 20 Hours ECE right here. */
+  childId?: string;
+  canEdit?: boolean;
 };
 
-/** The headline: dollar amount, or exactly why there isn't one. */
-export function FeeHeadline({ calc, label, winzWeekly, compact = false }: { calc: FeeCalc; label: string; winzWeekly: number | null; compact?: boolean }) {
-  if (calc.status !== "ok") {
+/** One line: booked · 20 Hours ECE · remaining hours. */
+export function EceHoursLine({ calc, counted = false }: { calc: FeeCalc; counted?: boolean }) {
+  const booked = counted ? calc.countedHours : calc.bookedHours;
+  const n = (h: number) => fmtHours(h).replace(/ h$/, "");
+  let ece: string;
+  switch (calc.eceSource) {
+    case "confirmed":
+      ece = `${n(calc.fundedHours)} ECE`;
+      break;
+    case "suggested":
+      ece = `${n(calc.fundedHours)} suggested ECE`;
+      break;
+    case "not_using":
+      ece = "0 ECE (not used here)";
+      break;
+    case "none":
+      ece = "0 ECE (under 3)";
+      break;
+    default:
+      ece = "ECE not known (no date of birth)";
+  }
+  return (
+    <p className="text-sm font-medium tabular-nums text-charcoal" data-ece-line data-ece-source={calc.eceSource}>
+      <span data-booked>{n(booked)} booked</span> · <span data-ece>{ece}</span> · <span data-remaining>{n(calc.remainingHours)} remaining</span>
+      {calc.eceSource === "suggested" && <span className="ml-1.5 rounded-full bg-status-attentionBg px-2 py-0.5 text-xs font-semibold text-charcoal">Estimate</span>}
+    </p>
+  );
+}
+
+/** The headline: the dollar amount (marked Estimate when it uses suggested
+ * 20 Hours ECE), or — only when it can't be worked out — why not. */
+export function FeeHeadline({ calc, label, winzWeekly, compact = false, children }: { calc: FeeCalc; label: string; winzWeekly: number | null; compact?: boolean; children?: React.ReactNode }) {
+  if (calc.status === "needs_checking") {
     return (
-      <div className={cn("rounded-xl border-2 px-4 py-3", calc.status === "on_hold" ? "border-status-attention bg-status-attentionBg" : "border-status-action bg-status-actionBg")} data-fee-status={calc.status}>
+      <div className="rounded-xl border-2 border-status-action bg-status-actionBg px-4 py-3" data-fee-status={calc.status}>
         <p className="text-xs font-semibold uppercase tracking-wide text-charcoal/70">{label}</p>
-        <p className={cn("font-bold text-charcoal", compact ? "text-lg" : "text-xl")}>{calc.status === "on_hold" ? ON_HOLD_TEXT : "Fee needs checking"}</p>
+        <p className={cn("font-bold text-charcoal", compact ? "text-lg" : "text-xl")}>Fee needs checking</p>
         <ul className="mt-1 list-disc pl-5 text-sm text-charcoal">
-          {calc.problems.filter((p) => p !== ON_HOLD_TEXT).map((p) => (
+          {calc.problems.map((p) => (
             <li key={p}>{p}</li>
           ))}
-          {calc.status === "on_hold" && <li>Record the signed allocation in Fee settings — no hours are assumed until then.</li>}
         </ul>
+        {children}
       </div>
     );
   }
+  const estimate = calc.status === "estimate";
   return (
-    <div className="rounded-xl border border-charcoal/10 bg-white px-4 py-3" data-fee-status="ok">
-      <p className="text-xs font-semibold uppercase tracking-wide text-charcoal/70">{label}</p>
-      <p className={cn("font-bold tabular-nums text-charcoal", compact ? "text-2xl" : "text-3xl")} data-fee-amount>
-        {nzd(calc.feeTotal!)}
+    <div className="rounded-xl border border-charcoal/10 bg-white px-4 py-3" data-fee-status={calc.status}>
+      <p className="text-xs font-semibold uppercase tracking-wide text-charcoal/70">{estimate ? `Estimated ${label.charAt(0).toLowerCase()}${label.slice(1)}` : label}</p>
+      <p className={cn("flex flex-wrap items-baseline gap-2 font-bold tabular-nums text-charcoal", compact ? "text-2xl" : "text-3xl")}>
+        <span data-fee-amount>{nzd(calc.feeTotal!)}</span>
+        {estimate && (
+          <span className="rounded-full bg-status-attentionBg px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-charcoal" data-fee-estimate>
+            Estimate
+          </span>
+        )}
       </p>
       <p className="text-sm text-charcoal/75">
         {calc.feeType === "fixed" ? "Fixed weekly fee (the agreed amount — not charged by the hour)" : `${fmtHours(calc.chargedHours)} charged × ${nzd(calc.hourlyRate)} an hour`}
@@ -65,6 +103,7 @@ export function FeeHeadline({ calc, label, winzWeekly, compact = false }: { calc
           WINZ pays {nzd(Math.min(calc.winz, calc.feeTotal!))} · family pays <span className="font-semibold text-charcoal">{nzd(calc.parentPays!)}</span>
         </p>
       ) : null}
+      {children}
     </div>
   );
 }
@@ -72,10 +111,8 @@ export function FeeHeadline({ calc, label, winzWeekly, compact = false }: { calc
 /** Booked, funded and charged hours, day by day. */
 export function FeeDays({ calc, showCounted = false }: { calc: FeeCalc; showCounted?: boolean }) {
   const fixed = calc.feeType === "fixed";
-  // While 20 Hours ECE isn't verified the charged hours aren't known — never
-  // show booked hours as if they were all charged.
-  const held = calc.status === "on_hold";
-  const eceCell = calc.eceStatus === "not_verified" ? (calc.eceApplies ? "Not verified" : "—") : calc.eceStatus === "confirmed_not_using" ? "None (not used here)" : null;
+  const held = false;
+  const eceCell = calc.eceSource === "not_using" ? "None (not used here)" : calc.eceSource === "none" ? "—" : calc.eceSource === "unknown_age" ? "Not known" : null;
   return (
     <div className="overflow-x-auto">
       <table className="w-full min-w-[30rem] text-sm" data-fee-days>
@@ -103,7 +140,15 @@ export function FeeDays({ calc, showCounted = false }: { calc: FeeCalc; showCoun
                 </td>
                 <td className="px-2 py-2 text-right tabular-nums">{booked ? fmtHours(showCounted ? d.countedHours : d.bookedHours) : "—"}</td>
                 <td className="px-2 py-2">
-                  {calc.eceStatus === "confirmed_allocation" ? (
+                  {calc.eceSource === "suggested" ? (
+                    d.suggestedHere ? (
+                      <span className="tabular-nums" data-suggested-day={d.day}>
+                        {fmtHours(d.fundedHours)} <span className="text-xs text-charcoal/70">suggested</span>
+                      </span>
+                    ) : (
+                      <span className="text-charcoal/50">—</span>
+                    )
+                  ) : calc.eceSource === "confirmed" ? (
                     d.allocatedHere ? (
                       <>
                         <span className="tabular-nums">{fmtHours(d.fundedHours)}</span>
@@ -120,7 +165,7 @@ export function FeeDays({ calc, showCounted = false }: { calc: FeeCalc; showCoun
                       <span className="text-charcoal/50">—</span>
                     )
                   ) : (
-                    <span className={cn("text-xs", eceCell === "Not verified" ? "font-medium text-charcoal" : "text-charcoal/60")}>{booked ? eceCell : "—"}</span>
+                    <span className="text-xs text-charcoal/60">{booked ? eceCell : "—"}</span>
                   )}
                 </td>
                 <td className="py-2 pl-2 text-right tabular-nums">
@@ -136,27 +181,12 @@ export function FeeDays({ calc, showCounted = false }: { calc: FeeCalc; showCoun
               Week total
             </td>
             <td className="px-2 py-2 text-right tabular-nums">{fmtHours(showCounted ? calc.countedHours : calc.bookedHours)}</td>
-            <td className="px-2 py-2 tabular-nums">{calc.eceStatus === "confirmed_allocation" ? fmtHours(calc.fundedHours) : eceCell}</td>
+            <td className="px-2 py-2 tabular-nums">{calc.eceSource === "confirmed" || calc.eceSource === "suggested" ? `${fmtHours(calc.fundedHours)}${calc.eceSource === "suggested" ? " (estimate)" : ""}` : eceCell}</td>
             <td className="py-2 pl-2 text-right tabular-nums">{fixed ? "Fixed fee" : held ? "On hold" : fmtHours(calc.chargedHours)}</td>
           </tr>
         </tfoot>
       </table>
     </div>
-  );
-}
-
-function EceLine({ calc, reference, turnsThreeOn }: { calc: FeeCalc; reference: string | null; turnsThreeOn: string | null }) {
-  const status = calc.eceStatus;
-  let text: string;
-  if (status === "confirmed_allocation") text = `${fmtHours(calc.fundedHours)} a week at Beach Kids — ${ECE_STATUS_LABEL[status]}`;
-  else if (status === "confirmed_not_using") text = ECE_STATUS_LABEL[status];
-  else if (!calc.eceApplies) text = `Not yet verified — not needed until age 3${turnsThreeOn ? ` (turns 3 on ${dayFmt.format(new Date(`${turnsThreeOn}T00:00:00Z`))})` : ""}`;
-  else text = "Not yet verified — no hours are assumed";
-  return (
-    <span data-ece-status={status}>
-      {text}
-      {reference && status !== "not_verified" ? <span className="text-charcoal/60"> · Ref: {reference}</span> : null}
-    </span>
   );
 }
 
@@ -177,27 +207,27 @@ export function WeeklyFeeSummary({ data, weekHref, idPrefix = "fee" }: { data: F
         </p>
       </div>
 
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-        <FeeHeadline calc={usual} label="Usual weekly fee" winzWeekly={data.winzWeekly} />
-        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 rounded-xl border border-charcoal/10 bg-white px-4 py-3 text-sm" data-fee-facts>
-          <dt className="text-charcoal/70">Booked</dt>
-          <dd className="font-medium tabular-nums text-charcoal">{fmtHours(usual.bookedHours)} a week</dd>
-          <dt className="text-charcoal/70">20 Hours ECE</dt>
-          <dd className="text-charcoal">
-            <EceLine calc={usual} reference={data.eceReference} turnsThreeOn={data.turnsThreeOn} />
-          </dd>
-          <dt className="text-charcoal/70">Charged for</dt>
-          <dd className="font-medium tabular-nums text-charcoal">{usual.feeType === "fixed" ? "Fixed weekly fee" : usual.status === "on_hold" ? "On hold" : fmtHours(usual.chargedHours)}</dd>
-          {data.discountReason && (
-            <>
-              <dt className="text-charcoal/70">Discount</dt>
-              <dd className="text-charcoal">{data.discountReason}</dd>
-            </>
+      <FeeHeadline calc={usual} label="Weekly fee" winzWeekly={data.winzWeekly}>
+        <div className="mt-2 flex flex-col gap-1 border-t border-charcoal/10 pt-2">
+          <EceHoursLine calc={usual} />
+          {usual.eceSource === "confirmed" && data.eceReference && <p className="text-xs text-charcoal/60" data-ece-reference>20 Hours ECE confirmed · {data.eceReference}</p>}
+          {usual.eceSource === "none" && data.turnsThreeOn && (
+            <p className="text-xs text-charcoal/60">20 Hours ECE is suggested from {dayFmt.format(new Date(`${data.turnsThreeOn}T00:00:00Z`))}, when they turn 3.</p>
           )}
-        </dl>
-      </div>
+          {data.discountReason && <p className="text-xs text-charcoal/70">Discount: {data.discountReason}</p>}
+        </div>
+      </FeeHeadline>
 
-      <FeeDays calc={usual} />
+      {usual.needsConfirmation && data.childId && (
+        <EceConfirm childId={data.childId} weekStart={data.weekStart} calc={usual} canEdit={!!data.canEdit} idPrefix={idPrefix} />
+      )}
+
+      <details className="group rounded-xl border border-charcoal/10 bg-white px-4 py-2" data-fee-days-details>
+        <summary className="cursor-pointer py-1 text-sm font-medium text-lilac-700">Day by day</summary>
+        <div className="pt-2">
+          <FeeDays calc={usual} />
+        </div>
+      </details>
 
       <div className="flex flex-col gap-2 rounded-xl border border-charcoal/10 bg-canvas px-4 py-3" data-fee-week={data.weekStart}>
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -220,12 +250,12 @@ export function WeeklyFeeSummary({ data, weekHref, idPrefix = "fee" }: { data: F
         </div>
         {sameAsUsual ? (
           <p className="text-sm text-charcoal" data-week-same>
-            {week.status === "ok" ? `${nzd(week.feeTotal!)} — the usual fee. No closures, reduced hours or waivers this week.` : "Same as the usual week."}
+            {week.status !== "needs_checking" ? `${nzd(week.feeTotal!)}${week.status === "estimate" ? " (estimate)" : ""} — the usual fee. No closures, reduced hours or waivers this week.` : "Same as the usual week."}
           </p>
         ) : (
           <>
             <FeeHeadline calc={week} label="Charge for this week" winzWeekly={data.winzWeekly} compact />
-            {week.status === "ok" && usual.status === "ok" && week.feeTotal !== usual.feeTotal && (
+            {week.status !== "needs_checking" && usual.status !== "needs_checking" && week.feeTotal !== usual.feeTotal && (
               <p className="text-sm text-charcoal" data-week-difference>
                 {nzd(week.feeTotal!)} this week instead of the usual {nzd(usual.feeTotal!)} ({week.feeTotal! < usual.feeTotal! ? "−" : "+"}
                 {nzd(Math.abs(week.feeTotal! - usual.feeTotal!))}).
@@ -247,8 +277,8 @@ export function WeeklyFeeSummary({ data, weekHref, idPrefix = "fee" }: { data: F
             <Link href={`/finances/invoices?invoice=${data.invoiceLine.invoiceId}`} className="font-medium text-lilac-700 underline-offset-4 hover:underline">
               {data.invoiceLine.status === "draft"
                 ? data.invoiceLine.held && data.invoiceLine.feeTotal === 0
-                  ? `Draft invoice ${data.invoiceLine.invoiceNumber} — on hold until this fee is checked (not sent)`
-                  : `Draft invoice ${data.invoiceLine.invoiceNumber}: ${nzd(data.invoiceLine.feeTotal)} for this child — not sent yet${data.invoiceLine.held ? " (on hold)" : ""}`
+                  ? `Draft invoice ${data.invoiceLine.invoiceNumber} — flagged until this fee is checked (not sent)`
+                  : `Draft invoice ${data.invoiceLine.invoiceNumber}: ${nzd(data.invoiceLine.feeTotal)} for this child — not sent yet${data.invoiceLine.held ? " (flagged: confirm 20 Hours ECE before sending)" : ""}`
                 : `Invoiced: ${nzd(data.invoiceLine.feeTotal)} for this child on ${data.invoiceLine.invoiceNumber} (${data.invoiceLine.status === "paid" ? "paid" : "sent"})`}
             </Link>
           ) : (

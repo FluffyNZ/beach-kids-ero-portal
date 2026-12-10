@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentProfile } from "@/lib/data/profiles";
 import { getFeeSettingsFrom } from "@/lib/data/fee-agreements";
-import { agreementProblems, agreementToRow, bookingFromRow, inEffect, type FeeAgreement } from "@/lib/fees/agreement";
+import { DAYS, agreementFromRow, agreementProblems, agreementToRow, bookingFromRow, inEffect, type FeeAgreement } from "@/lib/fees/agreement";
 import { mondayOfDateString, nzTodayDateString } from "@/lib/utils";
 
 // Saving a child's fee agreement (a new version from a chosen week),
@@ -139,4 +139,125 @@ export async function withdrawFeeWaiver(childId: string, waiverId: string): Prom
   if (error) return { ok: false, error: friendly(error.message) };
   refresh(childId);
   return { ok: true };
+}
+
+/** "Matches signed agreement" / "Edit hours" on a child's Bookings or
+ * Invoices tab: records a confirmed 20 Hours ECE allocation (a new version
+ * of the fee agreement, everything else unchanged) from the week shown — or
+ * from an earlier week whose draft invoice was flagged for this child, so
+ * that draft can be settled too. Then recalculates this family's flagged
+ * DRAFT invoices; issued invoices never change. Only ever called by a
+ * person confirming against the signed agreement — never automatically. */
+export async function confirmEceAllocation(
+  childId: string,
+  weekStart: string,
+  here: Record<string, number>,
+  other: Record<string, number>,
+  how: "matches" | "edited"
+): Promise<FeeActionResult<{ effectiveFrom: string; recalculated: number; stillFlagged: number }>> {
+  const profile = await getCurrentProfile();
+  if (profile?.role !== "admin") return { ok: false, error: "Only an authorised admin can confirm 20 Hours ECE." };
+  if (!isMonday(weekStart)) return { ok: false, error: "Choose the Monday of the week." };
+  const supabase = createClient();
+  const [settings, { data: child }, { data: agreementRows, error: aErr }, { data: bookingRows }] = await Promise.all([
+    getFeeSettingsFrom(supabase),
+    supabase.from("children").select("id, bill_payer_id, special_weekly_override, hourly_rate").eq("id", childId).maybeSingle(),
+    (supabase.from("child_fee_agreements") as any).select("*").eq("child_id", childId),
+    (supabase.from("child_booking_versions") as any).select("*").eq("child_id", childId),
+  ]);
+  if (!child) return { ok: false, error: "Child not found." };
+  if (aErr) return { ok: false, error: friendly(aErr.message) };
+  const c = child as any;
+  const agreements = ((agreementRows ?? []) as any[]).map((r) => agreementFromRow(r));
+  let bookings = ((bookingRows ?? []) as any[]).map(bookingFromRow);
+  if (bookings.length === 0) {
+    const { data: sched } = await supabase.from("child_enrolled_schedule").select("*").eq("child_id", childId).maybeSingle();
+    if (sched) bookings = [bookingFromRow({ ...sched, effective_from: null, created_at: new Date(0).toISOString() })];
+  }
+  const hours = { mon: 0, tue: 0, wed: 0, thu: 0, fri: 0 } as Record<(typeof DAYS)[number], number>;
+  const elsewhere = { ...hours };
+  for (const d of DAYS) {
+    const h = Number(here[d] ?? 0);
+    const o = Number(other[d] ?? 0);
+    if (!Number.isFinite(h) || !Number.isFinite(o)) return { ok: false, error: "Check the hours." };
+    hours[d] = Math.round(h * 100) / 100;
+    elsewhere[d] = Math.round(o * 100) / 100;
+  }
+
+  const build = (from: string): FeeAgreement => {
+    const current =
+      inEffect(agreements, from) ??
+      agreementFromRow({ fee_type: c.special_weekly_override !== null && c.special_weekly_override !== undefined ? "fixed" : "hourly", fixed_weekly_fee: c.special_weekly_override ?? null, hourly_rate: c.hourly_rate ?? null, ece_status: "not_verified" });
+    const today = nzTodayDateString();
+    return {
+      ...current,
+      id: null,
+      effective_from: from,
+      created_at: new Date().toISOString(),
+      ece_status: "confirmed_allocation",
+      ece_reference:
+        how === "matches"
+          ? `Matches signed agreement — confirmed by ${profile.full_name ?? "admin"} on ${today}`
+          : `Hours entered from signed agreement by ${profile.full_name ?? "admin"} on ${today}`,
+      here: { ...hours },
+      other: { ...elsewhere },
+      funded_from: { mon: null, tue: null, wed: null, thu: null, fri: null },
+      funded_to: { mon: null, tue: null, wed: null, thu: null, fri: null },
+    };
+  };
+
+  // From the week shown — or an earlier flagged draft's week for this child,
+  // if the same allocation fits that week's bookings and agreement.
+  let from = weekStart;
+  if (c.bill_payer_id) {
+    const { data: flagged } = await (supabase.from("invoices") as any)
+      .select("week_start_date, held_child_ids")
+      .eq("bill_payer_id", c.bill_payer_id)
+      .eq("status", "draft")
+      .lt("week_start_date", weekStart)
+      .not("hold_reason", "is", null);
+    const weeks = ((flagged ?? []) as any[])
+      .filter((i) => (i.held_child_ids ?? []).includes(childId))
+      .map((i) => String(i.week_start_date).slice(0, 10))
+      .sort();
+    for (const w of weeks) {
+      const atW = inEffect(agreements, w);
+      const atShown = inEffect(agreements, weekStart);
+      // Same agreement in force at both weeks, and the hours fit that week's bookings.
+      if (atW?.id === atShown?.id && agreementProblems(build(w), inEffect(bookings, w), settings).length === 0) {
+        from = w;
+        break;
+      }
+    }
+  }
+
+  const draft = build(from);
+  const problems = agreementProblems(draft, inEffect(bookings, from), settings);
+  if (problems.length) return { ok: false, error: problems.join(" ") };
+  const { error } = await (supabase.from("child_fee_agreements") as any).insert({ ...agreementToRow(draft), child_id: childId, created_by: profile.id });
+  if (error) return { ok: false, error: friendly(error.message) };
+
+  // Settle this family's flagged drafts from that week on (drafts only).
+  let recalculated = 0;
+  let stillFlagged = 0;
+  if (c.bill_payer_id) {
+    const { data: drafts } = await (supabase.from("invoices") as any)
+      .select("id, held_child_ids")
+      .eq("bill_payer_id", c.bill_payer_id)
+      .eq("status", "draft")
+      .gte("week_start_date", from)
+      .not("hold_reason", "is", null);
+    const { recalculateDraftInvoice } = await import("@/lib/actions/invoices");
+    for (const inv of ((drafts ?? []) as any[]).filter((i) => (i.held_child_ids ?? []).includes(childId))) {
+      try {
+        const r = await recalculateDraftInvoice(inv.id);
+        recalculated++;
+        if (r.held) stillFlagged++;
+      } catch {
+        stillFlagged++;
+      }
+    }
+  }
+  refresh(childId);
+  return { ok: true, effectiveFrom: from, recalculated, stillFlagged };
 }

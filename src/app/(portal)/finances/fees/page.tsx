@@ -32,16 +32,16 @@ export default async function FeesPage({ searchParams }: { searchParams: { week?
     <FinancePage title="Fees" description="Review each family account's fees for a billing week before invoicing.">
       <FinanceWeekPicker weekStart={weekStart} thisWeek={thisWeek} basePath="/finances/fees" />
 
-      {data.rows.some((r) => r.children.some((c) => c.fee_status && c.fee_status !== "ok")) && (
+      {data.rows.some((r) => r.children.some((c) => c.fee_status === "needs_checking")) && (
         <div role="note" className="rounded-xl border border-status-attention/40 bg-status-attentionBg px-4 py-3 text-sm text-charcoal" data-fees-on-hold>
           <p className="font-medium">
             {(() => {
-              const n = data.rows.reduce((s, r) => s + r.children.filter((c) => c.fee_status && c.fee_status !== "ok").length, 0);
-              return `${n} ${n === 1 ? "child's fee is" : "children's fees are"} on hold or need checking this week.`;
+              const n = data.rows.reduce((s, r) => s + r.children.filter((c) => c.fee_status === "needs_checking").length, 0);
+              return `${n} ${n === 1 ? "child's fee needs" : "children's fees need"} checking this week.`;
             })()}
           </p>
           <p className="mt-0.5">
-            They aren&apos;t in the totals, and their family&apos;s invoice stays a draft until checked.{" "}
+            They aren&apos;t in the totals, and their family&apos;s invoice stays a draft until checked. Fees marked Estimate are included, using suggested 20 Hours ECE.{" "}
             <Link href="/finances/fees/ece-review" className="font-medium text-lilac-700 underline-offset-4 hover:underline">
               Open the 20 Hours ECE review
             </Link>

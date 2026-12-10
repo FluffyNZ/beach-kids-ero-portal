@@ -1,20 +1,19 @@
 import type { FamilyWeeklyFee } from "@/lib/types";
 
 // How a family's week becomes an invoice — shared by "Create draft", the
-// weekly job and "Recalculate draft", so they can't disagree. Children whose
-// fee is on hold (20 Hours ECE not verified) or needs checking are left off
-// the lines and named in hold_reason; the draft can't be sent until it's
-// recalculated with every fee sorted.
+// weekly job and "Recalculate draft", so they can't disagree.
+//  • A child whose fee is an ESTIMATE (20 Hours ECE suggested, not yet
+//    confirmed) is on the draft at the estimated amount, and the draft is
+//    flagged in hold_reason so it can't be sent until the allocation is
+//    confirmed (confirming recalculates the draft).
+//  • A child whose fee needs checking is left off and named in hold_reason.
 
-export function holdReasonFor(family: Pick<FamilyWeeklyFee, "heldChildren">): string | null {
-  const held = family.heldChildren ?? [];
-  if (held.length === 0) return null;
-  return held
-    .map((c) => {
-      const first = c.fee_problems?.[0] ?? "Fee needs checking";
-      return `${c.full_name}: ${first}`;
-    })
-    .join(" · ");
+export function holdReasonFor(family: Pick<FamilyWeeklyFee, "heldChildren" | "estimateChildren">): string | null {
+  const parts = [
+    ...(family.estimateChildren ?? []).map((c) => `${c.full_name}: estimate — 20 Hours ECE not confirmed yet`),
+    ...(family.heldChildren ?? []).map((c) => `${c.full_name}: ${c.fee_problems?.[0] ?? "Fee needs checking"}`),
+  ];
+  return parts.length ? parts.join(" · ") : null;
 }
 
 export function invoiceTotals(family: FamilyWeeklyFee) {
@@ -23,7 +22,7 @@ export function invoiceTotals(family: FamilyWeeklyFee) {
     winz_total: Math.round(family.totalWinz * 100) / 100,
     total_due: Math.round(family.totalParentPays * 100) / 100,
     hold_reason: holdReasonFor(family),
-    held_child_ids: (family.heldChildren ?? []).map((c) => c.child_id),
+    held_child_ids: [...(family.estimateChildren ?? []), ...(family.heldChildren ?? [])].map((c) => c.child_id),
   };
 }
 

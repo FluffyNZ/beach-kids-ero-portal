@@ -614,11 +614,11 @@ export type ChildWeeklyFee = {
   // attendance yet — false once a real child_weekly_hours row exists,
   // even if its values happen to match the schedule exactly.
   is_estimated: boolean;
-  /** "ok" — the fee can be stated and invoiced. "on_hold" — 20 Hours ECE
-   * not verified for a child aged 3+. "needs_checking" — something the
-   * calculation needs is missing. fee_total / parent_pays are 0 unless ok
-   * and must never be shown as the fee. */
-  fee_status?: "ok" | "on_hold" | "needs_checking";
+  /** "ok" — the fee is settled. "estimate" — it uses a suggested 20 Hours
+   * ECE allocation that isn't confirmed yet (shown and invoiced as a
+   * flagged draft). "needs_checking" — something the calculation needs is
+   * missing; fee_total / parent_pays are 0 and must never be shown. */
+  fee_status?: "ok" | "estimate" | "needs_checking";
   fee_problems?: string[];
   ece_status?: "not_verified" | "confirmed_allocation" | "confirmed_not_using";
   /** The full calculation (lib/fees/agreement.ts) for this week. */
@@ -651,7 +651,7 @@ export type FamilyWeeklyFeeChild = {
   winz_payment: number;
   parent_pays: number;
   is_estimated: boolean;
-  fee_status?: "ok" | "on_hold" | "needs_checking";
+  fee_status?: "ok" | "estimate" | "needs_checking";
   fee_problems?: string[];
 };
 
@@ -669,9 +669,13 @@ export type FamilyWeeklyFee = {
   // true if any child in this family is on an estimated (not yet
   // confirmed) week — the family total should be read as provisional.
   isEstimated: boolean;
-  /** Children whose fee is on hold or needs checking — not in the totals;
-   * the family's invoice stays a draft until they're sorted. */
+  /** Children whose fee needs checking — not in the totals; the family's
+   * invoice stays a draft until they're sorted. */
   heldChildren?: FamilyWeeklyFeeChild[];
+  /** Children whose fee is an estimate (20 Hours ECE not confirmed). They
+   * ARE in the totals and lines; the draft is flagged so it can't be sent
+   * until the allocation is confirmed. */
+  estimateChildren?: FamilyWeeklyFeeChild[];
 };
 
 export type WeeklyFeesByFamily = {

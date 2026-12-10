@@ -389,7 +389,7 @@ export async function getFeeReview(weekStart: string): Promise<FeeReviewData> {
       parentPays: f.totalParentPays,
       isEstimated: f.isEstimated,
       invoice,
-      status: invoice ? (changed ? "changed" : "invoiced") : (f.heldChildren ?? []).length > 0 ? "on_hold" : f.isEstimated ? "estimated" : "ready",
+      status: invoice ? (changed ? "changed" : "invoiced") : (f.heldChildren ?? []).length + (f.estimateChildren ?? []).length > 0 ? "on_hold" : f.isEstimated ? "estimated" : "ready",
     };
   });
 
@@ -401,9 +401,9 @@ export async function getFeeReview(weekStart: string): Promise<FeeReviewData> {
       familyName: "No family account linked",
       email: null,
       children: kids,
-      feeTotal: kids.filter((c) => (c.fee_status ?? "ok") === "ok").reduce((s, c) => s + c.fee_total, 0),
-      winz: kids.filter((c) => (c.fee_status ?? "ok") === "ok").reduce((s, c) => s + c.winz_payment, 0),
-      parentPays: kids.filter((c) => (c.fee_status ?? "ok") === "ok").reduce((s, c) => s + c.parent_pays, 0),
+      feeTotal: kids.filter((c) => c.fee_status !== "needs_checking").reduce((s, c) => s + c.fee_total, 0),
+      winz: kids.filter((c) => c.fee_status !== "needs_checking").reduce((s, c) => s + c.winz_payment, 0),
+      parentPays: kids.filter((c) => c.fee_status !== "needs_checking").reduce((s, c) => s + c.parent_pays, 0),
       isEstimated: kids.some((c) => c.is_estimated),
       invoice: null,
       status: "unlinked",

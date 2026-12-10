@@ -285,7 +285,7 @@ export type EceReviewChild = {
   name: string;
   familyName: string | null;
   ageText: string;
-  status: "on_hold" | "needs_checking" | "verified";
+  status: "to_confirm" | "needs_checking" | "verified";
   eceStatus: import("@/lib/fees/agreement").EceStatus;
   problems: string[];
   feeType: "hourly" | "fixed";
@@ -320,20 +320,20 @@ export async function getEceReview(weekStart: string): Promise<EceReview> {
     const input = inputs.byChild.get(k.id)!;
     const calc = calculateFee(input.agreement, input.booking, input.ctx, "week");
     const months = input.ctx.ageMonthsAtWeek;
-    const threePlus = months === null || months >= 36;
-    if (calc.status === "ok" && !(threePlus && calc.feeType === "hourly")) continue;
+    const recorded = calc.eceSource === "confirmed" || calc.eceSource === "not_using";
+    if (calc.status !== "needs_checking" && !calc.needsConfirmation && !recorded) continue;
     children.push({
       id: k.id,
       name: k.full_name,
       familyName: (k as any).bill_payer_name ?? null,
       ageText: months === null ? "Age not recorded" : `${Math.floor(months / 12)} y ${months % 12} m`,
-      status: calc.status === "ok" ? "verified" : calc.status,
+      status: calc.status === "needs_checking" ? "needs_checking" : calc.needsConfirmation ? "to_confirm" : "verified",
       eceStatus: calc.eceStatus,
       problems: calc.problems,
       feeType: calc.feeType,
     });
   }
-  const order = { on_hold: 0, needs_checking: 1, verified: 2 } as const;
+  const order = { to_confirm: 0, needs_checking: 1, verified: 2 } as const;
   children.sort((a, b) => order[a.status] - order[b.status] || a.name.localeCompare(b.name));
 
   // Invoices: drafts (can be recalculated) and issued ones to review.

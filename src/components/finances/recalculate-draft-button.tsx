@@ -23,7 +23,7 @@ export function RecalculateDraftButton({ invoiceId, className = "btn-secondary h
               const r = await recalculateDraftInvoice(invoiceId);
               setMsg({
                 ok: true,
-                text: r.held ? "Recalculated — still on hold: a fee still needs checking." : `Recalculated — ${new Intl.NumberFormat("en-NZ", { style: "currency", currency: "NZD" }).format(r.total)}. Ready to send.`,
+                text: r.held ? "Recalculated — still flagged: a 20 Hours ECE allocation isn't confirmed or a fee needs checking." : `Recalculated — ${new Intl.NumberFormat("en-NZ", { style: "currency", currency: "NZD" }).format(r.total)}. Ready to send.`,
               });
               router.refresh();
             } catch (e) {

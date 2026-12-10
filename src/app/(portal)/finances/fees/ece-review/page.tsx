@@ -17,12 +17,12 @@ export const dynamic = "force-dynamic";
 export default async function EceReviewPage() {
   const week = mondayOfDateString(nzTodayDateString());
   const r = await getEceReview(week);
-  const toVerify = r.children.filter((c) => c.status === "on_hold");
+  const toVerify = r.children.filter((c) => c.status === "to_confirm");
   const checking = r.children.filter((c) => c.status === "needs_checking");
   const verified = r.children.filter((c) => c.status === "verified");
 
   return (
-    <FinancePage title="20 Hours ECE review" description="Check each child against their signed enrolment agreement or Discover record. Nothing is assumed from age.">
+    <FinancePage title="20 Hours ECE review" description="Check each child's suggested 20 Hours ECE against their signed enrolment agreement or Discover record.">
       {!r.agreementsReady && (
         <p role="alert" className="rounded-xl bg-status-attentionBg px-4 py-3 text-sm text-charcoal">
           This needs the 0089 database update (fee agreements) before allocations can be recorded.
@@ -31,13 +31,13 @@ export default async function EceReviewPage() {
 
       <section className="flex flex-col gap-2 rounded-2xl border border-charcoal/10 bg-white p-4 sm:p-5" aria-labelledby="verify-h" data-review-children>
         <h2 id="verify-h" className="text-base font-semibold text-charcoal">
-          Children to verify ({toVerify.length})
+          Children to confirm ({toVerify.length})
         </h2>
         <p className="text-sm text-charcoal/70">
-          Fee on hold — check signed 20 Hours ECE allocation. Their family&apos;s invoice stays a draft until it&apos;s recorded. Unaffected families can be invoiced as normal.
+          Their fee is an estimate using 20 Hours ECE suggested from their booked sessions. Their family&apos;s draft is flagged until it&apos;s confirmed — confirm on the child&apos;s Invoices tab. Unaffected families can be invoiced as normal.
         </p>
         {toVerify.length === 0 ? (
-          <p className="text-sm text-charcoal">Nobody — every child aged 3+ charged by the hour has a recorded decision.</p>
+          <p className="text-sm text-charcoal">Nobody — every child aged 3+ has a confirmed allocation or a recorded decision.</p>
         ) : (
           <ul className="flex flex-col divide-y divide-charcoal/10 rounded-xl border border-charcoal/10">
             {toVerify.map((c) => (
@@ -50,8 +50,8 @@ export default async function EceReviewPage() {
                     {c.familyName ? ` · ${c.familyName}` : ""}
                   </span>
                 </span>
-                <Link href={`/children/${c.id}?tab=invoices#fee-settings`} className="btn-secondary h-9 px-3">
-                  Record allocation
+                <Link href={`/children/${c.id}?tab=invoices`} className="btn-secondary h-9 px-3">
+                  Confirm
                 </Link>
               </li>
             ))}

@@ -96,6 +96,8 @@ export default async function ChildDetailPage({
       ? `${fee.agreement.discount_kind === "percent" ? `${fee.agreement.discount_value}%` : `$${Number(fee.agreement.discount_value).toFixed(2)}`} off each week — ${fee.agreement.discount_reason}`
       : null,
     invoiceLine: fee.invoiceLine,
+    childId: child.id,
+    canEdit: fee.canEdit,
   };
   const age = childAgeInfo(child, today);
   const enrolment = enrolmentStatus(child, today);

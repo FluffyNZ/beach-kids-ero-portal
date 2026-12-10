@@ -120,7 +120,7 @@ export async function sendInvoice(invoiceId: string) {
   const invoice = await getInvoiceById(invoiceId);
   if (!invoice) throw new Error("Invoice not found.");
   if (invoice.status === "void") throw new Error("This invoice has been voided.");
-  if (invoice.hold_reason) throw new Error(`This draft is on hold — ${invoice.hold_reason}. Recalculate it once the fee is checked.`);
+  if (invoice.hold_reason) throw new Error(`This draft is flagged — ${invoice.hold_reason}. Confirm the 20 Hours ECE on the child's Invoices tab (the draft then recalculates), or recalculate it once the fee is checked.`);
   if (!invoice.bill_payer_email) {
     throw new Error("This family has no email address on file — add one to their family account first.");
   }

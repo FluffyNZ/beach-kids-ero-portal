@@ -20,7 +20,7 @@ export type WeeklyAutoDraftResult = {
   /** Active children with no family (bill payer) set — never invoiced
    * automatically, same as on Fees by family. */
   unassignedChildren: number;
-  /** Drafted but held: a child's fee is on hold or needs checking. */
+  /** Drafted but flagged: a fee is an estimate (20 Hours ECE not confirmed) or needs checking. */
   held: number;
   failed: { billPayerName: string; error: string }[];
 };

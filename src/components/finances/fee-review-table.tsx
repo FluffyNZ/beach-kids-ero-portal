@@ -17,7 +17,7 @@ const STATUS: Record<FeeReviewStatus, { label: string; tone: PillTone }> = {
   invoiced: { label: "Invoiced", tone: "neutral" },
   changed: { label: "Changed since invoiced", tone: "attention" },
   unlinked: { label: "No family account", tone: "action" },
-  on_hold: { label: "Fee on hold — check 20 Hours ECE", tone: "attention" },
+  on_hold: { label: "20 Hours ECE to confirm", tone: "attention" },
 };
 
 type Filter = "all" | FeeReviewStatus;
@@ -50,7 +50,7 @@ function DraftButton({ billPayerId, weekStart, held = false }: { billPayerId: st
   return (
     <div className="flex flex-col items-start gap-1">
       <button type="button" className="btn-primary px-3 py-1.5" disabled={state === "saving"} onClick={draft}>
-        {state === "saving" ? "Drafting…" : held ? "Draft invoice (held until checked)" : "Draft invoice"}
+        {state === "saving" ? "Drafting…" : held ? "Draft invoice (flagged until confirmed)" : "Draft invoice"}
       </button>
       {error && (
         <p role="alert" className="text-sm text-charcoal">
@@ -81,7 +81,7 @@ function Breakdown({ row, weekStart }: { row: FeeReviewRow; weekStart: string })
           </thead>
           <tbody className="divide-y divide-charcoal/10">
             {row.children.map((c) =>
-              c.fee_status && c.fee_status !== "ok" ? (
+              c.fee_status === "needs_checking" ? (
                 <tr key={c.child_id} className="bg-status-attentionBg/50" data-held-child={c.child_id}>
                   <th scope="row" className="px-3 py-2 text-left font-medium text-charcoal">
                     <Link href={`/children/${c.child_id}?tab=invoices#fee-settings`} className="hover:underline">
@@ -90,7 +90,7 @@ function Breakdown({ row, weekStart }: { row: FeeReviewRow; weekStart: string })
                     <span className="block text-xs font-normal text-charcoal/70">{c.room_name ?? "No room"}</span>
                   </th>
                   <td colSpan={8} className="px-3 py-2 text-sm text-charcoal">
-                    <span className="font-semibold">{c.fee_status === "on_hold" ? "Fee on hold" : "Fee needs checking"}</span> — {(c.fee_problems ?? []).join(" ")} Not included in the totals.{" "}
+                    <span className="font-semibold">Fee needs checking</span> — {(c.fee_problems ?? []).join(" ")} Not included in the totals.{" "}
                     <Link href={`/children/${c.child_id}?tab=invoices#fee-settings`} className="font-medium text-lilac-700 underline-offset-4 hover:underline">
                       Fee settings
                     </Link>
@@ -105,6 +105,11 @@ function Breakdown({ row, weekStart }: { row: FeeReviewRow; weekStart: string })
                   <span className="block text-xs font-normal text-charcoal/70">
                     {c.room_name ?? "No room"} · {c.is_estimated ? "booked hours (estimate)" : "confirmed hours"}
                   </span>
+                  {c.fee_status === "estimate" && (
+                    <Link href={`/children/${c.child_id}?tab=invoices`} className="mt-0.5 inline-block rounded-full bg-status-attentionBg px-2 py-0.5 text-xs font-medium text-charcoal underline-offset-4 hover:underline" data-estimate-child={c.child_id}>
+                      Estimate — confirm 20 Hours ECE
+                    </Link>
+                  )}
                 </th>
                 <td className="px-3 py-2 text-right tabular-nums">{hrs(c.weekly_hours)}</td>
                 <td className="px-3 py-2 text-right tabular-nums">{c.ece_free_hours > 0 ? `−${hrs(c.ece_free_hours)}` : "—"}</td>
@@ -199,7 +204,7 @@ export function FeeReviewTable({ rows, weekStart, initialFilter }: { rows: FeeRe
 
   const filterOptions: Array<{ value: Filter; label: string; count: number }> = [
     { value: "all", label: "All", count: counts.all },
-    { value: "on_hold", label: "Fee on hold", count: counts.on_hold },
+    { value: "on_hold", label: "20 Hours ECE to confirm", count: counts.on_hold },
     { value: "estimated", label: "Estimated", count: counts.estimated },
     { value: "ready", label: "Ready to invoice", count: counts.ready },
     { value: "invoiced", label: "Invoiced", count: counts.invoiced },

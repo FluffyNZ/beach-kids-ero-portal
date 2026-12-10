@@ -53,8 +53,11 @@ export function InvoiceDetailBody({ invoice, today, result }: { invoice: Invoice
 
       {invoice.status === "draft" && invoice.hold_reason && (
         <div role="alert" className="rounded-xl border border-status-attention/50 bg-status-attentionBg px-3 py-2 text-sm text-charcoal" data-invoice-hold>
-          <p className="font-semibold">On hold — can&apos;t be sent yet</p>
+          <p className="font-semibold">Flagged — can&apos;t be sent yet</p>
           <p className="mt-0.5">{invoice.hold_reason}</p>
+          {/estimate/.test(invoice.hold_reason) && (
+            <p className="mt-0.5 text-charcoal/80">The amount uses suggested 20 Hours ECE. Confirm it on the child&apos;s Invoices tab — this draft then recalculates by itself.</p>
+          )}
           <p className="mt-0.5 text-charcoal/80">These children aren&apos;t on the invoice yet. Check their fee, then recalculate this draft.</p>
         </div>
       )}

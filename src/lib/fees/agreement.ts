@@ -8,10 +8,13 @@
 //  • Otherwise: hours charged = hours booked (or confirmed attendance) less
 //    the 20 Hours ECE recorded for that day, times the hourly rate; then the
 //    sibling discount, the agreed discount and any waiver for the week.
-//  • 20 Hours ECE only counts when a confirmed allocation is recorded, day
-//    by day. Nothing is assumed from age. A child aged 3+ whose allocation
-//    isn't verified has their fee ON HOLD — never shown or invoiced as $0
-//    or as a guess. Unused funded hours are never moved to another day.
+//  • 20 Hours ECE: a confirmed allocation (or a recorded decision not to use
+//    it here) is used as recorded, every week. From a child's third
+//    birthday, without one, Earlydesk SUGGESTS an allocation from the booked
+//    days — up to the daily and weekly limits, less any hours recorded at
+//    other services — and the fee is an ESTIMATE until someone confirms it
+//    against the signed agreement. A suggestion is never stored as signed.
+//    Unused funded hours are never moved to another day.
 //  • Closures and reduced-hours days come off booked hours (not a fixed
 //    fee). Confirmed attendance, when entered, is used as it is.
 
@@ -88,6 +91,19 @@ export type FeeContext = {
   waiver: FeeWaiver | null;
 };
 
+/** Where this week's 20 Hours ECE figures come from. */
+export type EceSource =
+  /** A confirmed allocation, as recorded. */
+  | "confirmed"
+  /** Worked out from the booked days — not confirmed (an estimate). */
+  | "suggested"
+  /** Recorded decision: not using 20 Hours ECE at Beach Kids. */
+  | "not_using"
+  /** Under 3 all week — no 20 Hours ECE. */
+  | "none"
+  /** No date of birth or age recorded, so nothing can be suggested. */
+  | "unknown_age";
+
 export type DayLine = {
   day: Day;
   bookedStart: string | null;
@@ -103,12 +119,18 @@ export type DayLine = {
   fundedTo: string | null;
   /** 20 Hours ECE used this day here. */
   fundedHours: number;
+  /** Suggested 20 Hours ECE here for this day (only when not confirmed). */
+  suggestedHere: number | null;
   /** Hours the family is charged for. */
   chargedHours: number;
   note: string | null;
 };
 
-export type FeeStatus = "ok" | "on_hold" | "needs_checking";
+/** "ok": the fee is settled. "estimate": the fee uses a suggested (not yet
+ * confirmed) 20 Hours ECE allocation — shown, labelled Estimate, and the
+ * family's draft is flagged until it's confirmed. "needs_checking": the
+ * fee can't be worked out (e.g. no booked sessions). */
+export type FeeStatus = "ok" | "estimate" | "needs_checking";
 
 export type FeeCalc = {
   status: FeeStatus;
@@ -118,6 +140,15 @@ export type FeeCalc = {
   eceStatus: EceStatus;
   /** Whether 20 Hours ECE needs a decision for this child (aged 3+ or age unknown). */
   eceApplies: boolean;
+  /** Where the 20 Hours ECE figures come from. */
+  eceSource: EceSource;
+  /** An allocation needs confirming against the signed agreement. */
+  needsConfirmation: boolean;
+  /** Why, in plain words. */
+  confirmReason: string | null;
+  /** The suggested allocation here (and hours at other services it allows
+   * for) — what "Matches signed agreement" would record. */
+  suggestion: { here: PerDay<number>; other: PerDay<number> } | null;
   days: DayLine[];
   bookedHours: number;
   countedHours: number;
@@ -128,17 +159,20 @@ export type FeeCalc = {
   siblingDiscount: number;
   agreementDiscount: number;
   waiverAmount: number;
-  /** Fee for the week before WINZ; null when on hold / needs checking. */
+  /** Booked (or counted) hours not covered by 20 Hours ECE. */
+  remainingHours: number;
+  /** Fee for the week before WINZ (an estimate when status is "estimate");
+   * null only when it needs checking. */
   feeTotal: number | null;
   winz: number;
-  /** What the family pays; null when on hold / needs checking. */
+  /** What the family pays; null when it needs checking. */
   parentPays: number | null;
   /** Why this week differs from the usual week. */
   differences: string[];
   usedConfirmedHours: boolean;
 };
 
-export const ON_HOLD_TEXT = "Fee on hold — check signed 20 Hours ECE allocation";
+export const ESTIMATE_TEXT = "Estimate — 20 Hours ECE not confirmed yet";
 
 export const round2 = (n: number) => Math.round(n * 100) / 100;
 const r2h = (n: number) => Math.round(n * 100) / 100;
@@ -187,6 +221,68 @@ function fundedTimeHours(day: CentreWeek[Day], from: string, to: string, bookedS
 
 export function eceApplies(ctx: Pick<FeeContext, "ageMonthsAtWeek">): boolean {
   return ctx.ageMonthsAtWeek === null || ctx.ageMonthsAtWeek >= 36;
+}
+
+const plusDays = (iso: string, n: number) => {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+
+/** Which days of the week the child is 3 or older: from the third birthday
+ * when the date of birth is known, otherwise from the recorded age (all
+ * week). null = age unknown. */
+export function eceDays(ctx: Pick<FeeContext, "weekStart" | "ageMonthsAtWeek" | "turnsThreeOn">): PerDay<boolean> | null {
+  if (ctx.turnsThreeOn) {
+    const out = {} as PerDay<boolean>;
+    DAYS.forEach((d, i) => (out[d] = plusDays(ctx.weekStart, i) >= ctx.turnsThreeOn!));
+    return out;
+  }
+  if (ctx.ageMonthsAtWeek === null) return null;
+  const yes = ctx.ageMonthsAtWeek >= 36;
+  return { mon: yes, tue: yes, wed: yes, thu: yes, fri: yes };
+}
+
+/** The suggested 20 Hours ECE here: each booked day (from the third
+ * birthday) up to the daily limit, Monday first, until the weekly limit —
+ * less any hours recorded at other services. Never more than booked. */
+export function suggestAllocation(
+  booking: BookingVersion | null,
+  eligible: PerDay<boolean>,
+  other: PerDay<number | null>,
+  settings: Pick<FeeSettings, "ece_daily_max_hours" | "ece_weekly_max_hours">
+): PerDay<number> {
+  const out = emptyPerDay(0);
+  const otherWeek = DAYS.reduce((s, d) => s + (other[d] ?? 0), 0);
+  let left = Math.max(0, settings.ece_weekly_max_hours - otherWeek);
+  for (const d of DAYS) {
+    if (!eligible[d] || !booking) continue;
+    const booked = hoursOf(booking.times[d].start, booking.times[d].end);
+    const dayRoom = Math.max(0, settings.ece_daily_max_hours - (other[d] ?? 0));
+    const h = r2h(Math.max(0, Math.min(booked, dayRoom, left)));
+    out[d] = h;
+    left = r2h(left - h);
+  }
+  return out;
+}
+
+/** Ways a confirmed allocation no longer fits the booked sessions (e.g.
+ * after a day was dropped or shortened) — the only booking changes that
+ * mean asking again. */
+export function allocationFitProblems(a: FeeAgreement, booking: BookingVersion | null): string[] {
+  if (a.ece_status !== "confirmed_allocation") return [];
+  const out: string[] = [];
+  for (const d of DAYS) {
+    const here = a.here[d] ?? 0;
+    const booked = booking ? hoursOf(booking.times[d].start, booking.times[d].end) : 0;
+    if (here > booked + 1e-9) out.push(`${DAY_LABEL[d]}: ${fmtHours(here)} funded here is more than the ${fmtHours(booked)} booked.`);
+    const from = a.funded_from[d];
+    const to = a.funded_to[d];
+    const bs = booking?.times[d].start;
+    const be = booking?.times[d].end;
+    if (from && to && bs && be && (minutes(from) < minutes(bs) || minutes(to) > minutes(be))) out.push(`${DAY_LABEL[d]}: the funded times are outside the booked session.`);
+  }
+  return out;
 }
 
 /** Problems with an agreement against the booking it goes with — the same
@@ -256,7 +352,30 @@ export function calculateFee(agreement: FeeAgreement | null, booking: BookingVer
   const a = agreement;
   const feeType = a?.fee_type ?? "hourly";
   const eceStatus: EceStatus = a?.ece_status ?? "not_verified";
-  const allocation = eceStatus === "confirmed_allocation" && a ? a : null;
+  const eligible = eceDays(ctx);
+  const anyEligible = eligible ? DAYS.some((d) => eligible[d]) : false;
+
+  // Where this week's 20 Hours ECE comes from.
+  const fit = a ? allocationFitProblems(a, booking) : [];
+  let eceSource: EceSource;
+  let confirmReason: string | null = null;
+  if (eceStatus === "confirmed_not_using") eceSource = "not_using";
+  else if (eceStatus === "confirmed_allocation" && fit.length === 0) eceSource = "confirmed";
+  else if (!eligible) {
+    eceSource = "unknown_age";
+    confirmReason = "No date of birth is recorded, so 20 Hours ECE can't be suggested. Add it, or record the signed allocation.";
+  } else if (!anyEligible && eceStatus !== "confirmed_allocation") eceSource = "none";
+  else {
+    eceSource = "suggested";
+    confirmReason =
+      eceStatus === "confirmed_allocation"
+        ? `The booked sessions changed, so the agreed allocation no longer fits (${fit.join(" ")}).`
+        : "Suggested from the booked sessions — check it against the signed 20 Hours ECE agreement.";
+  }
+  const otherRecorded: PerDay<number> = emptyPerDay(0);
+  if (a && a.ece_status === "confirmed_allocation") for (const d of DAYS) otherRecorded[d] = a.other[d] ?? 0;
+  const suggested = eceSource === "suggested" ? suggestAllocation(booking, eligible!, otherRecorded, settings) : null;
+  const allocation = eceSource === "confirmed" && a ? a : null;
 
   if (!a) problems.push("No fee agreement is recorded for this child.");
   if (!booking) problems.push("No booked sessions are recorded.");
@@ -277,12 +396,14 @@ export function calculateFee(agreement: FeeAgreement | null, booking: BookingVer
       if (bookedHours > 0) note = day.state === "closed" ? `Centre closed — ${day.reason}` : `Reduced hours — ${day.reason}`;
     }
     const here = allocation ? allocation.here[d] ?? 0 : null;
-    const other = allocation ? allocation.other[d] ?? 0 : null;
+    const other = allocation ? allocation.other[d] ?? 0 : suggested ? otherRecorded[d] || null : null;
     const from = allocation ? hhmm(allocation.funded_from[d]) : null;
     const to = allocation ? hhmm(allocation.funded_to[d]) : null;
     let funded = 0;
     if (allocation && here) {
       funded = from && to && !actual ? Math.min(here, fundedTimeHours(centre[d], from, to, bookedStart, bookedEnd)) : Math.min(here, counted);
+    } else if (suggested && suggested[d]) {
+      funded = Math.min(suggested[d], counted);
     }
     funded = r2h(funded);
     return {
@@ -296,6 +417,7 @@ export function calculateFee(agreement: FeeAgreement | null, booking: BookingVer
       fundedFrom: from,
       fundedTo: to,
       fundedHours: funded,
+      suggestedHere: suggested ? suggested[d] : null,
       chargedHours: r2h(Math.max(0, counted - funded)),
       note,
     };
@@ -308,18 +430,18 @@ export function calculateFee(agreement: FeeAgreement | null, booking: BookingVer
   const chargedHours = sum((l) => l.chargedHours);
   const hourlyRate = a?.hourly_rate ?? settings.standard_hourly_rate;
 
-  // Is the fee safe to state?
-  let status: FeeStatus = "ok";
-  if (feeType === "hourly" && applies && eceStatus === "not_verified") {
-    status = "on_hold";
-    problems.unshift(ON_HOLD_TEXT);
-  }
+  // Is the fee settled, an estimate, or impossible to state?
   if (a) {
-    const agreementIssues = agreementProblems(a, booking, settings);
+    // A confirmed allocation that no longer fits the bookings isn't a
+    // blocker: a fresh suggestion is shown and confirmation asked again.
+    const agreementIssues = agreementProblems(a, booking, settings).filter((p) => !fit.includes(p));
     if (agreementIssues.length) problems.push(...agreementIssues);
   }
   if (feeType === "hourly" && booking && !booking.tbc && bookedHours === 0 && !actual) problems.push("No booked hours are recorded, so there's nothing to charge for.");
-  if (status === "ok" && problems.length) status = "needs_checking";
+  const needsConfirmation = eceSource === "suggested" || eceSource === "unknown_age";
+  let status: FeeStatus = problems.length ? "needs_checking" : "ok";
+  // Only an hourly fee depends on the allocation; a fixed fee doesn't.
+  if (status === "ok" && needsConfirmation && feeType === "hourly") status = "estimate";
 
   // Money.
   let baseFee = 0;
@@ -339,7 +461,7 @@ export function calculateFee(agreement: FeeAgreement | null, booking: BookingVer
   const waiverAmount = waiver ? round2(waiver.kind === "full" ? fee : Math.min(Number(waiver.amount) || 0, fee)) : 0;
   fee = round2(fee - waiverAmount);
   const winz = round2(ctx.winzWeekly ?? 0);
-  const ok = status === "ok";
+  const ok = status !== "needs_checking";
 
   // What makes this week different from the usual week.
   const differences: string[] = [];
@@ -361,11 +483,16 @@ export function calculateFee(agreement: FeeAgreement | null, booking: BookingVer
     feeType,
     eceStatus,
     eceApplies: applies,
+    eceSource,
+    needsConfirmation,
+    confirmReason,
+    suggestion: suggested ? { here: suggested, other: otherRecorded } : null,
     days,
     bookedHours,
     countedHours,
     fundedHours,
     chargedHours,
+    remainingHours: r2h(Math.max(0, countedHours - fundedHours)),
     hourlyRate,
     baseFee,
     siblingDiscount,
