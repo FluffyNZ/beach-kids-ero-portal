@@ -29,6 +29,7 @@ export function StockList({
   stockListReady,
   canManage,
   loadError,
+  startAdding = false,
 }: {
   suppliers: StockSupplier[];
   products: StockProduct[];
@@ -37,9 +38,11 @@ export function StockList({
   stockListReady: boolean;
   canManage: boolean;
   loadError: string | null;
+  /** Opens "Add stock item" straight away (from Stocktake's "Add a new item to the stock list"). */
+  startAdding?: boolean;
 }) {
   const router = useRouter();
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState(startAdding && stockListReady);
   const [editing, setEditing] = useState<StockProduct | null>(null);
   const [removing, setRemoving] = useState<StockProduct | null>(null);
   const [refreshing, setRefreshing] = useState<StockProduct | null>(null);

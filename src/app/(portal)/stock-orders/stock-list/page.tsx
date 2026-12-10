@@ -6,7 +6,7 @@ import { StockSetupNeeded } from "@/components/stock-orders/setup-needed";
 export const dynamic = "force-dynamic";
 
 /** The products Beach Kids buys (not a shelf count). */
-export default async function StockListPage() {
+export default async function StockListPage({ searchParams }: { searchParams?: { add?: string } }) {
   const [data, canManage] = await Promise.all([getStockWorkspace(), isAuthorisedManagement()]);
   if (data.setupNeeded) return <StockSetupNeeded />;
 
@@ -19,6 +19,7 @@ export default async function StockListPage() {
       stockListReady={data.stockListReady}
       canManage={canManage}
       loadError={data.error}
+      startAdding={searchParams?.add === "1"}
     />
   );
 }
