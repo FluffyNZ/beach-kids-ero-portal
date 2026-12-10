@@ -27,7 +27,26 @@ import { NextResponse, type NextRequest } from "next/server";
 //     than a silent bounce to /login).
 const PUBLIC_PATHS = ["/login", "/api/cron", "/staffroom", "/forgot-password", "/auth/confirm", "/reset-password"];
 
+// "/" (exactly — not every path, which a prefix match on "/" would be) is
+// the public homepage. Signed-out visitors see it; signed-in staff are sent
+// straight on to /dashboard, as before.
+const HOME_PATH = "/";
+
+// Supabase keeps the session in cookies named sb-<project>-auth-token
+// (split into .0, .1 … when long). No such cookie means nobody is signed
+// in, so the homepage can be served without asking Supabase first.
+const AUTH_COOKIE = /^sb-.+-auth-token(\.\d+)?$/;
+export function hasAuthCookie(request: NextRequest) {
+  return request.cookies.getAll().some(({ name }: { name: string }) => AUTH_COOKIE.test(name));
+}
+
 export async function updateSession(request: NextRequest) {
+  // Fast path for first-time visitors to the homepage: no session cookie,
+  // so there is no session to refresh and no one to redirect.
+  if (request.nextUrl.pathname === HOME_PATH && !hasAuthCookie(request)) {
+    return NextResponse.next({ request });
+  }
+
   let supabaseResponse = NextResponse.next({ request });
 
   const supabase = createServerClient(
@@ -56,7 +75,7 @@ export async function updateSession(request: NextRequest) {
   } = await supabase.auth.getUser();
 
   const { pathname } = request.nextUrl;
-  const isPublicPath = PUBLIC_PATHS.some((path) => pathname.startsWith(path));
+  const isPublicPath = pathname === HOME_PATH || PUBLIC_PATHS.some((path) => pathname.startsWith(path));
 
   if (!user && !isPublicPath) {
     const redirectUrl = request.nextUrl.clone();
@@ -65,7 +84,7 @@ export async function updateSession(request: NextRequest) {
     return NextResponse.redirect(redirectUrl);
   }
 
-  if (user && pathname === "/login") {
+  if (user && (pathname === "/login" || pathname === HOME_PATH)) {
     const redirectUrl = request.nextUrl.clone();
     redirectUrl.pathname = "/dashboard";
     redirectUrl.search = "";
