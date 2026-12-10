@@ -305,6 +305,27 @@ export async function setFeeReceiptNotFees(receiptId: string, notFees: boolean, 
   return { ok: true };
 }
 
+/** Mark several payments Not fees (or restore them) in one go — the quick
+ * path from the list. Payments that are already approved are skipped. */
+export async function setFeeReceiptsNotFees(receiptIds: string[], notFees: boolean): Promise<FeeResult<{ changed: number; skipped: number }>> {
+  if (!(await requireApprover())) return { ok: false, error: ERRORS.fees_not_authorised };
+  const ids = Array.from(new Set(receiptIds)).slice(0, 500);
+  const supabase = createClient();
+  let changed = 0;
+  let skipped = 0;
+  for (const id of ids) {
+    const { data, error } = await (supabase as any).rpc("set_fee_receipt_not_fees", { p_receipt_id: id, p_not_fees: notFees, p_reason: null });
+    if (error) {
+      refresh();
+      return { ok: false, error: `${friendly(error.message)}${changed ? ` (${changed} were already done)` : ""}` };
+    }
+    if (data?.state === (notFees ? "not_fees" : "pending")) changed++;
+    else skipped++;
+  }
+  refresh();
+  return { ok: true, changed, skipped };
+}
+
 export async function keepFeePaymentAfterChange(receiptId: string): Promise<FeeResult> {
   if (!(await requireApprover())) return { ok: false, error: ERRORS.fees_not_authorised };
   const supabase = createClient();

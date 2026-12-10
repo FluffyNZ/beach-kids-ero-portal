@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { StatusPill } from "@/components/ui/status-pill";
 import { fmtDate, fmtDateTime, fmtRange } from "@/lib/finance-format";
@@ -14,7 +14,7 @@ import {
   type FeeReceipt,
   type ReceiptView,
 } from "@/lib/fees/matching";
-import { setFeeReceiptNotFees, syncFeePayments, type SyncSummary } from "@/lib/actions/fee-payments";
+import { setFeeReceiptsNotFees, syncFeePayments, type SyncSummary } from "@/lib/actions/fee-payments";
 import type { MatchPaymentsData } from "@/lib/data/fee-payments";
 import { ApprovedPaymentDrawer, LEVEL_LABEL, LEVEL_TONE, ReviewPaymentDrawer, sourceLabel } from "@/components/finances/payment-review-drawer";
 
@@ -47,21 +47,30 @@ export function PaymentMatching({ data, initialView }: { data: MatchPaymentsData
   const [syncing, startSync] = useTransition();
   const [syncError, setSyncError] = useState<string | null>(null);
   const [summary, setSummary] = useState<SyncSummary | null>(null);
-  const [rowPending, startRow] = useTransition();
+  const [, startRow] = useTransition();
   const [rowError, setRowError] = useState<string | null>(null);
+
+  // Quick Not fees: the list updates straight away (overrides), the server
+  // catches up behind it, and Undo puts things back.
+  const [overrides, setOverrides] = useState<Record<string, "not_fees" | "pending">>({});
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [undo, setUndo] = useState<{ ids: string[]; notFees: boolean } | null>(null);
+  useEffect(() => setOverrides({}), [data.receipts]);
 
   const familyById = useMemo(() => new Map(data.families.map((f) => [f.id, f])), [data.families]);
   const approvalById = useMemo(() => new Map(data.approvals.map((a) => [a.id, a])), [data.approvals]);
 
   const rows = useMemo(
     () =>
-      data.receipts.map((r) => {
+      data.receipts.map((r0) => {
+        const o = overrides[r0.id];
+        const r: FeeReceipt = o && r0.state !== "approved" ? { ...r0, state: o, notFeesReason: o === "pending" ? null : r0.notFeesReason } : r0;
         const suggestions = r.state === "pending" ? suggestFamilies(r, data.families) : [];
         const top = topSuggestion(suggestions);
         const approval = r.approvalId ? approvalById.get(r.approvalId) ?? null : null;
         return { r, view: receiptView(r, data.families), suggestions, top, approval };
       }),
-    [data.receipts, data.families, approvalById]
+    [data.receipts, data.families, approvalById, overrides]
   );
 
   const counts = useMemo(() => {
@@ -91,6 +100,9 @@ export function PaymentMatching({ data, initialView }: { data: MatchPaymentsData
     .filter((row) => receiptMatchesFilters(row.r, filters, () => familyNames(row)))
     .sort((a, b) => (view === "awaiting" || view === "checking" ? Number(b.r.needsRecheck) - Number(a.r.needsRecheck) : 0) || b.r.date.localeCompare(a.r.date));
   const filtersOn = !!(q || from || to || min || max);
+  const selectable = visible.filter(({ r, view: v }) => (r.state === "pending" && v !== "excluded") || r.state === "not_fees").map(({ r }) => r.id);
+  const selectedShown = selectable.filter((id) => selected.has(id));
+  const bulkRestore = view === "not_fees";
 
   const open = opened ? rows.find((row) => row.r.id === opened.id) ?? null : null;
 
@@ -105,14 +117,37 @@ export function PaymentMatching({ data, initialView }: { data: MatchPaymentsData
     });
   };
 
-  const restore = (r: FeeReceipt) => {
+  const setNotFees = (ids: string[], notFees: boolean, isUndo = false) => {
+    if (ids.length === 0) return;
     setRowError(null);
+    setOverrides((prev) => {
+      const next = { ...prev };
+      ids.forEach((id) => (next[id] = notFees ? "not_fees" : "pending"));
+      return next;
+    });
+    setSelected(new Set());
+    setUndo(isUndo ? null : { ids, notFees });
     startRow(async () => {
-      const res = await setFeeReceiptNotFees(r.id, false);
-      if (!res.ok) setRowError(res.error);
+      const res = await setFeeReceiptsNotFees(ids, notFees);
+      if (!res.ok) {
+        setOverrides((prev) => {
+          const next = { ...prev };
+          ids.forEach((id) => delete next[id]);
+          return next;
+        });
+        setUndo(null);
+        setRowError(res.error);
+      }
       router.refresh();
     });
   };
+  const toggle = (id: string) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
   const canSync = data.connection.connected && !!data.connection.bankAccountId;
   const last = data.lastSuccessfulSync;
@@ -179,8 +214,12 @@ export function PaymentMatching({ data, initialView }: { data: MatchPaymentsData
             <li key={v.key}>
               <button
                 type="button"
-                onClick={() => setView(v.key)}
+                onClick={() => {
+                  setView(v.key);
+                  setSelected(new Set());
+                }}
                 aria-pressed={view === v.key}
+                data-view={v.key}
                 className={cn(
                   "flex h-10 items-center gap-2 rounded-full border px-3.5 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-charcoal",
                   view === v.key ? "border-charcoal bg-charcoal text-white" : "border-charcoal/15 bg-white text-charcoal hover:bg-charcoal/5"
@@ -255,6 +294,50 @@ export function PaymentMatching({ data, initialView }: { data: MatchPaymentsData
         </p>
       )}
 
+      {undo && (
+        <div
+          role="status"
+          className="fixed inset-x-4 bottom-24 z-40 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-charcoal/10 bg-white px-4 py-2.5 text-sm text-charcoal shadow-cardHover md:static md:shadow-none"
+          data-undo
+        >
+          <span>
+            {undo.notFees ? "Marked" : "Restored"} {undo.ids.length} payment{undo.ids.length === 1 ? "" : "s"}
+            {undo.notFees ? " as Not fees." : " to the queue."}
+          </span>
+          <button type="button" className="btn-ghost h-9 font-medium text-lilac-700" onClick={() => setNotFees(undo.ids, !undo.notFees, true)}>
+            Undo
+          </button>
+        </div>
+      )}
+
+      {selectable.length > 0 && (
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-charcoal/10 bg-white px-4 py-2 text-sm" data-bulk>
+          <label className="flex min-h-10 cursor-pointer items-center gap-2 text-charcoal">
+            <input
+              type="checkbox"
+              className="h-5 w-5 accent-charcoal"
+              checked={selectedShown.length > 0 && selectedShown.length === selectable.length}
+              ref={(el) => {
+                if (el) el.indeterminate = selectedShown.length > 0 && selectedShown.length < selectable.length;
+              }}
+              onChange={(e) => setSelected(e.target.checked ? new Set(selectable) : new Set())}
+              data-select-all
+            />
+            {selectedShown.length > 0 ? `${selectedShown.length} selected` : `Select all ${selectable.length} shown`}
+          </label>
+          {selectedShown.length > 0 && (
+            <div className="ml-auto flex gap-2">
+              <button type="button" className="btn-ghost h-10" onClick={() => setSelected(new Set())}>
+                Clear
+              </button>
+              <button type="button" className="btn-primary h-10" onClick={() => setNotFees(selectedShown, !bulkRestore)} data-bulk-action>
+                {bulkRestore ? `Restore ${selectedShown.length}` : `Mark ${selectedShown.length} not fees`}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* List */}
       {visible.length === 0 ? (
         <p className="rounded-2xl border border-charcoal/10 bg-white px-5 py-6 text-sm text-charcoal/70" data-empty>
@@ -276,10 +359,24 @@ export function PaymentMatching({ data, initialView }: { data: MatchPaymentsData
             const fam = top ? familyById.get(top.familyId) : null;
             const best = suggestions[0];
             return (
-              <li key={r.id} data-receipt={r.id} className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-start sm:gap-4 sm:px-5">
-                <div className="flex items-baseline justify-between gap-3 sm:w-32 sm:shrink-0 sm:flex-col sm:items-start sm:gap-0.5">
+              <li
+                key={r.id}
+                data-receipt={r.id}
+                className={cn("flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-start sm:gap-4 sm:px-5", selected.has(r.id) && "bg-lilac-50")}
+              >
+                <div className="flex items-start gap-3 sm:shrink-0">
+                {selectable.includes(r.id) && (
+                  <label className="-m-2 flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center">
+                    <span className="sr-only">
+                      Select {money(r.amount)} from {r.payerName ?? "unknown payer"}
+                    </span>
+                    <input type="checkbox" className="h-5 w-5 accent-charcoal" checked={selected.has(r.id)} onChange={() => toggle(r.id)} data-select />
+                  </label>
+                )}
+                <div className="flex flex-1 items-baseline justify-between gap-3 sm:w-32 sm:flex-none sm:flex-col sm:items-start sm:gap-0.5">
                   <span className="text-base font-semibold text-charcoal">{money(r.amount)}</span>
                   <span className="text-sm text-charcoal/70">{fmtDate(r.date)}</span>
+                </div>
                 </div>
                 <div className="min-w-0 flex-1 text-sm">
                   <p className="break-words font-medium text-charcoal">{r.payerName ?? "No payer name"}</p>
@@ -345,12 +442,17 @@ export function PaymentMatching({ data, initialView }: { data: MatchPaymentsData
                 </div>
                 <div className="flex shrink-0 gap-2 sm:flex-col sm:items-end">
                   {r.state === "pending" && v !== "excluded" && (
-                    <button type="button" className="btn-secondary h-10 flex-1 justify-center sm:flex-none" onClick={() => setOpened({ id: r.id, mode: "review" })} data-review>
-                      Review
-                    </button>
+                    <>
+                      <button type="button" className="btn-secondary h-10 flex-1 justify-center sm:flex-none" onClick={() => setOpened({ id: r.id, mode: "review" })} data-review>
+                        Review
+                      </button>
+                      <button type="button" className="btn-ghost h-10 flex-1 justify-center sm:flex-none" onClick={() => setNotFees([r.id], true)} data-not-fees>
+                        Not fees
+                      </button>
+                    </>
                   )}
                   {r.state === "not_fees" && (
-                    <button type="button" className="btn-secondary h-10 flex-1 justify-center sm:flex-none" onClick={() => restore(r)} disabled={rowPending} data-restore>
+                    <button type="button" className="btn-secondary h-10 flex-1 justify-center sm:flex-none" onClick={() => setNotFees([r.id], false)} data-restore>
                       Restore
                     </button>
                   )}
