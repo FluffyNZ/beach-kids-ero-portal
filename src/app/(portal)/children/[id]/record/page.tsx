@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getChildRecord } from "@/lib/data/child-records";
+import { getChildNsnView } from "@/lib/data/child-nsn";
 import { DetailsSection } from "@/components/children/record/details-section";
 import { ContactsSection } from "@/components/children/record/contacts-section";
 import { HealthSection } from "@/components/children/record/health-section";
@@ -24,8 +25,8 @@ const NAV = [
 // A child's enrolment record — the same record Add child creates and the
 // profile shows. Each section saves on its own, so it can be filled in
 // over several visits; "Still to confirm" lists what's missing.
-export default async function ChildRecordPage({ params, searchParams }: { params: { id: string }; searchParams: { new?: string; permissions?: string } }) {
-  const res = await getChildRecord(params.id);
+export default async function ChildRecordPage({ params, searchParams }: { params: { id: string }; searchParams: { new?: string; permissions?: string; nsn?: string } }) {
+  const [res, nsn] = await Promise.all([getChildRecord(params.id), getChildNsnView(params.id)]);
   if (!res.ok) {
     if (res.error === "Child not found.") notFound();
     return (
@@ -71,6 +72,11 @@ export default async function ChildRecordPage({ params, searchParams }: { params
           The permissions you ticked couldn&apos;t be saved. Please tick them again in Permissions below and save.
         </p>
       )}
+      {searchParams.nsn === "unsaved" && (
+        <p role="alert" className="rounded-2xl bg-status-actionBg px-4 py-3 text-sm text-charcoal">
+          The NSN couldn&apos;t be saved (it may already be on another child&apos;s profile). Check it and enter it again in Child details below.
+        </p>
+      )}
       <nav aria-label="Sections" className="sticky top-0 z-10 -mx-1 flex gap-1.5 overflow-x-auto bg-canvas/95 px-1 py-2 backdrop-blur">
         {NAV.map((n) => (
           <a key={n.id} href={`#${n.id}`} className="shrink-0 rounded-full border border-charcoal/15 bg-white px-3 py-1.5 text-sm font-medium text-charcoal hover:bg-lilac-50">
@@ -85,6 +91,7 @@ export default async function ChildRecordPage({ params, searchParams }: { params
         childId={c.id}
         today={r.today}
         values={{ full_name: c.full_name, preferred_name: c.preferred_name, date_of_birth: c.date_of_birth, gender: c.gender, residential_address: c.residential_address, ethnicities: c.ethnicities, home_languages: c.home_languages, age_years: c.age_years, age_months: c.age_months }}
+        nsn={nsn.access === "full" ? { value: nsn.nsn } : null}
       />
       <ContactsSection childId={c.id} childName={c.preferred_name || c.full_name} contacts={r.contacts} pickup={r.pickup} linkable={r.linkable} billPayer={c.bill_payer} />
       <HealthSection childId={c.id} status={c.allergy_status} allergies={r.allergies} dietary={c.dietary_preferences} />

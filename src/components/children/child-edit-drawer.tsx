@@ -8,6 +8,8 @@ import { ChildPhotoUpload } from "./child-photo-upload";
 import { useProfileEdit } from "./child-profile-shell";
 import { getCurrentAge } from "@/lib/age";
 import { nzTodayDateString } from "@/lib/utils";
+import { saveChildNsn } from "@/lib/actions/child-nsn";
+import { checkNsn } from "@/lib/children/nsn";
 import type { RosterRoom } from "@/lib/types";
 
 type DetailFields = {
@@ -60,9 +62,10 @@ type FormState = {
   notes: string;
   startDate: string;
   leavingDate: string;
+  nsn: string;
 };
 
-function toForm(v: ChildEditValues): FormState {
+function toForm(v: ChildEditValues, nsn: string | null): FormState {
   return {
     fullName: v.fullName,
     gender: v.gender ?? "",
@@ -78,6 +81,7 @@ function toForm(v: ChildEditValues): FormState {
     notes: v.notes ?? "",
     startDate: v.startDate ?? "",
     leavingDate: v.leavingDate ?? "",
+    nsn: nsn ?? "",
   };
 }
 
@@ -110,7 +114,10 @@ export function ChildEditDrawer({
   rooms,
   billPayerOptions,
   onSave,
+  nsn = null,
 }: {
+  /** Only for staff who manage enrolments: the child's NSN to edit. */
+  nsn?: { value: string | null } | null;
   childId: string;
   childName: string;
   roomColor: string | null;
@@ -123,7 +130,7 @@ export function ChildEditDrawer({
   const router = useRouter();
   const { editOpen, closeEdit } = useProfileEdit();
   const saveState = useSaveState();
-  const initialForm = useMemo(() => toForm(values), [values]);
+  const initialForm = useMemo(() => toForm(values, nsn?.value ?? null), [values, nsn?.value]);
   const [baseline, setBaseline] = useState<FormState>(initialForm);
   const [form, setForm] = useState<FormState>(initialForm);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -173,6 +180,10 @@ export function ChildEditDrawer({
     }
     if (form.startDate && form.leavingDate && form.leavingDate < form.startDate)
       return "The leaving date is before the start date.";
+    if (nsn) {
+      const n = checkNsn(form.nsn);
+      if (!n.ok) return n.error;
+    }
     return null;
   }
 
@@ -218,7 +229,14 @@ export function ChildEditDrawer({
       fields.age_months = form.ageMonths !== "" ? Number(form.ageMonths) : null;
     }
 
-    const ok = await saveState.run(() => onSave(fields), "Something went wrong saving these details.");
+    const nsnChanged = !!nsn && form.nsn.trim() !== baseline.nsn.trim();
+    const ok = await saveState.run(async () => {
+      await onSave(fields);
+      if (nsnChanged) {
+        const res = await saveChildNsn(childId, form.nsn);
+        if (!res.ok) throw new Error(res.error);
+      }
+    }, "Something went wrong saving these details.");
     if (ok) {
       setBaseline(form);
       router.refresh();
@@ -331,6 +349,24 @@ export function ChildEditDrawer({
                 </select>
               </div>
             </div>
+
+            {nsn && (
+              <div>
+                <label className={fieldLabel} htmlFor="edit-nsn">
+                  National Student Number (NSN) <span className="font-normal text-charcoal/70">(optional)</span>
+                </label>
+                <input
+                  id="edit-nsn"
+                  className="input font-mono sm:max-w-[16rem]"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  maxLength={20}
+                  value={form.nsn}
+                  onChange={(e) => set("nsn", e.target.value)}
+                />
+                <p className={hint}>Exactly as on the enrolment record. Leave blank if it isn&apos;t known — Earlydesk never makes one up. Only staff who manage enrolments can see the full number.</p>
+              </div>
+            )}
 
             {!form.dateOfBirth && (
               <div className="rounded-xl border border-charcoal/10 bg-canvas p-4">

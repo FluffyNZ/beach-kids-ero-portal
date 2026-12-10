@@ -15,6 +15,7 @@ import {
 import type { AccidentIllnessRecord, ChildWithDetails, EmailMessage } from "@/lib/types";
 import type { ChildContactsResult } from "@/lib/data/child-profile";
 import type { ManagedChildContact } from "@/lib/data/contact-directory";
+import type { NsnView } from "@/lib/children/nsn";
 
 // The profile's Overview tab: a read-only summary in five panels. Every
 // value comes from this child's records; anything not recorded says
@@ -98,7 +99,10 @@ export function ChildOverview({
   accidents,
   emails,
   restrictedContactIds = [],
+  nsn = { access: "unavailable" },
 }: {
+  /** National Student Number — the full number only for enrolment managers. */
+  nsn?: NsnView;
   /** Contacts with a current access restriction — never shown as able to
    * collect. */
   restrictedContactIds?: string[];
@@ -149,6 +153,20 @@ export function ChildOverview({
           <Row label="Start date">{child.start_date ? formatDate(child.start_date) : <NotRecorded />}</Row>
           {child.leaving_date && <Row label="Leaving date">{formatDate(child.leaving_date)}</Row>}
           <Row label="Gender">{child.gender ?? <NotRecorded />}</Row>
+          {nsn.access !== "unavailable" && (
+            <Row label="NSN">
+              <span data-nsn={nsn.access === "full" ? (nsn.nsn ? "shown" : "none") : nsn.recorded ? "hidden" : "none"}>
+                {nsn.access === "full" ? (
+                  nsn.nsn ? <span className="font-mono tabular-nums tracking-wide">{nsn.nsn}</span> : <NotRecorded />
+                ) : nsn.recorded ? (
+                  <>Recorded<span className="mt-0.5 block text-xs text-charcoal/70">Only staff who manage enrolments can see the number.</span></>
+                ) : (
+                  <NotRecorded />
+                )}
+              </span>
+              <span className="mt-0.5 block text-xs text-charcoal/70">National Student Number</span>
+            </Row>
+          )}
           <Row label="Home address">{child.residential_address ?? <NotRecorded />}</Row>
           <Row label="Bill payer">
             {child.bill_payer_name ?? <NotRecorded>Not set</NotRecorded>}

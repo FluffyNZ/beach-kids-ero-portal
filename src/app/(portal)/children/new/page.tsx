@@ -4,6 +4,7 @@ import { getRosterRooms } from "@/lib/data/roster";
 import { PageHeader } from "@/components/ui/page-header";
 import { DetailsSection } from "@/components/children/record/details-section";
 import { nzTodayDateString } from "@/lib/utils";
+import { nsnEditable } from "@/lib/data/child-nsn";
 
 export const metadata = { title: "Add child" };
 
@@ -13,7 +14,7 @@ export const dynamic = "force-dynamic";
 // saving creates the record and opens the rest of it (contacts, health,
 // restrictions, permissions), which can be finished now or later.
 export default async function NewChildPage() {
-  const [rooms, billPayerOptions] = await Promise.all([getRosterRooms(), getBillPayerOptions()]);
+  const [rooms, billPayerOptions, canNsn] = await Promise.all([getRosterRooms(), getBillPayerOptions(), nsnEditable()]);
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-5">
       <Link href="/children" className="text-sm font-medium text-lilac-700 underline-offset-4 hover:underline">
@@ -33,6 +34,7 @@ export default async function NewChildPage() {
         rooms={rooms.map((r: any) => ({ id: r.id, name: r.name }))}
         billPayerOptions={billPayerOptions}
         values={{ full_name: "", preferred_name: null, date_of_birth: null, gender: null, residential_address: null, ethnicities: [], home_languages: [] }}
+        nsn={canNsn ? { value: null } : null}
       />
       <p className="text-xs text-charcoal/60">Only add real children here — this creates a profile that fees and enrolment details build on.</p>
     </div>

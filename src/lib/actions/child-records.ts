@@ -7,6 +7,8 @@ import { getCurrentProfile } from "@/lib/data/profiles";
 import { isEceEligible } from "@/lib/constants";
 import { getCurrentAge } from "@/lib/age";
 import { nzTodayDateString } from "@/lib/utils";
+import { checkNsn } from "@/lib/children/nsn";
+import { saveChildNsn } from "@/lib/actions/child-nsn";
 import {
   cleanList,
   feeEffectOfDob,
@@ -130,13 +132,17 @@ export type NewChildInput = ChildDetailsInput & {
   special_weekly_override?: number | null;
   /** Answers ticked on the Add child checklist (saved with the child). */
   permissions?: PermissionChecklistInput | null;
+  /** Optional NSN, exactly as entered (enrolment managers only). */
+  nsn?: string | null;
 };
 
 /** Add child: creates the record from whatever has been filled in (only
  * the name is required); the rest of the record is completed afterwards. */
-export async function createChildRecord(input: NewChildInput): Promise<Result<{ childId: string; permissionsSaved?: number; permissionsError?: string }>> {
+export async function createChildRecord(input: NewChildInput): Promise<Result<{ childId: string; permissionsSaved?: number; permissionsError?: string; nsnError?: string }>> {
   const built = detailsRow(input);
   if (!built.ok) return built;
+  const nsn = checkNsn(input.nsn);
+  if (!nsn.ok) return nsn;
   // Check the permission answers first, so a mistake there doesn't leave a
   // half-saved child.
   const perms = input.permissions && Object.values(input.permissions.answers ?? {}).some(Boolean) ? checkChecklist(input.permissions) : null;
@@ -204,8 +210,13 @@ export async function createChildRecord(input: NewChildInput): Promise<Result<{ 
     if (res.ok) permissionsSaved = res.changed;
     else permissionsError = res.error;
   }
+  let nsnError: string | undefined;
+  if (nsn.value) {
+    const res = await saveChildNsn(row.id, nsn.value);
+    if (!res.ok) nsnError = res.error;
+  }
   refresh(row.id);
-  return { ok: true, childId: row.id, permissionsSaved, permissionsError };
+  return { ok: true, childId: row.id, permissionsSaved, permissionsError, nsnError };
 }
 
 // ---------------------------------------------------------------------------

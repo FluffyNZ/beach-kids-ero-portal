@@ -7,6 +7,7 @@ import { getInvoicesForChild } from "@/lib/data/invoices";
 import { getEmailHistoryForChild } from "@/lib/data/email";
 import { getContactsForChild } from "@/lib/data/child-profile";
 import { getChildRecord } from "@/lib/data/child-records";
+import { getChildNsnView } from "@/lib/data/child-nsn";
 import { ChildQuickCards, ToConfirmPanel } from "@/components/children/record/quick-cards";
 import { ContactsSection } from "@/components/children/record/contacts-section";
 import { RestrictionsSection } from "@/components/children/record/restrictions-section";
@@ -62,12 +63,13 @@ export default async function ChildDetailPage({
   ]);
   if (!child) notFound();
 
-  const [accidents, invoices, emails, contacts, recordRes] = await Promise.all([
+  const [accidents, invoices, emails, contacts, recordRes, nsn] = await Promise.all([
     getAccidentIllnessRecordsForChild(child.id),
     getInvoicesForChild(child.id),
     getEmailHistoryForChild(child.id),
     getContactsForChild(child.id, child.full_name),
     getChildRecord(child.id),
+    getChildNsnView(child.id),
   ]);
   const record = recordRes.ok ? recordRes.record : null;
   const recordHref = `/children/${child.id}/record`;
@@ -124,6 +126,7 @@ export default async function ChildDetailPage({
             accidents={accidents}
             emails={emails}
             restrictedContactIds={record ? record.pickup.filter((p) => p.restriction).map((p) => p.contact.id) : []}
+            nsn={nsn}
           />
         </div>
       ),
@@ -379,6 +382,7 @@ export default async function ChildDetailPage({
         rooms={rooms}
         billPayerOptions={billPayerOptions}
         onSave={updateChildDetails.bind(null, child.id)}
+        nsn={nsn.access === "full" ? { value: nsn.nsn } : null}
         values={{
           fullName: child.full_name,
           gender: child.gender,

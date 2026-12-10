@@ -3,6 +3,8 @@
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { createChildRecord, saveChildDetails } from "@/lib/actions/child-records";
+import { saveChildNsn } from "@/lib/actions/child-nsn";
+import { checkNsn } from "@/lib/children/nsn";
 import { AnswerSourceFields, PermissionChecklist, changedAnswers, newChildChecklistRows, type AnswerSource } from "./permissions-section";
 import type { PermissionAnswer } from "@/lib/children/records";
 import { ETHNICITY_OPTIONS, GENDER_OPTIONS, LANGUAGE_OPTIONS } from "@/lib/children/records";
@@ -38,7 +40,10 @@ export function DetailsSection({
   today,
   rooms = [],
   billPayerOptions = [],
+  nsn = null,
 }: {
+  /** Only for staff who manage enrolments: the NSN field (null hides it). */
+  nsn?: { value: string | null } | null;
   mode: "create" | "edit";
   childId?: string;
   values: DetailsValues;
@@ -53,6 +58,8 @@ export function DetailsSection({
   const [saved, setSaved] = useState(false);
   const [feeChange, setFeeChange] = useState<string | null>(null);
   const [pending, start] = useTransition();
+  const [nsnText, setNsnText] = useState(nsn?.value ?? "");
+  const [nsnSaved, setNsnSaved] = useState(nsn?.value ?? "");
   // Add child only: the permissions checklist, saved with the child.
   const permRows = useMemo(() => newChildChecklistRows(), []);
   const [permAnswers, setPermAnswers] = useState<Record<string, PermissionAnswer | null>>({});
@@ -69,6 +76,10 @@ export function DetailsSection({
 
   const submit = (confirmFeeChange = false) => {
     setError(null);
+    if (nsn) {
+      const n = checkNsn(nsnText);
+      if (!n.ok) return setError(n.error);
+    }
     start(async () => {
       if (mode === "create") {
         const num = (s: string) => (s.trim() === "" ? null : Number(s));
@@ -81,15 +92,22 @@ export function DetailsSection({
           bill_payer_name: extra.bill_payer_name || null,
           special_weekly_override: num(extra.special),
           permissions: permCount ? { answers: permChanges, ...permSource } : null,
+          nsn: nsn ? nsnText : null,
         });
         if (!res.ok) return setError(res.error);
-        router.push(`/children/${res.childId}/record?new=1${res.permissionsError ? "&permissions=unsaved" : ""}`);
+        router.push(`/children/${res.childId}/record?new=1${res.permissionsError ? "&permissions=unsaved" : ""}${res.nsnError ? "&nsn=unsaved" : ""}`);
         return;
       }
       const res = await saveChildDetails(childId!, v, { confirmFeeChange });
       if (!res.ok) {
         if ("feeChange" in res) return setFeeChange(res.error);
         return setError(res.error);
+      }
+      if (nsn && nsnText.trim() !== nsnSaved.trim()) {
+        const n = await saveChildNsn(childId!, nsnText);
+        if (!n.ok) return setError(`Details saved, but not the NSN: ${n.error}`);
+        setNsnSaved(n.nsn ?? "");
+        setNsnText(n.nsn ?? "");
       }
       setSaved(true);
       router.refresh();
@@ -100,7 +118,7 @@ export function DetailsSection({
     <RecordSection
       id="details"
       title="1. Child details"
-      description={mode === "create" ? "Only the name is needed to start. Save, then add the rest now or later." : "Name, date of birth, gender, address, ethnicity and languages."}
+      description={mode === "create" ? "Only the name is needed to start. Save, then add the rest now or later." : nsn ? "Name, date of birth, gender, NSN, address, ethnicity and languages." : "Name, date of birth, gender, address, ethnicity and languages."}
     >
       <form
         className="flex flex-col gap-4"
@@ -141,6 +159,27 @@ export function DetailsSection({
               ))}
             </select>
           </Field>
+          {nsn && (
+            <Field
+              label="National Student Number (NSN) — optional"
+              htmlFor="nsn"
+              hint="Exactly as on the enrolment record. Leave blank if it isn't known — Earlydesk never makes one up. Only staff who manage enrolments can see it."
+            >
+              <input
+                id="nsn"
+                name="nsn"
+                className="input font-mono"
+                inputMode="numeric"
+                autoComplete="off"
+                maxLength={20}
+                value={nsnText}
+                onChange={(e) => {
+                  setSaved(false);
+                  setNsnText(e.target.value);
+                }}
+              />
+            </Field>
+          )}
           <Field label="Residential address" htmlFor="residential_address" className="sm:col-span-2">
             <textarea id="residential_address" name="residential_address" rows={2} className="input" value={v.residential_address ?? ""} onChange={(e) => set("residential_address", e.target.value || null)} />
           </Field>
