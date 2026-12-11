@@ -3,8 +3,9 @@
 import { revalidatePath } from "next/cache";
 import { randomUUID } from "crypto";
 import { createClient } from "@/lib/supabase/server";
-import { getResendClient, getContactFromAddress } from "@/lib/email/resend-client";
-import { renderPlainTextEmailBody, hasUnresolvedPlaceholders, fillTemplateTokens } from "@/lib/email/template-email";
+import { getResendClient } from "@/lib/email/resend-client";
+import { buildFamilyEmail } from "@/lib/email/family-email";
+import { hasUnresolvedPlaceholders, fillTemplateTokens } from "@/lib/email/template-email";
 import {
   getEmailTemplateByKey,
   getTemplateTokenValues,
@@ -361,20 +362,6 @@ export async function removeEmailAttachment(emailId: string, storagePath: string
   return { success: true, attachments: nextAttachments };
 }
 
-async function loadAttachmentsForSend(
-  attachments: EmailAttachment[]
-): Promise<Array<{ filename: string; content: Buffer }>> {
-  if (attachments.length === 0) return [];
-  const supabase = createClient();
-  const loaded: Array<{ filename: string; content: Buffer }> = [];
-  for (const a of attachments) {
-    const { data, error } = await supabase.storage.from(ATTACHMENTS_BUCKET).download(a.storage_path);
-    if (error || !data) throw new Error(`Could not load attachment "${a.name}" to send it: ${error?.message ?? "not found"}`);
-    loaded.push({ filename: a.name, content: Buffer.from(await data.arrayBuffer()) });
-  }
-  return loaded;
-}
-
 // ---------------------------------------------------------------------------
 // Sending
 // ---------------------------------------------------------------------------
@@ -414,15 +401,10 @@ export async function sendEmail(emailId: string): Promise<SendEmailResult> {
   }
 
   try {
-    const attachments = await loadAttachmentsForSend((claimed.attachments as EmailAttachment[]) ?? []);
+    // Built the same way as "Send test email", so a test matches this exactly.
+    const message = await buildFamilyEmail({ subject: claimed.subject, body: claimed.body, attachments: (claimed.attachments as EmailAttachment[]) ?? [] });
     const resend = getResendClient();
-    const { data, error } = await resend.emails.send({
-      from: getContactFromAddress(),
-      to: claimed.recipient_email,
-      subject: claimed.subject,
-      html: renderPlainTextEmailBody(claimed.body),
-      attachments: attachments.length > 0 ? attachments : undefined,
-    });
+    const { data, error } = await resend.emails.send({ ...message, to: claimed.recipient_email });
 
     if (error) {
       await supabase.from("email_messages").update({ status: "failed", error_message: error.message } as any).eq("id", emailId);

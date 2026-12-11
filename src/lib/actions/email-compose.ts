@@ -7,6 +7,10 @@ import { sendEmail } from "@/lib/actions/email";
 import { getDraftBatch, personalise, type MessageRow } from "@/lib/data/email-hub";
 import { isValidEmail } from "@/lib/email-format";
 import type { EmailAttachment, EmailReminderKind } from "@/lib/types";
+import { getResendClient } from "@/lib/email/resend-client";
+import { buildFamilyEmail } from "@/lib/email/family-email";
+import { getAuthorisedTestAddresses } from "@/lib/email/test-addresses";
+import { explainTestSendError, normaliseAddress } from "@/lib/email/test-email";
 
 // Saving, previewing and sending a message that may go to several people.
 // Each recipient is one email_messages row; rows saved together share the
@@ -289,4 +293,61 @@ export async function sendDraftBatch(input: { leadId: string; ids: string[]; exp
   }
   revalidate();
   return { success: true, sent, failed };
+}
+
+export type SendTestResult =
+  | { success: true; to: string; previewAs: string; providerId: string | null }
+  | { success: false; error: string };
+
+/** "Send test email": one copy of a recipient's personalised email, built
+ * exactly like the real one (same sender, subject, layout and attachments),
+ * delivered ONLY to an authorised test address — never to the draft's own
+ * To, CC or BCC. Writes nothing: the draft, its recipients and its status
+ * stay as they were, and the test isn't recorded as a family email, so it
+ * can't count as a parent communication or mark anything as sent. Success
+ * is only reported once the sending service has accepted the test. */
+export async function sendTestEmail(input: { leadId: string; previewAsId: string; to: string }): Promise<SendTestResult> {
+  const supabase = createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { success: false, error: "Please sign in again." };
+
+  const to = normaliseAddress(input.to);
+  const allowed = await getAuthorisedTestAddresses();
+  if (!allowed.includes(to)) {
+    return { success: false, error: `${input.to || "That address"} isn't an authorised test address. Choose one from the list.` };
+  }
+
+  const batch = (await getDraftBatch(input.leadId)).filter((r) => r.status === "draft" || r.status === "failed");
+  const row = batch.find((r) => r.id === input.previewAsId);
+  if (!row) return { success: false, error: "That recipient isn't part of this draft any more. Review the email again." };
+
+  const [preview] = await previewRows([row]);
+  if (preview.missing.length > 0) {
+    return { success: false, error: `${preview.name ?? preview.email}'s version is still missing details shown as [[… fill in]]. Fill those in before sending a test.` };
+  }
+  const placeholder = /\{\{\w+\}\}|\[\[[\w\s—-]+\]\]/;
+  if (placeholder.test(preview.subject) || placeholder.test(preview.body)) {
+    return { success: false, error: "This email still has a field that hasn't been filled in." };
+  }
+
+  let message;
+  try {
+    message = await buildFamilyEmail({ subject: preview.subject, body: preview.body, attachments: row.attachments ?? [] });
+  } catch (err) {
+    return { success: false, error: err instanceof Error ? err.message : "Couldn't prepare the test email." };
+  }
+
+  try {
+    const resend = getResendClient();
+    // Only the test address: no cc, no bcc, nothing from the draft's recipients.
+    const { data, error } = await resend.emails.send({ ...message, to: [to], tags: [{ name: "earlydesk_test", value: "true" }] });
+    if (error) return { success: false, error: explainTestSendError(error.message ?? String(error), message.from, to) };
+    if (!data?.id) return { success: false, error: `The sending service didn't confirm the test to ${to}. Nothing was sent to families. Try again in a minute.` };
+    return { success: true, to, previewAs: preview.name ?? preview.email, providerId: data.id };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { success: false, error: explainTestSendError(msg, message.from, to) };
+  }
 }

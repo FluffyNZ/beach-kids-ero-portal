@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { EmailPage } from "@/components/email/email-page";
 import { ComposeFlow, type ComposeInitial } from "@/components/email/compose-flow";
 import { getDraftBatch, getRecipientDirectory, getSenderIdentity, getTemplatesForCompose } from "@/lib/data/email-hub";
+import { getAuthorisedTestAddresses } from "@/lib/email/test-addresses";
 import { createClient } from "@/lib/supabase/server";
 import { EMAIL_REMINDER_TEMPLATE_KEY } from "@/lib/constants";
 import { fmtDate } from "@/lib/finance-format";
@@ -34,7 +35,7 @@ export default async function ComposePage({
 }: {
   searchParams: { template?: string; childId?: string; staffId?: string; familyEnquiryId?: string; reminderKind?: string; reminderDate?: string; draftId?: string };
 }) {
-  const [directory, templates] = await Promise.all([getRecipientDirectory(), getTemplatesForCompose()]);
+  const [directory, templates, testAddresses] = await Promise.all([getRecipientDirectory(), getTemplatesForCompose(), getAuthorisedTestAddresses().catch(() => [] as string[])]);
   const sender = getSenderIdentity();
   const frame = (content: React.ReactNode) => (
     <EmailPage title="Compose email" description="Choose who it's for, write the message, then check each version before sending.">
@@ -88,7 +89,7 @@ export default async function ComposePage({
     if (failed.length) {
       initial.failedNote = `${failed.length === 1 ? "1 email" : `${failed.length} emails`} in this draft ${failed.length === 1 ? "wasn't" : "weren't"} sent last time: ${failed[0].error ?? "no reason recorded"}. Check the details and send again.`;
     }
-    return frame(<ComposeFlow directory={directory} templates={templates} sender={sender} initial={initial} />);
+    return frame(<ComposeFlow directory={directory} templates={templates} sender={sender} initial={initial} testAddresses={testAddresses} />);
   }
 
   const reminderKind = KINDS.find((k) => k === searchParams.reminderKind) ?? null;
@@ -158,5 +159,5 @@ export default async function ComposePage({
   initial.recipients = recipients;
   initial.missing = missing;
 
-  return frame(<ComposeFlow directory={directory} templates={templates} sender={sender} initial={initial} />);
+  return frame(<ComposeFlow directory={directory} templates={templates} sender={sender} initial={initial} testAddresses={testAddresses} />);
 }

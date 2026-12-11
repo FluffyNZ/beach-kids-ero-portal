@@ -10,6 +10,7 @@ import {
   addBatchAttachment,
   deleteDraftBatch,
   previewDraftBatch,
+  sendTestEmail,
   removeBatchAttachment,
   saveDraftBatch,
   sendDraftBatch,
@@ -108,11 +109,14 @@ export function ComposeFlow({
   templates,
   sender,
   initial,
+  testAddresses = [],
 }: {
   directory: RecipientDirectory;
   templates: EmailTemplate[];
   sender: { from: string; testSender: boolean; configured: boolean };
   initial: ComposeInitial;
+  /** Where "Send test email" may deliver: your own account email first. */
+  testAddresses?: string[];
 }) {
   const router = useRouter();
   const [step, setStep] = useState<Step>(initial.batchIds.length ? 2 : initial.recipients.length ? (initial.templateKey ? 2 : 1) : 1);
@@ -139,6 +143,13 @@ export function ComposeFlow({
   const [sending, setSending] = useState<{ done: number; total: number } | null>(null);
   const [result, setResult] = useState<{ sent: number; failed: Array<{ id: string; email: string; error: string }> } | null>(null);
   const [discard, setDiscard] = useState(false);
+  // "Send test email" — a copy to a test address only; the draft is untouched.
+  const [testOpen, setTestOpen] = useState(false);
+  const [testTo, setTestTo] = useState(testAddresses[0] ?? "");
+  const [testAs, setTestAs] = useState("");
+  const [testBusy, setTestBusy] = useState(false);
+  const [testError, setTestError] = useState<string | null>(null);
+  const [testLog, setTestLog] = useState<Array<{ to: string; as: string; at: string }>>([]);
   const busy = useRef(false);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -321,6 +332,30 @@ export function ComposeFlow({
     }
     setSave("idle");
     router.refresh();
+  }
+
+  function openTest() {
+    setTestError(null);
+    setTestAs(current?.id ?? previews?.[0]?.id ?? "");
+    setTestOpen(true);
+  }
+
+  async function sendTest() {
+    if (testBusy || !leadId || !testAs || !testTo) return;
+    setTestBusy(true);
+    setTestError(null);
+    try {
+      const res = await sendTestEmail({ leadId, previewAsId: testAs, to: testTo });
+      if (!res.success) setTestError(res.error);
+      else {
+        setTestLog((l) => [{ to: res.to, as: res.previewAs, at: new Date().toISOString() }, ...l]);
+        setTestOpen(false);
+      }
+    } catch {
+      setTestError("Couldn't reach Earlydesk to send the test. Nothing was sent to families. Try again.");
+    } finally {
+      setTestBusy(false);
+    }
   }
 
   async function doDiscard() {
@@ -623,6 +658,24 @@ export function ComposeFlow({
               {reviewError}
             </p>
           )}
+          {testLog.length > 0 && (
+            <div role="status" className="rounded-xl border border-status-ready/30 bg-status-readyBg px-4 py-3 text-sm text-charcoal" data-test-notice>
+              <p className="font-medium">
+                Test sent to {testLog[0].to}. No families were emailed.
+              </p>
+              <p className="mt-0.5 text-charcoal/80">The draft, its recipients and its status haven&apos;t changed. Edit it, send another test, or send the real email when you&apos;re ready.</p>
+              {testLog.length > 1 && (
+                <ul className="mt-2 space-y-0.5 text-xs text-charcoal/70" aria-label="Tests sent">
+                  {testLog.map((t) => (
+                    <li key={t.at}>
+                      <span className="mr-1 rounded bg-white px-1 font-semibold text-charcoal">TEST</span>
+                      {fmtDateTime(t.at)} · to {t.to} · as {t.as}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
           {!previews ? (
             !reviewError && <p className="text-sm text-charcoal/70">Preparing each recipient&apos;s version…</p>
           ) : (
@@ -692,9 +745,20 @@ export function ComposeFlow({
 
               {current && (
                 <article className="rounded-xl border border-charcoal/15 bg-canvas p-4" aria-label="Email preview">
-                  <p className="text-xs text-charcoal/70">
-                    {previews.length > 1 ? (sameForAll ? "Same wording for everyone" : `Preview for ${current.name ?? current.email}`) : "Preview"}
-                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs text-charcoal/70">
+                      {previews.length > 1 ? (sameForAll ? "Same wording for everyone" : `Preview for ${current.name ?? current.email}`) : "Preview"}
+                    </p>
+                    <button
+                      type="button"
+                      className="btn-secondary min-h-[36px] px-3 py-1 text-sm"
+                      onClick={openTest}
+                      disabled={Boolean(sending) || !sender.configured || testAddresses.length === 0}
+                      data-send-test
+                    >
+                      Send test email
+                    </button>
+                  </div>
                   <p className="mt-1 text-base font-semibold text-charcoal">{current.subject}</p>
                   <div className="mt-3 whitespace-pre-wrap text-sm leading-relaxed text-charcoal">{current.body}</div>
                 </article>
@@ -729,6 +793,74 @@ export function ComposeFlow({
           )}
         </section>
       )}
+
+      <Modal open={testOpen} onClose={() => (testBusy ? undefined : setTestOpen(false))} title="Send test email">
+        <div className="flex flex-col gap-4 text-sm text-charcoal" data-test-modal>
+          <div>
+            <label className="label" htmlFor="test-to">
+              Send test to
+            </label>
+            <select id="test-to" className="input" value={testTo} onChange={(e) => { setTestTo(e.target.value); setTestError(null); }}>
+              {testAddresses.map((a) => (
+                <option key={a} value={a}>
+                  {a}
+                </option>
+              ))}
+            </select>
+            <p className="mt-1 text-xs text-charcoal/70">Only Earlydesk account emails and approved test addresses can receive tests.</p>
+          </div>
+          {previews && previews.length > 1 && (
+            <div>
+              <label className="label" htmlFor="test-as">
+                Show it as
+              </label>
+              <select id="test-as" className="input" value={testAs} onChange={(e) => { setTestAs(e.target.value); setTestError(null); }}>
+                {previews.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name ? `${p.name} (${p.email})` : p.email}
+                  </option>
+                ))}
+              </select>
+              <p className="mt-1 text-xs text-charcoal/70">Uses this parent&apos;s greeting, child&apos;s name and other details. It still only goes to the test address.</p>
+            </div>
+          )}
+          <div className="rounded-xl bg-canvas px-4 py-3" data-test-summary>
+            <p>
+              <span className="text-charcoal/70">Goes to:</span> <b className="font-semibold">{testTo || "—"}</b> only
+            </p>
+            <p className="mt-0.5">
+              <span className="text-charcoal/70">From:</span> {sender.from}
+            </p>
+            <p className="mt-0.5">
+              <span className="text-charcoal/70">Subject:</span> {previews?.find((p) => p.id === testAs)?.subject ?? ""}
+            </p>
+            {attachments.length > 0 && (
+              <p className="mt-0.5">
+                <span className="text-charcoal/70">Attachments:</span> {attachments.map((a) => a.name).join(", ")}
+              </p>
+            )}
+            <p className="mt-2 text-xs text-charcoal/70">The same email a parent would get. None of this draft&apos;s recipients are emailed, and nothing in the draft changes.</p>
+          </div>
+          {sender.testSender && (
+            <p className="text-xs text-charcoal">
+              <span className="font-medium text-status-action">Test sender:</span> the sending service only delivers from {sender.from} to its own account address until a Beach Kids sender is set up. If it refuses this test, you&apos;ll see exactly what&apos;s missing.
+            </p>
+          )}
+          {testError && (
+            <p role="alert" className="rounded-xl border border-status-action/40 bg-status-actionBg px-4 py-3 text-sm text-charcoal" data-test-error>
+              {testError}
+            </p>
+          )}
+          <div className="flex justify-end gap-2">
+            <button type="button" className="btn-secondary" disabled={testBusy} onClick={() => setTestOpen(false)}>
+              Cancel
+            </button>
+            <button type="button" className="btn-primary" disabled={testBusy || !testTo || !testAs} onClick={() => void sendTest()} data-confirm-test>
+              {testBusy ? "Sending test…" : `Send test to ${testTo}`}
+            </button>
+          </div>
+        </div>
+      </Modal>
 
       <Modal open={confirm} onClose={() => setConfirm(false)} title={previews && previews.length > 1 ? `Send ${previews.length} emails?` : "Send this email?"}>
         <div className="flex flex-col gap-4 text-sm text-charcoal">
