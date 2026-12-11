@@ -389,20 +389,33 @@ export async function sendEmail(emailId: string): Promise<SendEmailResult> {
   if (claimError) return { success: false, error: `Could not start sending this email: ${claimError.message}` };
   if (!claimed) return { success: false, error: "This email has already been sent (or is already being sent)." };
 
+  // A design email must have been approved (approval is cleared by any change).
+  if (claimed.design && !claimed.approved_at) {
+    await supabase.from("email_messages").update({ status: "draft" } as any).eq("id", emailId);
+    return { success: false, error: "This design email needs approving before it can be sent." };
+  }
+
   const rawField = /\{\{\w+\}\}/;
-  if (rawField.test(claimed.subject) || rawField.test(claimed.body)) {
+  const designText = claimed.design ? JSON.stringify(claimed.design) + String(claimed.preview_text ?? "") : "";
+  if (rawField.test(claimed.subject) || rawField.test(claimed.body) || rawField.test(designText)) {
     await supabase.from("email_messages").update({ status: "draft" } as any).eq("id", emailId);
     return { success: false, error: "This email still has a personalisation field that hasn't been filled in." };
   }
 
-  if (hasUnresolvedPlaceholders(claimed.subject) || hasUnresolvedPlaceholders(claimed.body)) {
+  if (hasUnresolvedPlaceholders(claimed.subject) || hasUnresolvedPlaceholders(claimed.body) || hasUnresolvedPlaceholders(designText)) {
     await supabase.from("email_messages").update({ status: "draft" } as any).eq("id", emailId);
     return { success: false, error: "This email still has a [[...]] placeholder that needs filling in before it can be sent." };
   }
 
   try {
     // Built the same way as "Send test email", so a test matches this exactly.
-    const message = await buildFamilyEmail({ subject: claimed.subject, body: claimed.body, attachments: (claimed.attachments as EmailAttachment[]) ?? [] });
+    const message = await buildFamilyEmail({
+      subject: claimed.subject,
+      body: claimed.body,
+      attachments: (claimed.attachments as EmailAttachment[]) ?? [],
+      design: claimed.design ?? null,
+      previewText: claimed.preview_text ?? null,
+    });
     const resend = getResendClient();
     const { data, error } = await resend.emails.send({ ...message, to: claimed.recipient_email });
 

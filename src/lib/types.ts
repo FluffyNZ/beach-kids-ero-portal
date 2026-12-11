@@ -1316,6 +1316,9 @@ export type EmailTemplate = {
   is_active: boolean;
   sort_order: number;
   updated_at: string;
+  /** A design email's sections (migration 0094); null for a plain template. */
+  design?: unknown | null;
+  preview_text?: string | null;
 };
 
 export type FamilyContact = {

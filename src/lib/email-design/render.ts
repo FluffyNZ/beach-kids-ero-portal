@@ -1,0 +1,232 @@
+// Turns a design into the email families receive. The same function makes
+// the on-screen Preview, the test email and the real email, so all three
+// match. Pure and client-safe.
+//
+// Email clients are fussy, so the layout is a 600px table with inline
+// styles. Two photos side by side are inline blocks that stack by
+// themselves on a narrow screen (and the phone rule below makes each one
+// full width where the app supports it).
+
+import { FONTS, photosIn, type Block, type Design, type Photo, type TextStyle } from "@/lib/email-design/model";
+import { escapeHtml, richToText, safeHref, sanitizeRichHtml } from "@/lib/email-design/sanitize";
+
+const fontStack = (key: string) => FONTS.find((f) => f.key === key)?.stack ?? FONTS[0].stack;
+const LINK = "#0b4f6c";
+const PAD_X = 32;
+
+function styleText(html: string): string {
+  return html
+    .replace(/<p>/g, '<p style="margin:0 0 12px 0;">')
+    .replace(/<ul>/g, '<ul style="margin:0 0 12px 0;padding-left:24px;">')
+    .replace(/<ol>/g, '<ol style="margin:0 0 12px 0;padding-left:24px;">')
+    .replace(/<li>/g, '<li style="margin:0 0 6px 0;">')
+    .replace(/<a href="/g, `<a style="color:${LINK};text-decoration:underline;" target="_blank" href="`);
+}
+
+function textCss(s: TextStyle, lineHeight: number) {
+  return `font-family:${fontStack(s.font)};font-size:${s.size}px;line-height:${lineHeight};color:${s.color};text-align:${s.align};`;
+}
+
+function photoCell(p: Photo, width: number): string {
+  const caption = p.caption.trim()
+    ? `<div style="font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.4;color:#6b7280;text-align:center;padding:6px 12px 0 12px;">${escapeHtml(p.caption)}</div>`
+    : "";
+  if (!p.src) {
+    return `<div style="background:#efedf2;color:#8a8796;font-family:Arial,Helvetica,sans-serif;font-size:14px;text-align:center;line-height:${Math.round(width * 0.6)}px;">Photo to come</div>${caption}`;
+  }
+  const h = p.width && p.height ? ` height="${Math.round((width * p.height) / p.width)}"` : "";
+  return `<img src="${escapeHtml(p.src)}" width="${width}"${h} alt="${escapeHtml(p.alt)}" style="display:block;width:100%;max-width:${width}px;height:auto;border:0;outline:none;text-decoration:none;">${caption}`;
+}
+
+function blockRow(b: Block, logoUrl: string): string {
+  const row = (inner: string, pad: string, extra = "") => `<tr><td class="bk-pad" style="padding:${pad};${extra}">${inner}</td></tr>`;
+  switch (b.type) {
+    case "logo":
+      return row(
+        `<img src="${escapeHtml(logoUrl)}" width="${b.width}" alt="Beach Kids Waihi" style="display:inline-block;width:${b.width}px;max-width:100%;height:auto;border:0;">`,
+        `24px ${PAD_X}px 12px ${PAD_X}px`,
+        `text-align:${b.align};`
+      );
+    case "heading": {
+      const html = sanitizeRichHtml(b.html, { inlineOnly: true });
+      if (!html) return "";
+      return row(`<h2 style="margin:0;font-weight:bold;${textCss(b.style, 1.2)}">${styleText(html)}</h2>`, `20px ${PAD_X}px 10px ${PAD_X}px`);
+    }
+    case "text": {
+      let html = sanitizeRichHtml(b.html);
+      if (!html) return "";
+      if (!/^<(p|ul|ol)>/.test(html)) html = `<p>${html}</p>`;
+      return row(`<div style="${textCss(b.style, 1.6)}">${styleText(html)}</div>`, `6px ${PAD_X}px 6px ${PAD_X}px`);
+    }
+    case "photo":
+      return row(photoCell(b.photo, 600), "10px 0 10px 0");
+    case "photos2":
+      return row(
+        [b.left, b.right]
+          .map((p) => `<div class="bk-col" style="display:inline-block;width:100%;max-width:300px;vertical-align:top;font-size:14px;">${photoCell(p, 300)}</div>`)
+          .join(""),
+        "10px 0 10px 0",
+        "font-size:0;text-align:center;"
+      );
+    case "button": {
+      const href = safeHref(b.url);
+      const label = escapeHtml(b.label);
+      const inner = href
+        ? `<a href="${escapeHtml(href)}" target="_blank" style="display:inline-block;padding:13px 26px;font-family:Arial,Helvetica,sans-serif;font-size:16px;font-weight:bold;line-height:1.2;color:#ffffff;text-decoration:none;border-radius:6px;">${label}</a>`
+        : `<span style="display:inline-block;padding:13px 26px;font-family:Arial,Helvetica,sans-serif;font-size:16px;font-weight:bold;line-height:1.2;color:#ffffff;">${label}</span>`;
+      const align = b.align === "left" ? "left" : b.align === "right" ? "right" : "center";
+      return row(
+        `<table role="presentation" cellpadding="0" cellspacing="0" border="0" align="${align}" style="margin:${align === "center" ? "0 auto" : "0"};"><tr><td style="background:${b.color};border-radius:6px;">${inner}</td></tr></table>`,
+        `12px ${PAD_X}px 12px ${PAD_X}px`
+      );
+    }
+    case "divider":
+      return row(`<div style="border-top:1px solid ${b.color};font-size:0;line-height:0;height:0;">&nbsp;</div>`, `14px ${PAD_X}px 14px ${PAD_X}px`);
+    case "spacer":
+      return `<tr><td style="height:${b.height}px;font-size:0;line-height:0;">&nbsp;</td></tr>`;
+  }
+}
+
+/** The complete HTML email. */
+export function renderDesignEmail(design: Design, opts: { subject: string; previewText: string; logoUrl: string }): string {
+  const bg = design.background;
+  const preheader = opts.previewText.trim()
+    ? `<div style="display:none;font-size:1px;color:${bg};line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all;">${escapeHtml(opts.previewText.trim())}${"&#847;&zwnj;&nbsp;".repeat(40)}</div>`
+    : "";
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="x-apple-disable-message-reformatting">
+<meta name="color-scheme" content="light">
+<title>${escapeHtml(opts.subject)}</title>
+<style>
+body{margin:0;padding:0;-webkit-text-size-adjust:100%;}
+img{border:0;line-height:100%;}
+@media screen and (max-width:620px){
+  .bk-col{display:block !important;width:100% !important;max-width:100% !important;}
+  .bk-col img{width:100% !important;max-width:100% !important;}
+  .bk-pad{padding-left:18px !important;padding-right:18px !important;}
+}
+</style>
+</head>
+<body style="margin:0;padding:0;background:${bg};">
+${preheader}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:${bg};">
+<tr><td align="center" style="padding:0;">
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;background:${bg};">
+${design.blocks.map((b) => blockRow(b, opts.logoUrl)).join("\n")}
+<tr><td style="height:24px;font-size:0;line-height:0;">&nbsp;</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>`;
+}
+
+/** A plain-text version (for email apps that don't show HTML, and for
+ * Email history). */
+export function designToText(design: Design): string {
+  const parts: string[] = [];
+  const photo = (p: Photo) => (p.src ? `[Photo${p.alt ? `: ${p.alt}` : ""}]${p.caption ? `\n${p.caption}` : ""}` : "");
+  for (const b of design.blocks) {
+    if (b.type === "heading") parts.push(richToText(sanitizeRichHtml(b.html, { inlineOnly: true })).toUpperCase());
+    else if (b.type === "text") parts.push(richToText(sanitizeRichHtml(b.html)));
+    else if (b.type === "photo") parts.push(photo(b.photo));
+    else if (b.type === "photos2") parts.push([photo(b.left), photo(b.right)].filter(Boolean).join("\n"));
+    else if (b.type === "button") parts.push(`${b.label}: ${safeHref(b.url) ?? ""}`.trim());
+    else if (b.type === "divider") parts.push("----------");
+  }
+  return parts.filter((p) => p.trim()).join("\n\n").trim();
+}
+
+// ---------------------------------------------------------------------------
+// Personalisation ({{tokens}})
+// ---------------------------------------------------------------------------
+
+const TOKEN = /\{\{(\w+)\}\}/g;
+
+/** Sample values used for Preview and Send test, never real families. */
+export const SAMPLE_VALUES: Record<string, string> = {
+  parent_name: "Sample Parent",
+  child_name: "Sample Child",
+  room_name: "Sample Room",
+  birthday_date: "12 March",
+  turning_age: "4th",
+  start_date: "2 February",
+  last_day: "18 December",
+  booked_sessions: "Monday to Wednesday, 8am to 3pm",
+  event_name: "Sample event",
+  event_details: "Sample event details",
+  missing_items: "Sample form",
+};
+
+export function designTokens(design: Design, ...texts: string[]): string[] {
+  const seen = new Set<string>();
+  const scan = (t: string) => {
+    for (const m of t.matchAll(TOKEN)) seen.add(m[1]);
+  };
+  texts.forEach(scan);
+  for (const b of design.blocks) {
+    if (b.type === "heading" || b.type === "text") scan(b.html);
+    if (b.type === "button") scan(b.label);
+    if (b.type === "photo") scan(`${b.photo.caption} ${b.photo.alt}`);
+    if (b.type === "photos2") scan(`${b.left.caption} ${b.left.alt} ${b.right.caption} ${b.right.alt}`);
+  }
+  return Array.from(seen);
+}
+
+/** Fills {{tokens}}; a missing value becomes [[token — fill in]] and is listed. */
+export function fillText(text: string, values: Record<string, string | null | undefined>, missing: Set<string>, html = false): string {
+  return text.replace(TOKEN, (_m, token: string) => {
+    const v = values[token];
+    if (v === null || v === undefined || v === "") {
+      missing.add(token);
+      return `[[${token} — fill in]]`;
+    }
+    return html ? escapeHtml(v) : v;
+  });
+}
+
+export function fillDesign(
+  design: Design,
+  subject: string,
+  previewText: string,
+  values: Record<string, string | null | undefined>
+): { design: Design; subject: string; previewText: string; missing: string[] } {
+  const missing = new Set<string>();
+  const photo = (p: Photo): Photo => ({ ...p, caption: fillText(p.caption, values, missing), alt: fillText(p.alt, values, missing) });
+  const blocks = design.blocks.map((b): Block => {
+    switch (b.type) {
+      case "heading":
+      case "text":
+        return { ...b, html: fillText(b.html, values, missing, true) };
+      case "button":
+        return { ...b, label: fillText(b.label, values, missing) };
+      case "photo":
+        return { ...b, photo: photo(b.photo) };
+      case "photos2":
+        return { ...b, left: photo(b.left), right: photo(b.right) };
+      default:
+        return b;
+    }
+  });
+  return {
+    design: { ...design, blocks },
+    subject: fillText(subject, values, missing),
+    previewText: fillText(previewText, values, missing),
+    missing: Array.from(missing),
+  };
+}
+
+/** Things that stop a real send (Preview and tests still work). */
+export function designProblems(design: Design): string[] {
+  const problems: string[] = [];
+  const empty = photosIn(design).filter((p) => !p.photo.src).length;
+  if (empty) problems.push(`${empty === 1 ? "1 photo still needs" : `${empty} photos still need`} adding. Add ${empty === 1 ? "it" : "them"}, or delete the empty section.`);
+  const badButtons = design.blocks.filter((b) => b.type === "button" && !safeHref(b.url));
+  if (badButtons.length) problems.push(`${badButtons.length === 1 ? "A button needs" : `${badButtons.length} buttons need`} a web address starting with https://.`);
+  if (!design.blocks.some((b) => b.type !== "logo" && b.type !== "spacer" && b.type !== "divider")) problems.push("The email has no content yet.");
+  return problems;
+}

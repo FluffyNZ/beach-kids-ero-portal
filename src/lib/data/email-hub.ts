@@ -143,6 +143,12 @@ export type MessageRow = {
   createdAt: string;
   updatedAt: string | null;
   createdBy: string | null;
+  /** Design emails (migration 0094); null for quick emails. */
+  design: unknown | null;
+  previewText: string | null;
+  approvedAt: string | null;
+  approvedBy: string | null;
+  approvedHash: string | null;
 };
 
 async function mapRows(rows: any[]): Promise<MessageRow[]> {
@@ -192,6 +198,11 @@ async function mapRows(rows: any[]): Promise<MessageRow[]> {
     createdAt: r.created_at,
     updatedAt: r.updated_at ?? null,
     createdBy: r.created_by ?? null,
+    design: r.design ?? null,
+    previewText: r.preview_text ?? null,
+    approvedAt: r.approved_at ?? null,
+    approvedBy: r.approved_by ?? null,
+    approvedHash: r.approved_hash ?? null,
   }));
 }
 
@@ -313,7 +324,7 @@ export async function getEmailOverview(): Promise<EmailOverview> {
 
 export type Personalised = { subject: string; body: string; missing: string[] };
 
-type PersonaliseTarget = {
+export type PersonaliseTarget = {
   childId: string | null;
   enquiryId: string | null;
   staffName?: string | null;
@@ -326,11 +337,15 @@ function firstName(full: string | null | undefined) {
 
 /** Fills {{fields}} for one recipient from their records. Anything that
  * can't be filled is listed in `missing` and left marked in the text. */
+/** The {{field}} values for one recipient (child, enquiry or staff member). */
+export async function tokenValuesFor(target: PersonaliseTarget): Promise<Record<string, string | null>> {
+  if (target.childId) return getTemplateTokenValues(target.childId, target.recipientName);
+  if (target.enquiryId) return getEnquiryTemplateTokenValues(target.enquiryId);
+  return { parent_name: firstName(target.staffName ?? target.recipientName) };
+}
+
 export async function personalise(target: PersonaliseTarget, subject: string, body: string): Promise<Personalised> {
-  let values: Record<string, string | null> = {};
-  if (target.childId) values = await getTemplateTokenValues(target.childId, target.recipientName);
-  else if (target.enquiryId) values = await getEnquiryTemplateTokenValues(target.enquiryId);
-  else values = { parent_name: firstName(target.staffName ?? target.recipientName) };
+  const values = await tokenValuesFor(target);
   const s = fillTemplateTokens(subject, values);
   const b = fillTemplateTokens(body, values);
   const older = placeholdersIn(s.text, b.text).filter((p) => !s.missingTokens.includes(p) && !b.missingTokens.includes(p));

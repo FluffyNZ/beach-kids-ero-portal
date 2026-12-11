@@ -1,0 +1,460 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { Drawer } from "@/components/ui/drawer";
+import { RecipientPicker, type MissingEntry, type Recipient } from "@/components/email/recipient-picker";
+import { DesignCanvas, type PhotoSide } from "@/components/email/design/design-canvas";
+import { CropDialog, uploadPhotoFile } from "@/components/email/design/design-photo";
+import { PreviewDialog, ReviewDialog, SentPanel, TemplateDialog, TestDialog } from "@/components/email/design/design-dialogs";
+import { saveDesignDraft, type Approval } from "@/lib/actions/email-design";
+import { contentFingerprint, normalizeDesign, type Block, type Design, type Photo } from "@/lib/email-design/model";
+import type { RecipientDirectory } from "@/lib/data/email-hub";
+import { cn } from "@/lib/utils";
+
+export type DesignInitial = {
+  batchIds: string[];
+  recipients: Recipient[];
+  subject: string;
+  previewText: string;
+  design: Design;
+  templateKey: string | null;
+  templateLabel: string | null;
+  savedAt: string | null;
+  approval: Approval;
+  failedNote: string | null;
+};
+
+type SaveState = "idle" | "dirty" | "saving" | "saved" | "error" | "needs_recipients";
+
+const LOGO_PATH = "/brand/beach-kids-logo-email.png";
+const UNDO_LIMIT = 60;
+const fmtTime = (iso: string) => new Intl.DateTimeFormat("en-NZ", { hour: "numeric", minute: "2-digit", timeZone: "Pacific/Auckland" }).format(new Date(iso));
+
+export function DesignFlow({
+  directory,
+  sender,
+  testAddresses,
+  initial,
+}: {
+  directory: RecipientDirectory;
+  sender: { from: string; testSender: boolean; configured: boolean };
+  testAddresses: string[];
+  initial: DesignInitial;
+}) {
+  const router = useRouter();
+  const [recipients, setRecipients] = useState<Recipient[]>(initial.recipients);
+  const [missing, setMissing] = useState<MissingEntry[]>([]);
+  const [subject, setSubject] = useState(initial.subject);
+  const [previewText, setPreviewText] = useState(initial.previewText);
+  const [design, setDesignState] = useState<Design>(initial.design);
+  const [past, setPast] = useState<Design[]>([]);
+  const [future, setFuture] = useState<Design[]>([]);
+  const editSnapshot = useRef<Design | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [rows, setRows] = useState<Array<{ id: string; email: string }>>(() => initial.batchIds.map((id, i) => ({ id, email: initial.recipients[i]?.email ?? "" })));
+  const [save, setSave] = useState<SaveState>(initial.batchIds.length ? "saved" : initial.recipients.length ? "dirty" : "needs_recipients");
+  const [savedAt, setSavedAt] = useState<string | null>(initial.savedAt);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [approval, setApproval] = useState<Approval>(initial.approval);
+  // True when a change cleared an approval (until it's approved again).
+  const [approvalLost, setApprovalLost] = useState(false);
+  const [uploading, setUploading] = useState<Set<string>>(new Set());
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [crop, setCrop] = useState<{ blockId: string; side: PhotoSide; src: string } | null>(null);
+  const [panel, setPanel] = useState<null | "to" | "preview" | "test" | "template" | "review">(null);
+  const [notice, setNotice] = useState<string | null>(initial.templateLabel && !initial.batchIds.length ? `Started from the "${initial.templateLabel}" template. This is a new draft: changing it won't change the template.` : null);
+  const [result, setResult] = useState<{ sent: number; failed: Array<{ email: string; error: string }> } | null>(null);
+  const [logoUrl, setLogoUrl] = useState(LOGO_PATH);
+  useEffect(() => setLogoUrl(`${window.location.origin}${LOGO_PATH}`), []);
+
+  // ---- Undo / redo ----
+  const setDesign = useCallback(
+    (next: Design, record: boolean) => {
+      if (record) {
+        setPast((p) => [...p.slice(-UNDO_LIMIT + 1), editSnapshot.current ?? design]);
+        editSnapshot.current = null;
+        setFuture([]);
+      } else if (editSnapshot.current) {
+        // First change in a text edit: one undo step for the whole edit.
+        const snap = editSnapshot.current;
+        editSnapshot.current = null;
+        setPast((p) => [...p.slice(-UNDO_LIMIT + 1), snap]);
+        setFuture([]);
+      }
+      setDesignState(next);
+      setSave((s) => (s === "needs_recipients" ? s : "dirty"));
+    },
+    [design]
+  );
+  const undo = () => {
+    if (!past.length) return;
+    setFuture((f) => [design, ...f]);
+    setDesignState(past[past.length - 1]);
+    setPast((p) => p.slice(0, -1));
+    setSave((s) => (s === "needs_recipients" ? s : "dirty"));
+  };
+  const redo = () => {
+    if (!future.length) return;
+    setPast((p) => [...p, design]);
+    setDesignState(future[0]);
+    setFuture((f) => f.slice(1));
+    setSave((s) => (s === "needs_recipients" ? s : "dirty"));
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  // ---- Fingerprint (what approval covers) ----
+  const normalized = useMemo(() => normalizeDesign(design), [design]);
+  const fingerprint = useMemo(
+    () => contentFingerprint({ subject, previewText, design: normalized, recipients: recipients.map((r) => r.email) }),
+    [subject, previewText, normalized, recipients]
+  );
+  const approvedNow = Boolean(approval && approval.hash === fingerprint);
+
+  // ---- Autosave ----
+  const saving = useRef(false);
+  const again = useRef(false);
+  const latest = useRef({ recipients, subject, previewText, design, rows });
+  latest.current = { recipients, subject, previewText, design, rows };
+
+  const saveNow = useCallback(async () => {
+    if (saving.current) {
+      again.current = true;
+      return;
+    }
+    const cur = latest.current;
+    if (cur.recipients.length === 0) {
+      setSave("needs_recipients");
+      return;
+    }
+    saving.current = true;
+    setSave("saving");
+    setSaveError(null);
+    const res = await saveDesignDraft({
+      batchIds: cur.rows.map((r) => r.id),
+      recipients: cur.recipients.map((r) => ({ email: r.email, name: r.name, childId: r.childIds.length === 1 ? r.childIds[0] : null, billPayerId: r.billPayerId, staffId: r.staffId, enquiryId: r.enquiryId })),
+      subject: cur.subject,
+      previewText: cur.previewText,
+      design: cur.design,
+      templateKey: initial.templateKey,
+    });
+    saving.current = false;
+    if (!res.success) {
+      setSave("error");
+      setSaveError(res.error);
+      return;
+    }
+    const ordered = cur.recipients.map((r) => res.rows.find((x) => x.email.toLowerCase() === r.email.toLowerCase())!).filter(Boolean);
+    setRows(ordered);
+    setSavedAt(res.savedAt);
+    setApproval((prev) => {
+      if (prev && !res.approval) setApprovalLost(true);
+      return res.approval;
+    });
+    if (!cur.rows.length && ordered[0]) window.history.replaceState(null, "", `/email/design?draftId=${ordered[0].id}`);
+    const changedSince = latest.current.design !== cur.design || latest.current.subject !== cur.subject || latest.current.previewText !== cur.previewText || latest.current.recipients !== cur.recipients;
+    setSave(changedSince ? "dirty" : "saved");
+    if (again.current || changedSince) {
+      again.current = false;
+      void saveNow();
+    }
+  }, [initial.templateKey]);
+
+  useEffect(() => {
+    if (save !== "dirty") return;
+    const t = setTimeout(() => void saveNow(), 1200);
+    return () => clearTimeout(t);
+  }, [save, design, subject, previewText, recipients, saveNow]);
+
+  useEffect(() => {
+    const onBefore = (e: BeforeUnloadEvent) => {
+      if ((save === "dirty" || save === "saving" || save === "error" || (save === "needs_recipients" && past.length > 0)) && !result) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    };
+    window.addEventListener("beforeunload", onBefore);
+    return () => window.removeEventListener("beforeunload", onBefore);
+  }, [save, past.length, result]);
+
+  const touch = () => setSave(latest.current.recipients.length === 0 ? "needs_recipients" : "dirty");
+
+  // ---- Photos ----
+  const beforePhoto = useRef<Design | null>(null);
+  const patchPhoto = (blockId: string, side: PhotoSide, fn: (p: Photo) => Photo) => {
+    // Applied to the latest design (other edits may have happened during an upload).
+    setDesignState((d) => {
+      beforePhoto.current = d;
+      return {
+        ...d,
+        blocks: d.blocks.map((b): Block => {
+          if (b.id !== blockId) return b;
+          if (b.type === "photo" && side === "main") return { ...b, photo: fn(b.photo) };
+          if (b.type === "photos2" && side !== "main") return { ...b, [side]: fn(b[side]) };
+          return b;
+        }),
+      };
+    });
+    setPast((p) => (beforePhoto.current ? [...p.slice(-UNDO_LIMIT + 1), beforePhoto.current] : p));
+    setFuture([]);
+    touch();
+  };
+  const onPickPhoto = async (blockId: string, side: PhotoSide, file: File) => {
+    const key = `${blockId}:${side}`;
+    setPhotoError(null);
+    setUploading((u) => new Set(u).add(key));
+    try {
+      const up = await uploadPhotoFile(file);
+      // A new photo: who's in it hasn't been checked yet.
+      patchPhoto(blockId, side, (p) => ({ ...p, ...up, people: { status: "unknown" } }));
+    } catch (e) {
+      setPhotoError(e instanceof Error ? e.message : "The photo didn't upload.");
+    } finally {
+      setUploading((u) => {
+        const n = new Set(u);
+        n.delete(key);
+        return n;
+      });
+    }
+  };
+  const photoOf = (blockId: string, side: PhotoSide): Photo | null => {
+    const b = design.blocks.find((x) => x.id === blockId);
+    if (!b) return null;
+    if (b.type === "photo") return b.photo;
+    if (b.type === "photos2" && side !== "main") return b[side];
+    return null;
+  };
+
+  if (result) return <SentPanel result={result} />;
+
+  const statusText =
+    save === "saving"
+      ? "Saving…"
+      : save === "saved"
+        ? `Saved${savedAt ? ` ${fmtTime(savedAt)}` : ""}`
+        : save === "error"
+          ? "Not saved"
+          : save === "needs_recipients"
+            ? "Not saved yet: choose who it's to"
+            : "Unsaved changes";
+  const leadId = rows[0]?.id ?? null;
+
+  return (
+    <div className="flex flex-col gap-4">
+      {initial.failedNote && <p className="rounded-xl border border-status-action/40 bg-status-actionBg px-4 py-3 text-sm text-charcoal">{initial.failedNote}</p>}
+      {notice && (
+        <p role="status" className="rounded-xl border border-status-ready/30 bg-status-readyBg px-4 py-3 text-sm text-charcoal" data-design-notice>
+          {notice}
+        </p>
+      )}
+
+      {/* To, subject and preview text */}
+      <section className="flex flex-col gap-3 rounded-2xl border border-charcoal/10 bg-white p-4" aria-label="Email details">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="w-24 shrink-0 text-sm font-medium text-charcoal">To</span>
+          <span className="min-w-0 flex-1 truncate text-sm text-charcoal" data-to-summary>
+            {recipients.length === 0 ? <span className="text-charcoal/60">Nobody yet</span> : recipients.length <= 3 ? recipients.map((r) => r.name).join(", ") : `${recipients.length} recipients`}
+          </span>
+          <button type="button" className="btn-secondary px-3 py-1.5 text-sm" onClick={() => setPanel("to")} data-choose-recipients>
+            {recipients.length ? "Change recipients" : "Choose recipients"}
+          </button>
+        </div>
+        <label className="flex flex-wrap items-center gap-2">
+          <span className="w-24 shrink-0 text-sm font-medium text-charcoal">Subject</span>
+          <input
+            id="design-subject"
+            className="input min-w-0 flex-1"
+            maxLength={250}
+            value={subject}
+            onChange={(e) => {
+              setSubject(e.target.value);
+              touch();
+            }}
+            placeholder="What's this email about?"
+          />
+        </label>
+        <label className="flex flex-wrap items-center gap-2">
+          <span className="w-24 shrink-0 text-sm font-medium text-charcoal">Preview text</span>
+          <input
+            id="design-preview-text"
+            className="input min-w-0 flex-1"
+            maxLength={200}
+            value={previewText}
+            onChange={(e) => {
+              setPreviewText(e.target.value);
+              touch();
+            }}
+            placeholder="Shown next to the subject in a parent's inbox"
+          />
+        </label>
+      </section>
+
+      {/* Action bar */}
+      <div className="-mx-1 flex flex-wrap items-center gap-2 rounded-2xl border border-charcoal/10 bg-white/95 px-3 py-2 shadow-sm backdrop-blur sm:sticky sm:top-0 sm:z-30" data-design-actions>
+        <span
+          role="status"
+          className={cn(
+            "rounded-full px-2.5 py-1 text-xs font-medium",
+            save === "saved" ? "bg-status-readyBg text-status-ready" : save === "error" ? "bg-status-actionBg text-status-action" : save === "needs_recipients" ? "bg-status-attentionBg text-status-attention" : "bg-sand-100 text-charcoal/70"
+          )}
+          data-save-status={save}
+        >
+          {statusText}
+        </span>
+        {save === "error" && (
+          <button type="button" className="text-xs font-medium text-lilac-700 underline" onClick={() => void saveNow()}>
+            Try again
+          </button>
+        )}
+        <span className="flex">
+          <button type="button" className="btn-ghost px-2.5 py-1.5 text-sm" disabled={!past.length} onClick={undo} title="Undo (Ctrl+Z)" data-undo>
+            ↶ Undo
+          </button>
+          <button type="button" className="btn-ghost px-2.5 py-1.5 text-sm" disabled={!future.length} onClick={redo} title="Redo" data-redo>
+            ↷ Redo
+          </button>
+        </span>
+        <span className="ml-auto flex flex-wrap gap-2">
+          <button type="button" className="btn-secondary px-3 py-1.5 text-sm" onClick={() => setPanel("preview")} data-open-preview>
+            Preview
+          </button>
+          <button type="button" className="btn-secondary px-3 py-1.5 text-sm" onClick={() => setPanel("test")} data-open-test>
+            Send test
+          </button>
+          <button type="button" className="btn-secondary px-3 py-1.5 text-sm" onClick={() => setPanel("template")} data-open-template>
+            Save as template
+          </button>
+          <button
+            type="button"
+            className="btn-primary px-3 py-1.5 text-sm"
+            disabled={!leadId || recipients.length === 0}
+            title={!leadId ? "Choose recipients first" : undefined}
+            onClick={() => {
+              if (save === "dirty") void saveNow();
+              setPanel("review");
+            }}
+            data-open-review
+          >
+            {approvedNow ? "Send…" : "Review & send"}
+          </button>
+        </span>
+        {saveError && <p className="w-full text-xs text-status-action">{saveError}</p>}
+        {(approvalLost || (approval && !approvedNow)) && <p className="w-full text-xs text-status-attention" data-approval-cleared>Changed since it was approved. It needs approving again before it can be sent.</p>}
+      </div>
+
+      {photoError && (
+        <p role="alert" className="rounded-xl border border-status-action/40 bg-status-actionBg px-4 py-3 text-sm text-charcoal">
+          {photoError}
+        </p>
+      )}
+
+      <div className="rounded-2xl bg-[#f4f2f7] px-2 py-6 sm:px-6" onClick={() => setSelectedId(null)}>
+        <div onClick={(e) => e.stopPropagation()}>
+          <DesignCanvas
+            design={design}
+            logoSrc={LOGO_PATH}
+            selectedId={selectedId}
+            onSelect={setSelectedId}
+            onChange={setDesign}
+            onBeginTextEdit={() => {
+              editSnapshot.current = design;
+            }}
+            uploading={uploading}
+            onPickPhoto={(id, side, f) => void onPickPhoto(id, side, f)}
+            onCrop={(id, side) => {
+              const p = photoOf(id, side);
+              if (p?.src) setCrop({ blockId: id, side, src: p.src });
+            }}
+          />
+        </div>
+      </div>
+      <p className="text-center text-xs text-charcoal/60">
+        Families see this from {sender.from.replace(/<.*>/, "").trim() || "Beach Kids"}. Use Preview to check it on a phone.{" "}
+        <Link href="/email/templates" className="underline">
+          Templates
+        </Link>
+      </p>
+
+      <Drawer open={panel === "to"} onRequestClose={() => setPanel(null)} title="Who's it to?" description="Each person gets their own copy, with their names filled in.">
+        {panel === "to" && (
+          <div className="flex flex-col gap-4">
+            <RecipientPicker
+              directory={directory}
+              recipients={recipients}
+              missing={missing}
+              onChange={(next) => {
+                setRecipients(next.recipients);
+                setMissing(next.missing);
+                setSave(next.recipients.length ? "dirty" : "needs_recipients");
+              }}
+            />
+            <div className="flex justify-end">
+              <button type="button" className="btn-primary" onClick={() => setPanel(null)}>
+                Done
+              </button>
+            </div>
+          </div>
+        )}
+      </Drawer>
+
+      {panel === "preview" && <PreviewDialog design={normalized} subject={subject} previewText={previewText} logoUrl={logoUrl} senderName={sender.from.replace(/<.*>/, "").trim() || "Beach Kids"} onClose={() => setPanel(null)} />}
+      {panel === "test" && <TestDialog addresses={testAddresses} design={normalized} subject={subject} previewText={previewText} recipientCount={recipients.length} onClose={() => setPanel(null)} />}
+      {panel === "template" && (
+        <TemplateDialog
+          design={normalized}
+          subject={subject}
+          previewText={previewText}
+          onClose={() => setPanel(null)}
+          onSaved={(name) => {
+            setPanel(null);
+            setNotice(`Saved as a template: "${name}". Find it in Email → Templates. This draft carries on separately.`);
+            router.refresh();
+          }}
+        />
+      )}
+      {panel === "review" && leadId && (
+        <ReviewDialog
+          leadId={leadId}
+          fingerprint={fingerprint}
+          saved={save === "saved"}
+          approval={approval}
+          recipientCount={recipients.length}
+          onApproved={(a) => {
+            setApproval(a);
+            setApprovalLost(false);
+          }}
+          onClose={() => setPanel(null)}
+          onSent={(r) => {
+            // No refresh here: the draft is now sent, so reloading this page
+            // would leave the summary below.
+            setPanel(null);
+            setResult(r);
+          }}
+        />
+      )}
+      {crop && (
+        <CropDialog
+          src={crop.src}
+          onClose={() => setCrop(null)}
+          onCropped={(up) => {
+            patchPhoto(crop.blockId, crop.side, (p) => ({ ...p, ...up }));
+            setCrop(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}

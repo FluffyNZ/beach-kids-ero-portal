@@ -1,7 +1,9 @@
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import { getContactFromAddress } from "@/lib/email/resend-client";
-import { renderPlainTextEmailBody } from "@/lib/email/template-email";
+import { emailLogoUrl, renderPlainTextEmailBody } from "@/lib/email/template-email";
+import { normalizeDesign } from "@/lib/email-design/model";
+import { renderDesignEmail } from "@/lib/email-design/render";
 import type { EmailAttachment } from "@/lib/types";
 
 const ATTACHMENTS_BUCKET = "email-attachments";
@@ -10,6 +12,8 @@ export type FamilyEmailPayload = {
   from: string;
   subject: string;
   html: string;
+  /** Plain-text version (design emails). */
+  text?: string;
   attachments?: Array<{ filename: string; content: Buffer }>;
 };
 
@@ -17,12 +21,23 @@ export type FamilyEmailPayload = {
  * the HTML layout and the attachments. Sending for real (sendEmail) and
  * "Send test email" both build the message here, so a test is identical to
  * what a family receives. */
-export async function buildFamilyEmail(content: { subject: string; body: string; attachments: EmailAttachment[] }): Promise<FamilyEmailPayload> {
+export async function buildFamilyEmail(content: {
+  subject: string;
+  body: string;
+  attachments: EmailAttachment[];
+  /** A design email's sections: then the HTML is the design layout. */
+  design?: unknown | null;
+  previewText?: string | null;
+}): Promise<FamilyEmailPayload> {
   const attachments = await loadAttachments(content.attachments ?? []);
+  const html = content.design
+    ? renderDesignEmail(normalizeDesign(content.design), { subject: content.subject, previewText: content.previewText ?? "", logoUrl: emailLogoUrl() })
+    : renderPlainTextEmailBody(content.body);
   return {
     from: getContactFromAddress(),
     subject: content.subject,
-    html: renderPlainTextEmailBody(content.body),
+    html,
+    ...(content.design ? { text: content.body } : {}),
     attachments: attachments.length > 0 ? attachments : undefined,
   };
 }

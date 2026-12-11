@@ -49,6 +49,8 @@ function mapTemplate(row: EmailTemplateRow): EmailTemplate {
     is_active: row.is_active,
     sort_order: row.sort_order,
     updated_at: row.updated_at,
+    design: (row as any).design ?? null,
+    preview_text: (row as any).preview_text ?? null,
   };
 }
 

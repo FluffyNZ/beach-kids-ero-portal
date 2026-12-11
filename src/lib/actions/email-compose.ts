@@ -254,7 +254,9 @@ const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * twice, or any recipient still has an unfilled field. A failed email keeps
  * its draft wording so it can be retried. */
 export async function sendDraftBatch(input: { leadId: string; ids: string[]; expectedTotal: number }): Promise<SendBatchResult> {
-  const batch = (await getDraftBatch(input.leadId)).filter((r) => r.status === "draft" || r.status === "failed");
+  // Loaded through a row in this group: after the first group is sent the
+  // lead row itself is no longer a draft, so it can't find the rest.
+  const batch = (await getDraftBatch(input.ids[0] ?? input.leadId)).filter((r) => r.status === "draft" || r.status === "failed");
   if (batch.length !== input.expectedTotal) {
     return { success: false, error: "The recipients changed since this was reviewed. Review the email again before sending." };
   }
@@ -403,6 +405,10 @@ export async function sendSelectedDrafts(ids: string[]): Promise<BulkSendResult>
     const row = (await getDraftBatch(id)).find((r) => r.id === id);
     if (!row || (row.status !== "draft" && row.status !== "failed")) {
       failed.push({ id, email: row?.recipientEmail ?? "", error: "Already sent, being sent, or deleted." });
+      continue;
+    }
+    if (row.design) {
+      failed.push({ id, email: row.recipientEmail, error: "This is a design email. Open it to approve and send it." });
       continue;
     }
     const [p] = await previewRows([row]);

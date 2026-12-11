@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Drawer } from "@/components/ui/drawer";
@@ -9,6 +9,26 @@ import { createEmailTemplate, removeEmailTemplate, updateEmailTemplate } from "@
 import { TEMPLATE_GROUPS, TOKEN_INFO, splitTokens, templateDescription, tokenLabel, tokensIn } from "@/lib/email-format";
 import { fmtDateTime } from "@/lib/finance-format";
 import type { EmailTemplate, EmailTemplateCategory } from "@/lib/types";
+import { normalizeDesign } from "@/lib/email-design/model";
+import { useSampleHtml } from "@/components/email/design/design-dialogs";
+
+/** A design template, shown as families would see it (with sample names). */
+function DesignTemplatePreview({ template }: { template: EmailTemplate }) {
+  const design = useMemo(() => normalizeDesign(template.design), [template.design]);
+  const [logo, setLogo] = useState("/brand/beach-kids-logo-email.png");
+  useEffect(() => setLogo(`${window.location.origin}/brand/beach-kids-logo-email.png`), []);
+  const html = useSampleHtml(design, template.subject, template.preview_text ?? "", logo);
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-sm text-charcoal/70">
+        Subject: <span className="font-medium text-charcoal">{template.subject}</span>
+        {template.preview_text ? <span> · {template.preview_text}</span> : null}
+      </p>
+      <iframe title={`${template.label} preview`} srcDoc={html} className="h-[60vh] w-full rounded-xl border border-charcoal/15" data-design-template-preview />
+      <p className="text-xs text-charcoal/60">Using it starts a new draft. Changing that draft never changes this template.</p>
+    </div>
+  );
+}
 
 function Highlighted({ text }: { text: string }) {
   return (
@@ -185,7 +205,8 @@ export function TemplateLibrary({ templates, childId }: { templates: EmailTempla
     close();
     router.refresh();
   }
-  const composeHref = (key: string) => `/email/compose?template=${key}${childId ? `&childId=${childId}` : ""}`;
+  const composeHref = (key: string) =>
+    templates.find((t) => t.key === key)?.design ? `/email/design?template=${encodeURIComponent(key)}` : `/email/compose?template=${key}${childId ? `&childId=${childId}` : ""}`;
 
   return (
     <div className="flex flex-col gap-6">
@@ -235,9 +256,10 @@ export function TemplateLibrary({ templates, childId }: { templates: EmailTempla
                   <li key={t.key} className="flex flex-col gap-2 rounded-2xl border border-charcoal/10 bg-white p-4">
                     <h3 className="flex flex-wrap items-center gap-2 text-sm font-semibold text-charcoal" data-template-card={t.label}>
                       {t.label}
+                      {Boolean(t.design) && <span className="rounded-md bg-sand-200 px-1.5 py-0.5 text-[11px] font-medium text-charcoal">Design</span>}
                       {isCustomTemplate(t.key) && <span className="rounded-md bg-lilac-100 px-1.5 py-0.5 text-[11px] font-medium text-lilac-700">Your template</span>}
                     </h3>
-                    <p className="text-sm text-charcoal/70">{templateDescription(t.key, t.body)}</p>
+                    <p className="text-sm text-charcoal/70">{t.design ? t.preview_text || "A designed email with photos and sections." : templateDescription(t.key, t.body)}</p>
                     {fields.length > 0 && (
                       <p className="text-xs text-charcoal/70">
                         Fills in: {fields.map(tokenLabel).join(", ").toLowerCase()}
@@ -283,9 +305,11 @@ export function TemplateLibrary({ templates, childId }: { templates: EmailTempla
           open && !editing ? (
             <div className="flex flex-wrap justify-between gap-2">
               <div className="flex flex-wrap gap-2">
-                <button type="button" className="btn-secondary" onClick={() => setEditing(true)}>
-                  Edit template
-                </button>
+                {!open.design && (
+                  <button type="button" className="btn-secondary" onClick={() => setEditing(true)}>
+                    Edit template
+                  </button>
+                )}
                 {isCustomTemplate(open.key) &&
                   (removing && !removing.error ? (
                     <span className="flex items-center gap-2 text-sm text-charcoal">
@@ -311,7 +335,9 @@ export function TemplateLibrary({ templates, childId }: { templates: EmailTempla
         }
       >
         {open &&
-          (editing ? (
+          (open.design ? (
+            <DesignTemplatePreview template={open} />
+          ) : editing ? (
             <TemplateEditor key={open.key} template={open} onDone={() => setEditing(false)} />
           ) : (
             <div className="flex flex-col gap-4">

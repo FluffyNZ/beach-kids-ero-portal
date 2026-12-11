@@ -35,7 +35,10 @@ export default async function ComposePage({
 }: {
   searchParams: { template?: string; childId?: string; staffId?: string; familyEnquiryId?: string; reminderKind?: string; reminderDate?: string; draftId?: string };
 }) {
-  const [directory, templates, testAddresses] = await Promise.all([getRecipientDirectory(), getTemplatesForCompose(), getAuthorisedTestAddresses().catch(() => [] as string[])]);
+  const [directory, allTemplates, testAddresses] = await Promise.all([getRecipientDirectory(), getTemplatesForCompose(), getAuthorisedTestAddresses().catch(() => [] as string[])]);
+  // Design templates open in the design editor; quick emails use the rest.
+  if (searchParams.template && allTemplates.some((t) => t.key === searchParams.template && t.design)) redirect(`/email/design?template=${encodeURIComponent(searchParams.template)}`);
+  const templates = allTemplates.filter((t) => !t.design);
   const sender = getSenderIdentity();
   const frame = (content: React.ReactNode) => (
     <EmailPage title="Compose email" description="Choose who it's for, write the message, then check each version before sending.">
@@ -62,6 +65,7 @@ export default async function ComposePage({
     const batch = await getDraftBatch(searchParams.draftId);
     if (batch.length === 0) return frame(<NotFound title="Draft not found" text="It may have been sent or discarded. Check Email history." />);
     if (batch[0].status !== "draft" && batch[0].status !== "failed") redirect(`/email/history?open=${batch[0].id}`);
+    if (batch[0].design) redirect(`/email/design?draftId=${batch[0].id}`);
     const lead = batch.find((r) => r.status === "draft") ?? batch[0];
     initial.batchIds = batch.map((r) => r.id);
     initial.recipients = batch.map((r) => {

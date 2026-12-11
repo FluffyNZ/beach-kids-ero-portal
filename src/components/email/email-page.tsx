@@ -1,9 +1,9 @@
-import Link from "next/link";
 import { EmailNav } from "@/components/email/email-nav";
 import { PageHeader } from "@/components/ui/page-header";
+import { NewEmailMenu } from "@/components/email/new-email-menu";
 
 /** The shared frame for Email pages: section navigation, then the page
- * title and description with the Compose email button. */
+ * title and description with the New email menu. */
 export function EmailPage({
   title,
   description,
@@ -24,9 +24,7 @@ export function EmailPage({
         actions={
           <>
             {actions}
-            <Link href="/email/compose" className="btn-primary">
-              Compose email
-            </Link>
+            <NewEmailMenu />
           </>
         }
       />
