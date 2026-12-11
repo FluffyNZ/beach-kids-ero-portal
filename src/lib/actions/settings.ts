@@ -67,21 +67,55 @@ export async function saveCentreClosure(input: { lastDayOpen: string | null; reo
 /** The centre's usual opening and closing times (migration 0092). Used for
  * opening and closing duties on the Roster; Calendar reduced hours and
  * part-day closures still override them on their own dates. */
-export async function saveCentreHours(input: { opens: string | null; closes: string | null }): Promise<SettingsResult> {
+const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri"] as const;
+type Wd = (typeof WEEKDAYS)[number];
+const DAY_NAME: Record<Wd, string> = { mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday" };
+
+/** Opening hours for each weekday. Fill in all five days, or clear them all.
+ * The most common hours become the usual hours (centre_opens/closes); days
+ * that differ are kept in centre_hours_by_day (migration 0093). */
+export async function saveCentreHours(input: { days: Record<Wd, { opens: string | null; closes: string | null }> }): Promise<SettingsResult> {
   const userId = await currentUserId();
   if (!userId) return { ok: false, error: "Please sign in again." };
   const TIME = /^\d{2}:\d{2}$/;
-  const opens = input.opens?.trim().slice(0, 5) || null;
-  const closes = input.closes?.trim().slice(0, 5) || null;
-  if ((opens && !TIME.test(opens)) || (closes && !TIME.test(closes))) return { ok: false, error: "Choose valid times." };
-  if (Boolean(opens) !== Boolean(closes)) return { ok: false, error: "Enter both times, or clear both." };
-  if (opens && closes && closes <= opens) return { ok: false, error: "The closing time must be after the opening time." };
+  const days = WEEKDAYS.map((wd) => {
+    const opens = input.days?.[wd]?.opens?.trim().slice(0, 5) || null;
+    const closes = input.days?.[wd]?.closes?.trim().slice(0, 5) || null;
+    return { wd, opens, closes };
+  });
+  for (const d of days) {
+    if ((d.opens && !TIME.test(d.opens)) || (d.closes && !TIME.test(d.closes))) return { ok: false, error: `Choose valid times for ${DAY_NAME[d.wd]}.` };
+    if (Boolean(d.opens) !== Boolean(d.closes)) return { ok: false, error: `Enter both times for ${DAY_NAME[d.wd]}.` };
+    if (d.opens && d.closes && d.closes <= d.opens) return { ok: false, error: `${DAY_NAME[d.wd]}'s closing time must be after its opening time.` };
+  }
+  const filled = days.filter((d) => d.opens);
+  if (filled.length > 0 && filled.length < days.length) {
+    const gaps = days.filter((d) => !d.opens).map((d) => DAY_NAME[d.wd]);
+    return { ok: false, error: `Enter hours for ${gaps.join(", ")} too, or clear every day.` };
+  }
+
+  // Most common hours = the usual hours (ties go to the earliest weekday).
+  let opens: string | null = null;
+  let closes: string | null = null;
+  const byDay: Partial<Record<Wd, { opens: string; closes: string }>> = {};
+  if (filled.length) {
+    const count = new Map<string, number>();
+    for (const d of filled) count.set(`${d.opens}-${d.closes}`, (count.get(`${d.opens}-${d.closes}`) ?? 0) + 1);
+    const top = filled.reduce((best, d) => ((count.get(`${d.opens}-${d.closes}`) ?? 0) > (count.get(`${best.opens}-${best.closes}`) ?? 0) ? d : best), filled[0]);
+    opens = top.opens;
+    closes = top.closes;
+    for (const d of filled) if (d.opens !== opens || d.closes !== closes) byDay[d.wd] = { opens: d.opens!, closes: d.closes! };
+  }
+  const differs = Object.keys(byDay).length > 0;
 
   const supabase = createClient();
-  const { data, error } = await (supabase.from("marketing_settings") as any)
-    .update({ centre_opens: opens, centre_closes: closes, updated_by: userId } as any)
-    .eq("id", "default")
-    .select("id");
+  const write = (fields: Record<string, unknown>) =>
+    (supabase.from("marketing_settings") as any).update({ ...fields, updated_by: userId }).eq("id", "default").select("id");
+  let { data, error } = await write({ centre_opens: opens, centre_closes: closes, centre_hours_by_day: byDay });
+  if (error && /centre_hours_by_day/.test(error.message ?? "")) {
+    if (differs) return { ok: false, error: "Different hours on some days need the latest database update (migration 0093)." };
+    ({ data, error } = await write({ centre_opens: opens, centre_closes: closes }));
+  }
   if (error) {
     if (/centre_opens|centre_closes/.test(error.message ?? "")) return { ok: false, error: "Opening hours need the latest database update (migration 0092)." };
     return { ok: false, error: `Couldn't save the opening hours: ${error.message}` };

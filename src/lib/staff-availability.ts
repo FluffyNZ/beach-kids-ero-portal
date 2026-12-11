@@ -92,11 +92,27 @@ export function patternLabel(p: DayPattern): string {
   return "Not recorded";
 }
 
-export type CentreHours = { opens: string | null; closes: string | null };
+export type DayHours = { opens: string; closes: string };
+export type CentreHours = {
+  opens: string | null;
+  closes: string | null;
+  /** Weekdays that differ from the usual hours (e.g. an earlier Friday close). */
+  byDay?: Partial<Record<Weekday, DayHours>>;
+};
+
+/** The usual hours for a date's weekday: that day's own hours if it has
+ * them, otherwise the centre's usual hours. */
+export function usualHoursFor(usual: CentreHours, date?: string | null): { opens: string | null; closes: string | null } {
+  const wd = date ? weekdayKey(date) : null;
+  const own = wd ? usual.byDay?.[wd] : undefined;
+  return own ? { opens: own.opens, closes: own.closes } : { opens: usual.opens, closes: usual.closes };
+}
 
 /** The centre's opening and closing time on a date: the usual hours from
- * Settings, narrowed by any Calendar reduced hours or part-day closure. */
-export function centreHoursOn(day: CentreDay | undefined, usual: CentreHours): CentreHours & { closed: string | null } {
+ * Settings (that weekday's own, if different), narrowed by any Calendar
+ * reduced hours or part-day closure. */
+export function centreHoursOn(day: CentreDay | undefined, usualAll: CentreHours, date?: string | null): { opens: string | null; closes: string | null; closed: string | null } {
+  const usual = usualHoursFor(usualAll, date);
   if (day?.state === "closed") return { opens: null, closes: null, closed: day.reason };
   const open = openIntervals(day);
   if (!open.length) return { opens: null, closes: null, closed: day?.reason ?? "Closed" };
@@ -144,7 +160,7 @@ export function availabilityOn({
   const weekday = weekdayKey(date);
   const week = patternWeekFor(availability, date);
   const pattern = weekday ? patternDay(availability, week ?? 1, weekday) : ({ mode: "not_recorded" } as DayPattern);
-  const hours = centreHoursOn(centreDay, usualHours);
+  const hours = centreHoursOn(centreDay, usualHours, date);
   const mine = leave.filter((l) => l.staff_id === staffId && date >= l.start_date && date <= l.end_date);
   const approved = mine.find((l) => l.status === "approved") ?? null;
   const requested = mine.find((l) => l.status === "requested") ?? null;

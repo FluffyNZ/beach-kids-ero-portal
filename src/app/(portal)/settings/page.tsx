@@ -234,7 +234,7 @@ export default async function SettingsPage() {
             title="Usual opening hours"
             description="Used for opening and closing duties on the Roster. Calendar reduced hours and part-day closures still change them on their own dates."
           >
-            <CentreHoursForm opens={centreHours.opens} closes={centreHours.closes} />
+            <CentreHoursForm hours={centreHours} />
           </Card>
           <Card title="On emails and invoices" description="These are part of the site's setup and can't be changed here.">
             <Facts

@@ -2,7 +2,7 @@ import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import { getCentreDays } from "@/lib/data/centre-days";
 import type { CentreDay } from "@/lib/centre-days";
-import type { CentreHours } from "@/lib/staff-availability";
+import type { CentreHours, DayHours, Weekday } from "@/lib/staff-availability";
 import type { StaffAvailability } from "@/lib/types";
 
 /** The fortnightly / open-or-close fields from migration 0092, read
@@ -42,8 +42,22 @@ export function toAvailability(row: Record<string, any>): StaffAvailability {
  * they haven't been set — or migration 0092 isn't applied yet. */
 export async function getCentreUsualHours(supabase = createClient()): Promise<CentreHours> {
   const { data } = await (supabase.from("marketing_settings") as any).select("*").eq("id", "default").maybeSingle();
-  const row = (data ?? {}) as { centre_opens?: string | null; centre_closes?: string | null };
-  return { opens: row.centre_opens?.slice(0, 5) ?? null, closes: row.centre_closes?.slice(0, 5) ?? null };
+  const row = (data ?? {}) as { centre_opens?: string | null; centre_closes?: string | null; centre_hours_by_day?: unknown };
+  return { opens: row.centre_opens?.slice(0, 5) ?? null, closes: row.centre_closes?.slice(0, 5) ?? null, byDay: parseHoursByDay(row.centre_hours_by_day) };
+}
+
+const TIME = /^\d{2}:\d{2}$/;
+/** centre_hours_by_day (0093) — anything malformed is ignored. */
+export function parseHoursByDay(raw: unknown): Partial<Record<Weekday, DayHours>> {
+  const out: Partial<Record<Weekday, DayHours>> = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const wd of ["mon", "tue", "wed", "thu", "fri"] as Weekday[]) {
+    const v = (raw as Record<string, any>)[wd];
+    const opens = typeof v?.opens === "string" ? v.opens.slice(0, 5) : "";
+    const closes = typeof v?.closes === "string" ? v.closes.slice(0, 5) : "";
+    if (TIME.test(opens) && TIME.test(closes) && closes > opens) out[wd] = { opens, closes };
+  }
+  return out;
 }
 
 export type AvailabilityContext = {

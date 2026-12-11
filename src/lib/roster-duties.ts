@@ -63,7 +63,7 @@ export function dutyDay({
   usualHours: CentreHours;
   floatRoomId: string | null;
 }): DutyDay {
-  const hours = centreHoursOn(centreDay, usualHours);
+  const hours = centreHoursOn(centreDay, usualHours, date);
   if (hours.closed) return { state: "closed", reason: hours.closed };
   if (!hours.opens || !hours.closes) return { state: "no_hours" };
   const opens = hours.opens;

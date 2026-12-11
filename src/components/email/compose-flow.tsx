@@ -20,7 +20,8 @@ import { TEMPLATE_GROUPS, TOKEN_INFO, fileSize, placeholdersIn, replaceToken, to
 import { fmtDateTime } from "@/lib/finance-format";
 import { cn } from "@/lib/utils";
 import type { RecipientDirectory } from "@/lib/data/email-hub";
-import type { EmailAttachment, EmailReminderKind, EmailTemplate } from "@/lib/types";
+import { createEmailTemplate } from "@/lib/actions/email";
+import type { EmailAttachment, EmailReminderKind, EmailTemplate, EmailTemplateCategory } from "@/lib/types";
 
 export type ComposeInitial = {
   batchIds: string[];
@@ -150,6 +151,12 @@ export function ComposeFlow({
   const [testBusy, setTestBusy] = useState(false);
   const [testError, setTestError] = useState<string | null>(null);
   const [testLog, setTestLog] = useState<Array<{ to: string; as: string; at: string }>>([]);
+  // "Save as template" — keeps the subject and message (fields included) for next time.
+  const [tplOpen, setTplOpen] = useState(false);
+  const [tplName, setTplName] = useState("");
+  const [tplGroup, setTplGroup] = useState<EmailTemplateCategory>("everyday");
+  const [tplState, setTplState] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
+  const [tplSaved, setTplSaved] = useState<string | null>(null);
   const busy = useRef(false);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -627,6 +634,16 @@ export function ComposeFlow({
             )}
           </section>
 
+          {tplSaved && (
+            <p role="status" className="rounded-xl border border-status-ready/30 bg-status-readyBg px-4 py-3 text-sm text-charcoal" data-template-saved>
+              Saved as a template: <span className="font-medium">{tplSaved}</span>. You&apos;ll find it under “Start from” and in{" "}
+              <Link href="/email/templates" className="font-medium text-lilac-700 underline underline-offset-2">
+                Email → Templates
+              </Link>
+              .
+            </p>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-charcoal/10 pt-4">
             <div className="flex flex-wrap gap-2">
               <button type="button" className="btn-secondary" onClick={() => setStep(1)}>
@@ -637,6 +654,21 @@ export function ComposeFlow({
               </button>
             </div>
             <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="btn-ghost"
+                disabled={!subject.trim() || !body.trim()}
+                title={!subject.trim() || !body.trim() ? "Add a subject and message first" : undefined}
+                onClick={() => {
+                  setTplName(subject.trim());
+                  setTplGroup(template?.category ?? "everyday");
+                  setTplState({ busy: false, error: null });
+                  setTplOpen(true);
+                }}
+                data-save-as-template
+              >
+                Save as template
+              </button>
               <button type="button" className="btn-secondary" disabled={save === "saving"} onClick={() => void saveNow()}>
                 {save === "saving" ? "Saving…" : "Save draft"}
               </button>
@@ -876,6 +908,57 @@ export function ComposeFlow({
             </button>
             <button type="button" autoFocus className="btn-primary" onClick={() => void send()}>
               {previews && previews.length > 1 ? `Send ${previews.length} emails` : "Send email"}
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal open={tplOpen} onClose={() => (tplState.busy ? undefined : setTplOpen(false))} title="Save as template">
+        <div className="flex flex-col gap-4 text-sm text-charcoal">
+          <p>The subject and message are saved, with fields like {"{{child_name}}"} kept so they fill in for whoever you send to next time. Recipients and attachments aren&apos;t saved. This doesn&apos;t send anything.</p>
+          <div>
+            <label htmlFor="tpl-save-name" className="mb-1.5 block font-medium">
+              Template name
+            </label>
+            <input id="tpl-save-name" className="input" value={tplName} onChange={(e) => setTplName(e.target.value)} />
+          </div>
+          <div>
+            <label htmlFor="tpl-save-group" className="mb-1.5 block font-medium">
+              Group
+            </label>
+            <select id="tpl-save-group" className="input" value={tplGroup} onChange={(e) => setTplGroup(e.target.value as EmailTemplateCategory)}>
+              {TEMPLATE_GROUPS.map((g) => (
+                <option key={g.key} value={g.key}>
+                  {g.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          {tplState.error && (
+            <p role="alert" className="rounded-xl border border-status-action/40 bg-status-actionBg px-3 py-2">
+              {tplState.error}
+            </p>
+          )}
+          <div className="flex justify-end gap-2">
+            <button type="button" className="btn-secondary" disabled={tplState.busy} onClick={() => setTplOpen(false)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={tplState.busy}
+              data-confirm-save-template
+              onClick={async () => {
+                setTplState({ busy: true, error: null });
+                const res = await createEmailTemplate({ label: tplName, subject, body, category: tplGroup });
+                if (!res.success) return setTplState({ busy: false, error: res.error });
+                setTplState({ busy: false, error: null });
+                setTplOpen(false);
+                setTplSaved(tplName.trim());
+                router.refresh();
+              }}
+            >
+              {tplState.busy ? "Saving…" : "Save template"}
             </button>
           </div>
         </div>

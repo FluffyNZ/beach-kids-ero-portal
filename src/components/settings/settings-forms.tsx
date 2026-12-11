@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { useUnsavedChanges } from "@/components/checklist/unsaved-guard";
 import { saveCentreClosure, saveCentreHours, saveFeeDefaults, updateMyName, type SettingsResult } from "@/lib/actions/settings";
 import type { FeeSettings } from "@/lib/types";
+import type { CentreHours } from "@/lib/staff-availability";
 
 type Feedback = { tone: "ready" | "error"; text: string } | null;
 
@@ -181,12 +182,30 @@ export function CentreClosureForm({ lastDayOpen, reopening }: { lastDayOpen: str
 // Centre details — usual opening hours (opening and closing duties)
 // ---------------------------------------------------------------------------
 
-export function CentreHoursForm({ opens, closes }: { opens: string | null; closes: string | null }) {
-  const [saved, setSaved] = useState({ opens: opens ?? "", closes: closes ?? "" });
-  const [v, setV] = useState(saved);
+const HOURS_DAYS = [
+  { key: "mon", label: "Monday" },
+  { key: "tue", label: "Tuesday" },
+  { key: "wed", label: "Wednesday" },
+  { key: "thu", label: "Thursday" },
+  { key: "fri", label: "Friday" },
+] as const;
+type HoursDay = (typeof HOURS_DAYS)[number]["key"];
+type HoursValue = Record<HoursDay, { opens: string; closes: string }>;
+
+export function CentreHoursForm({ hours }: { hours: CentreHours }) {
+  const initial = Object.fromEntries(
+    HOURS_DAYS.map((d) => [d.key, { opens: hours.byDay?.[d.key]?.opens ?? hours.opens ?? "", closes: hours.byDay?.[d.key]?.closes ?? hours.closes ?? "" }])
+  ) as HoursValue;
+  const [saved, setSaved] = useState(initial);
+  const [v, setV] = useState(initial);
   const { pending, feedback, setFeedback, save } = useSection();
-  const dirty = v.opens !== saved.opens || v.closes !== saved.closes;
+  const dirty = HOURS_DAYS.some((d) => v[d.key].opens !== saved[d.key].opens || v[d.key].closes !== saved[d.key].closes);
   useUnsavedChanges("settings-hours", "Usual opening hours", dirty);
+  const set = (day: HoursDay, edge: "opens" | "closes", value: string) => {
+    setV((x) => ({ ...x, [day]: { ...x[day], [edge]: value } }));
+    setFeedback(null);
+  };
+  const anySet = HOURS_DAYS.some((d) => v[d.key].opens || v[d.key].closes);
 
   return (
     <form
@@ -195,25 +214,51 @@ export function CentreHoursForm({ opens, closes }: { opens: string | null; close
       noValidate
       onSubmit={(e) => {
         e.preventDefault();
+        const days = Object.fromEntries(HOURS_DAYS.map((d) => [d.key, { opens: v[d.key].opens || null, closes: v[d.key].closes || null }])) as Record<HoursDay, { opens: string | null; closes: string | null }>;
         save(
-          () => saveCentreHours({ opens: v.opens || null, closes: v.closes || null }),
-          v.opens ? "Saved. The Roster uses these for opening and closing duties." : "Saved. The opening hours have been cleared.",
+          () => saveCentreHours({ days }),
+          anySet ? "Saved. The Roster uses these for opening and closing duties." : "Saved. The opening hours have been cleared.",
           () => setSaved(v)
         );
       }}
     >
-      <div className="grid max-w-md grid-cols-1 gap-3 sm:grid-cols-2">
-        <div>
-          <label className="label" htmlFor="centre-opens">
-            Opens
-          </label>
-          <input id="centre-opens" type="time" className="input" value={v.opens} onChange={(e) => { setV((x) => ({ ...x, opens: e.target.value })); setFeedback(null); }} />
+      <div className="flex max-w-md flex-col gap-2" role="group" aria-label="Hours for each day">
+        <div className="grid grid-cols-[6.5rem_1fr_1fr] gap-2 text-xs font-medium text-charcoal/70">
+          <span>Day</span>
+          <span>Opens</span>
+          <span>Closes</span>
         </div>
-        <div>
-          <label className="label" htmlFor="centre-closes">
-            Closes
-          </label>
-          <input id="centre-closes" type="time" className="input" value={v.closes} onChange={(e) => { setV((x) => ({ ...x, closes: e.target.value })); setFeedback(null); }} />
+        {HOURS_DAYS.map((d) => (
+          <div key={d.key} className="grid grid-cols-[6.5rem_1fr_1fr] items-center gap-2" data-hours-day={d.key}>
+            <span className="text-sm font-medium text-charcoal">{d.label}</span>
+            <input aria-label={`${d.label} opens`} type="time" className="input" value={v[d.key].opens} onChange={(e) => set(d.key, "opens", e.target.value)} />
+            <input aria-label={`${d.label} closes`} type="time" className="input" value={v[d.key].closes} onChange={(e) => set(d.key, "closes", e.target.value)} />
+          </div>
+        ))}
+        <div className="flex flex-wrap gap-2 pt-1">
+          <button
+            type="button"
+            className="btn-ghost px-3 py-1.5 text-sm"
+            disabled={!v.mon.opens || !v.mon.closes}
+            onClick={() => {
+              setV((x) => Object.fromEntries(HOURS_DAYS.map((d) => [d.key, { ...x.mon }])) as HoursValue);
+              setFeedback(null);
+            }}
+          >
+            Copy Monday to every day
+          </button>
+          {anySet && (
+            <button
+              type="button"
+              className="btn-ghost px-3 py-1.5 text-sm"
+              onClick={() => {
+                setV(Object.fromEntries(HOURS_DAYS.map((d) => [d.key, { opens: "", closes: "" }])) as HoursValue);
+                setFeedback(null);
+              }}
+            >
+              Clear all
+            </button>
+          )}
         </div>
       </div>
       <SaveRow dirty={dirty} pending={pending} feedback={feedback} onDiscard={() => { setV(saved); setFeedback(null); }} />

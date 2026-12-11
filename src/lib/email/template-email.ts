@@ -49,7 +49,17 @@ function escapeHtml(value: string): string {
 // only the two files and duplicating a handful of style strings is simpler
 // than introducing a shared constants module for just this.
 const WRAP = "font-family: Arial, Helvetica, sans-serif; color: #18181B; max-width: 480px; margin: 0 auto;";
-const HEADING = "font-size: 20px; font-weight: bold; margin: 0 0 14px;";
+const LOGO = "display: block; border: 0; outline: none; text-decoration: none; width: 200px; height: auto; margin: 0 0 18px;";
+
+// The Beach Kids logo at the top of family emails. Email clients need a full
+// web address for images, so it's served from Earlydesk's own public folder
+// (public/brand). If a client blocks images, the alt text shows instead.
+const LOGO_PATH = "/brand/beach-kids-logo-email.png";
+export function emailLogoUrl(): string {
+  const configured = process.env.NEXT_PUBLIC_SITE_URL?.trim().replace(/\/+$/, "");
+  const base = configured && /^https:\/\//.test(configured) ? configured : "https://earlydesk.nz";
+  return `${base}${LOGO_PATH}`;
+}
 const SECTION = "font-size: 14px; line-height: 1.6; margin: 0 0 14px;";
 
 /** A final, human-edited plain-text body (blank line = new paragraph, a
@@ -65,5 +75,6 @@ export function renderPlainTextEmailBody(bodyText: string): string {
     .map((p) => `<p style="${SECTION}">${escapeHtml(p).replace(/\n/g, "<br/>")}</p>`)
     .join("");
 
-  return `<div style="${WRAP}"><p style="${HEADING}">Beach Kids</p>${paragraphs}</div>`;
+  const logo = `<img src="${emailLogoUrl()}" alt="Beach Kids Waihi" width="200" height="133" style="${LOGO}" />`;
+  return `<div style="${WRAP}">${logo}${paragraphs}</div>`;
 }

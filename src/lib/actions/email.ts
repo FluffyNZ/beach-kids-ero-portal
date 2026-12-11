@@ -17,7 +17,7 @@ import {
   getEmailMessageById,
   type EmailChildSearchResult,
 } from "@/lib/data/email";
-import type { EmailAttachment, EmailReminderKind, EmailMessage, EmailRecipientOption, EnquiryReportedSource } from "@/lib/types";
+import type { EmailAttachment, EmailReminderKind, EmailMessage, EmailRecipientOption, EmailTemplateCategory, EnquiryReportedSource } from "@/lib/types";
 
 const ATTACHMENTS_BUCKET = "email-attachments";
 
@@ -588,10 +588,12 @@ export async function deleteFamilyContact(id: string): Promise<UpdateDraftResult
 
 export async function updateEmailTemplate(
   key: string,
-  fields: { label?: string; subject?: string; body?: string }
+  fields: { label?: string; subject?: string; body?: string; category?: EmailTemplateCategory }
 ): Promise<UpdateDraftResult> {
+  if (fields.label !== undefined && !fields.label.trim()) return { success: false, error: "Give the template a name." };
   if (fields.subject !== undefined && !fields.subject.trim()) return { success: false, error: "Subject can't be blank." };
   if (fields.body !== undefined && !fields.body.trim()) return { success: false, error: "Message can't be blank." };
+  if (fields.category !== undefined && !TEMPLATE_CATEGORIES.includes(fields.category)) return { success: false, error: "Choose a group for the template." };
 
   const supabase = createClient();
   const userId = await currentUserId();
@@ -602,5 +604,71 @@ export async function updateEmailTemplate(
 
   revalidatePath("/email");
   revalidatePath("/email/templates");
+  return { success: true };
+}
+
+
+// ---------------------------------------------------------------------------
+// Your own templates. Built-in templates (welcome, birthdays, reminders …)
+// can be edited but not removed, because other parts of Earlydesk start
+// emails from them by key. Templates you make get a "custom_" key and can
+// be removed; removing only hides them, so past emails still show which
+// template they came from.
+// ---------------------------------------------------------------------------
+
+const TEMPLATE_CATEGORIES: EmailTemplateCategory[] = ["enrolment", "everyday", "fees", "events"];
+
+export type CreateTemplateResult = { success: true; key: string } | { success: false; error: string };
+
+export async function createEmailTemplate(input: { label: string; subject: string; body: string; category: EmailTemplateCategory }): Promise<CreateTemplateResult> {
+  const label = input.label.trim();
+  const subject = input.subject.trim();
+  const body = input.body.replace(/\s+$/, "");
+  if (!label) return { success: false, error: "Give the template a name." };
+  if (!subject) return { success: false, error: "Subject can't be blank." };
+  if (!body.trim()) return { success: false, error: "Message can't be blank." };
+  if (!TEMPLATE_CATEGORIES.includes(input.category)) return { success: false, error: "Choose a group for the template." };
+
+  const supabase = createClient();
+  const userId = await currentUserId();
+  if (!userId) return { success: false, error: "Please sign in again." };
+  const { data: existing } = await supabase.from("email_templates").select("label, sort_order, is_active");
+  const rows = (existing ?? []) as Array<{ label: string; sort_order: number; is_active: boolean }>;
+  if (rows.some((t) => t.is_active && t.label.trim().toLowerCase() === label.toLowerCase())) {
+    return { success: false, error: `There's already a template called "${label}". Choose another name.` };
+  }
+  const key = `custom_${randomUUID().replace(/-/g, "").slice(0, 10)}`;
+  const sortOrder = rows.reduce((m, t) => Math.max(m, t.sort_order ?? 0), 0) + 1;
+  const { error } = await (supabase.from("email_templates") as any).insert({
+    key,
+    label,
+    category: input.category,
+    icon: "mail",
+    subject,
+    body,
+    is_active: true,
+    sort_order: sortOrder,
+    updated_by: userId,
+  });
+  if (error) return { success: false, error: `Couldn't save the template: ${error.message}` };
+  revalidatePath("/email");
+  revalidatePath("/email/templates");
+  revalidatePath("/email/compose");
+  return { success: true, key };
+}
+
+export async function removeEmailTemplate(key: string): Promise<UpdateDraftResult> {
+  if (!key.startsWith("custom_")) return { success: false, error: "Built-in templates can't be removed. You can edit their wording instead." };
+  const supabase = createClient();
+  const userId = await currentUserId();
+  const { data, error } = await (supabase.from("email_templates") as any)
+    .update({ is_active: false, updated_by: userId })
+    .eq("key", key)
+    .select("key");
+  if (error) return { success: false, error: `Couldn't remove the template: ${error.message}` };
+  if (!data || data.length === 0) return { success: false, error: "That template no longer exists." };
+  revalidatePath("/email");
+  revalidatePath("/email/templates");
+  revalidatePath("/email/compose");
   return { success: true };
 }

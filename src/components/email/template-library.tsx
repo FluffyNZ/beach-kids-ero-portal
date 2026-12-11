@@ -5,10 +5,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Drawer } from "@/components/ui/drawer";
 import { EmptyState } from "@/components/ui/empty-state";
-import { updateEmailTemplate } from "@/lib/actions/email";
+import { createEmailTemplate, removeEmailTemplate, updateEmailTemplate } from "@/lib/actions/email";
 import { TEMPLATE_GROUPS, TOKEN_INFO, splitTokens, templateDescription, tokenLabel, tokensIn } from "@/lib/email-format";
 import { fmtDateTime } from "@/lib/finance-format";
-import type { EmailTemplate } from "@/lib/types";
+import type { EmailTemplate, EmailTemplateCategory } from "@/lib/types";
 
 function Highlighted({ text }: { text: string }) {
   return (
@@ -26,12 +26,38 @@ function Highlighted({ text }: { text: string }) {
   );
 }
 
-function TemplateEditor({ template, onDone }: { template: EmailTemplate; onDone: () => void }) {
+export const isCustomTemplate = (key: string) => key.startsWith("custom_");
+
+/** Adds a personalisation field at the end of a message. */
+function FieldPicker({ onPick }: { onPick: (token: string) => void }) {
+  return (
+    <select
+      aria-label="Add a personalisation field"
+      className="input w-auto py-1.5 text-sm"
+      value=""
+      onChange={(e) => {
+        if (e.target.value) onPick(e.target.value);
+      }}
+    >
+      <option value="">+ Add a field…</option>
+      {Object.entries(TOKEN_INFO).map(([k, v]) => (
+        <option key={k} value={k}>
+          {v.label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** Edit a template, or make a new one (template = null). */
+function TemplateEditor({ template, onDone, onCreated }: { template: EmailTemplate | null; onDone: () => void; onCreated?: (key: string) => void }) {
   const router = useRouter();
   const busy = useRef(false);
-  const [label, setLabel] = useState(template.label);
-  const [subject, setSubject] = useState(template.subject);
-  const [body, setBody] = useState(template.body);
+  const bodyRef = useRef<HTMLTextAreaElement>(null);
+  const [label, setLabel] = useState(template?.label ?? "");
+  const [category, setCategory] = useState<EmailTemplateCategory>(template?.category ?? "everyday");
+  const [subject, setSubject] = useState(template?.subject ?? "");
+  const [body, setBody] = useState(template?.body ?? "Kia ora {{parent_name}},\n\n\n\nNgā mihi nui,\nBeach Kids");
   const [state, setState] = useState<{ saving: boolean; error: string | null }>({ saving: false, error: null });
   const unknown = tokensIn(subject, body).filter((t) => !TOKEN_INFO[t]);
 
@@ -39,7 +65,9 @@ function TemplateEditor({ template, onDone }: { template: EmailTemplate; onDone:
     if (busy.current) return;
     busy.current = true;
     setState({ saving: true, error: null });
-    const res = await updateEmailTemplate(template.key, { label, subject, body });
+    const res = template
+      ? { ...(await updateEmailTemplate(template.key, { label, subject, body, category })), key: template.key }
+      : await createEmailTemplate({ label, subject, body, category });
     busy.current = false;
     if (!res.success) {
       setState({ saving: false, error: res.error });
@@ -47,16 +75,29 @@ function TemplateEditor({ template, onDone }: { template: EmailTemplate; onDone:
     }
     setState({ saving: false, error: null });
     router.refresh();
-    onDone();
+    if (template) onDone();
+    else onCreated?.(res.key);
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-4" data-template-editor>
       <div>
         <label htmlFor="tpl-name" className="mb-1.5 block text-sm font-medium text-charcoal">
           Name
         </label>
-        <input id="tpl-name" className="input" value={label} onChange={(e) => setLabel(e.target.value)} />
+        <input id="tpl-name" className="input" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="e.g. Sunhat reminder" />
+      </div>
+      <div>
+        <label htmlFor="tpl-group" className="mb-1.5 block text-sm font-medium text-charcoal">
+          Group
+        </label>
+        <select id="tpl-group" className="input" value={category} onChange={(e) => setCategory(e.target.value as EmailTemplateCategory)}>
+          {TEMPLATE_GROUPS.map((g) => (
+            <option key={g.key} value={g.key}>
+              {g.label}
+            </option>
+          ))}
+        </select>
       </div>
       <div>
         <label htmlFor="tpl-subject" className="mb-1.5 block text-sm font-medium text-charcoal">
@@ -65,12 +106,28 @@ function TemplateEditor({ template, onDone }: { template: EmailTemplate; onDone:
         <input id="tpl-subject" className="input" value={subject} onChange={(e) => setSubject(e.target.value)} />
       </div>
       <div>
-        <label htmlFor="tpl-body" className="mb-1.5 block text-sm font-medium text-charcoal">
-          Message
-        </label>
-        <textarea id="tpl-body" className="input min-h-[16rem] leading-relaxed" value={body} onChange={(e) => setBody(e.target.value)} />
+        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+          <label htmlFor="tpl-body" className="block text-sm font-medium text-charcoal">
+            Message
+          </label>
+          <FieldPicker
+            onPick={(t) => {
+              // Put the field where the cursor is (or at the end).
+              const el = bodyRef.current;
+              const at = el ? el.selectionStart : body.length;
+              const end = el ? el.selectionEnd : body.length;
+              const token = `{{${t}}}`;
+              setBody(body.slice(0, at) + token + body.slice(end));
+              requestAnimationFrame(() => {
+                el?.focus();
+                el?.setSelectionRange(at + token.length, at + token.length);
+              });
+            }}
+          />
+        </div>
+        <textarea ref={bodyRef} id="tpl-body" className="input min-h-[16rem] leading-relaxed" value={body} onChange={(e) => setBody(e.target.value)} />
         <p className="mt-1 text-xs text-charcoal/70">
-          Fields in {"{{double braces}}"} are filled in for each recipient — keep them exactly as written. Changes apply to new emails only.
+          Fields in {"{{double braces}}"} are filled in for each recipient — keep them exactly as written.{template ? " Changes apply to new emails only." : ""}
         </p>
       </div>
       {unknown.length > 0 && (
@@ -87,8 +144,8 @@ function TemplateEditor({ template, onDone }: { template: EmailTemplate; onDone:
         <button type="button" className="btn-secondary" disabled={state.saving} onClick={onDone}>
           Cancel
         </button>
-        <button type="button" className="btn-primary" disabled={state.saving} onClick={save}>
-          {state.saving ? "Saving…" : "Save template"}
+        <button type="button" className="btn-primary" disabled={state.saving} onClick={save} data-save-template>
+          {state.saving ? "Saving…" : template ? "Save template" : "Create template"}
         </button>
       </div>
     </div>
@@ -99,8 +156,12 @@ function TemplateEditor({ template, onDone }: { template: EmailTemplate; onDone:
  * an email from it. */
 export function TemplateLibrary({ templates, childId }: { templates: EmailTemplate[]; childId?: string }) {
   const [query, setQuery] = useState("");
+  const router = useRouter();
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [removing, setRemoving] = useState<{ busy: boolean; error: string | null } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const q = query.trim().toLowerCase();
   const visible = useMemo(
     () =>
@@ -113,17 +174,46 @@ export function TemplateLibrary({ templates, childId }: { templates: EmailTempla
   const close = useCallback(() => {
     setOpenKey(null);
     setEditing(false);
+    setCreating(false);
+    setRemoving(null);
   }, []);
+  async function remove(key: string, label: string) {
+    setRemoving({ busy: true, error: null });
+    const res = await removeEmailTemplate(key);
+    if (!res.success) return setRemoving({ busy: false, error: res.error });
+    setNotice(`Removed "${label}". Emails already written from it aren't affected.`);
+    close();
+    router.refresh();
+  }
   const composeHref = (key: string) => `/email/compose?template=${key}${childId ? `&childId=${childId}` : ""}`;
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="max-w-sm">
-        <label htmlFor="template-search" className="sr-only">
-          Search templates
-        </label>
-        <input id="template-search" type="search" className="input" placeholder="Search templates" value={query} onChange={(e) => setQuery(e.target.value)} />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="w-full max-w-sm">
+          <label htmlFor="template-search" className="sr-only">
+            Search templates
+          </label>
+          <input id="template-search" type="search" className="input" placeholder="Search templates" value={query} onChange={(e) => setQuery(e.target.value)} />
+        </div>
+        <button
+          type="button"
+          className="btn-primary"
+          onClick={() => {
+            setOpenKey(null);
+            setNotice(null);
+            setCreating(true);
+          }}
+          data-new-template
+        >
+          New template
+        </button>
       </div>
+      {notice && (
+        <p role="status" className="rounded-xl border border-status-ready/30 bg-status-readyBg px-4 py-3 text-sm text-charcoal" data-template-notice>
+          {notice}
+        </p>
+      )}
 
       {visible.length === 0 && <EmptyState title="No templates match" description="Try another word, or start a blank email." />}
 
@@ -143,7 +233,10 @@ export function TemplateLibrary({ templates, childId }: { templates: EmailTempla
                 const fields = tokensIn(t.subject, t.body);
                 return (
                   <li key={t.key} className="flex flex-col gap-2 rounded-2xl border border-charcoal/10 bg-white p-4">
-                    <h3 className="text-sm font-semibold text-charcoal">{t.label}</h3>
+                    <h3 className="flex flex-wrap items-center gap-2 text-sm font-semibold text-charcoal" data-template-card={t.label}>
+                      {t.label}
+                      {isCustomTemplate(t.key) && <span className="rounded-md bg-lilac-100 px-1.5 py-0.5 text-[11px] font-medium text-lilac-700">Your template</span>}
+                    </h3>
                     <p className="text-sm text-charcoal/70">{templateDescription(t.key, t.body)}</p>
                     {fields.length > 0 && (
                       <p className="text-xs text-charcoal/70">
@@ -167,6 +260,20 @@ export function TemplateLibrary({ templates, childId }: { templates: EmailTempla
         );
       })}
 
+      <Drawer open={creating} onRequestClose={close} title="New template" description="Write it once, then use it whenever you start an email.">
+        {creating && (
+          <TemplateEditor
+            template={null}
+            onDone={close}
+            onCreated={(key) => {
+              setCreating(false);
+              setNotice("Template created. It's now in this list and in Compose under “Start from”.");
+              setOpenKey(key);
+            }}
+          />
+        )}
+      </Drawer>
+
       <Drawer
         open={open !== null}
         onRequestClose={close}
@@ -175,9 +282,27 @@ export function TemplateLibrary({ templates, childId }: { templates: EmailTempla
         footer={
           open && !editing ? (
             <div className="flex flex-wrap justify-between gap-2">
-              <button type="button" className="btn-secondary" onClick={() => setEditing(true)}>
-                Edit template
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className="btn-secondary" onClick={() => setEditing(true)}>
+                  Edit template
+                </button>
+                {isCustomTemplate(open.key) &&
+                  (removing && !removing.error ? (
+                    <span className="flex items-center gap-2 text-sm text-charcoal">
+                      Remove this template?
+                      <button type="button" className="btn-danger px-3 py-1.5" disabled={removing.busy} onClick={() => void remove(open.key, open.label)} data-confirm-remove>
+                        {removing.busy ? "Removing…" : "Remove"}
+                      </button>
+                      <button type="button" className="btn-ghost px-3 py-1.5" onClick={() => setRemoving(null)}>
+                        Keep
+                      </button>
+                    </span>
+                  ) : (
+                    <button type="button" className="btn-ghost text-status-action hover:bg-status-actionBg" onClick={() => setRemoving({ busy: false, error: null })} data-remove-template>
+                      Remove
+                    </button>
+                  ))}
+              </div>
               <Link href={composeHref(open.key)} className="btn-primary">
                 Use template
               </Link>
@@ -190,6 +315,11 @@ export function TemplateLibrary({ templates, childId }: { templates: EmailTempla
             <TemplateEditor key={open.key} template={open} onDone={() => setEditing(false)} />
           ) : (
             <div className="flex flex-col gap-4">
+              {removing?.error && (
+                <p role="alert" className="rounded-xl border border-status-action/40 bg-status-actionBg px-3 py-2 text-sm text-charcoal">
+                  {removing.error}
+                </p>
+              )}
               <p className="text-sm text-charcoal/70">Highlighted words are filled in for each recipient.</p>
               <article className="rounded-xl border border-charcoal/15 bg-canvas p-4">
                 <p className="text-base font-semibold text-charcoal">
