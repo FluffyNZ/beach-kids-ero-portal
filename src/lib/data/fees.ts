@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { getChildrenList } from "@/lib/data/children";
 import { calculateFee } from "@/lib/fees/agreement";
 import { loadFeeInputs } from "@/lib/data/fee-agreements";
+import { startsByWeekEnd } from "@/lib/attending";
 import type {
   ChildWeeklyFee,
   WeekdayHours,
@@ -52,7 +53,9 @@ export async function getWeeklyFeesSummary(weekStartDate: string, client?: FeesR
  * family rollup doesn't load and calculate everything a second time). */
 async function weeklyFees(weekStartDate: string, client?: FeesReadClient) {
   // Fees never show photos, so photo links aren't signed (one less round trip).
-  const children = await getChildrenList({ status: "active", photos: false }, client);
+  // A child who starts after this week isn't in this week's fees at all;
+  // one who starts during it is charged from their start date.
+  const children = (await getChildrenList({ status: "active", photos: false }, client)).filter((c) => startsByWeekEnd(c.start_date, weekStartDate));
   const inputs = await loadFeeInputs(children, weekStartDate, client);
 
   const fees: ChildWeeklyFee[] = children.map((child) => {

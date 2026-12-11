@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { getRosterRooms } from "@/lib/data/roster";
 import { classifyAgeGroup } from "@/lib/age";
 import { addDays } from "@/lib/utils";
+import { hasStarted } from "@/lib/attending";
 import type { CentreDay } from "@/lib/centre-days";
 import { buildRoll, RATIO_SNAPSHOT_TIMES, timeToMinutes, type BookedChild, type RoomDayRoll } from "@/lib/expected-roll";
 
@@ -45,7 +46,7 @@ type ScheduleRow = { child_id: string; start: string | null; end: string | null 
  * holidays) to count a real date: closed and statutory-holiday days are 0,
  * reduced-hours days count bookings that overlap the open hours. Without
  * one it's a normal week. Sick days and casual bookings aren't tracked. */
-export async function getWeekdayRoomRoll(weekday: Weekday, asOfDate: Date = new Date(), centreDay?: CentreDay): Promise<RoomDayRoll[]> {
+export async function getWeekdayRoomRoll(weekday: Weekday, asOfDate: Date = new Date(), centreDay?: CentreDay, date?: string): Promise<RoomDayRoll[]> {
   const supabase = createClient();
   const startCol = `${weekday}_start`;
   const endCol = `${weekday}_end`;
@@ -53,7 +54,7 @@ export async function getWeekdayRoomRoll(weekday: Weekday, asOfDate: Date = new 
   const [{ data: childRows }, { data: scheduleRows }, rooms] = await Promise.all([
     supabase
       .from("children")
-      .select("id, full_name, room_id, age_years, age_months, age_as_of, date_of_birth")
+      .select("id, full_name, room_id, age_years, age_months, age_as_of, date_of_birth, start_date")
       .eq("status", "active"),
     supabase.from("child_enrolled_schedule").select(`child_id, ${startCol}, ${endCol}`),
     getRosterRooms(),
@@ -67,6 +68,8 @@ export async function getWeekdayRoomRoll(weekday: Weekday, asOfDate: Date = new 
   const enrichedByRoom = new Map<string | null, BookedChild[]>();
 
   for (const c of (childRows ?? []) as ChildRow[]) {
+    // On a real date, a child who hasn't started yet isn't expected.
+    if (date && !hasStarted((c as ChildRow & { start_date?: string | null }).start_date, date)) continue;
     const sched = scheduleByChild.get(c.id);
     const startMin = timeToMinutes(sched?.start);
     const endMin = timeToMinutes(sched?.end);
@@ -146,7 +149,11 @@ export async function getWeekRoomRatioSummary(week?: {
 }> {
   const weekdayKeys = WEEKDAYS.map((w) => w.key);
   const [rollsByWeekday, rooms] = await Promise.all([
-    Promise.all(weekdayKeys.map((wd, i) => getWeekdayRoomRoll(wd, new Date(), week ? week.centreDays[addDays(week.weekStartDate, i)] : undefined))),
+    Promise.all(
+      weekdayKeys.map((wd, i) =>
+        week ? getWeekdayRoomRoll(wd, new Date(), week.centreDays[addDays(week.weekStartDate, i)], addDays(week.weekStartDate, i)) : getWeekdayRoomRoll(wd)
+      )
+    ),
     getRosterRooms(),
   ]);
 

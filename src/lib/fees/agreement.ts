@@ -20,6 +20,8 @@
 
 import { openIntervals, openSessionHours, type CentreWeek } from "@/lib/centre-days";
 import type { FeeSettings, WeekdayHours } from "@/lib/types";
+import { hasStarted, notStartedNote } from "@/lib/attending";
+import { addDays } from "@/lib/utils";
 
 export const DAYS = ["mon", "tue", "wed", "thu", "fri"] as const;
 export type Day = (typeof DAYS)[number];
@@ -89,6 +91,8 @@ export type FeeContext = {
   /** When the child turns 3, if known. */
   turnsThreeOn: string | null;
   waiver: FeeWaiver | null;
+  /** The child's start date, if recorded: booked days before it aren't charged. */
+  startsOn?: string | null;
 };
 
 /** Where this week's 20 Hours ECE figures come from. */
@@ -381,13 +385,19 @@ export function calculateFee(agreement: FeeAgreement | null, booking: BookingVer
   if (!booking) problems.push("No booked sessions are recorded.");
   else if (booking.tbc) problems.push("Booked times are marked “to be confirmed”.");
 
-  const days: DayLine[] = DAYS.map((d) => {
+  const days: DayLine[] = DAYS.map((d, i) => {
     const bookedStart = hhmm(booking?.times[d].start);
     const bookedEnd = hhmm(booking?.times[d].end);
     const bookedHours = hoursOf(bookedStart, bookedEnd);
     let counted = bookedHours;
     let note: string | null = null;
-    if (actual) {
+    // Before the child's start date nothing is booked, so nothing is charged
+    // (unless attendance was actually confirmed for that day).
+    const notStarted = week && !actual && Boolean(ctx.startsOn) && !hasStarted(ctx.startsOn, addDays(ctx.weekStart, i));
+    if (notStarted) {
+      counted = 0;
+      if (bookedHours > 0) note = notStartedNote(ctx.startsOn!);
+    } else if (actual) {
       counted = Number(actual[`${d}_hours` as keyof WeekdayHours]) || 0;
       if (Math.abs(counted - bookedHours) > 0.001) note = `Confirmed attendance: ${fmtHours(counted)}`;
     } else if (week && centre[d]) {
@@ -405,6 +415,7 @@ export function calculateFee(agreement: FeeAgreement | null, booking: BookingVer
     } else if (suggested && suggested[d]) {
       funded = Math.min(suggested[d], counted);
     }
+    if (notStarted) funded = 0;
     funded = r2h(funded);
     return {
       day: d,

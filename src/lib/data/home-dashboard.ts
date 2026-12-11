@@ -141,7 +141,7 @@ export async function getTodayOverview(): Promise<TodayOverview> {
     getRosterWeekByStartDate(weekStart),
     getCalendarMonth(today.slice(0, 7)),
     weekdayKey
-      ? todayStatusP.then((ds) => getWeekdayRoomRoll(weekdayKey, new Date(`${today}T12:00:00Z`), ds?.centreDays[today]))
+      ? todayStatusP.then((ds) => getWeekdayRoomRoll(weekdayKey, new Date(`${today}T12:00:00Z`), ds?.centreDays[today], today))
       : Promise.resolve([] as Awaited<ReturnType<typeof getWeekdayRoomRoll>>),
     getThisWeeksHazardCheckStatus(weekStart, today).catch(() => [] as RoomWeekStatus[]),
     supabase.from("staff").select("id, full_name"),

@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { getChildrenList } from "@/lib/data/children";
 import { scheduleToWeekdayHours } from "@/lib/fees";
 import { getCentreDays } from "@/lib/data/centre-days";
+import { notStartedWeek } from "@/lib/attending";
 import { centreWeek, type CentreWeek } from "@/lib/centre-days";
 import { addDays } from "@/lib/utils";
 import { sessionsToCheck, type BookingDay } from "@/lib/booking-times";
@@ -62,7 +63,8 @@ export async function getWeeklyHoursExtras(weekStartDate: string): Promise<Weekl
       roomId: c.room_id,
       // Booked hours less any time the centre is closed, so "confirm as
       // shown" never adds a closed day back in.
-      booked: s ? scheduleToWeekdayHours(s, closed) : null,
+      // …and before the child's start date, when they aren't booked at all yet.
+      booked: s ? scheduleToWeekdayHours(s, { ...closed, ...notStartedWeek(c.start_date, weekStartDate) }) : null,
       closedOut: s
         ? (() => {
             const raw = scheduleToWeekdayHours(s);

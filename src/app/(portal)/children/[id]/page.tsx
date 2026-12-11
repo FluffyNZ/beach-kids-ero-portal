@@ -383,6 +383,10 @@ export default async function ChildDetailPage({
         photoUrl={child.photo_url}
         rooms={rooms}
         billPayerOptions={billPayerOptions}
+        contactOptions={(record?.contacts ?? [])
+          .filter((c) => !c.forbidden_access)
+          .sort((a, b) => Number(b.is_parent_guardian) - Number(a.is_parent_guardian))
+          .map((c) => ({ id: c.id, name: c.full_name, relationship: c.relationship, hasEmail: Boolean(c.email), isParent: c.is_parent_guardian }))}
         onSave={updateChildDetails.bind(null, child.id)}
         nsn={nsn.access === "full" ? { value: nsn.nsn } : null}
         values={{

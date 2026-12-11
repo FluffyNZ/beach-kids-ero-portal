@@ -70,7 +70,7 @@ export async function getTodaySummary(): Promise<TodaySummary> {
 
   const [rooms, roll, { data: shiftRows }] = await Promise.all([
     getRosterRooms(),
-    weekdayKey ? getWeekdayRoomRoll(weekdayKey, now) : Promise.resolve(NO_ROLL),
+    weekdayKey ? getWeekdayRoomRoll(weekdayKey, now, undefined, todayStr) : Promise.resolve(NO_ROLL),
     supabase.from("roster_shifts").select("staff_id, room_id").eq("shift_date", todayStr),
   ]);
 
@@ -119,7 +119,7 @@ export async function getRoomsToday(): Promise<RoomToday[]> {
 
   const [rooms, roll, { data: shiftRows }] = await Promise.all([
     getRosterRooms(),
-    weekdayKey ? getWeekdayRoomRoll(weekdayKey, now) : Promise.resolve(NO_ROLL),
+    weekdayKey ? getWeekdayRoomRoll(weekdayKey, now, undefined, todayStr) : Promise.resolve(NO_ROLL),
     supabase.from("roster_shifts").select("staff_id, room_id").eq("shift_date", todayStr),
   ]);
 

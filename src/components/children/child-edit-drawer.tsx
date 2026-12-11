@@ -23,11 +23,15 @@ type DetailFields = {
   room_id?: string | null;
   room_notes?: string | null;
   bill_payer_name?: string | null;
+  bill_payer_contact_id?: string | null;
   bill_payer_unlisted_note?: string | null;
   notes?: string | null;
   start_date?: string | null;
   leaving_date?: string | null;
 };
+
+/** One of the child's contacts, offered as bill payer. */
+export type BillPayerContactOption = { id: string; name: string; relationship: string | null; hasEmail: boolean; isParent: boolean };
 
 export type ChildEditValues = {
   fullName: string;
@@ -58,6 +62,8 @@ type FormState = {
   roomId: string;
   roomNotes: string;
   billPayerName: string;
+  /** Set when the bill payer was picked from the child's contacts. */
+  billPayerContactId: string;
   billPayerUnlistedNote: string;
   notes: string;
   startDate: string;
@@ -77,6 +83,7 @@ function toForm(v: ChildEditValues, nsn: string | null): FormState {
     roomId: v.roomId ?? "",
     roomNotes: v.roomNotes ?? "",
     billPayerName: v.billPayerName ?? "",
+    billPayerContactId: "",
     billPayerUnlistedNote: v.billPayerUnlistedNote ?? "",
     notes: v.notes ?? "",
     startDate: v.startDate ?? "",
@@ -113,9 +120,12 @@ export function ChildEditDrawer({
   values,
   rooms,
   billPayerOptions,
+  contactOptions = [],
   onSave,
   nsn = null,
 }: {
+  /** The child's contacts (parents and guardians first) to pick a bill payer from. */
+  contactOptions?: BillPayerContactOption[];
   /** Only for staff who manage enrolments: the child's NSN to edit. */
   nsn?: { value: string | null } | null;
   childId: string;
@@ -207,6 +217,7 @@ export function ChildEditDrawer({
       // Same as before: the bill payer name is always sent — a matching
       // name links to that bill payer, a new one creates one, blank unlinks.
       bill_payer_name: form.billPayerName,
+      bill_payer_contact_id: form.billPayerContactId || null,
       bill_payer_unlisted_note: form.billPayerUnlistedNote.trim() || null,
       notes: form.notes.trim() || null,
       start_date: form.startDate || null,
@@ -492,24 +503,53 @@ export function ChildEditDrawer({
               />
             </div>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
+              <div className="sm:col-span-2">
                 <label className={fieldLabel} htmlFor="edit-bill-payer">
                   Bill payer
                 </label>
+                {contactOptions.length > 0 && (
+                  <div className="mb-2" role="group" aria-label={`Choose the bill payer from ${childName}'s contacts`} data-bill-payer-contacts>
+                    <p className="mb-1 text-xs text-charcoal/70">From {childName}&apos;s contacts</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {contactOptions.map((c) => {
+                        const on = form.billPayerContactId === c.id || (!form.billPayerContactId && form.billPayerName.trim() === c.name.trim());
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            aria-pressed={on}
+                            className={`rounded-full border px-3 py-1 text-xs font-medium ${on ? "border-charcoal bg-charcoal text-white" : "border-charcoal/20 text-charcoal hover:border-charcoal/40"}`}
+                            onClick={() => setForm((f) => ({ ...f, billPayerName: c.name, billPayerContactId: c.id }))}
+                            data-bill-payer-contact={c.name}
+                          >
+                            {c.name}
+                            {c.relationship ? ` (${c.relationship})` : ""}
+                            {c.hasEmail ? "" : " · no email"}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
                 <input
                   id="edit-bill-payer"
                   className="input"
                   list="edit-bill-payer-options"
                   autoComplete="off"
                   value={form.billPayerName}
-                  onChange={(e) => set("billPayerName", e.target.value)}
+                  onChange={(e) => setForm((f) => ({ ...f, billPayerName: e.target.value, billPayerContactId: "" }))}
+                  placeholder={contactOptions.length ? "Or someone else (e.g. a grandparent)" : undefined}
                 />
                 <datalist id="edit-bill-payer-options">
                   {billPayerOptions.map((b) => (
                     <option key={b.id} value={b.full_name} />
                   ))}
                 </datalist>
-                <p className={hint}>An existing name links to that bill payer; a new name creates one.</p>
+                <p className={hint}>
+                  {contactOptions.length
+                    ? "Choosing a contact copies their email and phone to the family account. Paying fees doesn't let someone collect the child."
+                    : "An existing name links to that bill payer; a new name creates one."}
+                </p>
               </div>
               <div>
                 <label className={fieldLabel} htmlFor="edit-bill-payer-note">

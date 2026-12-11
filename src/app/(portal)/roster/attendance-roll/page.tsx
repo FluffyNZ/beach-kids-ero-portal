@@ -36,7 +36,7 @@ export default async function AttendanceRollPage({
   const allRooms = (await getRosterRooms()).filter((r) => HOME_ROOM_NAMES.includes(r.name));
   const requestedRoomId = searchParams.room && allRooms.some((r) => r.id === searchParams.room) ? searchParams.room : "";
 
-  const [rooms, toCheck] = await Promise.all([getAttendanceRoll(requestedRoomId || undefined), getBookingTimesToCheck(requestedRoomId || null)]);
+  const [rooms, toCheck] = await Promise.all([getAttendanceRoll(requestedRoomId || undefined, weekStartDate), getBookingTimesToCheck(requestedRoomId || null)]);
   const selectedRoomName = requestedRoomId ? allRooms.find((r) => r.id === requestedRoomId)?.name : null;
   const weekLabel = `${fmt(weekStartDate)} – ${fmt(addDays(weekStartDate, 4))}`;
   const attendanceHref = `/children/hours?week=${weekStartDate}${requestedRoomId ? `&room=${requestedRoomId}` : ""}`;

@@ -26,6 +26,8 @@ type Client = ReturnType<typeof createClient>;
 
 export type FeeChildInfo = {
   id: string;
+  /** Booked days before this aren't charged. */
+  start_date?: string | null;
   date_of_birth: string | null;
   age_years: number | null;
   age_months: number | null;
@@ -164,6 +166,7 @@ export async function loadFeeInputs(children: FeeChildInfo[], weekStart: string,
         ageMonthsAtWeek: age.months,
         turnsThreeOn: age.turnsThreeOn,
         waiver: waiverBy.get(c.id) ?? null,
+        startsOn: c.start_date ?? null,
       },
     });
   }
@@ -313,7 +316,9 @@ export type EceReview = {
 export async function getEceReview(weekStart: string): Promise<EceReview> {
   const supabase = createClient();
   const { getChildrenList } = await import("@/lib/data/children");
-  const kids = await getChildrenList({ status: "active" });
+  // Children who start after this week aren't part of it.
+  const { startsByWeekEnd } = await import("@/lib/attending");
+  const kids = (await getChildrenList({ status: "active" })).filter((k) => startsByWeekEnd(k.start_date, weekStart));
   const inputs = await loadFeeInputs(kids, weekStart);
   const children: EceReviewChild[] = [];
   for (const k of kids) {

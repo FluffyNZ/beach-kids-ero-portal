@@ -5,6 +5,8 @@ import { getChildrenList } from "@/lib/data/children";
 import { getRosterRooms } from "@/lib/data/roster";
 import { HOME_ROOM_NAMES } from "@/lib/data/home";
 import { WEEKDAYS, type Weekday } from "@/lib/constants";
+import { hasStarted, startsByWeekEnd } from "@/lib/attending";
+import { addDays, formatShortDate } from "@/lib/utils";
 
 // Re-exported under this module's existing names so every caller that was
 // already importing AttendanceWeekday/ATTENDANCE_WEEKDAYS from here keeps
@@ -74,10 +76,13 @@ type ScheduleRow = {
  * Tainui) — omit it for every room, which is still the default everywhere
  * this was already used before the room filter existed.
  */
-export async function getAttendanceRoll(roomId?: string): Promise<AttendanceRollRoom[]> {
+export async function getAttendanceRoll(roomId?: string, weekStart?: string): Promise<AttendanceRollRoom[]> {
   const supabase = createClient();
 
-  const [rooms, children] = await Promise.all([getRosterRooms(), getChildrenList({ status: "active" })]);
+  const [rooms, allChildren] = await Promise.all([getRosterRooms(), getChildrenList({ status: "active" })]);
+  // For a given week, children who haven't started by the Friday aren't on
+  // the roll, and a child starting mid-week is booked from their start date.
+  const children = weekStart ? allChildren.filter((c) => startsByWeekEnd(c.start_date, weekStart)) : allChildren;
 
   const childIds = children.map((c) => c.id);
   const { data: scheduleRows } =
@@ -100,10 +105,12 @@ export async function getAttendanceRoll(roomId?: string): Promise<AttendanceRoll
         .filter((c) => c.room_id === room.id)
         .map((c) => {
           const schedule = scheduleByChildId.get(c.id);
+          const startsThisWeek = weekStart && c.start_date && !hasStarted(c.start_date, weekStart) ? c.start_date : null;
           const days = Object.fromEntries(
-            ATTENDANCE_WEEKDAYS.map((d) => [
+            ATTENDANCE_WEEKDAYS.map((d, i) => [
               d.key,
               (() => {
+                if (weekStart && !hasStarted(c.start_date, addDays(weekStart, i))) return { start: null, end: null, toCheck: false };
                 const start = (schedule?.[`${d.key}_start` as keyof ScheduleRow] as string | null | undefined) ?? null;
                 const end = (schedule?.[`${d.key}_end` as keyof ScheduleRow] as string | null | undefined) ?? null;
                 return { start, end, toCheck: sessionProblem(start, end) !== null };
@@ -114,7 +121,7 @@ export async function getAttendanceRoll(roomId?: string): Promise<AttendanceRoll
             id: c.id,
             full_name: c.full_name,
             days,
-            notes: schedule?.notes ?? null,
+            notes: [startsThisWeek ? `Starts ${formatShortDate(startsThisWeek)}` : null, schedule?.notes ?? null].filter(Boolean).join(" · ") || null,
             tbc: schedule?.tbc ?? false,
           };
         });

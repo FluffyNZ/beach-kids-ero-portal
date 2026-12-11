@@ -1,6 +1,6 @@
 import "server-only";
 import { getAttendanceRoll } from "@/lib/data/attendance-roll";
-import { weekdayKeyOfDateString } from "@/lib/utils";
+import { mondayOfDateString, weekdayKeyOfDateString } from "@/lib/utils";
 
 export type SunblockChecklistChild = {
   id: string;
@@ -38,7 +38,8 @@ export type SunblockChecklistRoom = {
  */
 export async function getSunblockChecklist(date: string, roomId?: string): Promise<SunblockChecklistRoom[]> {
   const weekday = weekdayKeyOfDateString(date);
-  const rooms = await getAttendanceRoll(roomId);
+  // That day's children only: anyone not started yet is left off.
+  const rooms = await getAttendanceRoll(roomId, mondayOfDateString(date));
 
   return rooms.map((room) => ({
     id: room.id,

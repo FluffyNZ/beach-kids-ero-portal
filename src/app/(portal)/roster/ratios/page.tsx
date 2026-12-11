@@ -56,7 +56,7 @@ export default async function RosterRatiosPage({
   const closedDay = status ? isClosedKind(status.kind) : false;
   const ratiosHref = (wd: Weekday, week: string) => `/roster/ratios?weekday=${wd}&week=${week}`;
 
-  const rolls = await getWeekdayRoomRoll(weekday, new Date(), dayStatus?.centreDays[date]);
+  const rolls = await getWeekdayRoomRoll(weekday, new Date(), dayStatus?.centreDays[date], date);
 
   const centreTotals = RATIO_SNAPSHOT_TIMES.map((time, i) => {
     const under2 = rolls.reduce((sum, r) => sum + r.snapshots[i].under2, 0);

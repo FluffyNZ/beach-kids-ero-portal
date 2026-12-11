@@ -28,7 +28,11 @@ async function currentUserId(): Promise<string | null> {
  * existing name (e.g. because two children share a parent) links to the
  * same real person instead of creating a duplicate. Returns null for a
  * blank name so "no bill payer yet" stays possible. */
-async function findOrCreateBillPayer(name: string | null | undefined): Promise<string | null> {
+async function findOrCreateBillPayer(
+  name: string | null | undefined,
+  /** Picked from the child's contacts: their email and phone are carried across. */
+  contact: { email: string | null; phone: string | null } | null = null
+): Promise<string | null> {
   const trimmed = (name ?? "").trim();
   if (!trimmed) return null;
 
@@ -37,14 +41,21 @@ async function findOrCreateBillPayer(name: string | null | undefined): Promise<s
 
   const { data: existing } = await supabase
     .from("bill_payers")
-    .select("id")
+    .select("id, email, phone")
     .eq("full_name", trimmed)
     .maybeSingle();
-  if (existing) return existing.id;
+  if (existing) {
+    // Fill in details the account is missing — never overwrite ones it has.
+    const fill: Record<string, string> = {};
+    if (contact?.email && !(existing as any).email) fill.email = contact.email;
+    if (contact?.phone && !(existing as any).phone) fill.phone = contact.phone;
+    if (Object.keys(fill).length) await (supabase.from("bill_payers") as any).update(fill).eq("id", existing.id);
+    return existing.id;
+  }
 
   const { data: created, error } = await supabase
     .from("bill_payers")
-    .insert({ full_name: trimmed, created_by: userId } as any)
+    .insert({ full_name: trimmed, created_by: userId, email: contact?.email ?? null, phone: contact?.phone ?? null } as any)
     .select("id")
     .single<{ id: string }>();
 
@@ -170,19 +181,31 @@ export async function updateChildDetails(
     room_id?: string | null;
     room_notes?: string | null;
     bill_payer_name?: string | null;
+    /** The child's contact chosen as bill payer (their details are copied across). */
+    bill_payer_contact_id?: string | null;
     bill_payer_unlisted_note?: string | null;
     notes?: string | null;
     start_date?: string | null;
     leaving_date?: string | null;
   }
 ) {
-  const { bill_payer_name, ...rest } = fields;
+  const { bill_payer_name, bill_payer_contact_id, ...rest } = fields;
   const supabase = createClient();
 
   const updates: Record<string, unknown> = { ...rest };
 
   if (bill_payer_name !== undefined) {
-    updates.bill_payer_id = await findOrCreateBillPayer(bill_payer_name);
+    let contact: { email: string | null; phone: string | null } | null = null;
+    if (bill_payer_contact_id) {
+      // Only this child's own contact, and only if the name still matches it.
+      const { data: c } = await (supabase.from("child_contacts") as any)
+        .select("full_name, email, phone")
+        .eq("id", bill_payer_contact_id)
+        .eq("child_id", childId)
+        .maybeSingle();
+      if (c && String(c.full_name).trim() === String(bill_payer_name ?? "").trim()) contact = { email: c.email ?? null, phone: c.phone ?? null };
+    }
+    updates.bill_payer_id = await findOrCreateBillPayer(bill_payer_name, contact);
     // Linking a real bill payer resolves the "not listed" flag.
     if (updates.bill_payer_id) updates.bill_payer_unlisted_note = null;
   }
