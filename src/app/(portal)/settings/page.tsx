@@ -6,7 +6,8 @@ import { StatusPill } from "@/components/ui/status-pill";
 import { ChevronRightIcon } from "@/components/icons";
 import { UnsavedGuard } from "@/components/checklist/unsaved-guard";
 import { ChangePasswordForm } from "@/components/settings/change-password-form";
-import { CentreClosureForm, FeeDefaultsForm, MyNameForm } from "@/components/settings/settings-forms";
+import { CentreClosureForm, CentreHoursForm, FeeDefaultsForm, MyNameForm } from "@/components/settings/settings-forms";
+import { getCentreUsualHours } from "@/lib/data/staff-availability";
 
 export const metadata = { title: "Settings" };
 
@@ -180,7 +181,7 @@ function InvoiceJobFacts({ job }: { job: InvoiceJobStatus }) {
 }
 
 export default async function SettingsPage() {
-  const data = await getSettingsData();
+  const [data, centreHours] = await Promise.all([getSettingsData(), getCentreUsualHours().catch(() => ({ opens: null, closes: null }))]);
   if (!data) redirect("/login");
 
   return (
@@ -228,6 +229,12 @@ export default async function SettingsPage() {
             }
           >
             <CentreClosureForm lastDayOpen={data.closure.lastDayOpen} reopening={data.closure.reopening} />
+          </Card>
+          <Card
+            title="Usual opening hours"
+            description="Used for opening and closing duties on the Roster. Calendar reduced hours and part-day closures still change them on their own dates."
+          >
+            <CentreHoursForm opens={centreHours.opens} closes={centreHours.closes} />
           </Card>
           <Card title="On emails and invoices" description="These are part of the site's setup and can't be changed here.">
             <Facts

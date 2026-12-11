@@ -3,43 +3,51 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Panel } from "@/components/ui/panel";
-import { StaffAvailabilityForm } from "./staff-availability-form";
-import { availabilityDays } from "@/lib/staff-format";
+import { StaffAvailabilityForm, type SaveAvailability } from "./staff-availability-form";
+import { AvailabilitySummary } from "./availability-summary";
 import { formatNzDate } from "@/lib/child-format";
-import { formatTime } from "@/lib/utils";
-import { cn } from "@/lib/utils";
+import { AVAILABILITY_WEEKDAYS, isFortnightly, patternDay } from "@/lib/staff-availability";
 import type { StaffAvailability } from "@/lib/types";
 
-/** Regular weekly availability — when this person is usually free to work.
- * Separate from contracted hours and from the roster. Read-only by default,
- * with Edit swapping in the availability form in place (same save action
- * as before). With nothing saved yet every day reads "Not recorded" rather
- * than "Unavailable". */
+/** Regular availability — when this person is usually free to work, every
+ * week or repeating every 2 weeks. Separate from contracted hours and from
+ * the roster. Read-only by default, with Edit swapping in the form. With
+ * nothing saved yet every day reads "Not recorded" rather than
+ * "Not available". */
 export function StaffAvailabilitySection({
   availability,
   onSave,
+  fortnightlyReady = true,
+  today,
 }: {
   availability: StaffAvailability | null;
-  onSave: (fields: Record<string, string | null>) => Promise<void>;
+  onSave: SaveAvailability;
+  fortnightlyReady?: boolean;
+  today?: string;
 }) {
   const router = useRouter();
   const [, startTransition] = useTransition();
   const [editing, setEditing] = useState(false);
-  const days = availabilityDays(availability);
-  const availableCount = days.filter((d) => d.state === "available").length;
+  const fortnightly = isFortnightly(availability);
+  const availableDays = availability
+    ? AVAILABILITY_WEEKDAYS.filter((d) => patternDay(availability, 1, d.key).mode === "times" || patternDay(availability, 1, d.key).mode === "open_close").length
+    : 0;
 
-  async function handleSave(fields: Record<string, string | null>) {
-    await onSave(fields);
-    startTransition(() => router.refresh());
-  }
+  const handleSave: SaveAvailability = async (draft) => {
+    const result = await onSave(draft);
+    if (result.ok) startTransition(() => router.refresh());
+    return result;
+  };
 
   return (
     <Panel
       id="panel-availability"
-      title="Weekly availability"
+      title={fortnightly ? "Availability · every 2 weeks" : "Weekly availability"}
       description={
         availability
-          ? `Available ${availableCount} ${availableCount === 1 ? "day" : "days"} a week · not the roster`
+          ? fortnightly
+            ? "Week 1 and Week 2 alternate · not the roster"
+            : `Available ${availableDays} ${availableDays === 1 ? "day" : "days"} a week · not the roster`
           : "When they're usually free to work · not the roster"
       }
       headerAction={
@@ -55,40 +63,19 @@ export function StaffAvailabilitySection({
     >
       {editing ? (
         <div className="border-t border-charcoal/10 px-5 py-4">
-          <StaffAvailabilityForm availability={availability} onSave={handleSave} />
+          <StaffAvailabilityForm
+            availability={availability}
+            onSave={handleSave}
+            onDone={() => setEditing(false)}
+            onCancel={() => setEditing(false)}
+            fortnightlyReady={fortnightlyReady}
+            today={today}
+          />
         </div>
       ) : (
         <>
-          {!availability && (
-            <p className="border-t border-charcoal/10 px-5 py-3 text-sm text-charcoal/70">
-              No availability has been recorded yet.
-            </p>
-          )}
-          <ul className="divide-y divide-charcoal/10 border-t border-charcoal/10">
-            {days.map((d) => (
-              <li key={d.key} className="flex items-center justify-between gap-3 px-5 py-2.5 text-sm">
-                <span className="font-medium text-charcoal">{d.label}</span>
-                <span className="flex items-center gap-2">
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      "h-2 w-2 rounded-full",
-                      d.state === "available" ? "bg-status-ready" : d.state === "unavailable" ? "bg-charcoal/50" : "border border-charcoal/40"
-                    )}
-                  />
-                  <span className={d.state === "not_recorded" ? "text-charcoal/70" : "text-charcoal"}>
-                    {d.state === "available"
-                      ? `Available ${formatTime(d.start)}–${formatTime(d.end)}`
-                      : d.state === "unavailable"
-                        ? "Unavailable"
-                        : d.start || d.end
-                          ? "Not recorded (time incomplete)"
-                          : "Not recorded"}
-                  </span>
-                </span>
-              </li>
-            ))}
-          </ul>
+          {!availability && <p className="border-t border-charcoal/10 px-5 py-3 text-sm text-charcoal/70">No availability has been recorded yet.</p>}
+          <AvailabilitySummary availability={availability} today={today} className={fortnightly ? "pt-1" : undefined} />
           {(availability?.notes || availability?.updated_at) && (
             <div className="border-t border-charcoal/10 px-5 py-3 text-sm">
               {availability?.notes && <p className="text-charcoal">{availability.notes}</p>}

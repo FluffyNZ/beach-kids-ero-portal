@@ -8,6 +8,7 @@ import { formatTime } from "@/lib/utils";
 import { coverCandidates, nobodyAvailableReason } from "@/lib/roster-cover";
 import { ROLE_SECTION_LABEL, floatRoomIdOf, shiftActivity, shiftRooms, type ShiftRole } from "@/lib/roster-activity";
 import type { RosterRoom, RosterShift, StaffLeave } from "@/lib/types";
+import type { DayAvailability } from "@/lib/staff-availability";
 
 type Person = { id: string; full_name: string; room_id: string | null; reliever: boolean };
 
@@ -33,6 +34,7 @@ export function RosterCoverPanel({
   dayShifts,
   weekLeave,
   existingCover,
+  availabilityOf,
 }: {
   onClose: () => void;
   weekStartDate: string;
@@ -47,6 +49,8 @@ export function RosterCoverPanel({
   weekLeave: StaffLeave[];
   /** Set when changing cover that's already arranged. */
   existingCover: RosterShift | null;
+  /** Each person's regular availability on this date, when known. */
+  availabilityOf?: (staffId: string) => DayAvailability | null;
 }) {
   const ids = useId();
   const floatRoomId = floatRoomIdOf(rooms);
@@ -109,6 +113,7 @@ export function RosterCoverPanel({
           const s = shiftById.get(id);
           return s ? labelOfShift(s) : "";
         },
+        availabilityOf,
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [staff, absent.id, date, startTime, endTime, dayShifts, weekLeave, existingCover, originalId]

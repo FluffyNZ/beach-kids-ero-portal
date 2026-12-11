@@ -4,6 +4,7 @@
 
 import { STAFF_LEAVE_TYPE_LABEL } from "@/lib/constants";
 import { formatTime } from "@/lib/utils";
+import { checkShift, describeAvailability, type DayAvailability } from "@/lib/staff-availability";
 
 type ShiftLike = { id: string; staff_id: string; shift_date: string; start_time: string; end_time: string };
 type LeaveLike = {
@@ -23,7 +24,7 @@ export type CoverCandidate = {
   /** blocked = can't be chosen; check = can be chosen but worth a look. */
   state: "available" | "check" | "blocked";
   reason: string | null;
-  kind: "free" | "rostered" | "leave" | "unavailable" | "requested" | "no_times";
+  kind: "free" | "rostered" | "leave" | "unavailable" | "requested" | "no_times" | "availability";
 };
 
 const mins = (t: string) => {
@@ -44,6 +45,7 @@ export function coverCandidates({
   leave,
   ignoreShiftId = null,
   labelOf,
+  availabilityOf,
 }: {
   staff: { id: string; full_name: string; reliever: boolean }[];
   absentStaffId: string;
@@ -57,6 +59,9 @@ export function coverCandidates({
   ignoreShiftId?: string | null;
   /** "Pukewa", "Float", … for a shift. */
   labelOf: (shiftId: string) => string;
+  /** Each person's regular availability on this date (lib/staff-availability),
+   * when known. Outside it is flagged to check, never blocked. */
+  availabilityOf?: (staffId: string) => DayAvailability | null;
 }): CoverCandidate[] {
   const haveTimes = Boolean(start && end && mins(end) > mins(start));
   const rank = { available: 0, check: 1, blocked: 2 } as const;
@@ -96,6 +101,17 @@ export function coverCandidates({
         return { ...base, state: "check", kind: "requested", reason: `${leaveLabel(requested.leave_type)} leave requested (not approved yet)` };
       }
       const other = theirShifts.length ? `Also rostered ${theirShifts.map((s) => span(s.start_time, s.end_time)).join(", ")}` : null;
+      const av = availabilityOf?.(p.id) ?? null;
+      if (av && av.pattern.mode !== "not_recorded") {
+        const first = p.full_name.split(" ")[0];
+        if (haveTimes) {
+          const c = checkShift(av, start, end, first);
+          if (c.level !== "ok") return { ...base, state: "check", kind: "availability", reason: [c.message, other].filter(Boolean).join(" · ") };
+        } else if (av.pattern.mode === "unavailable") {
+          return { ...base, state: "check", kind: "availability", reason: describeAvailability(av, first) };
+        }
+        return { ...base, state: "available", kind: "free", reason: [describeAvailability(av, first), other].filter(Boolean).join(" · ") };
+      }
       return { ...base, state: "available", kind: "free", reason: other };
     })
     .sort((a, b) => rank[a.state] - rank[b.state] || a.name.localeCompare(b.name));

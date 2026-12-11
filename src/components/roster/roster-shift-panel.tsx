@@ -6,6 +6,7 @@ import { formatShortDate, formatTime } from "@/lib/utils";
 import { CloseIcon } from "@/components/icons";
 import type { RosterRoom, RosterShift } from "@/lib/types";
 import { floatRoomIdOf, shiftActivity, shiftRooms, type ShiftRole } from "@/lib/roster-activity";
+import { checkShift, clockTime, describeAvailability, type DayAvailability } from "@/lib/staff-availability";
 
 /** The brief's "clicking a cell opens a side panel, closing it returns the
  * roster to full width" — same docked-panel pattern already used for
@@ -14,9 +15,9 @@ import { floatRoomIdOf, shiftActivity, shiftRooms, type ShiftRole } from "@/lib/
  *
  * Phase 1 only edits what roster_shifts already stores — room, start/end
  * time, and the notes field it already had but the old modal never
- * exposed. Breaks, non-contact time, split room assignments, relievers/
- * cover and unavailability-conflict checks need their own schema first
- * (see the Roster redesign report) — deliberately not faked here. */
+ * exposed. The person's availability for the date (regular pattern, with
+ * approved leave and closures first) is shown above the times, and a shift
+ * outside it is explained — never blocked, since the manager decides. */
 export function RosterShiftPanel({
   onClose,
   weekStartDate,
@@ -28,6 +29,7 @@ export function RosterShiftPanel({
   defaultKind = "room",
   defaultRoomId = null,
   otherShiftsThatDay = [],
+  availability = null,
 }: {
   onClose: () => void;
   weekStartDate: string;
@@ -42,6 +44,8 @@ export function RosterShiftPanel({
   /** This person's other shifts on the same day, shown so a second shift
    * can be fitted around them (the server refuses any overlap). */
   otherShiftsThatDay?: { start_time: string; end_time: string; label: string }[];
+  /** This person's availability on shiftDate (lib/staff-availability). */
+  availability?: DayAvailability | null;
 }) {
   const floatRoomId = floatRoomIdOf(rooms);
   const roomChoices = shiftRooms(rooms);
@@ -143,6 +147,9 @@ export function RosterShiftPanel({
       </div>
 
       <form onSubmit={handleSave} className="flex flex-1 flex-col gap-4 overflow-y-auto px-5 py-4">
+        {availability && availability.pattern.mode !== "not_recorded" || availability?.leave || availability?.closed ? (
+          <AvailabilityNote availability={availability!} firstName={staffName.split(" ")[0]} start={startTime} end={endTime} onTimes={(s, e) => { if (s) setStartTime(s); if (e) setEndTime(e); }} />
+        ) : null}
         {otherShiftsThatDay.length > 0 && (
           <div className="rounded-lg bg-sand-50 px-3 py-2 text-xs text-charcoal/70" data-other-shifts>
             Also rostered that day:{" "}
@@ -285,6 +292,52 @@ export function RosterShiftPanel({
           </div>
         </div>
       </form>
+    </div>
+  );
+}
+
+/** Availability for the date, and whether the times entered fit it. */
+function AvailabilityNote({
+  availability,
+  firstName,
+  start,
+  end,
+  onTimes,
+}: {
+  availability: DayAvailability;
+  firstName: string;
+  start: string;
+  end: string;
+  onTimes: (start: string | null, end: string | null) => void;
+}) {
+  const valid = Boolean(start && end && end > start);
+  const check = valid ? checkShift(availability, start, end, firstName) : null;
+  const tone = !check || check.level === "ok" ? "bg-sand-50 text-charcoal/80" : check.level === "check" ? "bg-status-attentionBg text-charcoal" : "bg-status-actionBg text-charcoal";
+  const openClose = availability.pattern.mode === "open_close" && !availability.leave && !availability.closed && availability.opens && availability.closes;
+  return (
+    <div className={`rounded-lg px-3 py-2 text-xs ${tone}`} data-availability-note data-level={check?.level ?? "none"}>
+      <p className="font-semibold text-charcoal">
+        Availability{availability.week ? ` · week ${availability.week} of 2` : ""}
+      </p>
+      <p className="mt-0.5">{describeAvailability(availability, firstName)}</p>
+      {check && check.level !== "ok" && check.message && (
+        <p className="mt-1 font-medium" data-availability-warning>
+          {check.level === "conflict" ? "Outside availability: " : "Check: "}
+          {check.message === describeAvailability(availability, firstName) ? "this shift doesn't fit." : check.message}
+        </p>
+      )}
+      {check && check.level === "ok" && check.message && <p className="mt-1 text-status-ready">{check.message}</p>}
+      {openClose && (
+        <div className="mt-2 flex flex-wrap gap-2">
+          <button type="button" className="rounded-md border border-charcoal/15 bg-white px-2 py-1 font-medium text-charcoal hover:bg-lilac-50" onClick={() => onTimes(availability.opens, null)}>
+            Opening: start {clockTime(availability.opens)}
+          </button>
+          <button type="button" className="rounded-md border border-charcoal/15 bg-white px-2 py-1 font-medium text-charcoal hover:bg-lilac-50" onClick={() => onTimes(null, availability.closes)}>
+            Closing: finish {clockTime(availability.closes)}
+          </button>
+        </div>
+      )}
+      {check && check.level !== "ok" && <p className="mt-1 text-charcoal/70">You can still save it. Existing shifts are never changed automatically.</p>}
     </div>
   );
 }

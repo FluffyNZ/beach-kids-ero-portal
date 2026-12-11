@@ -9,8 +9,9 @@ import {
   recordStaffDocumentUpload,
   deleteStaffDocument,
   updateStaffQualification,
-  updateStaffAvailability,
+  saveStaffAvailability,
 } from "@/lib/actions/staff";
+import { availabilityFieldsReady } from "@/lib/data/staff-availability";
 import { Panel } from "@/components/ui/panel";
 import { StatusPill } from "@/components/ui/status-pill";
 import { RecordShell, RecordTabs, RecordEditButton } from "@/components/ui/record-shell";
@@ -60,7 +61,7 @@ export default async function StaffDetailPage({
    * come from a name link on the roster). */
   searchParams: { tab?: string; rh?: string; from?: string; to?: string; week?: string; room?: string };
 }) {
-  const [staff, rooms] = await Promise.all([getStaffById(params.id), getRosterRooms()]);
+  const [staff, rooms, fortnightlyReady] = await Promise.all([getStaffById(params.id), getRosterRooms(), availabilityFieldsReady().catch(() => false)]);
   if (!staff) notFound();
 
   const today = nzTodayDateString();
@@ -129,7 +130,7 @@ export default async function StaffDetailPage({
           showHistoryLink
         />
         <StaffContactPanel staff={staff} />
-        <StaffAvailabilitySection availability={staff.availability} onSave={updateStaffAvailability.bind(null, staff.id)} />
+        <StaffAvailabilitySection availability={staff.availability} onSave={saveStaffAvailability.bind(null, staff.id)} fortnightlyReady={fortnightlyReady} today={nzTodayDateString()} />
       </div>
       <div className="flex flex-col gap-5">
         <StaffQualificationsSummary

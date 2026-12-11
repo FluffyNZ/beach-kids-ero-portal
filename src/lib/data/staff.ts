@@ -1,4 +1,5 @@
 import "server-only";
+import { availabilityExtras } from "@/lib/data/staff-availability";
 import { createClient } from "@/lib/supabase/server";
 import { getProfilesMap, isAuthorisedManagement } from "./profiles";
 import { DEFAULT_STAFF_QUALIFICATION } from "@/lib/types";
@@ -331,6 +332,7 @@ export async function getStaffById(id: string): Promise<StaffWithDetails | null>
         fri_end: availRow.fri_end,
         notes: availRow.notes,
         updated_at: availRow.updated_at,
+        ...availabilityExtras(availRow),
       }
     : null;
 

@@ -1,186 +1,236 @@
 "use client";
 
 import { useId, useState } from "react";
-import { SaveStatus, FormError, useSaveState } from "@/components/ui/save-status";
-import { WEEKDAYS } from "@/lib/constants";
+import { cn } from "@/lib/utils";
+import { addDays } from "@/lib/utils";
+import {
+  AVAILABILITY_WEEKDAYS,
+  draftFromAvailability,
+  fieldsFromDraft,
+  mondayOf,
+  type AvailabilityDraft,
+  type DayMode,
+  type WeekNo,
+  type Weekday,
+} from "@/lib/staff-availability";
 import type { StaffAvailability } from "@/lib/types";
 
-type DayKey = "mon" | "tue" | "wed" | "thu" | "fri";
-const DAY_KEYS: DayKey[] = ["mon", "tue", "wed", "thu", "fri"];
+export type SaveAvailability = (draft: AvailabilityDraft) => Promise<{ ok: true } | { ok: false; error: string }>;
 
-/** A person's general weekly availability — a template of when they're
- * usually free to work, kept deliberately separate from both their
- * contracted min_hours (an agreed minimum, not a schedule) and the actual
- * rostered shifts in Roster (roster_shifts) — this never writes to either
- * of those, and neither of those ever overwrites this. Labelled plainly as
- * "availability", not a schedule or roster, so the three stay distinct.
+const MODE_LABEL: Record<DayMode, string> = {
+  times: "Available",
+  open_close: "Can open or close",
+  unavailable: "Not available",
+};
+
+const shortDate = (iso: string) => {
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Intl.DateTimeFormat("en-NZ", { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(Date.UTC(y, m - 1, d)));
+};
+
+/** A person's regular availability — when they're usually free to work,
+ * kept separate from contracted hours and from the roster itself. Saving
+ * never creates, changes or removes a shift.
  *
- * Per-day Start/To times still get saved exactly as before (same
- * `mon_start`/`mon_end`/etc. fields, same action) — nothing changed about
- * what's stored. What changed is how you fill it in: a day only counts as
- * available once you tick it, and ticking a day fills it from the shared
- * "Usual time" above the table so you're not retyping the same hours five
- * times over — each day's own Start/To stays editable afterwards for
- * whichever day actually differs. */
+ * "Repeats every 2 weeks" shows Week 1 and Week 2 side by side. Week 1 is
+ * fixed to a Monday and the pattern counts whole weeks from it, so holidays
+ * and closures don't reset it. Each day is Not available, Available
+ * (from–to: the earliest start and latest finish), or Can open or close
+ * (either duty on the centre's hours for that date, not both). */
 export function StaffAvailabilityForm({
   availability,
   onSave,
   onDone,
+  onCancel,
+  fortnightlyReady = true,
+  today,
 }: {
   availability: StaffAvailability | null;
-  onSave: (fields: Record<string, string | null>) => Promise<void>;
+  onSave: SaveAvailability;
   /** Called after a successful save (e.g. to close an inline editor). */
   onDone?: () => void;
+  onCancel?: () => void;
+  /** False until migration 0092 is applied. */
+  fortnightlyReady?: boolean;
+  /** NZ "YYYY-MM-DD", used to suggest a Week 1 Monday. */
+  today?: string;
 }) {
   const id = useId();
-  const save = useSaveState();
-  const [validation, setValidation] = useState<string | null>(null);
+  const [draft, setDraft] = useState<AvailabilityDraft>(() => draftFromAvailability(availability));
+  const [usual, setUsual] = useState({ start: "", end: "" });
+  const [status, setStatus] = useState<{ tone: "idle" | "saving" | "saved" | "error"; text?: string }>({ tone: "idle" });
 
-  const [times, setTimes] = useState<Record<DayKey, { start: string; end: string }>>(() => {
-    const result = {} as Record<DayKey, { start: string; end: string }>;
-    DAY_KEYS.forEach((key) => {
-      result[key] = {
-        start: (availability?.[`${key}_start` as keyof StaffAvailability] as string | null) ?? "",
-        end: (availability?.[`${key}_end` as keyof StaffAvailability] as string | null) ?? "",
-      };
+  const fortnightly = draft.repeatWeeks === 2;
+  const weeks: WeekNo[] = fortnightly ? [1, 2] : [1];
+
+  function setDay(week: WeekNo, day: Weekday, patch: Partial<{ mode: DayMode; start: string; end: string }>) {
+    setDraft((d) => {
+      const current = d.weeks[week][day];
+      const next = { ...current, ...patch };
+      if (patch.mode === "times" && !current.start && !current.end) {
+        next.start = usual.start;
+        next.end = usual.end;
+      }
+      return { ...d, weeks: { ...d.weeks, [week]: { ...d.weeks[week], [day]: next } } };
     });
-    return result;
-  });
-
-  // Whether each day is ticked "available" — starts from whether it already
-  // has both a start and an end time saved, the same rule the read-only
-  // Overview card uses (see StaffAvailabilitySection). Kept as its own
-  // state, not inferred live from the time fields, so unticking a day can
-  // immediately clear its times and ticking one can immediately fill them
-  // in from the shared default below.
-  const [enabled, setEnabled] = useState<Record<DayKey, boolean>>(() => {
-    const result = {} as Record<DayKey, boolean>;
-    DAY_KEYS.forEach((key) => {
-      result[key] = Boolean(times[key].start && times[key].end);
-    });
-    return result;
-  });
-
-  const [notes, setNotes] = useState(availability?.notes ?? "");
-
-  // The shared "usual" time — not saved anywhere itself, just a quick-fill
-  // source. Ticking a day copies these in (if that day doesn't already have
-  // its own times); "Apply to ticked days" overwrites every already-ticked
-  // day with whatever's set here right now, for changing several at once.
-  const [defaultStart, setDefaultStart] = useState("");
-  const [defaultEnd, setDefaultEnd] = useState("");
-
-  function setDay(key: DayKey, field: "start" | "end", value: string) {
-    setTimes((prev) => ({ ...prev, [key]: { ...prev[key], [field]: value } }));
-    save.markDirty();
+    setStatus({ tone: "idle" });
   }
 
-  function toggleDay(key: DayKey, checked: boolean) {
-    setEnabled((prev) => ({ ...prev, [key]: checked }));
-    setTimes((prev) => ({
-      ...prev,
-      [key]: checked
-        ? { start: prev[key].start || defaultStart, end: prev[key].end || defaultEnd }
-        : { start: "", end: "" },
+  function setRepeat(n: 1 | 2) {
+    setDraft((d) => ({
+      ...d,
+      repeatWeeks: n,
+      week1Starts: n === 2 && !d.week1Starts && today ? mondayOf(today) : d.week1Starts,
     }));
-    save.markDirty();
+    setStatus({ tone: "idle" });
   }
 
-  function applyDefaultToTicked() {
-    if (!defaultStart && !defaultEnd) return;
-    setTimes((prev) => {
-      const next = { ...prev };
-      DAY_KEYS.forEach((key) => {
-        if (enabled[key]) {
-          next[key] = { start: defaultStart || next[key].start, end: defaultEnd || next[key].end };
-        }
-      });
+  function applyUsual() {
+    if (!usual.start || !usual.end) return;
+    setDraft((d) => {
+      const next = { ...d, weeks: { 1: { ...d.weeks[1] }, 2: { ...d.weeks[2] } } };
+      for (const w of weeks)
+        for (const { key } of AVAILABILITY_WEEKDAYS)
+          if (next.weeks[w][key].mode === "times") next.weeks[w][key] = { mode: "times", start: usual.start, end: usual.end };
       return next;
     });
-    save.markDirty();
+    setStatus({ tone: "idle" });
   }
 
+  async function save() {
+    const checked = fieldsFromDraft(draft);
+    if ("error" in checked) return setStatus({ tone: "error", text: checked.error });
+    setStatus({ tone: "saving" });
+    try {
+      const result = await onSave(draft);
+      if (!result.ok) return setStatus({ tone: "error", text: result.error });
+      setStatus({ tone: "saved", text: "Saved." });
+      onDone?.();
+    } catch {
+      setStatus({ tone: "error", text: "Something went wrong saving availability." });
+    }
+  }
+
+  const week1Valid = /^\d{4}-\d{2}-\d{2}$/.test(draft.week1Starts) && mondayOf(draft.week1Starts) === draft.week1Starts;
+
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-4" data-availability-form>
+      <fieldset>
+        <legend className="mb-1.5 text-sm font-medium text-charcoal">Repeats</legend>
+        <div className="flex flex-wrap gap-2">
+          {([1, 2] as const).map((n) => (
+            <label
+              key={n}
+              className={cn(
+                "flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border px-3 text-sm",
+                draft.repeatWeeks === n ? "border-charcoal bg-lilac-50 font-medium text-charcoal" : "border-charcoal/15 bg-white text-charcoal",
+                n === 2 && !fortnightlyReady && "cursor-not-allowed opacity-60"
+              )}
+            >
+              <input
+                type="radio"
+                name={`${id}-repeat`}
+                className="h-4 w-4 accent-charcoal"
+                checked={draft.repeatWeeks === n}
+                disabled={n === 2 && !fortnightlyReady}
+                onChange={() => setRepeat(n)}
+              />
+              {n === 1 ? "Every week" : "Repeats every 2 weeks"}
+            </label>
+          ))}
+        </div>
+        {!fortnightlyReady && <p className="mt-1 text-xs text-charcoal/70">Fortnightly patterns and open-or-close days need the latest database update (migration 0092).</p>}
+      </fieldset>
+
+      {fortnightly && (
+        <div className="flex flex-wrap items-end gap-3 rounded-xl border border-charcoal/10 bg-canvas p-3">
+          <div>
+            <label htmlFor={`${id}-week1`} className="mb-1.5 block text-sm font-medium text-charcoal">
+              Week 1 starts (a Monday)
+            </label>
+            <input
+              id={`${id}-week1`}
+              type="date"
+              className="input"
+              value={draft.week1Starts}
+              onChange={(e) => {
+                setDraft((d) => ({ ...d, week1Starts: e.target.value }));
+                setStatus({ tone: "idle" });
+              }}
+            />
+          </div>
+          <p className="max-w-sm text-xs text-charcoal/70" data-week-preview>
+            {week1Valid ? (
+              <>
+                Counts whole weeks from {shortDate(draft.week1Starts)}, so closures and the new year don&apos;t reset it:{" "}
+                {[0, 1, 2, 3].map((i) => `${shortDate(addDays(draft.week1Starts, i * 7))} Week ${(i % 2) + 1}`).join(" · ")}
+              </>
+            ) : draft.week1Starts ? (
+              <span className="text-status-action">Choose a Monday.</span>
+            ) : (
+              "Choose the Monday of a Week 1."
+            )}
+          </p>
+        </div>
+      )}
+
       <div className="flex flex-wrap items-end gap-3 rounded-xl border border-charcoal/10 bg-canvas p-3">
         <div>
-          <p id={`${id}-usual`} className="mb-1.5 block text-sm font-medium text-charcoal">
-            Usual time
-          </p>
+          <p className="mb-1.5 block text-sm font-medium text-charcoal">Usual time</p>
           <div className="flex items-center gap-2">
-            <input
-              type="time"
-              aria-label="Usual start time"
-              className="input"
-              value={defaultStart}
-              onChange={(e) => setDefaultStart(e.target.value)}
-            />
+            <input type="time" aria-label="Usual start time" className="input" value={usual.start} onChange={(e) => setUsual((u) => ({ ...u, start: e.target.value }))} />
             <span className="text-sm text-charcoal/70">to</span>
-            <input type="time" aria-label="Usual finish time" className="input" value={defaultEnd} onChange={(e) => setDefaultEnd(e.target.value)} />
+            <input type="time" aria-label="Usual finish time" className="input" value={usual.end} onChange={(e) => setUsual((u) => ({ ...u, end: e.target.value }))} />
           </div>
         </div>
-        <button type="button" className="btn-secondary" onClick={applyDefaultToTicked}>
-          Apply to ticked days
+        <button type="button" className="btn-secondary" onClick={applyUsual}>
+          Apply to available days
         </button>
-        <p className="max-w-xs text-xs text-charcoal/70">
-          Tick a day below to fill it in from here — then adjust that day&apos;s own times if it&apos;s different.
-        </p>
+        <p className="max-w-xs text-xs text-charcoal/70">Fills every Available day. Change any day&apos;s own times afterwards.</p>
       </div>
 
-      <div className="overflow-x-auto rounded-xl border border-charcoal/10">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="border-b border-charcoal/10 bg-canvas text-left text-xs font-semibold uppercase tracking-wide text-charcoal/70">
-              <th className="px-3 py-2">Available</th>
-              <th className="px-3 py-2">Day</th>
-              <th className="px-3 py-2">From</th>
-              <th className="px-3 py-2">To</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-charcoal/5">
-            {WEEKDAYS.map((d) => {
-              const key = d.key as DayKey;
-              const isOn = enabled[key];
-              return (
-                <tr key={d.key}>
-                  <td className="px-3 py-2">
-                    <input
-                      type="checkbox"
-                      aria-label={`${d.label} available`}
-                      className="h-4 w-4 rounded border-charcoal/40 accent-charcoal"
-                      checked={isOn}
-                      onChange={(e) => toggleDay(key, e.target.checked)}
-                    />
-                  </td>
-                  <td className="px-3 py-2 font-medium text-charcoal">
-                    {d.label}
-                    {!isOn && <span className="block text-xs font-normal text-charcoal/70">Unavailable</span>}
-                  </td>
-                  <td className="px-3 py-2">
-                    <input
-                      type="time"
-                      aria-label={`${d.label} from`}
-                      className="input disabled:bg-canvas disabled:text-charcoal/50"
-                      disabled={!isOn}
-                      value={times[key].start}
-                      onChange={(e) => setDay(key, "start", e.target.value)}
-                    />
-                  </td>
-                  <td className="px-3 py-2">
-                    <input
-                      type="time"
-                      aria-label={`${d.label} to`}
-                      className="input disabled:bg-canvas disabled:text-charcoal/50"
-                      disabled={!isOn}
-                      value={times[key].end}
-                      onChange={(e) => setDay(key, "end", e.target.value)}
-                    />
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+      <div className={cn("grid gap-4", fortnightly && "lg:grid-cols-2")}>
+        {weeks.map((w) => (
+          <div key={w} className="overflow-hidden rounded-xl border border-charcoal/10" data-week={w}>
+            <p className="border-b border-charcoal/10 bg-canvas px-3 py-2 text-sm font-semibold text-charcoal">
+              {fortnightly ? `Week ${w}` : "Every week"}
+              {fortnightly && week1Valid && (
+                <span className="ml-1.5 font-normal text-charcoal/70">· from {shortDate(addDays(draft.week1Starts, (w - 1) * 7))}</span>
+              )}
+            </p>
+            <ul className="divide-y divide-charcoal/5">
+              {AVAILABILITY_WEEKDAYS.map((d) => {
+                const entry = draft.weeks[w][d.key];
+                const label = `${d.label}${fortnightly ? `, week ${w}` : ""}`;
+                return (
+                  <li key={d.key} className="flex flex-wrap items-center gap-2 px-3 py-2" data-day={`w${w}_${d.key}`}>
+                    <span className="w-24 shrink-0 text-sm font-medium text-charcoal">{d.label}</span>
+                    <select
+                      aria-label={`${label}: availability`}
+                      className="input w-auto min-w-[10.5rem] py-1.5"
+                      value={entry.mode}
+                      onChange={(e) => setDay(w, d.key, { mode: e.target.value as DayMode })}
+                    >
+                      {(["unavailable", "times", "open_close"] as DayMode[]).map((m) => (
+                        <option key={m} value={m} disabled={m === "open_close" && !fortnightlyReady}>
+                          {MODE_LABEL[m]}
+                        </option>
+                      ))}
+                    </select>
+                    {entry.mode === "times" && (
+                      <span className="flex items-center gap-1.5">
+                        <input type="time" aria-label={`${label}: from`} className="input w-auto py-1.5" value={entry.start} onChange={(e) => setDay(w, d.key, { start: e.target.value })} />
+                        <span className="text-sm text-charcoal/70">to</span>
+                        <input type="time" aria-label={`${label}: latest finish`} className="input w-auto py-1.5" value={entry.end} onChange={(e) => setDay(w, d.key, { end: e.target.value })} />
+                      </span>
+                    )}
+                    {entry.mode === "open_close" && <span className="text-xs text-charcoal/70">Opening or closing duty on the centre&apos;s hours that day, not both</span>}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ))}
       </div>
 
       <div>
@@ -190,54 +240,36 @@ export function StaffAvailabilityForm({
         <textarea
           id={`${id}-notes`}
           className="input min-h-[60px]"
-          placeholder="Anything else about this person's availability — e.g. can do extra Fridays with notice."
-          value={notes}
+          placeholder="Anything else about this person's availability, e.g. a 2:30pm finish is fine too."
+          value={draft.notes}
           onChange={(e) => {
-            setNotes(e.target.value);
-            save.markDirty();
+            setDraft((d) => ({ ...d, notes: e.target.value }));
+            setStatus({ tone: "idle" });
           }}
         />
       </div>
 
       <p className="text-xs text-charcoal/70">
-        Unticked days are saved as unavailable. This is availability only — it doesn&apos;t change contracted hours or
-        the roster.
+        Times are the earliest start and latest finish. This is availability only: it doesn&apos;t create or change shifts. Approved leave and one-off time off still take priority.
       </p>
 
-      <FormError message={validation ?? save.error} />
+      {status.tone === "error" && (
+        <p role="alert" className="rounded-lg bg-status-actionBg px-3 py-2 text-sm text-status-action">
+          {status.text}
+        </p>
+      )}
 
       <div className="flex flex-wrap items-center justify-end gap-3">
-        <SaveStatus state={save.state} />
-        <button
-          type="button"
-          disabled={save.state === "saving"}
-          className="btn-primary"
-          onClick={async () => {
-            for (const key of DAY_KEYS) {
-              if (enabled[key] && (!times[key].start || !times[key].end)) {
-                setValidation("Each ticked day needs a start and finish time.");
-                save.setState("error");
-                return;
-              }
-              if (enabled[key] && times[key].end <= times[key].start) {
-                setValidation("A finish time is before its start time.");
-                save.setState("error");
-                return;
-              }
-            }
-            setValidation(null);
-            const fields: Record<string, string | null> = { notes: notes || null };
-            DAY_KEYS.forEach((key) => {
-              // An unticked day was already cleared to "" by toggleDay, so it
-              // saves as not available.
-              fields[`${key}_start`] = times[key].start || null;
-              fields[`${key}_end`] = times[key].end || null;
-            });
-            const ok = await save.run(() => onSave(fields), "Something went wrong saving availability.");
-            if (ok) onDone?.();
-          }}
-        >
-          {save.state === "saving" ? "Saving…" : "Save availability"}
+        <span aria-live="polite" className="text-sm text-charcoal/70">
+          {status.tone === "saving" ? "Saving…" : status.tone === "saved" ? status.text : ""}
+        </span>
+        {onCancel && (
+          <button type="button" className="btn-ghost" onClick={onCancel}>
+            Cancel
+          </button>
+        )}
+        <button type="button" disabled={status.tone === "saving"} className="btn-primary" onClick={save} data-save-availability>
+          {status.tone === "saving" ? "Saving…" : "Save availability"}
         </button>
       </div>
     </div>

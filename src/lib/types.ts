@@ -311,6 +311,24 @@ export type StaffAvailability = {
   fri_end: string | null;
   notes: string | null;
   updated_at: string | null;
+  /** 1 = the same every week; 2 = "Repeats every 2 weeks" (migration 0092).
+   * Missing before 0092 is applied, which means every week. */
+  repeat_weeks?: 1 | 2;
+  /** The Monday that is Week 1 of a 2-week pattern. */
+  week1_starts?: string | null;
+  /** Week 2 times. The mon_start…fri_end fields above are Week 1 (or every week). */
+  w2_mon_start?: string | null;
+  w2_mon_end?: string | null;
+  w2_tue_start?: string | null;
+  w2_tue_end?: string | null;
+  w2_wed_start?: string | null;
+  w2_wed_end?: string | null;
+  w2_thu_start?: string | null;
+  w2_thu_end?: string | null;
+  w2_fri_start?: string | null;
+  w2_fri_end?: string | null;
+  /** Days they can open or close (either duty, not both), e.g. "w1_thu". */
+  open_close_days?: string[];
 };
 
 export type StaffNote = {

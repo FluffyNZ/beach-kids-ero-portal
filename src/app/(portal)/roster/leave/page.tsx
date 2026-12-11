@@ -5,6 +5,9 @@ import { addDays, formatShortDate } from "@/lib/utils";
 import { rosterHref, weekFromParam } from "@/lib/roster-links";
 import { RosterNav } from "@/components/roster/roster-nav";
 import { StaffLeaveManager } from "@/components/calendar/staff-leave-manager";
+import { RosterAvailabilityPanel } from "@/components/roster/roster-availability-panel";
+import { getAvailabilityContext } from "@/lib/data/staff-availability";
+import { nzTodayDateString } from "@/lib/utils";
 
 export const metadata = { title: "Leave & availability" };
 
@@ -34,16 +37,17 @@ export default async function RosterLeavePage({
   // Roster tabs keep it.
   const room = searchParams.room || null;
 
-  const [staff, leave] = await Promise.all([
+  const [staff, leave, availability] = await Promise.all([
     getStaffList({ status: "active" }),
     getStaffLeaveForRange(weekStartDate, addDays(weekStartDate, 5)),
+    getAvailabilityContext(weekStartDate, addDays(weekStartDate, 4)),
   ]);
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-charcoal md:text-3xl">Roster</h1>
-        <p className="mt-1 text-sm text-charcoal/60">Leave booked this week, and where weekly availability lives.</p>
+        <p className="mt-1 text-sm text-charcoal/60">Leave booked this week, and everyone&apos;s regular availability.</p>
       </div>
 
       <RosterNav weekStartDate={weekStartDate} />
@@ -64,11 +68,16 @@ export default async function RosterLeavePage({
 
       <StaffLeaveManager leave={leave} staffOptions={staff.map((s) => ({ id: s.id, full_name: s.full_name }))} />
 
-      <div className="card p-5 text-sm text-charcoal/60">
-        Each person&apos;s regular weekly availability (the template used to flag conflicts, distinct from the leave
-        above) is set on their own profile — open a staff member&apos;s page and use the Overview tab&apos;s
-        Availability section.
-      </div>
+      <RosterAvailabilityPanel
+        weekStartDate={weekStartDate}
+        staff={staff.map((s) => ({ id: s.id, full_name: s.full_name }))}
+        byStaff={availability.byStaff}
+        leave={leave}
+        centreDays={availability.centreDays}
+        usualHours={availability.usualHours}
+        fortnightlyReady={availability.fortnightlyReady}
+        today={nzTodayDateString()}
+      />
     </div>
   );
 }

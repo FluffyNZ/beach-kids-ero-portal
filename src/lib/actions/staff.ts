@@ -13,6 +13,7 @@ import type {
   StaffGrowthCycleStatus,
 } from "@/lib/supabase/database.types";
 import type { StaffDocumentExtractDraft } from "@/lib/types";
+import { fieldsFromDraft, type AvailabilityDraft } from "@/lib/staff-availability";
 
 const BUCKET = process.env.NEXT_PUBLIC_STAFF_DOCUMENTS_BUCKET || "staff-documents";
 const PHOTO_BUCKET = process.env.NEXT_PUBLIC_STAFF_PHOTOS_BUCKET || "staff-photos";
@@ -534,6 +535,33 @@ export async function updateStaffAvailability(staffId: string, fields: UpdateSta
   );
 
   revalidatePath(`/staff/${staffId}`);
+}
+
+/** Saves a person's regular availability — every week, or "Repeats every
+ * 2 weeks" (migration 0092) — from the availability editor. Availability
+ * only: no roster shift is created, changed or removed. */
+export async function saveStaffAvailability(staffId: string, draft: AvailabilityDraft): Promise<{ ok: true } | { ok: false; error: string }> {
+  const userId = await currentUserId();
+  if (!userId) return { ok: false, error: "Please sign in again." };
+  const result = fieldsFromDraft(draft);
+  if ("error" in result) return { ok: false, error: result.error };
+  const fields = result.fields;
+  const supabase = createClient();
+  const table = supabase.from("staff_availability") as any;
+  let { error } = await table.upsert({ staff_id: staffId, ...fields, updated_by: userId }, { onConflict: "staff_id" });
+  if (error && /repeat_weeks|week1_starts|open_close_days|w2_/.test(error.message ?? "")) {
+    // Migration 0092 isn't applied yet: a plain weekly pattern can still be
+    // saved the old way; anything else has to wait for the update.
+    const usesNew = fields.repeat_weeks === 2 || (fields.open_close_days as string[]).length > 0;
+    if (usesNew) return { ok: false, error: "Fortnightly and open-or-close availability need the latest database update (migration 0092)." };
+    const legacy = Object.fromEntries(Object.entries(fields).filter(([k]) => /^(mon|tue|wed|thu|fri)_(start|end)$|^notes$/.test(k)));
+    ({ error } = await (supabase.from("staff_availability") as any).upsert({ staff_id: staffId, ...legacy, updated_by: userId }, { onConflict: "staff_id" }));
+  }
+  if (error) return { ok: false, error: `Couldn't save availability: ${error.message}` };
+  revalidatePath(`/staff/${staffId}`);
+  revalidatePath("/roster");
+  revalidatePath("/roster/leave");
+  return { ok: true };
 }
 
 // ---------------------------------------------------------------------------

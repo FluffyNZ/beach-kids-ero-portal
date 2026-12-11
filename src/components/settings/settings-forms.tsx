@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { useUnsavedChanges } from "@/components/checklist/unsaved-guard";
-import { saveCentreClosure, saveFeeDefaults, updateMyName, type SettingsResult } from "@/lib/actions/settings";
+import { saveCentreClosure, saveCentreHours, saveFeeDefaults, updateMyName, type SettingsResult } from "@/lib/actions/settings";
 import type { FeeSettings } from "@/lib/types";
 
 type Feedback = { tone: "ready" | "error"; text: string } | null;
@@ -173,6 +173,50 @@ export function CentreClosureForm({ lastDayOpen, reopening }: { lastDayOpen: str
         </button>
       )}
       <SaveRow dirty={dirty} pending={pending} feedback={feedback} onDiscard={() => { setStart(saved.start); setReopen(saved.reopen); setFeedback(null); }} />
+    </form>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Centre details — usual opening hours (opening and closing duties)
+// ---------------------------------------------------------------------------
+
+export function CentreHoursForm({ opens, closes }: { opens: string | null; closes: string | null }) {
+  const [saved, setSaved] = useState({ opens: opens ?? "", closes: closes ?? "" });
+  const [v, setV] = useState(saved);
+  const { pending, feedback, setFeedback, save } = useSection();
+  const dirty = v.opens !== saved.opens || v.closes !== saved.closes;
+  useUnsavedChanges("settings-hours", "Usual opening hours", dirty);
+
+  return (
+    <form
+      aria-label="Usual opening hours"
+      className="flex flex-col gap-4"
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault();
+        save(
+          () => saveCentreHours({ opens: v.opens || null, closes: v.closes || null }),
+          v.opens ? "Saved. The Roster uses these for opening and closing duties." : "Saved. The opening hours have been cleared.",
+          () => setSaved(v)
+        );
+      }}
+    >
+      <div className="grid max-w-md grid-cols-1 gap-3 sm:grid-cols-2">
+        <div>
+          <label className="label" htmlFor="centre-opens">
+            Opens
+          </label>
+          <input id="centre-opens" type="time" className="input" value={v.opens} onChange={(e) => { setV((x) => ({ ...x, opens: e.target.value })); setFeedback(null); }} />
+        </div>
+        <div>
+          <label className="label" htmlFor="centre-closes">
+            Closes
+          </label>
+          <input id="centre-closes" type="time" className="input" value={v.closes} onChange={(e) => { setV((x) => ({ ...x, closes: e.target.value })); setFeedback(null); }} />
+        </div>
+      </div>
+      <SaveRow dirty={dirty} pending={pending} feedback={feedback} onDiscard={() => { setV(saved); setFeedback(null); }} />
     </form>
   );
 }

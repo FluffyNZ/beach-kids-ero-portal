@@ -20,8 +20,10 @@ import {
   type ShiftActivity,
   type ShiftRole,
 } from "@/lib/roster-activity";
-import type { RosterRoom, RosterShift, StaffLeave } from "@/lib/types";
+import type { RosterRoom, RosterShift, StaffAvailability, StaffLeave } from "@/lib/types";
 import type { Weekday, RoomWeekRatioRow } from "@/lib/data/roster-ratios";
+import { availabilityOn, checkShift, clockTime, type CentreHours, type DayAvailability } from "@/lib/staff-availability";
+import type { CentreDay } from "@/lib/centre-days";
 
 const WEEKDAY_LABELS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
 const WEEKDAY_KEYS: Weekday[] = ["mon", "tue", "wed", "thu", "fri"];
@@ -95,6 +97,7 @@ export function RosterGrid({
   leave,
   ratioRows,
   roomId = null,
+  availability = null,
 }: {
   weekStartDate: string;
   shifts: RosterShift[];
@@ -104,6 +107,9 @@ export function RosterGrid({
   ratioRows: RoomWeekRatioRow[];
   /** One room's section only (from ?room=), or null for everything. */
   roomId?: string | null;
+  /** Everyone's regular availability, closures and usual hours for this
+   * week — used to explain and flag shifts, never to change them. */
+  availability?: { byStaff: Record<string, StaffAvailability>; centreDays: Record<string, CentreDay>; usualHours: CentreHours } | null;
 }) {
   // Arrange cover for someone's approved leave (or change cover already arranged).
   const [covering, setCovering] = useState<{ absent: StaffOption; date: string; leave: StaffLeave; existingCover: RosterShift | null } | null>(null);
@@ -200,6 +206,30 @@ export function RosterGrid({
 
   const staffById = new Map(staff.map((p) => [p.id, p]));
   const leaveById = new Map(leave.map((l) => [l.id, l]));
+  const dayAvailability = (staffId: string, date: string): DayAvailability | null =>
+    availability
+      ? availabilityOn({
+          availability: availability.byStaff[staffId] ?? null,
+          staffId,
+          date,
+          leave,
+          centreDay: availability.centreDays[date],
+          usualHours: availability.usualHours,
+        })
+      : null;
+  const firstNameOf = (staffId: string) => (staffById.get(staffId)?.full_name ?? "They").split(" ")[0];
+  // Saved shifts that don't fit the person's availability that day — shown
+  // for the manager to review. Nothing is changed automatically.
+  const flagged = new Map<string, { level: "check" | "conflict"; message: string }>();
+  for (const sh of weekShifts) {
+    const av = dayAvailability(sh.staff_id, sh.shift_date);
+    if (!av) continue;
+    const c = checkShift(av, sh.start_time, sh.end_time, firstNameOf(sh.staff_id));
+    if (c.level !== "ok" && c.message) flagged.set(sh.id, { level: c.level, message: c.message });
+  }
+  const flaggedShifts = weekShifts
+    .filter((sh) => flagged.has(sh.id))
+    .sort((a, b) => a.shift_date.localeCompare(b.shift_date) || (staffById.get(a.staff_id)?.full_name ?? "").localeCompare(staffById.get(b.staff_id)?.full_name ?? ""));
   const openCover = (absent: StaffOption, date: string, l: StaffLeave, existingCover: RosterShift | null) => {
     setEditing(null);
     setCovering({ absent, date, leave: l, existingCover });
@@ -228,9 +258,53 @@ export function RosterGrid({
     });
   };
 
+  /** Open a saved shift from the review list (cover shifts open Arrange cover). */
+  const openShift = (shift: RosterShift) => {
+    const person = staffById.get(shift.staff_id);
+    if (!person) return;
+    const target = coverTarget(shift);
+    if (target) return openCover(target.absent, shift.shift_date, target.leave, shift);
+    const dayShifts = shiftsByStaffAndDate.get(`${shift.staff_id}__${shift.shift_date}`) ?? [];
+    setCovering(null);
+    setEditing({
+      staffId: person.id,
+      staffName: person.full_name,
+      shiftDate: shift.shift_date,
+      shift,
+      defaultKind: "room",
+      defaultRoomId: null,
+      otherShifts: dayShifts
+        .filter((s) => s.id !== shift.id)
+        .map((s) => ({ start_time: s.start_time, end_time: s.end_time, label: activityLabel(activityOf(s)) })),
+    });
+  };
+
   return (
     <div className="relative flex items-start gap-6">
       <div className="flex min-w-0 flex-1 flex-col gap-4">
+        {flaggedShifts.length > 0 && (
+          <section className="card border-status-attention/30 px-4 py-3 print:hidden" aria-labelledby="availability-review-heading" data-availability-review>
+            <h2 id="availability-review-heading" className="text-sm font-semibold text-charcoal">
+              {flaggedShifts.length === 1 ? "1 shift to review" : `${flaggedShifts.length} shifts to review`} against availability
+            </h2>
+            <p className="mt-0.5 text-xs text-charcoal/70">These shifts are unchanged. Open one to adjust it, or leave it if it&apos;s been agreed.</p>
+            <ul className="mt-2 divide-y divide-charcoal/5">
+              {flaggedShifts.map((sh) => {
+                const f = flagged.get(sh.id)!;
+                return (
+                  <li key={sh.id}>
+                    <button type="button" onClick={() => openShift(sh)} className="flex w-full flex-col items-start gap-0.5 py-2 text-left hover:bg-lilac-50/50" data-review-shift={`${staffById.get(sh.staff_id)?.full_name ?? ""} ${sh.shift_date}`}>
+                      <span className="text-sm font-medium text-charcoal">
+                        {staffById.get(sh.staff_id)?.full_name ?? "Staff member"} · {formatShortDate(sh.shift_date)} · {clockTime(sh.start_time)}–{clockTime(sh.end_time)}
+                      </span>
+                      <span className={`text-xs ${f.level === "conflict" ? "text-status-action" : "text-status-attention"}`}>{f.message}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
         <div className="card overflow-x-auto p-0">
           <table className="w-full min-w-[820px] border-collapse text-sm">
             <thead>
@@ -361,8 +435,19 @@ export function RosterGrid({
                                         onClick={() => openCell(person, d, shift, section, dayShifts)}
                                         className={`flex w-full flex-col items-start gap-0.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-opacity hover:opacity-75 ${tone.bg} ${tone.text}`}
                                       >
-                                        <span>
-                                          {formatTime(shift.start_time)} – {formatTime(shift.end_time)}
+                                        <span className="flex w-full items-center justify-between gap-1">
+                                          <span>
+                                            {formatTime(shift.start_time)} – {formatTime(shift.end_time)}
+                                          </span>
+                                          {flagged.has(shift.id) && (
+                                            <span
+                                              className={`rounded px-1 text-[10px] font-bold ${flagged.get(shift.id)!.level === "conflict" ? "bg-status-actionBg text-status-action" : "bg-status-attentionBg text-status-attention"}`}
+                                              title={flagged.get(shift.id)!.message}
+                                              data-availability-flag
+                                            >
+                                              !<span className="sr-only"> {flagged.get(shift.id)!.message}</span>
+                                            </span>
+                                          )}
                                         </span>
                                         {activity.kind !== "room" && key !== activity.kind && (
                                           <span className="font-semibold">{ROLE_LABEL[activity.kind as ShiftRole]}</span>
@@ -566,6 +651,7 @@ export function RosterGrid({
               dayShifts={weekShifts.filter((s) => s.shift_date === covering.date)}
               weekLeave={leave}
               existingCover={covering.existingCover}
+              availabilityOf={availability ? (id) => dayAvailability(id, covering.date) : undefined}
             />
           </div>
         </>
@@ -586,6 +672,7 @@ export function RosterGrid({
               defaultKind={editing.defaultKind}
               defaultRoomId={editing.defaultRoomId}
               otherShiftsThatDay={editing.otherShifts}
+              availability={dayAvailability(editing.staffId, editing.shiftDate)}
             />
           </div>
         </>

@@ -4,6 +4,7 @@ import { BookingTimesNotice } from "@/components/children/booking-times-notice";
 import { getStaffList } from "@/lib/data/staff";
 import { getWeekRoomRatioSummary } from "@/lib/data/roster-ratios";
 import { getStaffLeaveForRange } from "@/lib/data/calendar";
+import { getAvailabilityContext } from "@/lib/data/staff-availability";
 import { addDays } from "@/lib/utils";
 import { nzThisWeek, weekFromParam } from "@/lib/roster-links";
 import { RosterGrid } from "@/components/roster/roster-grid";
@@ -33,13 +34,14 @@ export default async function RosterPage({
   const thisWeek = nzThisWeek();
   const weekStartDate = weekFromParam(searchParams.week, thisWeek);
 
-  const [rooms, staff, week, recentWeeks, ratioSummary, leave] = await Promise.all([
+  const [rooms, staff, week, recentWeeks, ratioSummary, leave, availability] = await Promise.all([
     getRosterRooms(),
     getStaffList({ status: "active" }),
     getRosterWeekByStartDate(weekStartDate),
     listRosterWeeks(12),
     getWeekRoomRatioSummary(),
     getStaffLeaveForRange(weekStartDate, addDays(weekStartDate, 5)),
+    getAvailabilityContext(weekStartDate, addDays(weekStartDate, 4)).catch(() => null),
   ]);
   const toCheck = await getBookingTimesToCheck();
   // The old "Float" room isn't a room you can filter to any more — Float
@@ -107,6 +109,7 @@ export default async function RosterPage({
         leave={leave}
         ratioRows={ratioSummary.rows}
         roomId={roomId}
+        availability={availability}
       />
     </div>
   );

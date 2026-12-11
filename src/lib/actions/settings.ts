@@ -64,6 +64,36 @@ export async function saveCentreClosure(input: { lastDayOpen: string | null; reo
   return { ok: true };
 }
 
+/** The centre's usual opening and closing times (migration 0092). Used for
+ * opening and closing duties on the Roster; Calendar reduced hours and
+ * part-day closures still override them on their own dates. */
+export async function saveCentreHours(input: { opens: string | null; closes: string | null }): Promise<SettingsResult> {
+  const userId = await currentUserId();
+  if (!userId) return { ok: false, error: "Please sign in again." };
+  const TIME = /^\d{2}:\d{2}$/;
+  const opens = input.opens?.trim().slice(0, 5) || null;
+  const closes = input.closes?.trim().slice(0, 5) || null;
+  if ((opens && !TIME.test(opens)) || (closes && !TIME.test(closes))) return { ok: false, error: "Choose valid times." };
+  if (Boolean(opens) !== Boolean(closes)) return { ok: false, error: "Enter both times, or clear both." };
+  if (opens && closes && closes <= opens) return { ok: false, error: "The closing time must be after the opening time." };
+
+  const supabase = createClient();
+  const { data, error } = await (supabase.from("marketing_settings") as any)
+    .update({ centre_opens: opens, centre_closes: closes, updated_by: userId } as any)
+    .eq("id", "default")
+    .select("id");
+  if (error) {
+    if (/centre_opens|centre_closes/.test(error.message ?? "")) return { ok: false, error: "Opening hours need the latest database update (migration 0092)." };
+    return { ok: false, error: `Couldn't save the opening hours: ${error.message}` };
+  }
+  if (!data || data.length === 0) return { ok: false, error: "Couldn't save the opening hours. Open Marketing settings once, then try again." };
+
+  revalidatePath("/settings");
+  revalidatePath("/roster");
+  revalidatePath("/roster/leave");
+  return { ok: true };
+}
+
 // ---------------------------------------------------------------------------
 // Fees & billing — the centre-wide fee defaults. Same row and columns as
 // before; invoices already created keep their own amounts.
