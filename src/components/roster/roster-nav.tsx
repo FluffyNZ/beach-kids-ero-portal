@@ -58,7 +58,7 @@ export function RosterNav({ weekStartDate, roomId }: { weekStartDate: string; ro
         <Link href={rosterHref("/roster/board", week, room)} className="hover:text-charcoal">
           Room board
         </Link>
-        <Link href="/roster/ratios" className="hover:text-charcoal">
+        <Link href={`/roster/ratios?week=${week}`} className="hover:text-charcoal">
           Room ratios
         </Link>
         <Link href={rosterHref("/roster/attendance-roll", week, room)} className="hover:text-charcoal">

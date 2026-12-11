@@ -5,6 +5,7 @@ import { getStaffList } from "@/lib/data/staff";
 import { getWeekRoomRatioSummary } from "@/lib/data/roster-ratios";
 import { getStaffLeaveForRange } from "@/lib/data/calendar";
 import { getAvailabilityContext } from "@/lib/data/staff-availability";
+import { getDayStatuses } from "@/lib/data/day-status";
 import { addDays } from "@/lib/utils";
 import { nzThisWeek, weekFromParam } from "@/lib/roster-links";
 import { RosterGrid } from "@/components/roster/roster-grid";
@@ -34,12 +35,16 @@ export default async function RosterPage({
   const thisWeek = nzThisWeek();
   const weekStartDate = weekFromParam(searchParams.week, thisWeek);
 
-  const [rooms, staff, week, recentWeeks, ratioSummary, leave, availability] = await Promise.all([
+  // Open / reduced / closed for each date — from the Calendar, Settings and
+  // NZ public holidays. Expected children follow it (0 on a closed day).
+  const dayStatusP = getDayStatuses(weekStartDate, addDays(weekStartDate, 4)).catch(() => null);
+  const [dayStatus, rooms, staff, week, recentWeeks, ratioSummary, leave, availability] = await Promise.all([
+    dayStatusP,
     getRosterRooms(),
     getStaffList({ status: "active" }),
     getRosterWeekByStartDate(weekStartDate),
     listRosterWeeks(12),
-    getWeekRoomRatioSummary(),
+    dayStatusP.then((ds) => getWeekRoomRatioSummary(ds ? { weekStartDate, centreDays: ds.centreDays } : undefined)),
     getStaffLeaveForRange(weekStartDate, addDays(weekStartDate, 5)),
     getAvailabilityContext(weekStartDate, addDays(weekStartDate, 4)).catch(() => null),
   ]);
@@ -76,7 +81,7 @@ export default async function RosterPage({
             )}
           </div>
           <p className="mt-1 text-sm text-charcoal/60">
-            Who&apos;s rostered where, Monday to Friday. Click a cell to set or change a shift.
+            Who&apos;s rostered where, Monday to Friday. Click a cell to set or change a shift, or a date to mark the centre closed or on reduced hours.
           </p>
         </div>
       </div>
@@ -84,6 +89,12 @@ export default async function RosterPage({
       <RosterNav weekStartDate={weekStartDate} roomId={roomId} />
 
       <BookingTimesNotice items={toCheck} context="roster" />
+
+      {dayStatus && !dayStatus.complete && (
+        <p role="alert" className="card border-status-attention/40 px-4 py-3 text-sm text-charcoal">
+          Couldn&apos;t read the Calendar&apos;s closures just now, so some closed or reduced-hours days may be missing from this week. Public holidays are still shown.
+        </p>
+      )}
 
       <RosterWeekNav
         weekStartDate={weekStartDate}
@@ -108,6 +119,14 @@ export default async function RosterPage({
         rooms={rooms}
         leave={leave}
         ratioRows={ratioSummary.rows}
+        centreTotals={{
+          mon: ratioSummary.centreRow.mon.enrolledTotal,
+          tue: ratioSummary.centreRow.tue.enrolledTotal,
+          wed: ratioSummary.centreRow.wed.enrolledTotal,
+          thu: ratioSummary.centreRow.thu.enrolledTotal,
+          fri: ratioSummary.centreRow.fri.enrolledTotal,
+        }}
+        dayStatuses={dayStatus?.statuses ?? null}
         roomId={roomId}
         availability={availability}
       />

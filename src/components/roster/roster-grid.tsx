@@ -25,6 +25,18 @@ import type { Weekday, RoomWeekRatioRow } from "@/lib/data/roster-ratios";
 import { availabilityOn, checkShift, clockTime, type CentreHours, type DayAvailability } from "@/lib/staff-availability";
 import { dutyDay, MIN_CLOSERS, MIN_OPENERS } from "@/lib/roster-duties";
 import type { CentreDay } from "@/lib/centre-days";
+import { usualHoursFor } from "@/lib/staff-availability";
+import { DAY_STATUS_LABEL, isClosedKind, type DayStatus } from "@/lib/day-status";
+import { DayStatusDialog } from "@/components/roster/day-status-dialog";
+
+/** Light shading for a closed column (prints too). */
+const CLOSED_CELL = "bg-charcoal/[0.05] [print-color-adjust:exact]";
+const STATUS_CHIP: Record<DayStatus["kind"], string> = {
+  open: "",
+  reduced: "bg-lilac-100 text-lilac-700",
+  holiday: "bg-amber-100 text-amber-900",
+  closed: "bg-rose-100 text-rose-800",
+};
 
 const WEEKDAY_LABELS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
 const WEEKDAY_KEYS: Weekday[] = ["mon", "tue", "wed", "thu", "fri"];
@@ -97,6 +109,8 @@ export function RosterGrid({
   rooms,
   leave,
   ratioRows,
+  centreTotals = null,
+  dayStatuses = null,
   roomId = null,
   availability = null,
 }: {
@@ -106,6 +120,10 @@ export function RosterGrid({
   rooms: RosterRoom[];
   leave: StaffLeave[];
   ratioRows: RoomWeekRatioRow[];
+  /** Expected children across the whole centre each day (0 when closed). */
+  centreTotals?: Record<Weekday, number> | null;
+  /** Open / Reduced hours / Statutory holiday / Centre closed for each date. */
+  dayStatuses?: Record<string, DayStatus> | null;
   /** One room's section only (from ?room=), or null for everything. */
   roomId?: string | null;
   /** Everyone's regular availability, closures and usual hours for this
@@ -128,8 +146,17 @@ export function RosterGrid({
   const [pinned, setPinned] = useState<Set<string>>(new Set());
   const [addingSectionKey, setAddingSectionKey] = useState<string | null>(null);
   const [addPickerValue, setAddPickerValue] = useState("");
+  const [dayDialog, setDayDialog] = useState<string | null>(null);
+  const [dayNotice, setDayNotice] = useState<string | null>(null);
 
   const days = Array.from({ length: 5 }, (_, i) => addDays(weekStartDate, i));
+  const statusOf = (d: string): DayStatus | null => dayStatuses?.[d] ?? null;
+  const isClosedDay = (d: string) => {
+    const st = statusOf(d);
+    return st ? isClosedKind(st.kind) : false;
+  };
+  /** Shading for every cell in a closed day's column. */
+  const shade = (d: string) => (isClosedDay(d) ? CLOSED_CELL : "");
   // Photo + name open that person's Roster history at this same week (and
   // carry the room filter, so "Back to roster" lands where you were).
   const historyHref = (staffId: string) =>
@@ -241,6 +268,12 @@ export function RosterGrid({
   // for the manager to review. Nothing is changed automatically.
   const flagged = new Map<string, { level: "check" | "conflict"; message: string }>();
   for (const sh of weekShifts) {
+    // A shift on a closed day is kept as it is and flagged for review.
+    const st = statusOf(sh.shift_date);
+    if (st && isClosedKind(st.kind)) {
+      flagged.set(sh.id, { level: "check", message: `${st.label ?? DAY_STATUS_LABEL[st.kind]}. ${firstNameOf(sh.staff_id)} is still rostered; the shift is kept for you to review.` });
+      continue;
+    }
     const av = dayAvailability(sh.staff_id, sh.shift_date);
     if (!av) continue;
     const c = checkShift(av, sh.start_time, sh.end_time, firstNameOf(sh.staff_id));
@@ -304,7 +337,7 @@ export function RosterGrid({
         {flaggedShifts.length > 0 && (
           <section className="card border-status-attention/30 px-4 py-3 print:hidden" aria-labelledby="availability-review-heading" data-availability-review>
             <h2 id="availability-review-heading" className="text-sm font-semibold text-charcoal">
-              {flaggedShifts.length === 1 ? "1 shift to review" : `${flaggedShifts.length} shifts to review`} against availability
+              {flaggedShifts.length === 1 ? "1 shift to review" : `${flaggedShifts.length} shifts to review`}
             </h2>
             <p className="mt-0.5 text-xs text-charcoal/70">These shifts are unchanged. Open one to adjust it, or leave it if it&apos;s been agreed.</p>
             <ul className="mt-2 divide-y divide-charcoal/5">
@@ -324,19 +357,60 @@ export function RosterGrid({
             </ul>
           </section>
         )}
+        {dayNotice && (
+          <p role="status" className="rounded-xl border border-status-ready/30 bg-status-readyBg px-4 py-3 text-sm text-charcoal print:hidden" data-day-notice>
+            {dayNotice}
+          </p>
+        )}
         <div className="card overflow-x-auto p-0">
-          <table className="w-full min-w-[820px] border-collapse text-sm">
+          <table className="w-full min-w-[820px] border-collapse text-sm [print-color-adjust:exact]">
             <thead>
               <tr className="border-b border-charcoal/10 bg-sand-50">
                 <th className="sticky left-0 top-0 z-20 w-[8.5rem] min-w-[8.5rem] bg-sand-50 px-2.5 py-3 text-left text-sm font-semibold text-charcoal sm:w-auto sm:min-w-[200px] sm:px-4">
                   Staff
                 </th>
-                {days.map((d, i) => (
-                  <th key={d} className="sticky top-0 z-10 min-w-[120px] bg-sand-50 px-3 py-3 text-left text-sm font-semibold text-charcoal">
-                    {WEEKDAY_LABELS[i]}
-                    <span className="block text-xs font-normal text-charcoal/50">{formatShortDate(d)}</span>
-                  </th>
-                ))}
+                {days.map((d, i) => {
+                  const st = statusOf(d);
+                  return (
+                    <th
+                      key={d}
+                      className={`sticky top-0 z-10 min-w-[120px] px-2 py-2 text-left align-top text-sm font-semibold text-charcoal ${isClosedDay(d) ? "bg-[#ecebee]" : "bg-sand-50"}`}
+                      data-day-head={d}
+                      data-day-kind={st?.kind ?? ""}
+                    >
+                      {st ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDayNotice(null);
+                            setDayDialog(d);
+                          }}
+                          className="group -m-1 flex w-[calc(100%+0.5rem)] items-start justify-between gap-1 rounded-lg p-1 text-left hover:bg-charcoal/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lilac-700"
+                          aria-label={`Day status for ${WEEKDAY_LABELS[i]} ${formatShortDate(d)}: ${st.label ?? DAY_STATUS_LABEL.open}. Change`}
+                          data-day-status-button={d}
+                        >
+                          <span>
+                            {WEEKDAY_LABELS[i]}
+                            <span className="block text-xs font-normal text-charcoal/50">{formatShortDate(d)}</span>
+                          </span>
+                          <span aria-hidden="true" className="mt-0.5 text-xs font-normal text-charcoal/40 group-hover:text-charcoal print:hidden">
+                            ▾
+                          </span>
+                        </button>
+                      ) : (
+                        <span className="block px-1">
+                          {WEEKDAY_LABELS[i]}
+                          <span className="block text-xs font-normal text-charcoal/50">{formatShortDate(d)}</span>
+                        </span>
+                      )}
+                      {st?.label && (
+                        <span className={`mt-1 block rounded-md px-1.5 py-0.5 text-[11px] font-semibold leading-snug ${STATUS_CHIP[st.kind]}`} data-day-label={d}>
+                          {st.label}
+                        </span>
+                      )}
+                    </th>
+                  );
+                })}
               </tr>
               {duties && (
                 <tr className="border-b border-charcoal/10 bg-white" data-duties-row>
@@ -356,9 +430,9 @@ export function RosterGrid({
                     </td>
                   ) : (
                     duties.map(({ date, duty }) => (
-                      <td key={date} className="px-2 py-2 align-top text-xs" data-duties={date} data-open-short={duty.state === "open" ? duty.openShort : ""} data-close-short={duty.state === "open" ? duty.closeShort : ""}>
+                      <td key={date} className={`px-2 py-2 align-top text-xs ${shade(date)}`} data-duties={date} data-open-short={duty.state === "open" ? duty.openShort : ""} data-close-short={duty.state === "open" ? duty.closeShort : ""}>
                         {duty.state === "closed" ? (
-                          <span className="text-charcoal/50">Centre closed</span>
+                          <span className="text-charcoal/50">{statusOf(date) && isClosedDay(date) ? DAY_STATUS_LABEL[statusOf(date)!.kind] : "Centre closed"}</span>
                         ) : duty.state === "no_hours" ? (
                           <span className="text-charcoal/50">Opening hours not set</span>
                         ) : (
@@ -370,6 +444,19 @@ export function RosterGrid({
                       </td>
                     ))
                   )}
+                </tr>
+              )}
+              {centreTotals && (
+                <tr className="border-b border-charcoal/10 bg-white" data-centre-total-row>
+                  <th scope="row" className="sticky left-0 z-10 bg-white px-2.5 py-2 text-left text-xs font-semibold text-charcoal sm:px-4">
+                    Whole centre
+                    <span className="block font-normal text-charcoal/50">Booked children</span>
+                  </th>
+                  {WEEKDAY_KEYS.map((wd, i) => (
+                    <td key={wd} className={`px-3 py-2 text-sm font-semibold text-charcoal ${shade(days[i])}`} data-centre-total={days[i]}>
+                      {centreTotals[wd]}
+                    </td>
+                  ))}
                 </tr>
               )}
             </thead>
@@ -387,11 +474,12 @@ export function RosterGrid({
                         <span className="block text-[11px] font-normal normal-case opacity-70">Not counted in a room unless cover is recorded</span>
                       ) : null}
                     </th>
-                    {WEEKDAY_KEYS.map((wd) => {
+                    {WEEKDAY_KEYS.map((wd, i) => {
                       const cell = room ? ratioRow?.cells[wd] : undefined;
+                      const closedDay = isClosedDay(days[i]);
                       return (
-                        <td key={wd} className={`px-3 py-2 text-sm font-semibold ${colors.text}`}>
-                          {room ? cell && cell.enrolledTotal > 0 ? cell.enrolledTotal : <span className="opacity-40">—</span> : null}
+                        <td key={wd} className={`px-3 py-2 text-sm font-semibold ${colors.text} ${shade(days[i])}`} data-booked={room ? `${label} ${days[i]}` : undefined}>
+                          {room ? closedDay ? "0" : cell && cell.enrolledTotal > 0 ? cell.enrolledTotal : <span className="opacity-40">—</span> : null}
                         </td>
                       );
                     })}
@@ -444,7 +532,7 @@ export function RosterGrid({
                               : [];
                             const addClass = "flex w-full items-center justify-center rounded-lg border border-dashed print:hidden";
                             return (
-                              <td key={d} className="px-1.5 py-1.5 align-top" data-date={d}>
+                              <td key={d} className={`px-1.5 py-1.5 align-top ${shade(d)}`} data-date={d}>
                                 <div className="flex min-w-[110px] flex-col gap-1">
                                   {dayLeave && (
                                     <span
@@ -647,7 +735,7 @@ export function RosterGrid({
                         const s = floatCoversHere.find((x) => x.staff_id === sid && x.shift_date === d);
                         const p = s ? coverPeriod(s) : null;
                         return (
-                          <td key={d} className="px-3 py-2.5 text-xs text-charcoal/70">
+                          <td key={d} className={`px-3 py-2.5 text-xs text-charcoal/70 ${shade(d)}`}>
                             {p ? `${formatTime(p.from)}–${formatTime(p.to)}` : ""}
                           </td>
                         );
@@ -688,6 +776,20 @@ export function RosterGrid({
         </div>
       </div>
 
+      {dayDialog && statusOf(dayDialog) && (
+        <DayStatusDialog
+          key={dayDialog}
+          status={statusOf(dayDialog)!}
+          weekdayLabel={WEEKDAY_LABELS[days.indexOf(dayDialog)] ?? ""}
+          defaultHours={availability ? usualHoursFor(availability.usualHours, dayDialog) : { opens: null, closes: null }}
+          rosteredNames={Array.from(new Set(weekShifts.filter((s) => s.shift_date === dayDialog).map((s) => staffById.get(s.staff_id)?.full_name ?? "Staff member"))).sort()}
+          onClose={() => setDayDialog(null)}
+          onSaved={(message) => {
+            setDayDialog(null);
+            setDayNotice(message);
+          }}
+        />
+      )}
       {covering && (
         <>
           <div className="fixed inset-0 z-40 bg-charcoal/20 md:hidden" onClick={() => setCovering(null)} aria-hidden="true" />

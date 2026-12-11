@@ -1,7 +1,13 @@
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import { getRosterRooms } from "@/lib/data/roster";
-import { classifyAgeGroup, type AgeGroup } from "@/lib/age";
+import { classifyAgeGroup } from "@/lib/age";
+import { addDays } from "@/lib/utils";
+import type { CentreDay } from "@/lib/centre-days";
+import { buildRoll, RATIO_SNAPSHOT_TIMES, timeToMinutes, type BookedChild, type RoomDayRoll } from "@/lib/expected-roll";
+
+export { RATIO_SNAPSHOT_TIMES };
+export type { RoomDayRoll, RoomTimeSnapshot } from "@/lib/expected-roll";
 
 export type Weekday = "mon" | "tue" | "wed" | "thu" | "fri";
 
@@ -13,35 +19,10 @@ export const WEEKDAYS: { key: Weekday; label: string }[] = [
   { key: "fri", label: "Friday" },
 ];
 
-// The four times ratio compliance is tightest: early drop-off, the
-// mid-morning settle, and the afternoon changeover as the day winds down.
-export const RATIO_SNAPSHOT_TIMES = ["08:00", "08:30", "14:30", "15:00"] as const;
-
 // NZ minimum adult:child ratios for a centre-based, all-day ECE service —
 // Schedule 2, Education (Early Childhood Services) Regulations 2008.
 export const MIN_RATIO_UNDER_2 = 5; // 1 adult : 5 children under 2
 export const MIN_RATIO_OVER_2 = 10; // 1 adult : 10 children aged 2 and over
-
-export type RoomTimeSnapshot = {
-  time: (typeof RATIO_SNAPSHOT_TIMES)[number];
-  under2: number;
-  over2: number;
-  unknown: number;
-  total: number;
-  children: { id: string; full_name: string; group: AgeGroup; borderline: boolean }[];
-};
-
-export type RoomDayRoll = {
-  // null = children with no room assigned yet — surfaced rather than
-  // silently dropped, since a real child missing from every room's count
-  // would be worse than an awkward "no room assigned" card.
-  room: { id: string; name: string; color: string } | null;
-  enrolledTotal: number;
-  enrolledUnder2: number;
-  enrolledOver2: number;
-  enrolledUnknown: number;
-  snapshots: RoomTimeSnapshot[];
-};
 
 type ChildRow = {
   id: string;
@@ -55,68 +36,16 @@ type ChildRow = {
 
 type ScheduleRow = { child_id: string; start: string | null; end: string | null };
 
-type EnrichedChild = {
-  id: string;
-  full_name: string;
-  startMin: number;
-  endMin: number;
-  group: AgeGroup;
-  borderline: boolean;
-};
-
-function timeToMinutes(value: string | null | undefined): number | null {
-  if (!value) return null;
-  const [hStr, mStr] = value.split(":");
-  const h = Number(hStr);
-  const m = Number(mStr ?? "0");
-  if (Number.isNaN(h) || Number.isNaN(m)) return null;
-  return h * 60 + m;
-}
-
-function buildRoll(room: { id: string; name: string; color: string } | null, kids: EnrichedChild[]): RoomDayRoll {
-  const enrolledUnder2 = kids.filter((k) => k.group === "under2").length;
-  const enrolledOver2 = kids.filter((k) => k.group === "over2").length;
-  const enrolledUnknown = kids.filter((k) => k.group === "unknown").length;
-
-  const snapshots: RoomTimeSnapshot[] = RATIO_SNAPSHOT_TIMES.map((time) => {
-    const mins = timeToMinutes(time)!;
-    const present = kids.filter((k) => k.startMin <= mins && mins < k.endMin);
-    const under2 = present.filter((k) => k.group === "under2").length;
-    const over2 = present.filter((k) => k.group === "over2").length;
-    const unknown = present.filter((k) => k.group === "unknown").length;
-
-    return {
-      time,
-      under2,
-      over2,
-      unknown,
-      total: present.length,
-      children: present
-        .map((k) => ({ id: k.id, full_name: k.full_name, group: k.group, borderline: k.borderline }))
-        .sort((a, b) => a.full_name.localeCompare(b.full_name)),
-    };
-  });
-
-  return {
-    room,
-    enrolledTotal: kids.length,
-    enrolledUnder2,
-    enrolledOver2,
-    enrolledUnknown,
-    snapshots,
-  };
-}
-
-/** For a normal (recurring) weekday, the expected roll per room and the
- * expected under-2/over-2 headcount at each ratio snapshot time — built
- * from each active child's room assignment, their regular enrolled
- * schedule for that weekday, and their most recently recorded age
- * projected forward to `asOfDate`.
+/** The expected roll per room and the expected under-2/over-2 headcount at
+ * each ratio snapshot time for a weekday — built from each active child's
+ * room assignment, their regular enrolled schedule for that weekday, and
+ * their most recently recorded age projected forward to `asOfDate`.
  *
- * This reflects the standard week, not a specific calendar date: the app
- * doesn't yet track day-to-day exceptions (sick days, casual bookings), so
- * a real Tuesday could differ from what "Tuesday" shows here. */
-export async function getWeekdayRoomRoll(weekday: Weekday, asOfDate: Date = new Date()): Promise<RoomDayRoll[]> {
+ * Pass that date's `centreDay` (from the Calendar / Settings / public
+ * holidays) to count a real date: closed and statutory-holiday days are 0,
+ * reduced-hours days count bookings that overlap the open hours. Without
+ * one it's a normal week. Sick days and casual bookings aren't tracked. */
+export async function getWeekdayRoomRoll(weekday: Weekday, asOfDate: Date = new Date(), centreDay?: CentreDay): Promise<RoomDayRoll[]> {
   const supabase = createClient();
   const startCol = `${weekday}_start`;
   const endCol = `${weekday}_end`;
@@ -135,7 +64,7 @@ export async function getWeekdayRoomRoll(weekday: Weekday, asOfDate: Date = new 
     scheduleByChild.set(row.child_id, { child_id: row.child_id, start: row[startCol], end: row[endCol] });
   });
 
-  const enrichedByRoom = new Map<string | null, EnrichedChild[]>();
+  const enrichedByRoom = new Map<string | null, BookedChild[]>();
 
   for (const c of (childRows ?? []) as ChildRow[]) {
     const sched = scheduleByChild.get(c.id);
@@ -151,12 +80,12 @@ export async function getWeekdayRoomRoll(weekday: Weekday, asOfDate: Date = new 
   }
 
   const rolls = rooms.map((room) =>
-    buildRoll({ id: room.id, name: room.name, color: room.color }, enrichedByRoom.get(room.id) ?? [])
+    buildRoll({ id: room.id, name: room.name, color: room.color }, enrichedByRoom.get(room.id) ?? [], centreDay)
   );
 
   const unassigned = enrichedByRoom.get(null) ?? [];
   if (unassigned.length > 0) {
-    rolls.push(buildRoll(null, unassigned));
+    rolls.push(buildRoll(null, unassigned, centreDay));
   }
 
   return rolls;
@@ -206,13 +135,18 @@ function cellFromRoll(roll: RoomDayRoll): WeekdayRatioCell {
  * rooms, but `peakMinStaff` is computed from the centre-wide under-2/over-2
  * totals at each snapshot time (not by summing each room's own peak, which
  * could overstate a moment that never actually happens on the same day). */
-export async function getWeekRoomRatioSummary(): Promise<{
+export async function getWeekRoomRatioSummary(week?: {
+  /** Monday of the week shown. */
+  weekStartDate: string;
+  /** That week's closed / reduced days (lib/data/day-status). */
+  centreDays: Record<string, CentreDay>;
+}): Promise<{
   rows: RoomWeekRatioRow[];
   centreRow: Record<Weekday, WeekdayRatioCell>;
 }> {
   const weekdayKeys = WEEKDAYS.map((w) => w.key);
   const [rollsByWeekday, rooms] = await Promise.all([
-    Promise.all(weekdayKeys.map((wd) => getWeekdayRoomRoll(wd))),
+    Promise.all(weekdayKeys.map((wd, i) => getWeekdayRoomRoll(wd, new Date(), week ? week.centreDays[addDays(week.weekStartDate, i)] : undefined))),
     getRosterRooms(),
   ]);
 

@@ -7,7 +7,10 @@ import {
   type Weekday,
 } from "@/lib/data/roster-ratios";
 import { getRoomColorClasses } from "@/lib/constants";
-import { formatTime } from "@/lib/utils";
+import { addDays, formatShortDate, formatTime } from "@/lib/utils";
+import { rosterHref, weekFromParam } from "@/lib/roster-links";
+import { getDayStatuses } from "@/lib/data/day-status";
+import { isClosedKind } from "@/lib/day-status";
 
 export const metadata = { title: "Room ratios" };
 
@@ -40,12 +43,20 @@ function todaysWeekday(): Weekday | null {
 export default async function RosterRatiosPage({
   searchParams,
 }: {
-  searchParams: { weekday?: string };
+  searchParams: { weekday?: string; week?: string };
 }) {
   const weekday: Weekday = isWeekday(searchParams.weekday) ? searchParams.weekday : todaysWeekday() ?? "mon";
   const weekdayLabel = WEEKDAYS.find((w) => w.key === weekday)?.label ?? "Monday";
+  // A real date: this weekday in the chosen week (this NZ week by default),
+  // so closed days, statutory holidays and reduced hours are counted.
+  const weekStartDate = weekFromParam(searchParams.week);
+  const date = addDays(weekStartDate, WEEKDAYS.findIndex((w) => w.key === weekday));
+  const dayStatus = await getDayStatuses(date, date).catch(() => null);
+  const status = dayStatus?.statuses[date] ?? null;
+  const closedDay = status ? isClosedKind(status.kind) : false;
+  const ratiosHref = (wd: Weekday, week: string) => `/roster/ratios?weekday=${wd}&week=${week}`;
 
-  const rolls = await getWeekdayRoomRoll(weekday);
+  const rolls = await getWeekdayRoomRoll(weekday, new Date(), dayStatus?.centreDays[date]);
 
   const centreTotals = RATIO_SNAPSHOT_TIMES.map((time, i) => {
     const under2 = rolls.reduce((sum, r) => sum + r.snapshots[i].under2, 0);
@@ -65,8 +76,8 @@ export default async function RosterRatiosPage({
         <div>
           <h1 className="font-display text-2xl font-bold text-charcoal md:text-3xl">Room Ratios</h1>
           <p className="mt-1 text-sm text-charcoal/60">
-            Expected children per room on a normal {weekdayLabel}, and headcounts at the four times ratios matter
-            most — early drop-off, mid-morning, and the afternoon changeover.
+            Expected children per room on {weekdayLabel} {formatShortDate(date)}, from regular bookings, and headcounts at the four times
+            ratios matter most — early drop-off, mid-morning, and the afternoon changeover.
           </p>
         </div>
         <div className="flex gap-2">
@@ -83,16 +94,36 @@ export default async function RosterRatiosPage({
       </div>
 
       <div className="card flex flex-wrap items-center gap-1.5 px-4 py-3">
-        {WEEKDAYS.map((w) => (
+        <Link href={ratiosHref(weekday, addDays(weekStartDate, -7))} className="btn-ghost px-2.5 py-1.5 text-sm">
+          ← Prev week
+        </Link>
+        {WEEKDAYS.map((w, i) => (
           <Link
             key={w.key}
-            href={`/roster/ratios?weekday=${w.key}`}
+            href={ratiosHref(w.key, weekStartDate)}
             className={w.key === weekday ? "btn-primary px-3 py-1.5 text-sm" : "btn-ghost px-3 py-1.5 text-sm"}
           >
-            {w.label}
+            {w.label} {formatShortDate(addDays(weekStartDate, i))}
           </Link>
         ))}
+        <Link href={ratiosHref(weekday, addDays(weekStartDate, 7))} className="btn-ghost px-2.5 py-1.5 text-sm">
+          Next week →
+        </Link>
       </div>
+
+      {status?.label && (
+        <p className={`card px-4 py-3 text-sm font-semibold text-charcoal ${closedDay ? "bg-charcoal/[0.05]" : ""}`} data-ratios-day-label>
+          {status.label}
+          <span className="block font-normal text-charcoal/70">
+            {closedDay
+              ? "No children are expected, so no room needs staff for ratios this day. Bookings are unchanged."
+              : "Only children whose bookings overlap these hours are counted, and only while the centre is open."}{" "}
+            <Link href={rosterHref("/roster", weekStartDate, null)} className="font-medium text-lilac-700 underline underline-offset-2">
+              Change on the roster
+            </Link>
+          </span>
+        </p>
+      )}
 
       <div className="card overflow-hidden p-0">
         <div className="bg-sand-100 px-4 py-3">
@@ -130,7 +161,7 @@ export default async function RosterRatiosPage({
           </table>
         </div>
         <p className="border-t border-charcoal/5 px-4 py-3 text-xs text-charcoal/50">
-          Enrolled on a normal {weekdayLabel.toLowerCase()}: {enrolledTotal} children ({enrolledUnder2} under 2,{" "}
+          Expected on {weekdayLabel} {formatShortDate(date)}: {enrolledTotal} children ({enrolledUnder2} under 2,{" "}
           {enrolledOver2} aged 2 &amp; over
           {enrolledUnknown > 0 ? `, ${enrolledUnknown} with no age on file` : ""}).
         </p>
@@ -159,7 +190,7 @@ export default async function RosterRatiosPage({
 
               {roll.enrolledTotal === 0 ? (
                 <p className="px-4 py-6 text-sm text-charcoal/50">
-                  No one enrolled in {roomName} on {weekdayLabel.toLowerCase()}s.
+                  {closedDay ? `${status?.kind === "holiday" ? "Statutory holiday" : "Centre closed"}: no one expected in ${roomName}.` : `No one expected in ${roomName} on ${weekdayLabel} ${formatShortDate(date)}.`}
                 </p>
               ) : (
                 <>

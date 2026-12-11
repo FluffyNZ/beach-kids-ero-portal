@@ -9,6 +9,8 @@ import { getStaffLeaveForRange } from "@/lib/data/calendar";
 import { getStaffList } from "@/lib/data/staff";
 import { coverPeriod, floatRoomIdOf, shiftActivity, shiftRooms } from "@/lib/roster-activity";
 import { formatTime } from "@/lib/utils";
+import { getDayStatuses } from "@/lib/data/day-status";
+import { isClosedKind } from "@/lib/day-status";
 
 export const metadata = { title: "Roster coverage" };
 
@@ -31,10 +33,13 @@ export default async function RosterCoveragePage({
 }) {
   const weekStartDate = weekFromParam(searchParams.week);
 
-  const [roomList, week, ratioSummary, leave, staffNames] = await Promise.all([
+  // Closed and statutory-holiday days expect no children, so no room is short.
+  const dayStatusP = getDayStatuses(weekStartDate, addDays(weekStartDate, 4)).catch(() => null);
+  const [dayStatus, roomList, week, ratioSummary, leave, staffNames] = await Promise.all([
+    dayStatusP,
     getRosterRooms(),
     getRosterWeekByStartDate(weekStartDate),
-    getWeekRoomRatioSummary(),
+    dayStatusP.then((ds) => getWeekRoomRatioSummary(ds ? { weekStartDate, centreDays: ds.centreDays } : undefined)),
     getStaffLeaveForRange(weekStartDate, addDays(weekStartDate, 5)),
     getStaffList({ status: "active" }),
   ]);
@@ -136,11 +141,15 @@ export default async function RosterCoveragePage({
             <thead>
               <tr className="border-b border-charcoal/10 text-xs uppercase tracking-wide text-charcoal/50">
                 <th className="px-4 py-3 font-medium">Room</th>
-                {WEEKDAYS.map((w) => (
-                  <th key={w.key} className="px-3 py-3 font-medium">
-                    {w.label.slice(0, 3)}
-                  </th>
-                ))}
+                {WEEKDAYS.map((w, i) => {
+                  const st = dayStatus?.statuses[addDays(weekStartDate, i)];
+                  return (
+                    <th key={w.key} className={`px-3 py-3 align-top font-medium ${st && isClosedKind(st.kind) ? "bg-charcoal/[0.05]" : ""}`}>
+                      {w.label.slice(0, 3)} <span className="normal-case">{formatShortDate(addDays(weekStartDate, i))}</span>
+                      {st?.label && <span className="mt-0.5 block text-[11px] font-semibold normal-case tracking-normal text-charcoal/70" data-coverage-day-label>{st.label}</span>}
+                    </th>
+                  );
+                })}
               </tr>
             </thead>
             <tbody className="divide-y divide-charcoal/5">
@@ -155,7 +164,15 @@ export default async function RosterCoveragePage({
                         {room.name}
                       </span>
                     </td>
-                    {WEEKDAYS.map((w) => {
+                    {WEEKDAYS.map((w, i) => {
+                      const st = dayStatus?.statuses[addDays(weekStartDate, i)];
+                      if (st && isClosedKind(st.kind)) {
+                        return (
+                          <td key={w.key} className="bg-charcoal/[0.05] px-3 py-2.5 align-top text-xs text-charcoal/60" data-room={room.name} data-day={w.key} data-closed>
+                            {st.kind === "holiday" ? "Statutory holiday" : "Closed"}
+                          </td>
+                        );
+                      }
                       const required = ratioRow?.cells[w.key].peakMinStaff ?? 0;
                       const rostered = rosteredCount(room.id, w.key);
                       const covers = floatCovers(room.id, w.key);

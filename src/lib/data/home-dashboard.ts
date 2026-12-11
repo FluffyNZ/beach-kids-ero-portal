@@ -2,6 +2,8 @@ import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import { getRosterRooms, getRosterWeekByStartDate } from "@/lib/data/roster";
 import { getWeekdayRoomRoll, minStaffRequired } from "@/lib/data/roster-ratios";
+import { getDayStatuses } from "@/lib/data/day-status";
+import { isClosedKind } from "@/lib/day-status";
 import { getCalendarMonth, getStaffLeaveForRange, loadCentreEvents, type CentreEventsResult } from "@/lib/data/calendar";
 import { CATEGORY_LABEL as CALENDAR_CATEGORY_LABEL, categoryOfCentreEvent } from "@/lib/calendar/categories";
 import { timeLabel } from "@/lib/calendar/dates";
@@ -131,12 +133,15 @@ export async function getTodayOverview(): Promise<TodayOverview> {
 
   // Staff names are read alongside everything else (a small table) rather
   // than in a second round trip after the roster.
-  const [rooms, week, monthGrid, roll, checkStatuses, { data: staffRows }] = await Promise.all([
+  // Today's status from the Calendar, Settings and public holidays (same as the Roster).
+  const todayStatusP = weekdayKey ? getDayStatuses(today, today).catch(() => null) : Promise.resolve(null);
+  const [todayStatus, rooms, week, monthGrid, roll, checkStatuses, { data: staffRows }] = await Promise.all([
+    todayStatusP,
     getRosterRooms(),
     getRosterWeekByStartDate(weekStart),
     getCalendarMonth(today.slice(0, 7)),
     weekdayKey
-      ? getWeekdayRoomRoll(weekdayKey, new Date(`${today}T12:00:00Z`))
+      ? todayStatusP.then((ds) => getWeekdayRoomRoll(weekdayKey, new Date(`${today}T12:00:00Z`), ds?.centreDays[today]))
       : Promise.resolve([] as Awaited<ReturnType<typeof getWeekdayRoomRoll>>),
     getThisWeeksHazardCheckStatus(weekStart, today).catch(() => [] as RoomWeekStatus[]),
     supabase.from("staff").select("id, full_name"),
@@ -146,11 +151,14 @@ export async function getTodayOverview(): Promise<TodayOverview> {
     .flatMap((w) => w.days)
     .find((d) => d.date === today)
     ?.events.find((e) => e.kind === "public_holiday");
+  const st = todayStatus?.statuses[today];
   const closedReason = !weekdayKey
     ? "Closed at weekends"
-    : holiday && holiday.kind === "public_holiday"
-      ? `Public holiday — ${holiday.name}`
-      : null;
+    : st && isClosedKind(st.kind)
+      ? st.label ?? "Centre closed"
+      : holiday && holiday.kind === "public_holiday"
+        ? `Public holiday — ${holiday.name}`
+        : null;
 
   // "Entered" means at least one shift exists anywhere in this week. A week
   // with shifts but none today is a genuine 0 for today; a week with none
