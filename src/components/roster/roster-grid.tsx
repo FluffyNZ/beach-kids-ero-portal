@@ -23,6 +23,7 @@ import {
 import type { RosterRoom, RosterShift, StaffAvailability, StaffLeave } from "@/lib/types";
 import type { Weekday, RoomWeekRatioRow } from "@/lib/data/roster-ratios";
 import { availabilityOn, checkShift, clockTime, type CentreHours, type DayAvailability } from "@/lib/staff-availability";
+import { dutyDay, MIN_CLOSERS, MIN_OPENERS } from "@/lib/roster-duties";
 import type { CentreDay } from "@/lib/centre-days";
 
 const WEEKDAY_LABELS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
@@ -218,6 +219,24 @@ export function RosterGrid({
         })
       : null;
   const firstNameOf = (staffId: string) => (staffById.get(staffId)?.full_name ?? "They").split(" ")[0];
+  // First name, or the full name when two people share a first name.
+  const firstNameCount = new Map<string, number>();
+  staff.forEach((p) => {
+    const f = p.full_name.split(" ")[0];
+    firstNameCount.set(f, (firstNameCount.get(f) ?? 0) + 1);
+  });
+  const shortNameOf = (staffId: string) => {
+    const full = staffById.get(staffId)?.full_name ?? "Staff member";
+    const f = full.split(" ")[0];
+    return (firstNameCount.get(f) ?? 0) > 1 ? full : f;
+  };
+  // Openers and closers each day — every shift counts, whichever room is filtered.
+  const duties = availability
+    ? days.map((date) => ({
+        date,
+        duty: dutyDay({ date, shifts: weekShifts, leave, centreDay: availability.centreDays[date], usualHours: availability.usualHours, floatRoomId }),
+      }))
+    : null;
   // Saved shifts that don't fit the person's availability that day — shown
   // for the manager to review. Nothing is changed automatically.
   const flagged = new Map<string, { level: "check" | "conflict"; message: string }>();
@@ -319,6 +338,40 @@ export function RosterGrid({
                   </th>
                 ))}
               </tr>
+              {duties && (
+                <tr className="border-b border-charcoal/10 bg-white" data-duties-row>
+                  <th scope="row" className="sticky left-0 z-10 bg-white px-2.5 py-2 text-left align-top text-xs font-semibold text-charcoal sm:px-4">
+                    Opening &amp; closing
+                    <span className="block font-normal text-charcoal/50">
+                      At least {MIN_OPENERS} openers and {MIN_CLOSERS} closers
+                    </span>
+                  </th>
+                  {duties.some((x) => x.duty.state === "no_hours") && !duties.some((x) => x.duty.state === "open") ? (
+                    <td colSpan={5} className="px-3 py-2 align-top text-xs text-charcoal/70" data-duties-no-hours>
+                      Add the centre&apos;s usual opening hours in{" "}
+                      <Link href="/settings" className="font-medium text-lilac-700 underline-offset-4 hover:underline">
+                        Settings
+                      </Link>{" "}
+                      to count openers and closers each day.
+                    </td>
+                  ) : (
+                    duties.map(({ date, duty }) => (
+                      <td key={date} className="px-2 py-2 align-top text-xs" data-duties={date} data-open-short={duty.state === "open" ? duty.openShort : ""} data-close-short={duty.state === "open" ? duty.closeShort : ""}>
+                        {duty.state === "closed" ? (
+                          <span className="text-charcoal/50">Centre closed</span>
+                        ) : duty.state === "no_hours" ? (
+                          <span className="text-charcoal/50">Opening hours not set</span>
+                        ) : (
+                          <div className="flex flex-col gap-1">
+                            <DutyLine label={`Opens ${clockTime(duty.opens)}`} people={duty.openers.map(shortNameOf)} short={duty.openShort} needed={MIN_OPENERS} kind="openers" />
+                            <DutyLine label={`Closes ${clockTime(duty.closes)}`} people={duty.closers.map(shortNameOf)} short={duty.closeShort} needed={MIN_CLOSERS} kind="closers" />
+                          </div>
+                        )}
+                      </td>
+                    ))
+                  )}
+                </tr>
+              )}
             </thead>
             {sections.map((section) => {
               const { key, label, room, role, colors, people, candidates } = section;
@@ -677,6 +730,24 @@ export function RosterGrid({
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+/** One line of the Opening & closing row: the time, who, and whether it's enough. */
+function DutyLine({ label, people, short, needed, kind }: { label: string; people: string[]; short: number; needed: number; kind: "openers" | "closers" }) {
+  return (
+    <div className={`rounded-lg px-2 py-1 ${short > 0 ? "bg-status-actionBg" : "bg-status-readyBg"}`} data-duty={kind}>
+      <span className="flex items-center justify-between gap-1 font-medium text-charcoal">
+        {label}
+        <span className={short > 0 ? "text-status-action" : "text-status-ready"}>
+          {short > 0 ? `${people.length} of ${needed}` : `${people.length} ✓`}
+        </span>
+      </span>
+      <span className="block text-[11px] text-charcoal/70">
+        {people.length ? people.join(", ") : `No ${kind} yet`}
+        {short > 0 ? ` · needs ${short} more` : ""}
+      </span>
     </div>
   );
 }
