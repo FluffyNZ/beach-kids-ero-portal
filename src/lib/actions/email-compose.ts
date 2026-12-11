@@ -351,3 +351,82 @@ export async function sendTestEmail(input: { leadId: string; previewAsId: string
     return { success: false, error: explainTestSendError(msg, message.from, to) };
   }
 }
+
+export type BulkDeleteResult = { success: true; deleted: number; skipped: number } | { success: false; error: string };
+
+/** Deletes the chosen unsent emails (drafts, or ones that didn't send) in
+ * one go. Anything already sent or being sent is left alone. Attachments no
+ * other email uses are removed too. */
+export async function deleteSelectedDrafts(ids: string[]): Promise<BulkDeleteResult> {
+  const unique = Array.from(new Set(ids)).slice(0, 300);
+  if (unique.length === 0) return { success: false, error: "Tick at least one draft." };
+  const supabase = createClient();
+  const { data: rows, error } = await supabase.from("email_messages").select("id, status, attachments").in("id", unique);
+  if (error) return { success: false, error: `Couldn't load those drafts: ${error.message}` };
+  const deletable = (rows ?? []).filter((r: any) => r.status === "draft" || r.status === "failed");
+  if (deletable.length === 0) return { success: true, deleted: 0, skipped: unique.length };
+  const { data: gone, error: delError } = await supabase
+    .from("email_messages")
+    .delete()
+    .in("id", deletable.map((r: any) => r.id))
+    .in("status", ["draft", "failed"])
+    .select("id");
+  if (delError) return { success: false, error: `Couldn't delete: ${delError.message}` };
+  const paths: string[] = Array.from(new Set<string>(deletable.flatMap((r: any) => ((r.attachments as EmailAttachment[]) ?? []).map((a) => a.storage_path))));
+  // Best effort: the drafts are already deleted even if a file can't be tidied away.
+  await removeUnreferenced(paths).catch(() => undefined);
+  revalidate();
+  const deleted = (gone ?? []).length;
+  return { success: true, deleted, skipped: unique.length - deleted };
+}
+
+export type BulkSendResult =
+  | { success: true; sent: string[]; failed: Array<{ id: string; email: string; error: string }> }
+  | { success: false; error: string };
+
+/** Sends the chosen drafts, each exactly as Review and send would: every
+ * recipient's own personalised version, addressed only to them. A draft
+ * still missing a detail ([[… fill in]]) isn't sent and is reported back.
+ * The page sends a long selection in small groups. */
+export async function sendSelectedDrafts(ids: string[]): Promise<BulkSendResult> {
+  const unique = Array.from(new Set(ids)).slice(0, 10);
+  if (unique.length === 0) return { success: false, error: "Tick at least one draft." };
+  const supabase = createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { success: false, error: "Please sign in again." };
+
+  const sent: string[] = [];
+  const failed: Array<{ id: string; email: string; error: string }> = [];
+  for (const [i, id] of unique.entries()) {
+    const row = (await getDraftBatch(id)).find((r) => r.id === id);
+    if (!row || (row.status !== "draft" && row.status !== "failed")) {
+      failed.push({ id, email: row?.recipientEmail ?? "", error: "Already sent, being sent, or deleted." });
+      continue;
+    }
+    const [p] = await previewRows([row]);
+    if (p.missing.length > 0) {
+      failed.push({ id, email: row.recipientEmail, error: "Missing details shown as [[… fill in]]. Open the draft to fill them in." });
+      continue;
+    }
+    const { error: writeError } = await (supabase.from("email_messages") as any)
+      .update({ subject: p.subject, body: p.body })
+      .eq("id", id)
+      .in("status", ["draft", "failed"]);
+    if (writeError) {
+      failed.push({ id, email: row.recipientEmail, error: `Couldn't prepare this email: ${writeError.message}` });
+      continue;
+    }
+    const result = await sendEmail(id);
+    if (result.success) sent.push(id);
+    else {
+      failed.push({ id, email: row.recipientEmail, error: result.error });
+      // Keep the draft as written (with its fields) so it can be edited and retried.
+      await (supabase.from("email_messages") as any).update({ subject: row.subject, body: row.body }).eq("id", id).in("status", ["draft", "failed"]);
+    }
+    if (i < unique.length - 1) await pause(600); // stay under the sending service's rate limit
+  }
+  revalidate();
+  return { success: true, sent, failed };
+}

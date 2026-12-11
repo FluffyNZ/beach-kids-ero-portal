@@ -6,6 +6,8 @@ import type { EmailMessageStatus } from "@/lib/types";
 export const metadata = { title: "Email history" };
 
 export const dynamic = "force-dynamic";
+// Sending ticked drafts happens in small groups, each well inside this limit.
+export const maxDuration = 60;
 
 const STATUSES: EmailMessageStatus[] = ["draft", "sending", "sent", "failed"];
 const KINDS = ["family", "staff", "enquiry", "statement"] as const;
