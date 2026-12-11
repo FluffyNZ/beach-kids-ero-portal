@@ -4,6 +4,7 @@ import { useId, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import type { ChildEnrolledSchedule } from "@/lib/types";
 import { formatHours, formatNzDate, hoursBetween, WEEKDAYS } from "@/lib/child-format";
+import { addDays } from "@/lib/utils";
 import { sessionProblem, sessionProblemMessage, type SessionProblem } from "@/lib/booking-times";
 import { SaveStatus, FormError, useSaveState } from "@/components/ui/save-status";
 import { calculateFee, type BookingVersion, type FeeAgreement, type FeeContext } from "@/lib/fees/agreement";
@@ -69,6 +70,9 @@ export function ChildEnrolledScheduleForm({
   );
 
   const [effectiveFrom, setEffectiveFrom] = useState(fee?.thisWeek ?? "");
+  // A child who starts after this week isn't charged before their start
+  // date, so there are no earlier weeks for the new times to apply to.
+  const startsLater = Boolean(fee?.ctx.startsOn && fee.ctx.startsOn > addDays(fee.thisWeek, 4));
   const savedTimes = useMemo(
     () =>
       Object.fromEntries(
@@ -286,6 +290,11 @@ export function ChildEnrolledScheduleForm({
               <FeeHeadline calc={preview.next} label="With these times" winzWeekly={fee.ctx.winzWeekly} compact />
             </div>
           )}
+          {startsLater ? (
+            <p className="text-sm text-charcoal" data-booking-starts-later>
+              Fees use these times from {formatNzDate(fee.ctx.startsOn!)}, the start date. Nothing is charged before then.
+            </p>
+          ) : (
           <label className="flex flex-col gap-1 text-sm sm:max-w-xs">
             <span className="font-medium text-charcoal">Fees use the new times from the week starting</span>
             <input
@@ -307,6 +316,7 @@ export function ChildEnrolledScheduleForm({
               {effectiveFrom ? `The ${weekLabel(effectiveFrom)}. ` : ""}Rolls and ratios change straight away; earlier weeks&apos; fees keep the old times. Issued invoices never change.
             </span>
           </label>
+          )}
         </div>
       )}
 

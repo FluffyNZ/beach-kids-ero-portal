@@ -63,6 +63,11 @@ export function AttendanceRollTable({
                 {ATTENDANCE_WEEKDAYS.map((d, i) => (
                   <th key={d.key} scope="col" className="px-3 py-2.5 print:px-1">
                     {d.label} <span className="font-normal text-charcoal/80">{dayFmt.format(new Date(`${addDays(weekStartDate, i)}T00:00:00Z`))}</span>
+                    {room.dayStatus?.[d.key] && (
+                      <span className="mt-0.5 block text-[11px] font-semibold leading-snug text-status-action print:text-charcoal" data-roll-day-label={d.key}>
+                        {room.dayStatus[d.key]!.label}
+                      </span>
+                    )}
                   </th>
                 ))}
                 <th scope="col" className="w-40 px-3 py-2.5 print:w-[22%] print:px-1">
@@ -83,8 +88,15 @@ export function AttendanceRollTable({
                   </th>
                   {ATTENDANCE_WEEKDAYS.map((d) => (
                     <td key={d.key} className="whitespace-nowrap px-3 py-2.5 tabular-nums text-charcoal print:px-1 print:py-3">
-                      {c.tbc ? (
+                      {c.days[d.key].closed ? (
+                        <span className="text-charcoal/50">Closed</span>
+                      ) : c.tbc ? (
                         <span className="font-medium">TBC</span>
+                      ) : c.days[d.key].outsideHours ? (
+                        <span className="inline-flex flex-col text-charcoal/60">
+                          <span className="line-through">{cellLabel(c.days[d.key])}</span>
+                          <span className="text-[11px] font-semibold not-italic">Outside today&apos;s hours</span>
+                        </span>
                       ) : c.days[d.key].toCheck ? (
                         <span data-to-check className="inline-flex flex-col rounded-md bg-status-attentionBg px-1.5 py-0.5 print:bg-white">
                           <span>{cellLabel(c.days[d.key])}</span>
