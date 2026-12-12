@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import { Sidebar } from "@/components/sidebar";
 import { Topbar } from "@/components/topbar";
 import { MobileNav } from "@/components/mobile-nav";
@@ -5,6 +6,7 @@ import { getCurrentProfile } from "@/lib/data/profiles";
 import { countOutstandingReminders } from "@/lib/data/email";
 import { getInboxStatus } from "@/lib/data/inbox";
 import { InboxLiveProvider } from "@/components/inbox/inbox-live";
+import { KAIAKO_HOME, isManagementRole } from "@/lib/access";
 
 export default async function PortalLayout({ children }: { children: React.ReactNode }) {
   // This layout wraps every page in the app, so a failure here must never
@@ -24,6 +26,10 @@ export default async function PortalLayout({ children }: { children: React.React
     // Started as soon as the profile is known, alongside the reminders.
     profileP.then((p) => getInboxStatus({ profile: p })).catch(() => null),
   ]);
+  // These are the management pages. A kaiako login is normally sent to its
+  // own pages by the sign-in gate before it gets here; this is the second
+  // check, so the management menus are never drawn for one.
+  if (profile && !isManagementRole(profile.role)) redirect(KAIAKO_HOME);
   const userName = profile?.full_name ?? "Manager";
 
   return (

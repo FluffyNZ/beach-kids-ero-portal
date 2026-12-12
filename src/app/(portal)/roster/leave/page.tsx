@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { getStaffList } from "@/lib/data/staff";
-import { getStaffLeaveForRange } from "@/lib/data/calendar";
+import { getPendingLeaveRequests, getStaffLeaveForRange } from "@/lib/data/calendar";
 import { addDays, formatShortDate } from "@/lib/utils";
 import { rosterHref, weekFromParam } from "@/lib/roster-links";
 import { RosterNav } from "@/components/roster/roster-nav";
 import { StaffLeaveManager } from "@/components/calendar/staff-leave-manager";
 import { RosterAvailabilityPanel } from "@/components/roster/roster-availability-panel";
+import { PendingLeaveRequests } from "@/components/roster/pending-leave-requests";
 import { getAvailabilityContext } from "@/lib/data/staff-availability";
 import { nzTodayDateString } from "@/lib/utils";
 
@@ -37,10 +38,11 @@ export default async function RosterLeavePage({
   // Roster tabs keep it.
   const room = searchParams.room || null;
 
-  const [staff, leave, availability] = await Promise.all([
+  const [staff, leave, availability, requests] = await Promise.all([
     getStaffList({ status: "active" }),
     getStaffLeaveForRange(weekStartDate, addDays(weekStartDate, 5)),
     getAvailabilityContext(weekStartDate, addDays(weekStartDate, 4)),
+    getPendingLeaveRequests(nzTodayDateString()).catch(() => []),
   ]);
 
   return (
@@ -51,6 +53,8 @@ export default async function RosterLeavePage({
       </div>
 
       <RosterNav weekStartDate={weekStartDate} />
+
+      <PendingLeaveRequests requests={requests} />
 
       <div className="card flex flex-wrap items-center justify-between gap-3 px-4 py-3">
         <div className="flex items-center gap-1.5">

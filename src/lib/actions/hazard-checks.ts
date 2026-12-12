@@ -11,6 +11,7 @@ import {
 import { addDays, mondayOfDateString } from "@/lib/utils";
 import type { HazardRiskLevel } from "@/lib/supabase/database.types";
 import type { HazardCheckDraft } from "@/lib/types";
+import { managementOnly } from "@/lib/data/profiles";
 
 const EVIDENCE_BUCKET = process.env.NEXT_PUBLIC_EVIDENCE_BUCKET || "evidence";
 
@@ -426,6 +427,8 @@ function parseHazardExtractedJson(raw: string): HazardCheckDraft | null {
 const SUPPORTED_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
 export async function extractHazardCheckFromPhoto(formData: FormData): Promise<ExtractHazardCheckResult> {
+  const refused = await managementOnly();
+  if (refused) return { success: false, error: refused };
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) {
     return {

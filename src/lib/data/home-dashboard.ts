@@ -303,6 +303,28 @@ export async function getAttentionItems(overview: TodayOverview): Promise<Attent
     });
   }
 
+  // --- Leave requests nobody has decided ------------------------------------
+  // Every request that hasn't finished, whatever week it's in (Coming up
+  // only looks a few weeks ahead).
+  {
+    const { data: requested, error: requestedError } = await supabase.from("staff_leave").select("id, start_date").eq("status", "requested").gte("end_date", today);
+    const waiting = requestedError ? [] : ((requested ?? []) as Array<{ id: string; start_date: string }>);
+    if (waiting.length > 0) {
+      const first = waiting.map((r) => r.start_date).sort()[0];
+      items.push({
+        id: "leave-requests",
+        category: "Leave",
+        title: `${plural(waiting.length, "leave request is", "leave requests are")} waiting for a decision`,
+        context: "Asked for by staff",
+        when: `Earliest starts ${formatShortDate(first)}`,
+        urgency: daysBetween(today, first) <= 14 ? "high" : "medium",
+        actionLabel: "Review leave",
+        href: "/roster/leave",
+        sortKey: 2,
+      });
+    }
+  }
+
   // --- Coverage gaps today (only when the roster exists) --------------------
   overview.rooms.forEach((room) => {
     if (room.coverage.kind === "short") {

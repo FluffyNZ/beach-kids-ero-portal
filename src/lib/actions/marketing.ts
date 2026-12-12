@@ -14,6 +14,7 @@ import { nzWallTimeToUtcIso } from "@/lib/marketing/timezone";
 import { imageSizeFromBytes } from "@/lib/marketing/image-size";
 import type { MarketingPlatform, MarketingMediaConsentSource } from "@/lib/types";
 import type { MarketingOauthPendingPage } from "@/lib/supabase/database.types";
+import { managementOnly } from "@/lib/data/profiles";
 
 const MEDIA_BUCKET = process.env.NEXT_PUBLIC_MARKETING_MEDIA_BUCKET || "marketing-media";
 const ALLOWED_MEDIA_TYPES = new Set(["image/png", "image/jpeg", "image/jpg", "image/webp", "video/mp4", "video/quicktime"]);
@@ -496,6 +497,8 @@ Rules — follow all of them:
 export type CaptionAssistMode = "draft" | "shorten" | "warmer" | "professional" | "simpler";
 
 export async function assistCaption(input: { mode: CaptionAssistMode; notes: string; caption: string }): Promise<MarketingActionResult<{ caption: string; missing: string[] }>> {
+  const refused = await managementOnly();
+  if (refused) return { ok: false, error: refused };
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) return { ok: false, error: "Writing help isn't switched on. Add an ANTHROPIC_API_KEY to the app's settings to use it — you can still write captions by hand." };
   const source = input.mode === "draft" ? input.notes.trim() : input.caption.trim();

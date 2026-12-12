@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
-import { isAuthorisedManagement } from "@/lib/data/profiles";
+import { isAuthorisedManagement, managementOnly } from "@/lib/data/profiles";
 import { nzTodayDateString } from "@/lib/utils";
 import { normaliseWebsite, sameItem, similarSuppliers } from "@/lib/stock/format";
 import {
@@ -692,6 +692,8 @@ export type SupplierPageResult =
 
 /** Get product details: reads one public product page. Nothing is saved. */
 export async function getProductDetailsFromLink(url: string): Promise<SupplierPageResult> {
+  const refused = await managementOnly();
+  if (refused) return { success: false, error: refused };
   if (!(await signedIn())) return { success: false, error: "Sign in again to read product pages." };
   const { checkPublicUrl, fetchPublic, decodeText } = await import("@/lib/stock/fetch-page");
   const checked = checkPublicUrl(url);

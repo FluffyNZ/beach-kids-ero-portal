@@ -1,5 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { accessRole, isRoleFreePath, redirectForRole, type AccessRole } from "@/lib/access";
+import { ROLE_COOKIE, ROLE_TTL_SECONDS, makeRoleCookie, readRoleCookie } from "@/lib/supabase/role-cache";
 
 // "/api/cron" is here deliberately: a Vercel Cron invocation carries no
 // user session cookie at all, so it would otherwise always get redirected
@@ -25,7 +27,11 @@ import { NextResponse, type NextRequest } from "next/server";
 //   - /reset-password refuses to change anything unless that session exists
 //     (it checks for itself, so an expired link gets a clear message rather
 //     than a silent bounce to /login).
-const PUBLIC_PATHS = ["/login", "/api/cron", "/staffroom", "/forgot-password", "/auth/confirm", "/reset-password"];
+//
+// "/manifest.webmanifest" is the small file a phone reads when someone adds
+// Earlydesk to their home screen (name, colours, icon). It holds nothing
+// about the centre, and the phone asks for it without a session.
+const PUBLIC_PATHS = ["/login", "/api/cron", "/staffroom", "/forgot-password", "/auth/confirm", "/reset-password", "/manifest.webmanifest"];
 
 // "/" (exactly — not every path, which a prefix match on "/" would be) is
 // the public homepage. Signed-out visitors see it; signed-in staff are sent
@@ -91,5 +97,48 @@ export async function updateSession(request: NextRequest) {
     return NextResponse.redirect(redirectUrl);
   }
 
+  // Which pages this kind of login is shown. Management (admin, manager)
+  // opens everything, as before. A kaiako login is kept to its own pages
+  // (/my…) and sent there from anywhere else — including when a page's
+  // form or button posts back, since those requests come through here too.
+  // The records themselves are protected separately, by the database.
+  if (user && !isRoleFreePath(pathname)) {
+    const role = await roleOf(supabase, user.id, request, supabaseResponse);
+    const target = role ? redirectForRole(role, pathname) : null;
+    if (target) {
+      const redirectUrl = request.nextUrl.clone();
+      redirectUrl.pathname = target;
+      redirectUrl.search = "";
+      const redirect = NextResponse.redirect(redirectUrl);
+      // Keep any refreshed session cookies (and the role note) on the way.
+      supabaseResponse.cookies.getAll().forEach((c: any) => redirect.cookies.set(c));
+      return redirect;
+    }
+  }
+
   return supabaseResponse;
+}
+
+/** The signed-in person's role: from the short-lived signed note when it's
+ * still good, otherwise from their own account record (one small read),
+ * which is then noted for the next minute. Null when it couldn't be
+ * read — the page then opens as normal and the database's own rules decide
+ * what it can show. */
+async function roleOf(supabase: any, userId: string, request: NextRequest, response: InstanceType<typeof NextResponse>): Promise<AccessRole | null> {
+  const cached = await readRoleCookie(request.cookies.get(ROLE_COOKIE)?.value, userId).catch(() => null);
+  if (cached) return cached;
+  let role: AccessRole;
+  try {
+    const { data, error } = await supabase.from("profiles").select("role").eq("id", userId).maybeSingle();
+    if (error) return null;
+    // No account record yet = the most limited login.
+    role = accessRole((data as { role?: unknown } | null)?.role);
+  } catch {
+    return null;
+  }
+  const value = await makeRoleCookie(userId, role).catch(() => null);
+  if (value) {
+    response.cookies.set(ROLE_COOKIE, value, { httpOnly: true, sameSite: "lax", secure: request.nextUrl.protocol === "https:", path: "/", maxAge: ROLE_TTL_SECONDS });
+  }
+  return role;
 }

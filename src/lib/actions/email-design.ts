@@ -14,6 +14,7 @@ import { explainTestSendError, normaliseAddress } from "@/lib/email/test-email";
 import { contentFingerprint, normalizeDesign, photosIn, type Design } from "@/lib/email-design/model";
 import { designProblems, designToText, fillDesign, SAMPLE_VALUES } from "@/lib/email-design/render";
 import type { EmailTemplateCategory } from "@/lib/types";
+import { managementOnly } from "@/lib/data/profiles";
 
 // Design emails: saving, photos, approval, tests and sending. They're
 // stored exactly like quick emails (one email_messages row per recipient,
@@ -283,6 +284,8 @@ export type DesignTestResult = { success: true; to: string } | { success: false;
  * with sample names for the personalisation fields. Nothing is saved: the
  * draft, its recipients, approval and status stay exactly as they were. */
 export async function sendDesignTest(input: { to: string; subject: string; previewText: string; design: unknown }): Promise<DesignTestResult> {
+  const refused = await managementOnly();
+  if (refused) return { success: false, error: refused };
   const me = await userAndName();
   if (!me) return { success: false, error: "Please sign in again." };
   const to = normaliseAddress(input.to);

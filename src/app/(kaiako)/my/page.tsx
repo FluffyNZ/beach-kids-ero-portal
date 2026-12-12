@@ -1,0 +1,136 @@
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { getMyContext, getMyDay } from "@/lib/data/my";
+import { ChildRow } from "@/components/my/child-row";
+import { cn, nzTodayDateString } from "@/lib/utils";
+
+export const metadata = { title: "My day" };
+export const dynamic = "force-dynamic";
+
+function longDate(date: string): string {
+  return new Intl.DateTimeFormat("en-NZ", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${date}T00:00:00Z`));
+}
+
+export default async function MyDayPage({ searchParams }: { searchParams?: { room?: string } }) {
+  const me = await getMyContext();
+  if (!me) redirect("/login");
+  if (me.state !== "ok") return null;
+
+  const today = nzTodayDateString();
+  const data = await getMyDay(today, me.staff?.id ?? null);
+  const roomFilter = searchParams?.room && data.day.rooms.some((r) => r.id === searchParams.room) ? searchParams.room : null;
+  const rooms = roomFilter ? data.day.rooms.filter((r) => r.id === roomFilter) : data.day.rooms;
+  const shown = rooms.reduce((n, r) => n + r.children.length, 0);
+  const closed = data.status?.kind === "closed" || data.status?.kind === "holiday";
+  const firstName = (me.staff?.name ?? me.name).split(" ")[0];
+
+  return (
+    <div className="flex flex-col gap-5">
+      <div>
+        <p className="text-sm text-charcoal/70">{longDate(today)}</p>
+        <h1 className="mt-0.5 text-2xl font-bold tracking-tight text-charcoal">Kia ora, {firstName}</h1>
+      </div>
+
+      {data.status?.label && (
+        <p role="status" className={cn("rounded-xl px-4 py-3 text-sm font-medium text-charcoal", closed ? "bg-status-actionBg" : "bg-status-attentionBg")}>
+          {data.status.label}
+        </p>
+      )}
+
+      {me.staff && (
+        <section aria-labelledby="shift-title" className="card p-4">
+          <h2 id="shift-title" className="text-sm font-semibold text-charcoal">
+            Your shift today
+          </h2>
+          {data.isWeekend ? (
+            <p className="mt-1 text-sm text-charcoal/70">It&apos;s the weekend — the centre is closed.</p>
+          ) : !data.rosterPublished ? (
+            <p className="mt-1 text-sm text-charcoal/70">This week&apos;s roster hasn&apos;t been published yet.</p>
+          ) : data.myShifts.length === 0 ? (
+            <p className="mt-1 text-sm text-charcoal/70">You&apos;re not rostered on today.</p>
+          ) : (
+            <ul className="mt-1 flex flex-col gap-1">
+              {data.myShifts.map((s) => (
+                <li key={s.id} className="text-base font-semibold text-charcoal">
+                  {s.hours}
+                  {s.tag && <span className="ml-2 text-sm font-medium text-charcoal/70">{s.tag}</span>}
+                  {s.note && <span className="block text-sm font-normal text-charcoal/70">{s.note}</span>}
+                </li>
+              ))}
+            </ul>
+          )}
+          <Link href="/my/roster" className="mt-2 inline-block text-sm font-medium text-lilac-700 underline-offset-4 hover:underline">
+            See the whole week
+          </Link>
+        </section>
+      )}
+
+      <section aria-labelledby="children-title" className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <h2 id="children-title" className="text-lg font-semibold text-charcoal">
+            Children booked in today
+          </h2>
+          {!data.isWeekend && !closed && (
+            <p className="text-sm text-charcoal/70">
+              {shown} {shown === 1 ? "child" : "children"}
+              {data.day.withAllergies > 0 && !roomFilter ? ` · ${data.day.withAllergies} with allergies` : ""}
+            </p>
+          )}
+        </div>
+
+        {data.isWeekend || closed ? (
+          <p className="card p-4 text-sm text-charcoal/70">{data.isWeekend ? "No children are booked in at the weekend." : "The centre is closed today, so no children are expected."}</p>
+        ) : (
+          <>
+            {data.day.rooms.length > 1 && (
+              <nav aria-label="Room" className="-mx-1 flex flex-wrap gap-2 px-1">
+                <RoomChip href="/my" active={!roomFilter} label="All rooms" count={data.day.total} />
+                {data.day.rooms.map((r) => (
+                  <RoomChip key={r.id} href={`/my?room=${r.id}`} active={roomFilter === r.id} label={r.name} count={r.children.length} />
+                ))}
+              </nav>
+            )}
+
+            {rooms.map((room) => (
+              <div key={room.id} className="card overflow-hidden">
+                <h3 className="flex items-center justify-between gap-3 border-b border-charcoal/10 px-4 py-2.5 text-sm font-semibold text-charcoal">
+                  <span className="flex items-center gap-2">
+                    {room.color && <span aria-hidden="true" className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: room.color }} />}
+                    {room.name}
+                  </span>
+                  <span className="font-normal text-charcoal/70">{room.children.length}</span>
+                </h3>
+                {room.children.length === 0 ? (
+                  <p className="px-4 py-4 text-sm text-charcoal/70">Nobody booked in today.</p>
+                ) : (
+                  <ul className="divide-y divide-charcoal/10">
+                    {room.children.map((child) => (
+                      <ChildRow key={child.id} child={child} photoUrl={data.photos[child.id] ?? null} />
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ))}
+            <p className="text-xs text-charcoal/70">From each child&apos;s booked sessions. Sick days and one-off changes aren&apos;t shown here.</p>
+          </>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function RoomChip({ href, active, label, count }: { href: string; active: boolean; label: string; count: number }) {
+  return (
+    <Link
+      href={href}
+      aria-current={active ? "true" : undefined}
+      className={cn(
+        "inline-flex min-h-[40px] items-center gap-1.5 rounded-full border px-3.5 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-charcoal/40",
+        active ? "border-charcoal bg-charcoal text-white" : "border-charcoal/15 bg-white text-charcoal hover:bg-charcoal/[0.04]"
+      )}
+    >
+      {label}
+      <span className={cn("text-xs", active ? "text-white/80" : "text-charcoal/70")}>{count}</span>
+    </Link>
+  );
+}

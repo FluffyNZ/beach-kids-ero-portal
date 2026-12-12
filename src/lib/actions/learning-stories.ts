@@ -6,6 +6,7 @@ import { randomUUID } from "crypto";
 import { createClient } from "@/lib/supabase/server";
 import type { LearningStoryBlock } from "@/lib/types";
 import type { LearningStoryMediaKind, LearningStoryStatus } from "@/lib/supabase/database.types";
+import { managementOnly } from "@/lib/data/profiles";
 
 const BUCKET = process.env.NEXT_PUBLIC_LEARNING_STORY_MEDIA_BUCKET || "learning-story-media";
 
@@ -509,6 +510,8 @@ Strict rules:
 - Everything you produce is a draft suggestion for the educator to review, edit and confirm — never a finished, approved document.`;
 
 export async function assistWithStory(kind: AssistKind, input: string): Promise<AssistResult> {
+  const refused = await managementOnly();
+  if (refused) return { success: false, error: refused };
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) {
     return {

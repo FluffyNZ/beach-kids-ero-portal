@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { randomUUID } from "crypto";
 import { createClient } from "@/lib/supabase/server";
 import { getSignedStaffDocumentUrl } from "@/lib/data/staff";
-import { isAuthorisedManagement } from "@/lib/data/profiles";
+import { isAuthorisedManagement, managementOnly } from "@/lib/data/profiles";
 import type {
   StaffContractType,
   StaffDocumentCategory,
@@ -360,6 +360,8 @@ function parseStaffDocumentExtractedJson(raw: string): StaffDocumentExtractDraft
 const SUPPORTED_DOCUMENT_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
 export async function extractStaffDocumentFromPhoto(formData: FormData): Promise<ExtractStaffDocumentResult> {
+  const refused = await managementOnly();
+  if (refused) return { success: false, error: refused };
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) {
     return {

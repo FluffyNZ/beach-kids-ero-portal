@@ -16,7 +16,7 @@ export type ComplianceStatus = "not_assessed" | "yes" | "no" | "unsure" | "na";
 export type EvidenceStatusValue = "missing" | "partial" | "ready" | "not_required";
 export type ActionPriority = "low" | "medium" | "high" | "critical";
 export type ActionStatusValue = "open" | "in_progress" | "completed";
-export type AppRole = "admin" | "manager";
+export type AppRole = "admin" | "manager" | "kaiako";
 export type PolicyStatus = "active" | "archived";
 export type PolicyVersionStatus = "draft" | "approved";
 export type PolicyReviewCycle = "annual" | "biannual" | "three_yearly";
@@ -66,6 +66,8 @@ type ProfilesRow = {
   full_name: string;
   email: string;
   role: AppRole;
+  /** The staff member this login belongs to (migration 0096) — absent until then. */
+  staff_id?: string | null;
   created_at: string;
   updated_at: string;
 };

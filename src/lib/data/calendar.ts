@@ -250,6 +250,36 @@ export async function getStaffLeaveForRange(startDate: string, endDate: string):
     .sort((a, b) => a.start_date.localeCompare(b.start_date));
 }
 
+/** Leave that staff have asked for and nobody has decided yet — every
+ * request that hasn't finished, whatever week it falls in — earliest first.
+ * (The week view above only shows leave overlapping that week, so a request
+ * for a later month would otherwise be easy to miss.) */
+export async function getPendingLeaveRequests(today: string): Promise<StaffLeave[]> {
+  const supabase = createClient();
+  const [{ data: leaveRows }, { data: staffRows }] = await Promise.all([
+    supabase.from("staff_leave").select("*").eq("status", "requested").gte("end_date", today).order("start_date", { ascending: true }),
+    supabase.from("staff").select("id, full_name"),
+  ]);
+  const staffNameById = new Map<string, string>(((staffRows ?? []) as Array<{ id: string; full_name: string }>).map((s): [string, string] => [s.id, s.full_name]));
+  return ((leaveRows ?? []) as StaffLeaveRow[]).map((r) => ({
+    id: r.id,
+    staff_id: r.staff_id,
+    staff_name: staffNameById.get(r.staff_id) ?? "Former/unknown staff member",
+    leave_type: r.leave_type,
+    start_date: r.start_date,
+    end_date: r.end_date,
+    start_time: r.start_time,
+    end_time: r.end_time,
+    notes: r.notes,
+    private_notes: r.private_notes,
+    status: r.status,
+    decided_by_name: null,
+    decided_at: r.decided_at,
+    created_at: r.created_at,
+    updated_at: r.updated_at,
+  }));
+}
+
 // ---------------------------------------------------------------------------
 // Calendar redesign — one list of items from every place a centre date is
 // actually recorded. Nothing is copied: each item points back to its own

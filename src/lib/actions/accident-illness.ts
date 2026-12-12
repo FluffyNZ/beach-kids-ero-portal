@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { randomUUID } from "crypto";
 import { createClient } from "@/lib/supabase/server";
 import type { AccidentIllnessDraft } from "@/lib/types";
+import { managementOnly } from "@/lib/data/profiles";
 
 const EVIDENCE_BUCKET = process.env.NEXT_PUBLIC_EVIDENCE_BUCKET || "evidence";
 
@@ -294,6 +295,8 @@ function parseExtractedJson(raw: string): AccidentIllnessDraft | null {
 const SUPPORTED_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
 export async function extractAccidentIllnessFromPhoto(formData: FormData): Promise<ExtractAccidentIllnessResult> {
+  const refused = await managementOnly();
+  if (refused) return { success: false, error: refused };
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) {
     return {

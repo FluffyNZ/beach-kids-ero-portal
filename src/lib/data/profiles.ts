@@ -1,6 +1,7 @@
 import "server-only";
 import * as React from "react";
 import { createClient } from "@/lib/supabase/server";
+import { isManagementRole } from "@/lib/access";
 
 // Per-request memo (React's server `cache`): the layout, the page and the
 // data helpers all ask "who is signed in?", and each ask used to be two more
@@ -29,17 +30,31 @@ export const getCurrentProfile = perRequest(async function getCurrentProfile() {
   if (!user) return null;
 
   const { data } = await supabase.from("profiles").select("*").eq("id", user.id).maybeSingle();
-  // Fails closed: a logged-in user with no profiles row yet gets the more
-  // restrictive "manager" role, not "admin" — see isAuthorisedManagement
-  // below, which this fallback feeds into.
-  return data ?? { id: user.id, full_name: user.email ?? "Manager", email: user.email ?? "", role: "manager" as const };
+  // Fails closed: a signed-in person with no account record yet is treated
+  // as the most limited login ("kaiako", with no staff link), never as
+  // management.
+  return data ?? { id: user.id, full_name: user.email ?? "Staff", email: user.email ?? "", role: "kaiako" as const, staff_id: null };
 });
+
+/** True for admin and manager logins — the whole of Earlydesk. False for a
+ * kaiako login, a login with no account record, and nobody signed in. */
+export async function isManagementLogin(): Promise<boolean> {
+  const profile = await getCurrentProfile();
+  return isManagementRole(profile?.role) && Boolean(profile);
+}
+
+/** For server actions that do something outside the database's own rules
+ * (sending an email, calling another service): refuses unless a management
+ * login is asking. Returns a message to show, or null when it's fine. */
+export async function managementOnly(): Promise<string | null> {
+  return (await isManagementLogin()) ? null : "This needs a manager or admin login.";
+}
 
 /**
  * Whether the CURRENT logged-in user is "authorised management" for the
  * purposes of the Staff section's pay/contract/confidential-notes
- * restriction — profiles.role === "admin". "manager" (or no profile row at
- * all) is the restricted tier.
+ * restriction — profiles.role === "admin". Every other login is the
+ * restricted tier.
  *
  * IMPORTANT caveat, worth re-reading before relying on this anywhere new:
  * Beach Kids currently runs on ONE SHARED LOGIN for the whole team (see the

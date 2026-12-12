@@ -1,9 +1,10 @@
 import "server-only";
-import { restrictionActive, restrictionFor, type RestrictionRow } from "@/lib/children/records";
+import type { RestrictionRow } from "@/lib/children/records";
+import { contactEntriesByChild } from "@/lib/children/contact-entries";
 import { nzTodayDateString } from "@/lib/utils";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { hasValidStaffroomSession } from "./session";
-import type { ChildContactEntry, ChildEntry, RoomGroup, StaffroomDirectory } from "./types";
+import type { ChildEntry, RoomGroup, StaffroomDirectory } from "./types";
 
 // Reads children's contacts for the contacts (PIN) page, grouped by room.
 //
@@ -39,43 +40,8 @@ type ChildContactRow = {
 
 const NO_ROOM_ID = "no-room";
 
-function clean(value: string | null | undefined): string | null {
-  const trimmed = value?.trim();
-  return trimmed ? trimmed : null;
-}
-
 function byName(a: string, b: string): number {
   return a.localeCompare(b, "en-NZ", { sensitivity: "base" });
-}
-
-/** Forbidden Access people first (so the warning is the first thing read),
- * then primary caregivers, then emergency contacts, then everyone else. */
-function contactRank(contact: ChildContactEntry): number {
-  if (contact.forbidden) return 0;
-  if (contact.isPrimaryCaregiver) return 1;
-  if (contact.isEmergency) return 2;
-  return 3;
-}
-
-function toEntry(row: ChildContactRow): ChildContactEntry {
-  const forbidden = Boolean(row.forbidden_access);
-  return {
-    id: row.id,
-    name: row.full_name.trim(),
-    relationship: clean(row.relationship),
-    // A Forbidden Access person's number never leaves the server — the page
-    // only needs their name, to warn staff.
-    phone: forbidden ? null : clean(row.phone),
-    altPhone: forbidden ? null : clean(row.alt_phone),
-    isPrimaryCaregiver: Boolean(row.is_primary_caregiver),
-    // Forbidden always wins over the other markers, even if a row were
-    // somehow saved with both.
-    isEmergency: !forbidden && Boolean(row.is_emergency_contact),
-    canPickUp: !forbidden && Boolean(row.can_pick_up),
-    conditionalAccess: Boolean(row.conditional_access),
-    forbidden,
-    notes: clean(row.notes),
-  };
 }
 
 export async function getStaffroomDirectory(): Promise<StaffroomDirectory> {
@@ -131,47 +97,14 @@ export async function getStaffroomDirectory(): Promise<StaffroomDirectory> {
     return new Map<string, string | null>(((r.data ?? []) as any[]).map((x) => [x.id, x.person_id ?? null]));
   })();
 
-  const contactsByChild = new Map<string, ChildContactEntry[]>();
-  contactRows.forEach((row) => {
-    const list = contactsByChild.get(row.child_id) ?? [];
-    const entry = toEntry(row);
-    const restriction = restrictionFor({ id: row.id, child_id: row.child_id, full_name: row.full_name, person_id: fullRows.get(row.id) ?? null }, restrictionRows, today);
-    if (restriction) {
-      // Never shown as able to collect while a restriction applies.
-      entry.canPickUp = false;
-      entry.isEmergency = false;
-      entry.notes = restriction.staff_instructions;
-      if (restriction.kind === "conditional_only") entry.conditionalAccess = true;
-      else {
-        entry.forbidden = true;
-        entry.phone = null;
-        entry.altPhone = null;
-      }
-    }
-    list.push(entry);
-    contactsByChild.set(row.child_id, list);
-  });
-  // Restricted people who aren't on the contact list still need a warning.
-  restrictionRows
-    .filter((r) => restrictionActive(r, today))
-    .forEach((r) => {
-      const list = contactsByChild.get(r.child_id) ?? [];
-      if (list.some((e) => e.name.toLowerCase().trim() === r.person_name.toLowerCase().trim())) return;
-      list.push({
-        id: `restriction-${r.id}`,
-        name: r.person_name.trim(),
-        relationship: null,
-        phone: null,
-        altPhone: null,
-        isPrimaryCaregiver: false,
-        isEmergency: false,
-        canPickUp: false,
-        conditionalAccess: r.kind === "conditional_only",
-        forbidden: r.kind !== "conditional_only",
-        notes: r.staff_instructions,
-      });
-      contactsByChild.set(r.child_id, list);
-    });
+  // Who may collect and whose number is shown: the shared rule in
+  // lib/children/contact-entries.ts (forbidden and restricted people never
+  // appear as able to collect, and their numbers are dropped here).
+  const contactsByChild = contactEntriesByChild(
+    contactRows.map((row) => ({ ...row, person_id: fullRows.get(row.id) ?? null })),
+    restrictionRows,
+    today
+  );
 
   const roomById = new Map<string, RoomRow>(roomRows.map((r): [string, RoomRow] => [r.id, r]));
   const groups = new Map<string, RoomGroup>();
@@ -183,9 +116,7 @@ export async function getStaffroomDirectory(): Promise<StaffroomDirectory> {
     const entry: ChildEntry = {
       id: child.id,
       name: child.full_name.trim(),
-      contacts: (contactsByChild.get(child.id) ?? [])
-        .slice()
-        .sort((a, b) => contactRank(a) - contactRank(b) || byName(a.name, b.name)),
+      contacts: contactsByChild.get(child.id) ?? [],
     };
     group.children.push(entry);
     groups.set(groupId, group);

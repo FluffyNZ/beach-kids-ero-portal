@@ -8,6 +8,8 @@ import { UnsavedGuard } from "@/components/checklist/unsaved-guard";
 import { ChangePasswordForm } from "@/components/settings/change-password-form";
 import { CentreClosureForm, CentreHoursForm, FeeDefaultsForm, MyNameForm } from "@/components/settings/settings-forms";
 import { getCentreUsualHours } from "@/lib/data/staff-availability";
+import { getAccountsData } from "@/lib/data/accounts";
+import { AccountsPanel } from "@/components/settings/accounts-panel";
 
 export const metadata = { title: "Settings" };
 
@@ -181,7 +183,11 @@ function InvoiceJobFacts({ job }: { job: InvoiceJobStatus }) {
 }
 
 export default async function SettingsPage() {
-  const [data, centreHours] = await Promise.all([getSettingsData(), getCentreUsualHours().catch(() => ({ opens: null, closes: null }))]);
+  const [data, centreHours, accounts] = await Promise.all([
+    getSettingsData(),
+    getCentreUsualHours().catch(() => ({ opens: null, closes: null })),
+    getAccountsData().catch(() => null),
+  ]);
   if (!data) redirect("/login");
 
   return (
@@ -279,36 +285,12 @@ export default async function SettingsPage() {
           </Card>
         </Section>
 
-        <Section id="users" title="Users & access" scope="Who can sign in to Earlydesk.">
-          <div className="card overflow-hidden">
-            <ul aria-label="Accounts" className="divide-y divide-charcoal/10">
-              {data.accounts.map((a) => (
-                <li key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 sm:px-5">
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-sm font-semibold text-charcoal">
-                      {a.name}
-                      {a.isYou && <span className="font-normal text-charcoal/70"> (you)</span>}
-                    </span>
-                    <span className="block break-words text-sm text-charcoal/70">{a.email}</span>
-                  </span>
-                  <StatusPill tone={a.role === "admin" ? "ready" : "neutral"}>{ROLE_LABEL[a.role]}</StatusPill>
-                </li>
-              ))}
-            </ul>
-            <div className="border-t border-charcoal/10 px-4 py-4 text-sm text-charcoal sm:px-5">
-              <dl className="flex flex-col gap-2">
-                <div>
-                  <dt className="inline font-medium">Admin: </dt>
-                  <dd className="inline">everything, including staff pay, contracts and confidential notes, managing policies, and adding or editing suppliers.</dd>
-                </div>
-                <div>
-                  <dt className="inline font-medium">Manager: </dt>
-                  <dd className="inline">everyday records. Staff pay and confidential notes are hidden, policies are view-only, and suppliers can&apos;t be added or edited.</dd>
-                </div>
-              </dl>
-              <p className="mt-3 text-charcoal/70">Anyone signed in can change the centre details and fee settings above. Accounts can&apos;t be added, removed or changed from here.</p>
-            </div>
-          </div>
+        <Section id="users" title="Users & access" scope="Who can sign in to Earlydesk, and what each login can see.">
+          {accounts ? (
+            <AccountsPanel accounts={accounts.accounts} staff={accounts.staff} canManage={accounts.canManage} state={accounts.state} />
+          ) : (
+            <p className="card p-4 text-sm text-charcoal/70">The list of logins couldn&apos;t be loaded. Refresh the page.</p>
+          )}
         </Section>
 
         <Section id="connections" title="Connections" scope="Services Earlydesk works with. Each is managed in one place.">
