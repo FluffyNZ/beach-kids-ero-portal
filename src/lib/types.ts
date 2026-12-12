@@ -774,6 +774,8 @@ export type Invoice = {
   last_send_attempt_at?: string | null;
   /** 0098: the email service's id for the delivered email. */
   delivery_id?: string | null;
+  /** 0100: created by a "starting balances" run — issued without being emailed. */
+  transition_run_id?: string | null;
 };
 
 /** Part (or all) of a bank payment, approved against an invoice. */

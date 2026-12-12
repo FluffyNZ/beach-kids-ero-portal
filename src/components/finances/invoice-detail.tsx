@@ -275,8 +275,8 @@ export function InvoiceDetailBody({
           {invoice.sent_at && (
             <HistoryItem
               when={fmtDateTime(invoice.sent_at)}
-              title={sentAsTest(invoice) ? "Sent as a test" : "Emailed to family"}
-              detail={invoice.sent_to_email ?? undefined}
+              title={sentAsTest(invoice) ? "Sent as a test" : invoice.sent_to_email ? "Emailed to family" : "Issued without emailing"}
+              detail={invoice.sent_to_email ?? (invoice.transition_run_id ? "Created at the Earlydesk start (Starting balances)" : undefined)}
             />
           )}
           {(invoice.allocations ?? []).map((a) => (

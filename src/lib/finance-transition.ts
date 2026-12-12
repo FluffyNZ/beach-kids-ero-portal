@@ -417,3 +417,107 @@ export function buildTransitionPreview(input: TransitionInput): TransitionPrevie
 
   return { startDate, referenceWeek, historicalWeeks: [...historicalWeeks], families, totals, attention: Array.from(topics.entries()).map(([topic, items]) => ({ topic, items })) };
 }
+
+// ---------------------------------------------------------------------------
+// What applying the preview would do (still nothing is written here).
+// ---------------------------------------------------------------------------
+
+/** The rules Ethan agreed on 13 December 2026 — shown on the page beside the figures. */
+export const TRANSITION_RULES = [
+  "Friday 4 December from 12pm (centre closed) isn't charged for hourly fees.",
+  "The 7 December booking is used for both earlier weeks, even where the booking was different then.",
+  "The 7 December fee arrangement is used, even where one dated 30 November is on file.",
+  "Booked hours are used, not confirmed attendance.",
+  "A fixed weekly fee is charged in full for a part week.",
+  "A fee that's still an estimate (20 Hours ECE not confirmed) is confirmed first — no invoice is created for it until then.",
+  "Historical invoices are dated the day they're created and due 7 days later. They aren't emailed.",
+] as const;
+
+export const TRANSITION_DUE_DAYS = 7;
+
+export type PlannedInvoice = {
+  billPayerId: string;
+  familyName: string;
+  week: string;
+  subtotal: number;
+  winzTotal: number;
+  totalDue: number;
+  lines: Array<{ child_id: string; child_name: string; room_name: string | null; fee_total: number; winz_payment: number; parent_pays: number }>;
+};
+
+export type TransitionPlan = {
+  /** Historical invoices to create (issued, not emailed). */
+  create: PlannedInvoice[];
+  createTotal: number;
+  /** Unpaid or draft invoices from before the start date to void (kept in the list, no longer owed). */
+  setAside: Array<{ id: string; number: string; familyName: string; week: string; status: string; balance: number }>;
+  setAsideTotal: number;
+  /** From before the start date but with payments matched: left alone for review. */
+  leftAlone: Array<{ id: string; number: string; familyName: string; balance: number }>;
+  /** Weeks not created yet because a fee must be confirmed first. */
+  waiting: Array<{ familyName: string; week: string; reasons: string[] }>;
+  /** Identifies exactly these figures: applying is refused if they've changed since they were shown. */
+  fingerprint: string;
+};
+
+function hash(text: string): string {
+  let a = 5381;
+  let b = 52711;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    a = (Math.imul(a, 33) ^ c) | 0;
+    b = (Math.imul(b, 31) + c) | 0;
+  }
+  return `${(a >>> 0).toString(16).padStart(8, "0")}${(b >>> 0).toString(16).padStart(8, "0")}`;
+}
+
+export function transitionPlan(preview: TransitionPreview): TransitionPlan {
+  const create: PlannedInvoice[] = [];
+  const waiting: TransitionPlan["waiting"] = [];
+  const setAside: TransitionPlan["setAside"] = [];
+  const leftAlone: TransitionPlan["leftAlone"] = [];
+  for (const f of preview.families) {
+    if (!f.billPayerId) continue;
+    for (const w of f.weeks) {
+      if (w.existing) continue;
+      if (w.blocked.length) {
+        waiting.push({ familyName: f.familyName, week: w.week, reasons: w.blocked });
+        continue;
+      }
+      if (w.proposed <= 0) continue;
+      const lines = w.children
+        .filter((c) => c.included && c.status === "ok")
+        .map((c) => ({ child_id: c.childId, child_name: c.childName, room_name: c.roomName, fee_total: round2(c.feeTotal), winz_payment: round2(c.winz), parent_pays: round2(c.parentPays) }));
+      create.push({
+        billPayerId: f.billPayerId,
+        familyName: f.familyName,
+        week: w.week,
+        subtotal: round2(lines.reduce((s, l) => s + l.fee_total, 0)),
+        winzTotal: round2(lines.reduce((s, l) => s + l.winz_payment, 0)),
+        totalDue: round2(lines.reduce((s, l) => s + l.parent_pays, 0)),
+        lines,
+      });
+    }
+    for (const h of f.historicalInvoices) {
+      if (h.hasPayments) leftAlone.push({ id: h.id, number: h.number, familyName: f.familyName, balance: h.balance ?? 0 });
+      else setAside.push({ id: h.id, number: h.number, familyName: f.familyName, week: h.week, status: h.status, balance: h.balance ?? 0 });
+    }
+  }
+  const fingerprint = hash(
+    JSON.stringify([
+      preview.startDate,
+      preview.referenceWeek,
+      create.map((c) => [c.billPayerId, c.week, c.totalDue, c.lines.map((l) => [l.child_id, l.fee_total, l.winz_payment, l.parent_pays])]),
+      setAside.map((s) => [s.id, s.status, s.balance]),
+    ])
+  );
+  return {
+    create,
+    createTotal: round2(create.reduce((s, c) => s + c.totalDue, 0)),
+    setAside,
+    setAsideTotal: round2(setAside.reduce((s, x) => s + x.balance, 0)),
+    leftAlone,
+    waiting,
+    fingerprint,
+  };
+}

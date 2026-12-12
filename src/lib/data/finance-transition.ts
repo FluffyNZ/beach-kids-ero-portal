@@ -1,11 +1,24 @@
 import "server-only";
 // Loads what the starting-balances preview needs. READ-ONLY: nothing in
-// this file writes to the database.
+// this file writes to the database (applying is in actions/finance-transition.ts).
 import { createClient } from "@/lib/supabase/server";
 import { getChildrenList } from "@/lib/data/children";
 import { loadFeeInputs } from "@/lib/data/fee-agreements";
 import { getFamilyCredits, getInvoicesList } from "@/lib/data/invoices";
 import { buildTransitionPreview, TRANSITION, type ChildInputs, type TransitionPreview } from "@/lib/finance-transition";
+
+export type TransitionRun = { id: string; createdAt: string; status: "applying" | "applied" | "failed" | "undone"; createdCount: number; createdTotal: number; setAsideCount: number; error: string | null; undoneAt: string | null };
+
+/** Earlier runs (empty, with ready=false, before the 0100 update is in place). */
+export async function getTransitionRuns(): Promise<{ ready: boolean; runs: TransitionRun[] }> {
+  const supabase = createClient();
+  const { data, error } = await (supabase.from("finance_transition_runs") as any).select("id, created_at, status, created_count, created_total, set_aside_count, error, undone_at").order("created_at", { ascending: false }).limit(20);
+  if (error) return { ready: false, runs: [] };
+  return {
+    ready: true,
+    runs: ((data ?? []) as any[]).map((r) => ({ id: r.id, createdAt: r.created_at, status: r.status, createdCount: Number(r.created_count ?? 0), createdTotal: Number(r.created_total ?? 0), setAsideCount: Number(r.set_aside_count ?? 0), error: r.error ?? null, undoneAt: r.undone_at ?? null })),
+  };
+}
 import { nzTodayDateString } from "@/lib/utils";
 
 export type BankLinesSummary = {

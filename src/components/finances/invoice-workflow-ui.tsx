@@ -51,7 +51,7 @@ export function DeliveryStatus({ invoice, now }: { invoice: Invoice; now: Date }
     <div className="flex flex-col items-start gap-0.5" data-delivery={state}>
       <StatusPill tone={late ? "action" : DELIVERY_TONE[state]}>{late ? "Scheduled — late" : DELIVERY_LABEL[state]}</StatusPill>
       {state === "scheduled" && invoice.scheduled_for && <span className="text-xs text-charcoal/70">{formatNzDateTime(invoice.scheduled_for)}</span>}
-      {state === "sent" && invoice.sent_at && <span className="text-xs text-charcoal/70">{fmtDateTime(invoice.sent_at)}</span>}
+      {state === "sent" && invoice.sent_at && <span className="text-xs text-charcoal/70">{invoice.sent_to_email ? fmtDateTime(invoice.sent_at) : "Issued, not emailed"}</span>}
       {state === "failed" && <span className="max-w-[14rem] truncate text-xs text-status-action" title={invoice.last_send_error ?? ""}>{invoice.last_send_error}</span>}
       {state === "draft" && invoice.hold_reason && <span className="text-xs text-charcoal/70">Fee to check</span>}
       {(state === "draft" || state === "approved") && !invoice.bill_payer_email && <span className="text-xs text-charcoal/70">No email address</span>}

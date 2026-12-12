@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { FinancePage, FigureStrip } from "@/components/finances/finance-page";
 import { StatusPill } from "@/components/ui/status-pill";
-import { getTransitionPreview } from "@/lib/data/finance-transition";
+import { getTransitionPreview, getTransitionRuns } from "@/lib/data/finance-transition";
+import { TransitionApply } from "@/components/finances/transition-apply";
+import { TRANSITION_DUE_DAYS, TRANSITION_RULES, transitionPlan } from "@/lib/finance-transition";
 import { isManagementLogin } from "@/lib/data/profiles";
 import { fmtDate, fmtDateTime, fmtWeek, plural } from "@/lib/finance-format";
 import { formatCurrency } from "@/lib/utils";
@@ -91,8 +93,9 @@ function FamilyDetail({ f }: { f: FamilyPreview }) {
   );
 }
 
-/** Starting Fees in Earlydesk from a clean date — a preview only. Nothing
- * on this page changes anything; there is no button that does. */
+/** Starting Fees in Earlydesk from a clean date. Opening the page only
+ * works out a preview; the one thing that changes anything is the approve
+ * and confirm step at the bottom (TransitionApply). */
 export default async function TransitionPreviewPage() {
   if (!(await isManagementLogin())) {
     return (
@@ -101,7 +104,8 @@ export default async function TransitionPreviewPage() {
       </FinancePage>
     );
   }
-  const { preview: p, closuresComplete, agreementsReady, bank } = await getTransitionPreview();
+  const [{ preview: p, closuresComplete, agreementsReady, bank }, { ready, runs }] = await Promise.all([getTransitionPreview(), getTransitionRuns()]);
+  const plan = transitionPlan(p);
   const t = p.totals;
   const cols = 8 + p.historicalWeeks.length;
 
@@ -111,10 +115,18 @@ export default async function TransitionPreviewPage() {
       description={`Preview of starting Fees, Invoices and Statements in Earlydesk from ${fmtDate(p.startDate)}.`}
     >
       <div role="note" className="rounded-xl border border-lilac-200 bg-lilac-50 px-4 py-3 text-sm text-charcoal" data-transition-readonly>
-        <p className="font-semibold">This is a preview. Nothing has been changed, and nothing on this page can change anything.</p>
+        <p className="font-semibold">This is a preview. Opening this page changes nothing.</p>
         <p className="mt-0.5">
-          It&apos;s worked out live from Earlydesk each time you open it. The weeks of {p.historicalWeeks.map((w) => fmtWeek(w)).join(" and ")} use the fee arrangements of the week of {fmtWeek(p.referenceWeek)} (bookings, rates, 20 Hours ECE, discounts, fixed fees), adjusted only for start dates and closures in each week. No invoices or statements are sent. Xero isn&apos;t touched.
+          It&apos;s worked out live from Earlydesk each time you open it. The weeks of {p.historicalWeeks.map((w) => fmtWeek(w)).join(" and ")} use the fee arrangements of the week of {fmtWeek(p.referenceWeek)} (bookings, rates, 20 Hours ECE, discounts, fixed fees), adjusted only for start dates and closures in each week. Nothing is created until you approve and confirm at the bottom of the page. No invoices or statements are emailed, and Xero isn&apos;t touched.
         </p>
+        <details className="mt-1">
+          <summary className="cursor-pointer font-medium">Rules agreed on 13 December 2026</summary>
+          <ul className="mt-1 list-disc pl-5">
+            {TRANSITION_RULES.map((r) => (
+              <li key={r}>{r}</li>
+            ))}
+          </ul>
+        </details>
       </div>
 
       {(!closuresComplete || !agreementsReady) && (
@@ -231,6 +243,27 @@ export default async function TransitionPreviewPage() {
           <p className="mt-1">Bank lines couldn&apos;t be loaded.</p>
         )}
       </section>
+
+      {closuresComplete && agreementsReady && (
+        <TransitionApply
+          ready={ready}
+          runs={runs}
+          summary={{
+            fingerprint: plan.fingerprint,
+            weeks: p.historicalWeeks.map((week) => {
+              const list = plan.create.filter((c) => c.week === week);
+              return { week, count: list.length, total: Math.round(list.reduce((s, c) => s + c.totalDue, 0) * 100) / 100 };
+            }),
+            createCount: plan.create.length,
+            createTotal: plan.createTotal,
+            setAsideCount: plan.setAside.length,
+            setAsideTotal: plan.setAsideTotal,
+            leftAlone: plan.leftAlone.map((l) => `${l.number} (${l.familyName})`),
+            waiting: plan.waiting.map((w) => ({ familyName: w.familyName, week: w.week })),
+            dueDays: TRANSITION_DUE_DAYS,
+          }}
+        />
+      )}
     </FinancePage>
   );
 }

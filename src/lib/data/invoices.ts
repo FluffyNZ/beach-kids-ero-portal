@@ -94,6 +94,7 @@ export async function getInvoicesList(filters?: { status?: InvoiceStatus; weekSt
       last_send_error: (row as any).last_send_error ?? null,
       last_send_attempt_at: (row as any).last_send_attempt_at ?? null,
       delivery_id: (row as any).delivery_id ?? null,
+      transition_run_id: (row as any).transition_run_id ?? null,
       allocations: (paymentsByInvoiceId.get(row.id) ?? []).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)),
       paid_amount: Math.round((paymentsByInvoiceId.get(row.id) ?? []).reduce((n, a) => n + a.amount, 0) * 100) / 100,
       bill_payer_reference: (billPayer as any)?.payment_reference ?? null,
@@ -145,6 +146,9 @@ export async function hasPriorInvoiceForBillPayer(billPayerId: string, excludeIn
     .eq("bill_payer_id", billPayerId)
     .neq("id", excludeInvoiceId)
     .in("status", ["sent", "paid"])
+    // Only invoices that were actually emailed: ones created at the Earlydesk
+    // start (never emailed) mustn't stop a family getting the full first email.
+    .not("sent_to_email", "is", null)
     .limit(1);
   if (error) throw new Error(`Could not check this family's invoice history: ${error.message}`);
   return (data?.length ?? 0) > 0;

@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { getCurrentProfile, getProfilesMap } from "@/lib/data/profiles";
 import { getFamilyCredits, getInvoicesList } from "@/lib/data/invoices";
 import { invoiceBalance } from "@/lib/finance-format";
+import { TRANSITION } from "@/lib/finance-transition";
 import { round2, type FeeFamily, type FeeReceipt, type ManualRecord } from "@/lib/fees/matching";
 
 // Fees → Match payments. Bank receipts come from a mixed-use account, so
@@ -174,7 +175,9 @@ export async function getMatchPaymentsData(): Promise<MatchPaymentsData> {
     getProfilesMap(),
     getFeeFamilies(),
     getInvoicesList(),
-    (supabase.from("fee_bank_receipts") as any).select("*").order("txn_date", { ascending: false }).limit(2000),
+    // Only money received from Earlydesk's financial start date on: earlier
+    // lines belong to the old system and are never matched here.
+    (supabase.from("fee_bank_receipts") as any).select("*").gte("txn_date", TRANSITION.startDate).order("txn_date", { ascending: false }).limit(2000),
     (supabase.from("fee_payment_syncs") as any).select("*").order("started_at", { ascending: false }).limit(1),
     (supabase.from("fee_payment_syncs") as any).select("*").eq("ok", true).order("finished_at", { ascending: false }).limit(1),
     (supabase.from("fee_payment_approvals") as any).select("*").order("approved_at", { ascending: false }).limit(500),
