@@ -761,6 +761,19 @@ export type Invoice = {
   hold_reason?: string | null;
   held_child_ids?: string[];
   recalculated_at?: string | null;
+  /** 0098: approved to send (cleared if the draft is edited afterwards). */
+  approved_at?: string | null;
+  approved_by?: string | null;
+  /** 0098: when it's due to be emailed (UTC). */
+  scheduled_for?: string | null;
+  /** 0098: a send in progress — stops two sends of the same invoice. */
+  send_claimed_at?: string | null;
+  send_attempts?: number;
+  /** 0098: why the last delivery wasn't accepted (shown under Failed until retried). */
+  last_send_error?: string | null;
+  last_send_attempt_at?: string | null;
+  /** 0098: the email service's id for the delivered email. */
+  delivery_id?: string | null;
 };
 
 /** Part (or all) of a bank payment, approved against an invoice. */

@@ -6,22 +6,31 @@ import { StatusPill } from "@/components/ui/status-pill";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FilterChips, SearchField } from "@/components/finances/finance-page";
 import { InvoiceActions, InvoiceDetailBody } from "@/components/finances/invoice-detail";
+import { BulkInvoiceBar, BulkResultNotice, DeliveryStatus, InvoiceOverviewCards } from "@/components/finances/invoice-workflow-ui";
 import { formatCurrency, cn } from "@/lib/utils";
 import {
   INVOICE_STATE_LABEL,
   INVOICE_STATE_TONE,
   fmtDate,
+  fmtWeek,
   invoiceBalance,
   invoiceMatchesFilter,
   invoiceState,
   type InvoiceFilterKey,
 } from "@/lib/finance-format";
+import { TAB_LABEL, TAB_ORDER, deliveryState, invoiceOverview, tabCounts, tabFromParam, tabOf, type InvoiceTab, type PaymentFilter } from "@/lib/invoices/workflow";
+import type { BulkInvoiceResult } from "@/lib/actions/invoice-workflow";
 import type { Invoice } from "@/lib/types";
 
 export type InvoiceFilter = InvoiceFilterKey;
-const FILTER_KEYS: InvoiceFilter[] = ["all", "draft", "unpaid", "overdue", "paid", "void"];
 type Issued = "all" | "month" | "3months";
 const PAGE_SIZE = 25;
+const PAYMENT_OPTIONS: Array<{ value: PaymentFilter; label: string }> = [
+  { value: "all", label: "All" },
+  { value: "unpaid", label: "Unpaid" },
+  { value: "overdue", label: "Overdue" },
+  { value: "paid", label: "Paid" },
+];
 
 function setUrlParam(key: string, value: string | null) {
   const url = new URL(window.location.href);
@@ -30,27 +39,44 @@ function setUrlParam(key: string, value: string | null) {
   window.history.replaceState(window.history.state, "", url.toString());
 }
 
-/** Searchable, filterable invoice table. Opening a row shows the invoice's
- * breakdown, payment history and actions in a side panel. */
+/** Invoices by where they are in the weekly workflow (Drafts → Approved →
+ * Scheduled → Sent, or Failed), with payment status shown separately.
+ * Unsent invoices can be ticked and approved, scheduled or sent together;
+ * opening one shows its breakdown, history and actions. */
 export function InvoiceList({
   invoices,
   today,
   initialFilter,
   initialInvoiceId,
+  workflowReady = true,
+  testAddresses = [],
+  nowIso,
 }: {
   invoices: Invoice[];
   today: string;
-  initialFilter: InvoiceFilter;
+  initialFilter?: string;
   initialInvoiceId: string | null;
+  workflowReady?: boolean;
+  testAddresses?: string[];
+  nowIso?: string;
 }) {
-  const [filter, setFilter] = useState<InvoiceFilter>(initialFilter);
+  const [now, setNow] = useState(() => (nowIso ? new Date(nowIso) : new Date()));
+  useEffect(() => {
+    setNow(new Date());
+    const t = setInterval(() => setNow(new Date()), 60_000);
+    return () => clearInterval(t);
+  }, [invoices]);
+
+  const initial = useMemo(() => tabFromParam(initialFilter, tabCounts(invoices, now)), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const [tab, setTab] = useState<InvoiceTab>(initial.tab);
+  const [payment, setPayment] = useState<PaymentFilter>(initial.payment);
   const [query, setQuery] = useState("");
   const [issued, setIssued] = useState<Issued>("all");
   const [page, setPage] = useState(0);
   const [openId, setOpenId] = useState<string | null>(initialInvoiceId && invoices.some((i) => i.id === initialInvoiceId) ? initialInvoiceId : null);
   const [result, setResult] = useState<{ kind: "success" | "error"; message: string } | null>(null);
-
-  const stateById = useMemo(() => new Map(invoices.map((i) => [i.id, invoiceState(i, today)])), [invoices, today]);
+  const [ticked, setTicked] = useState<Set<string>>(new Set());
+  const [bulkResult, setBulkResult] = useState<BulkInvoiceResult | null>(null);
 
   const issuedFrom = useMemo(() => {
     if (issued === "all") return null;
@@ -59,9 +85,8 @@ export function InvoiceList({
     return d.toISOString().slice(0, 10);
   }, [issued, today]);
 
-  // Search and the issued-date range apply first; the status counts and
-  // the rows are then worked out from that same set with the same rule
-  // (invoiceMatchesFilter), so each count matches what its filter shows.
+  // Search and the issued-date range apply first; the tab counts and rows
+  // are then worked out from that same set, so each count matches its tab.
   const q = query.trim().toLowerCase();
   const inScope = invoices.filter((i) => {
     if (issuedFrom && i.issued_date < issuedFrom) return false;
@@ -72,16 +97,47 @@ export function InvoiceList({
       i.line_items.some((li) => li.child_name.toLowerCase().includes(q))
     );
   });
-  const counts = Object.fromEntries(
-    FILTER_KEYS.map((k) => [k, inScope.filter((i) => invoiceMatchesFilter(i, k, today)).length])
-  ) as Record<InvoiceFilter, number>;
-  const filtered = inScope.filter((i) => invoiceMatchesFilter(i, filter, today));
+  const counts = tabCounts(inScope, now);
+  const overview = invoiceOverview(invoices, now);
+  const inTab = inScope.filter((i) => tab === "all" || tabOf(deliveryState(i, now)) === tab);
+  const paymentCounts = Object.fromEntries(
+    PAYMENT_OPTIONS.map((o) => [o.value, inTab.filter((i) => o.value === "all" || invoiceMatchesFilter(i, o.value, today)).length])
+  ) as Record<PaymentFilter, number>;
+  const filtered = tab === "sent" && payment !== "all" ? inTab.filter((i) => invoiceMatchesFilter(i, payment, today)) : inTab;
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(page, pages - 1);
   const rows = filtered.slice(safePage * PAGE_SIZE, safePage * PAGE_SIZE + PAGE_SIZE);
   const open = openId ? invoices.find((i) => i.id === openId) ?? null : null;
 
-  useEffect(() => setPage(0), [filter, q, issued]);
+  // Only unsent invoices can be ticked (nothing here changes sent ones).
+  const tickable = (i: Invoice) => workflowReady && i.status === "draft";
+  const tickableRows = filtered.filter(tickable);
+  const selected = invoices.filter((i) => ticked.has(i.id) && tickable(i));
+  const allTicked = tickableRows.length > 0 && tickableRows.every((i) => ticked.has(i.id));
+
+  useEffect(() => setPage(0), [tab, payment, q, issued]);
+  // Ticks that no longer match an unsent invoice (sent, voided) drop off.
+  useEffect(() => {
+    setTicked((prev) => {
+      const next = new Set(Array.from(prev).filter((id) => invoices.some((i) => i.id === id && i.status === "draft")));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [invoices]);
+
+  const chooseTab = (t: InvoiceTab) => {
+    setTab(t);
+    setPayment("all");
+    setTicked(new Set());
+    setUrlParam("status", t);
+  };
+  const toggle = (id: string) =>
+    setTicked((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const toggleAll = () => setTicked(allTicked ? new Set() : new Set(tickableRows.map((i) => i.id)));
 
   const openInvoice = (id: string) => {
     setResult(null);
@@ -94,124 +150,202 @@ export function InvoiceList({
     setUrlParam("invoice", null);
   }, []);
 
-  const options: Array<{ value: InvoiceFilter; label: string; count: number }> = [
-    { value: "all", label: "All", count: counts.all },
-    { value: "draft", label: "Draft", count: counts.draft },
-    { value: "unpaid", label: "Unpaid", count: counts.unpaid },
-    { value: "overdue", label: "Overdue", count: counts.overdue },
-    { value: "paid", label: "Paid", count: counts.paid },
-    { value: "void", label: "Void", count: counts.void },
-  ];
-
   return (
-    <section aria-label="Invoices" className="flex flex-col rounded-2xl border border-charcoal/10 bg-white">
-      <div className="flex flex-col gap-3 border-b border-charcoal/10 px-4 py-3 sm:px-5">
-        <div className="flex flex-wrap items-center gap-3">
-          <SearchField id="invoice-search" label="Search invoices" value={query} onChange={setQuery} placeholder="Invoice number, family or child" />
-          <div className="flex items-center gap-2">
-            <label htmlFor="invoice-issued" className="text-sm text-charcoal/70">
-              Issued
-            </label>
-            <select id="invoice-issued" className="input w-auto py-1.5" value={issued} onChange={(e) => setIssued(e.target.value as Issued)}>
-              <option value="all">Any time</option>
-              <option value="month">This month</option>
-              <option value="3months">Last 3 months</option>
-            </select>
-          </div>
-        </div>
-        <FilterChips
-          label="Invoice status"
-          options={options}
-          value={filter}
-          onChange={(v) => {
-            setFilter(v);
-            setUrlParam("status", v === "all" ? null : v);
-          }}
-        />
-      </div>
-
-      {filtered.length === 0 ? (
-        <EmptyState
-          title={invoices.length === 0 ? "No invoices yet" : "No invoices match"}
-          description={invoices.length === 0 ? "Draft an invoice from Fees once a week's fees are ready." : "Try another search, status or date."}
-        />
+    <div className="flex flex-col gap-4">
+      {workflowReady ? (
+        <InvoiceOverviewCards overview={overview} onOpen={chooseTab} active={tab} />
       ) : (
-        <>
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[760px] text-sm">
-              <thead>
-                <tr className="border-b border-charcoal/10 text-left text-xs font-medium text-charcoal/70">
-                  <th scope="col" className="px-5 py-2.5">Invoice</th>
-                  <th scope="col" className="px-3 py-2.5">Family account</th>
-                  <th scope="col" className="px-3 py-2.5">Issue date</th>
-                  <th scope="col" className="px-3 py-2.5">Due date</th>
-                  <th scope="col" className="px-3 py-2.5 text-right">Amount</th>
-                  <th scope="col" className="px-3 py-2.5 text-right">Balance</th>
-                  <th scope="col" className="px-3 py-2.5 pr-5">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((inv) => {
-                  const state = stateById.get(inv.id)!;
-                  const balance = invoiceBalance(inv);
-                  return (
-                    <tr key={inv.id} className={cn("border-b border-charcoal/10 last:border-0 hover:bg-lilac-50", inv.id === openId && "bg-lilac-50")}>
-                      <th scope="row" className="whitespace-nowrap px-5 py-2.5 text-left">
-                        <button
-                          type="button"
-                          onClick={() => openInvoice(inv.id)}
-                          className="font-medium text-lilac-700 underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-charcoal"
-                        >
-                          {inv.invoice_number}
-                        </button>
-                      </th>
-                      <td className="px-3 py-2.5 text-charcoal">
-                        {inv.bill_payer_name}
-                        <span className="block truncate text-xs text-charcoal/70">{inv.line_items.map((l) => l.child_name).join(", ") || "No children"}</span>
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2.5 text-charcoal">{fmtDate(inv.issued_date)}</td>
-                      <td className="whitespace-nowrap px-3 py-2.5 text-charcoal">{fmtDate(inv.due_date)}</td>
-                      <td className="px-3 py-2.5 text-right tabular-nums">{formatCurrency(inv.total_due)}</td>
-                      <td className="px-3 py-2.5 text-right font-medium tabular-nums">{balance === null ? "—" : formatCurrency(balance)}</td>
-                      <td className="px-3 py-2.5 pr-5">
-                        <StatusPill tone={INVOICE_STATE_TONE[state]}>{INVOICE_STATE_LABEL[state]}</StatusPill>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-charcoal/10 px-5 py-3 text-sm text-charcoal/70">
-            <p>
-              Showing {safePage * PAGE_SIZE + 1}–{Math.min(filtered.length, (safePage + 1) * PAGE_SIZE)} of {filtered.length}
-            </p>
-            {pages > 1 && (
-              <div className="flex items-center gap-2">
-                <button type="button" className="btn-secondary px-3 py-1" disabled={safePage === 0} onClick={() => setPage(safePage - 1)}>
-                  Previous
-                </button>
-                <span>
-                  Page {safePage + 1} of {pages}
-                </span>
-                <button type="button" className="btn-secondary px-3 py-1" disabled={safePage >= pages - 1} onClick={() => setPage(safePage + 1)}>
-                  Next
-                </button>
-              </div>
-            )}
-          </div>
-        </>
+        <div role="note" className="rounded-xl border border-status-attention/40 bg-status-attentionBg px-4 py-3 text-sm text-charcoal" data-workflow-missing>
+          <p className="font-medium">Approving and scheduling invoices needs a database update.</p>
+          <p className="mt-0.5">Run supabase/migrations/0098_invoice_workflow.sql in the Supabase SQL Editor. Until then invoices can be viewed, tested and paid as before, but not sent.</p>
+        </div>
       )}
 
-      <Drawer
-        open={open !== null}
-        onRequestClose={close}
-        title={open ? `Invoice ${open.invoice_number}` : "Invoice"}
-        description={open ? `${open.bill_payer_name} · ${formatCurrency(open.total_due)}` : undefined}
-        footer={open ? <InvoiceActions invoice={open} today={today} onResult={setResult} /> : undefined}
-      >
-        {open && <InvoiceDetailBody invoice={open} today={today} result={result} />}
-      </Drawer>
-    </section>
+      <section aria-label="Invoices" className="flex flex-col rounded-2xl border border-charcoal/10 bg-white">
+        <div role="tablist" aria-label="Invoice workflow" className="flex gap-1 overflow-x-auto border-b border-charcoal/10 px-3 pt-2 sm:px-4">
+          {TAB_ORDER.map((t) => (
+            <button
+              key={t}
+              type="button"
+              role="tab"
+              aria-selected={tab === t}
+              data-tab={t}
+              onClick={() => chooseTab(t)}
+              className={cn(
+                "flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-2 pb-2.5 pt-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-charcoal",
+                tab === t ? "border-lilac-600 text-charcoal" : "border-transparent text-charcoal/60 hover:text-charcoal"
+              )}
+            >
+              {TAB_LABEL[t]}
+              <span
+                className={cn(
+                  "rounded-full px-1.5 py-0.5 text-xs tabular-nums",
+                  t === "failed" && counts.failed > 0 ? "bg-status-actionBg text-charcoal" : tab === t ? "bg-lilac-100 text-charcoal" : "bg-charcoal/[0.06] text-charcoal/70"
+                )}
+              >
+                {counts[t]}
+              </span>
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-col gap-3 border-b border-charcoal/10 px-4 py-3 sm:px-5">
+          <div className="flex flex-wrap items-center gap-3">
+            <SearchField id="invoice-search" label="Search invoices" value={query} onChange={setQuery} placeholder="Invoice number, family or child" />
+            <div className="flex items-center gap-2">
+              <label htmlFor="invoice-issued" className="text-sm text-charcoal/70">
+                Issued
+              </label>
+              <select id="invoice-issued" className="input w-auto py-1.5" value={issued} onChange={(e) => setIssued(e.target.value as Issued)}>
+                <option value="all">Any time</option>
+                <option value="month">This month</option>
+                <option value="3months">Last 3 months</option>
+              </select>
+            </div>
+          </div>
+          {tab === "sent" && (
+            <FilterChips
+              label="Payment status"
+              options={PAYMENT_OPTIONS.map((o) => ({ ...o, count: paymentCounts[o.value] }))}
+              value={payment}
+              onChange={(v) => {
+                setPayment(v);
+                setUrlParam("status", v === "all" ? "sent" : v);
+              }}
+            />
+          )}
+        </div>
+
+        {selected.length > 0 && <BulkInvoiceBar selected={selected} now={now} onDone={setBulkResult} onClear={() => setTicked(new Set())} />}
+        {bulkResult && <BulkResultNotice result={bulkResult} onClose={() => setBulkResult(null)} />}
+
+        {filtered.length === 0 ? (
+          <EmptyState
+            title={invoices.length === 0 ? "No invoices yet" : `No ${TAB_LABEL[tab].toLowerCase()} invoices`}
+            description={
+              invoices.length === 0
+                ? "Create drafts from Fees once a week's fees are ready."
+                : tab === "drafts"
+                ? "New drafts appear here — from Fees, or the weekly automatic drafts."
+                : "Try another tab, search or date."
+            }
+          />
+        ) : (
+          <>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[860px] text-sm">
+                <thead>
+                  <tr className="border-b border-charcoal/10 text-left text-xs font-medium text-charcoal/70">
+                    <th scope="col" className="w-10 pl-4 pr-1 py-2.5">
+                      {tickableRows.length > 0 && (
+                        <input
+                          type="checkbox"
+                          aria-label={allTicked ? "Untick all" : `Tick all ${tickableRows.length}`}
+                          data-tick-all
+                          checked={allTicked}
+                          onChange={toggleAll}
+                          className="h-4 w-4 rounded border-charcoal/30 accent-lilac-600"
+                        />
+                      )}
+                    </th>
+                    <th scope="col" className="px-3 py-2.5">Invoice</th>
+                    <th scope="col" className="px-3 py-2.5">Family account</th>
+                    <th scope="col" className="px-3 py-2.5">Billing week</th>
+                    <th scope="col" className="px-3 py-2.5">Due date</th>
+                    <th scope="col" className="px-3 py-2.5 text-right">Amount</th>
+                    <th scope="col" className="px-3 py-2.5">Delivery</th>
+                    <th scope="col" className="px-3 py-2.5 pr-5">Payment</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((inv) => {
+                    const state = invoiceState(inv, today);
+                    const balance = invoiceBalance(inv);
+                    const issued = inv.status === "sent" || inv.status === "paid";
+                    return (
+                      <tr
+                        key={inv.id}
+                        data-invoice-row={inv.invoice_number}
+                        className={cn("border-b border-charcoal/10 last:border-0 hover:bg-lilac-50", (inv.id === openId || ticked.has(inv.id)) && "bg-lilac-50")}
+                      >
+                        <td className="pl-4 pr-1 py-2.5 align-top">
+                          {tickable(inv) && (
+                            <input
+                              type="checkbox"
+                              aria-label={`Tick ${inv.invoice_number} (${inv.bill_payer_name})`}
+                              data-tick={inv.invoice_number}
+                              checked={ticked.has(inv.id)}
+                              onChange={() => toggle(inv.id)}
+                              className="mt-0.5 h-4 w-4 rounded border-charcoal/30 accent-lilac-600"
+                            />
+                          )}
+                        </td>
+                        <th scope="row" className="whitespace-nowrap px-3 py-2.5 text-left align-top">
+                          <button
+                            type="button"
+                            onClick={() => openInvoice(inv.id)}
+                            className="font-medium text-lilac-700 underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-charcoal"
+                          >
+                            {inv.invoice_number}
+                          </button>
+                        </th>
+                        <td className="px-3 py-2.5 align-top text-charcoal">
+                          {inv.bill_payer_name}
+                          <span className="block max-w-[16rem] truncate text-xs text-charcoal/70">{inv.line_items.map((l) => l.child_name).join(", ") || "No children"}</span>
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2.5 align-top text-charcoal">{fmtWeek(inv.week_start_date)}</td>
+                        <td className="whitespace-nowrap px-3 py-2.5 align-top text-charcoal">{fmtDate(inv.due_date)}</td>
+                        <td className="px-3 py-2.5 text-right align-top tabular-nums">{formatCurrency(inv.total_due)}</td>
+                        <td className="px-3 py-2.5 align-top">
+                          <DeliveryStatus invoice={inv} now={now} />
+                        </td>
+                        <td className="px-3 py-2.5 pr-5 align-top">
+                          {issued ? (
+                            <div className="flex flex-col items-start gap-0.5" data-payment={state}>
+                              <StatusPill tone={INVOICE_STATE_TONE[state]}>{INVOICE_STATE_LABEL[state]}</StatusPill>
+                              {balance !== null && balance > 0 && <span className="text-xs tabular-nums text-charcoal/70">{formatCurrency(balance)} owed</span>}
+                            </div>
+                          ) : (
+                            <span className="text-xs text-charcoal/70">{inv.status === "void" ? "—" : "Not owed until sent"}</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-charcoal/10 px-5 py-3 text-sm text-charcoal/70">
+              <p>
+                Showing {safePage * PAGE_SIZE + 1}–{Math.min(filtered.length, (safePage + 1) * PAGE_SIZE)} of {filtered.length}
+              </p>
+              {pages > 1 && (
+                <div className="flex items-center gap-2">
+                  <button type="button" className="btn-secondary px-3 py-1" disabled={safePage === 0} onClick={() => setPage(safePage - 1)}>
+                    Previous
+                  </button>
+                  <span>
+                    Page {safePage + 1} of {pages}
+                  </span>
+                  <button type="button" className="btn-secondary px-3 py-1" disabled={safePage >= pages - 1} onClick={() => setPage(safePage + 1)}>
+                    Next
+                  </button>
+                </div>
+              )}
+            </div>
+          </>
+        )}
+
+        <Drawer
+          open={open !== null}
+          onRequestClose={close}
+          title={open ? `Invoice ${open.invoice_number}` : "Invoice"}
+          description={open ? `${open.bill_payer_name} · ${formatCurrency(open.total_due)}` : undefined}
+          footer={open ? <InvoiceActions invoice={open} today={today} now={now} workflowReady={workflowReady} onResult={setResult} /> : undefined}
+        >
+          {open && <InvoiceDetailBody invoice={open} today={today} now={now} result={result} workflowReady={workflowReady} testAddresses={testAddresses} onResult={setResult} />}
+        </Drawer>
+      </section>
+    </div>
   );
 }

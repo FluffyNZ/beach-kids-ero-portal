@@ -33,7 +33,7 @@ function firstName(fullName: string): string {
 // What a parent should put as their payment reference — the family's own
 // payment reference (e.g. BK1042, migration 0088) so payments can be matched
 // reliably; before that, their child's first name ("or"-joined for siblings).
-function paymentReferenceSuggestion(invoice: Invoice): string {
+export function paymentReferenceSuggestion(invoice: Pick<Invoice, "bill_payer_reference" | "line_items">): string {
   if (invoice.bill_payer_reference) return invoice.bill_payer_reference;
   const names = Array.from(new Set(invoice.line_items.map((li) => firstName(li.child_name))));
   return names.join(" or ");
@@ -80,6 +80,11 @@ function lineItemsTable(invoice: Invoice): string {
 export function renderInvoiceEmail(invoice: Invoice, opts: { isFirstInvoice: boolean }): string {
   const greetingName = firstName(invoice.bill_payer_name);
   const reference = paymentReferenceSuggestion(invoice);
+  // The due date on the invoice (it can be changed on a draft); older invoices without one keep the 7-day wording.
+  const due = invoice.due_date ? `by ${formatShortDate(invoice.due_date)}` : "within 7 days of this invoice";
+  const note = invoice.notes?.trim()
+    ? `<p style="${SECTION}"><strong>Note:</strong> ${escapeHtml(invoice.notes.trim()).replace(/\n/g, "<br/>")}</p>`
+    : "";
 
   const intro = opts.isFirstInvoice
     ? `<p>Kia ora ${escapeHtml(greetingName)},</p>
@@ -93,7 +98,7 @@ export function renderInvoiceEmail(invoice: Invoice, opts: { isFirstInvoice: boo
       <ul style="${SECTION}">
         <li>Account Name: ${escapeHtml(BANK_ACCOUNT_NAME)}</li>
         <li>Account: ${escapeHtml(BANK_ACCOUNT_NUMBER)}</li>
-        <li>Due: within 7 days of this invoice</li>
+        <li>Due: ${due}</li>
         <li>Reference: ${escapeHtml(reference)}</li>
       </ul>
       <p style="${SECTION}">
@@ -130,7 +135,7 @@ export function renderInvoiceEmail(invoice: Invoice, opts: { isFirstInvoice: boo
     : `
       <p style="${SECTION}">
         Paying the same way as before — Account: ${escapeHtml(BANK_ACCOUNT_NAME)},
-        ${escapeHtml(BANK_ACCOUNT_NUMBER)}, reference ${escapeHtml(reference)}. Due within 7 days of this invoice.
+        ${escapeHtml(BANK_ACCOUNT_NUMBER)}, reference ${escapeHtml(reference)}. Due ${due}.
       </p>
     `;
 
@@ -143,8 +148,10 @@ export function renderInvoiceEmail(invoice: Invoice, opts: { isFirstInvoice: boo
 
       ${lineItemsTable(invoice)}
 
+      ${note}
+
       <p style="${MUTED}">
-        Issued ${formatShortDate(invoice.issued_date)}${invoice.due_date ? ` · Due ${formatShortDate(invoice.due_date)}` : ""}
+        Issued ${formatShortDate(invoice.issued_date)}${invoice.due_date ? ` · Due ${formatShortDate(invoice.due_date)}` : ""} · A PDF copy is attached.
       </p>
 
       ${paymentBlock}

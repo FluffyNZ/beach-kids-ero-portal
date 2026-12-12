@@ -3,10 +3,14 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getWeeklyFeesByFamily } from "@/lib/data/fees";
-import { getInvoiceById, getFamilyStatements, hasPriorInvoiceForBillPayer } from "@/lib/data/invoices";
+import { getFamilyStatements } from "@/lib/data/invoices";
 import { getResendClient, getInvoiceFromAddress } from "@/lib/email/resend-client";
-import { renderInvoiceEmail, renderStatementEmail } from "@/lib/email/invoice-email";
+import { renderStatementEmail } from "@/lib/email/invoice-email";
 import { invoiceLines, invoiceTotals } from "@/lib/invoice-build";
+import { managementOnly } from "@/lib/data/profiles";
+import { deliverInvoice } from "@/lib/invoices/deliver";
+import { sendInvoiceTest } from "@/lib/actions/invoice-workflow";
+import { addDays, nzTodayDateString } from "@/lib/utils";
 
 async function currentUserId(): Promise<string | null> {
   const supabase = createClient();
@@ -20,26 +24,26 @@ async function currentUserId(): Promise<string | null> {
 // issued. Change this one constant if you'd rather bill on different terms.
 const INVOICE_DUE_DAYS = 7;
 
-/** Freezes one family's current Fees by family numbers into a new draft
- * invoice — a snapshot, not a live view, so editing hours afterwards never
- * silently changes what was already billed. Blocked by a DB constraint
- * (not just this check) from creating a second active invoice for the same
- * family + week, so re-running this after a draft already exists for that
- * week just surfaces a clear error instead of double-billing. */
-export async function createDraftInvoice(billPayerId: string, weekStartDate: string): Promise<{ id: string }> {
-  const summary = await getWeeklyFeesByFamily(weekStartDate);
+type FeesSummary = Awaited<ReturnType<typeof getWeeklyFeesByFamily>>;
+
+/** Inserts one family's draft (invoice + lines) from an already-loaded fee summary. */
+async function insertDraft(
+  supabase: ReturnType<typeof createClient>,
+  summary: FeesSummary,
+  billPayerId: string,
+  weekStartDate: string,
+  userId: string | null
+): Promise<{ id: string } | { error: string; duplicate?: boolean }> {
   const family = summary.families.find((f) => f.bill_payer_id === billPayerId);
-  if (!family) throw new Error("Couldn't find this family's fees for that week.");
+  if (!family) return { error: "Couldn't find this family's fees for that week." };
 
-  const supabase = createClient();
-  const userId = await currentUserId();
-
-  const issuedDate = new Date().toISOString().slice(0, 10);
-  const dueDate = new Date(Date.now() + INVOICE_DUE_DAYS * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  // Dated in New Zealand time, the same as the weekly automatic drafts.
+  const issuedDate = nzTodayDateString();
+  const dueDate = addDays(issuedDate, INVOICE_DUE_DAYS);
 
   const totals = invoiceTotals(family);
   if (totals.hold_reason && !summary.agreementsReady) {
-    throw new Error("Some fees in this family need checking, and the 0089 database update (fee agreements) isn't in place yet to hold the draft. Apply it first.");
+    return { error: "Some fees in this family need checking, and the 0089 database update (fee agreements) isn't in place yet to hold the draft. Apply it first." };
   }
   const { data: invoiceRow, error } = await supabase
     .from("invoices")
@@ -60,23 +64,98 @@ export async function createDraftInvoice(billPayerId: string, weekStartDate: str
 
   if (error || !invoiceRow) {
     if (error?.code === "23505") {
-      throw new Error("An invoice already exists for this family for this week — void it first if you need to redo it.");
+      return { error: "An invoice already exists for this family for this week — void it first if you need to redo it.", duplicate: true };
     }
-    throw new Error(`Could not create the invoice: ${error?.message ?? "unknown error"}`);
+    return { error: `Could not create the invoice: ${error?.message ?? "unknown error"}` };
   }
 
   const lineItems = invoiceLines(invoiceRow.id, family);
   if (lineItems.length) {
     const { error: lineError } = await supabase.from("invoice_line_items").insert(lineItems as any);
     if (lineError) {
-      throw new Error(`The invoice was created but its line items failed to save: ${lineError.message}`);
+      return { error: `The invoice was created but its line items failed to save: ${lineError.message}` };
     }
   }
+  return { id: invoiceRow.id };
+}
 
+function revalidateInvoicing() {
   revalidatePath("/finances/invoices");
   revalidatePath("/finances/statements");
   revalidatePath("/finances/fees");
-  return { id: invoiceRow.id };
+}
+
+/** Freezes one family's current Fees by family numbers into a new draft
+ * invoice — a snapshot, not a live view, so editing hours afterwards never
+ * silently changes what was already billed. Blocked by a DB constraint
+ * (not just this check) from creating a second active invoice for the same
+ * family + week, so re-running this after a draft already exists for that
+ * week just surfaces a clear error instead of double-billing. */
+export async function createDraftInvoice(billPayerId: string, weekStartDate: string): Promise<{ id: string }> {
+  const summary = await getWeeklyFeesByFamily(weekStartDate);
+  const supabase = createClient();
+  const result = await insertDraft(supabase, summary, billPayerId, weekStartDate, await currentUserId());
+  if ("error" in result) throw new Error(result.error);
+  revalidateInvoicing();
+  return result;
+}
+
+export type BulkDraftResult = {
+  created: Array<{ billPayerId: string; id: string }>;
+  skipped: Array<{ billPayerId: string; familyName: string; reason: string }>;
+  failed: Array<{ billPayerId: string; familyName: string; reason: string }>;
+};
+
+/** Drafts the week's invoice for each ticked family account (Fees). Fees
+ * are worked out once for all of them. A family that already has an
+ * invoice for the week is skipped, never duplicated (the database refuses
+ * a second one too). Nothing is approved or sent. */
+export async function createDraftInvoices(weekStartDate: string, billPayerIds: string[]): Promise<BulkDraftResult> {
+  const refused = await managementOnly();
+  if (refused) throw new Error(refused);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(weekStartDate)) throw new Error("Choose a billing week first.");
+  const ids = Array.from(new Set(billPayerIds.filter(Boolean)));
+  if (ids.length === 0) throw new Error("Tick at least one family account.");
+  if (ids.length > 300) throw new Error("Draft at most 300 family accounts at a time.");
+
+  const supabase = createClient();
+  const [summary, userId, existingRes] = await Promise.all([
+    getWeeklyFeesByFamily(weekStartDate),
+    currentUserId(),
+    (supabase.from("invoices") as any).select("bill_payer_id, status").eq("week_start_date", weekStartDate).neq("status", "void"),
+  ]);
+  if (!summary.closures.complete) {
+    throw new Error("Centre closures couldn't be loaded, so fees could include closed days. Refresh the page and try again — nothing was drafted.");
+  }
+  if (existingRes.error) throw new Error(`Couldn't check this week's invoices: ${existingRes.error.message}`);
+  const existing = new Set(((existingRes.data ?? []) as Array<{ bill_payer_id: string }>).map((r) => r.bill_payer_id));
+  const nameOf = (id: string) => summary.families.find((f) => f.bill_payer_id === id)?.bill_payer_name ?? "Family account";
+
+  const out: BulkDraftResult = { created: [], skipped: [], failed: [] };
+  for (const id of ids) {
+    if (existing.has(id)) {
+      out.skipped.push({ billPayerId: id, familyName: nameOf(id), reason: "already has an invoice for this week" });
+      continue;
+    }
+    const family = summary.families.find((f) => f.bill_payer_id === id);
+    if (!family) {
+      out.skipped.push({ billPayerId: id, familyName: nameOf(id), reason: "no fees for this week" });
+      continue;
+    }
+    const totals = invoiceTotals(family);
+    if (totals.total_due <= 0 && !totals.hold_reason) {
+      out.skipped.push({ billPayerId: id, familyName: family.bill_payer_name, reason: "nothing to pay this week" });
+      continue;
+    }
+    const r = await insertDraft(supabase, summary, id, weekStartDate, userId);
+    if ("id" in r) {
+      out.created.push({ billPayerId: id, id: r.id });
+      existing.add(id);
+    } else if (r.duplicate) out.skipped.push({ billPayerId: id, familyName: family.bill_payer_name, reason: "already has an invoice for this week" });
+    else out.failed.push({ billPayerId: id, familyName: family.bill_payer_name, reason: r.error });
+  }
+  revalidateInvoicing();
+  return out;
 }
 
 /** Recalculates a DRAFT invoice from the current fee agreements (e.g. once
@@ -112,91 +191,25 @@ export async function recalculateDraftInvoice(invoiceId: string): Promise<{ held
   return { held: !!totals.hold_reason, total: totals.total_due };
 }
 
-/** Emails one invoice to its family via Resend, then marks it sent. Will
- * throw with a plain-language message if RESEND_API_KEY hasn't been set up
- * yet, or if the family has no email address on file — nothing silently
- * fails here. */
+/** Emails one approved invoice to its family now (the same delivery as
+ * Invoices → Send now). Drafts must be approved first. */
 export async function sendInvoice(invoiceId: string) {
-  const invoice = await getInvoiceById(invoiceId);
-  if (!invoice) throw new Error("Invoice not found.");
-  if (invoice.status === "void") throw new Error("This invoice has been voided.");
-  if (invoice.hold_reason) throw new Error(`This draft is flagged — ${invoice.hold_reason}. Confirm the 20 Hours ECE on the child's Invoices tab (the draft then recalculates), or recalculate it once the fee is checked.`);
-  if (!invoice.bill_payer_email) {
-    throw new Error("This family has no email address on file — add one to their family account first.");
-  }
-
-  const isFirstInvoice = !(await hasPriorInvoiceForBillPayer(invoice.bill_payer_id, invoice.id));
-
-  const resend = getResendClient();
-  const { error } = await resend.emails.send({
-    from: getInvoiceFromAddress(),
-    to: invoice.bill_payer_email,
-    subject: `Invoice ${invoice.invoice_number} — Beach Kids`,
-    html: renderInvoiceEmail(invoice, { isFirstInvoice }),
-  });
-  if (error) throw new Error(`Resend couldn't send this email: ${error.message}`);
-
-  const supabase = createClient();
-  const { error: updateError } = await (supabase.from("invoices") as any)
-    .update({ status: "sent", sent_at: new Date().toISOString(), sent_to_email: invoice.bill_payer_email })
-    .eq("id", invoiceId);
-  if (updateError) {
-    throw new Error(`The email was sent, but the invoice couldn't be marked as sent: ${updateError.message}`);
-  }
-
-  revalidatePath("/finances/invoices");
-  revalidatePath("/finances/statements");
+  const refused = await managementOnly();
+  if (refused) throw new Error(refused);
+  const r = await deliverInvoice(createClient(), invoiceId, { retryFailed: true });
+  revalidateInvoicing();
+  if (r.outcome !== "sent") throw new Error(`${r.number} wasn't sent: ${r.reason}`);
+  if (r.warning) throw new Error(r.warning);
 }
 
-/** Same email, same template, as a real send — but to an address you
- * choose instead of the family's real one on file, and clearly marked as
- * a test everywhere it shows up afterwards. Still moves the invoice to
- * "sent" so you can exercise the rest of the pipeline for real (it'll
- * show up in Statements and be a genuine candidate for Xero sync
- * matching) without any email ever reaching an actual parent. Use this to
- * try out the whole flow before sending real invoices; void the invoice
- * afterwards if you don't want it sitting in Statements as something a
- * real family owes. */
+/** A test copy of the invoice email (with its PDF) to an authorised test
+ * address. Nothing about the invoice changes: it isn't marked sent, isn't
+ * owed, and the family's history is untouched. */
 export async function sendTestInvoiceEmail(invoiceId: string, testEmail: string) {
-  const invoice = await getInvoiceById(invoiceId);
-  if (!invoice) throw new Error("Invoice not found.");
-  if (invoice.status === "void") throw new Error("This invoice has been voided.");
-  if (invoice.hold_reason) throw new Error("This draft is on hold until the held fees are checked and it's recalculated.");
-
-  const trimmed = testEmail.trim();
-  if (!trimmed || !trimmed.includes("@")) {
-    throw new Error("Enter a valid email address to send the test to.");
-  }
-
-  // Same first-invoice check a real send would make, so the test preview
-  // actually shows you the version this family would get.
-  const isFirstInvoice = !(await hasPriorInvoiceForBillPayer(invoice.bill_payer_id, invoice.id));
-
-  const resend = getResendClient();
-  const { error } = await resend.emails.send({
-    from: getInvoiceFromAddress(),
-    to: trimmed,
-    subject: `[TEST] Invoice ${invoice.invoice_number} — Beach Kids`,
-    html: renderInvoiceEmail(invoice, { isFirstInvoice }),
-  });
-  if (error) throw new Error(`Resend couldn't send this test email: ${error.message}`);
-
-  const supabase = createClient();
-  const { error: updateError } = await (supabase.from("invoices") as any)
-    .update({ status: "sent", sent_at: new Date().toISOString(), sent_to_email: `TEST → ${trimmed}` })
-    .eq("id", invoiceId);
-  if (updateError) {
-    throw new Error(`The test email was sent, but the invoice couldn't be marked as sent: ${updateError.message}`);
-  }
-
-  revalidatePath("/finances/invoices");
-  revalidatePath("/finances/statements");
-  revalidatePath("/finances/xero");
+  const r = await sendInvoiceTest(invoiceId, testEmail);
+  if (!r.success) throw new Error(r.error);
 }
 
-/** Toggles an invoice between "sent" (outstanding) and "paid" — this is the
- * manual step that keeps the "currently owing" statement figure accurate,
- * since there's no live bank/Xero reconciliation wired in yet. */
 export async function markInvoicePaid(invoiceId: string, paid: boolean) {
   const supabase = createClient();
   if (!paid) {

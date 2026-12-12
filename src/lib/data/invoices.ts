@@ -9,13 +9,17 @@ import type { FamilyCredit, Invoice, InvoiceLineItem, InvoicePayment, InvoiceSta
  * collections joined in JS by id, the same approach used for the
  * attendance roll and the Fees by family rollup, rather than a nested
  * Supabase select (nothing else in this codebase relies on those). */
-export async function getInvoicesList(filters?: { status?: InvoiceStatus; weekStart?: string }): Promise<Invoice[]> {
-  const supabase = createClient();
+/** The scheduler passes its own (service) client; everything else uses the signed-in user's. */
+type InvoicesClient = ReturnType<typeof createClient>;
+
+export async function getInvoicesList(filters?: { status?: InvoiceStatus; weekStart?: string; ids?: string[] }, client?: InvoicesClient): Promise<Invoice[]> {
+  const supabase = client ?? createClient();
 
   let query = supabase.from("invoices").select("*").order("issued_date", { ascending: false });
   if (filters?.status) query = query.eq("status", filters.status);
   // One billing week only (Finance → Fees) — not every invoice ever issued.
   if (filters?.weekStart) query = query.eq("week_start_date", filters.weekStart);
+  if (filters?.ids) query = query.in("id", filters.ids.length ? filters.ids : ["00000000-0000-0000-0000-000000000000"]);
   const { data: invoiceRows, error } = await query;
   if (error) throw new Error(`Could not load invoices: ${error.message}`);
   if (!invoiceRows || invoiceRows.length === 0) return [];
@@ -81,6 +85,15 @@ export async function getInvoicesList(filters?: { status?: InvoiceStatus; weekSt
       hold_reason: (row as any).hold_reason ?? null,
       held_child_ids: (row as any).held_child_ids ?? [],
       recalculated_at: (row as any).recalculated_at ?? null,
+      // 0098 (approval, scheduling, delivery) — all empty before it's run.
+      approved_at: (row as any).approved_at ?? null,
+      approved_by: (row as any).approved_by ?? null,
+      scheduled_for: (row as any).scheduled_for ?? null,
+      send_claimed_at: (row as any).send_claimed_at ?? null,
+      send_attempts: (row as any).send_attempts ?? 0,
+      last_send_error: (row as any).last_send_error ?? null,
+      last_send_attempt_at: (row as any).last_send_attempt_at ?? null,
+      delivery_id: (row as any).delivery_id ?? null,
       allocations: (paymentsByInvoiceId.get(row.id) ?? []).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)),
       paid_amount: Math.round((paymentsByInvoiceId.get(row.id) ?? []).reduce((n, a) => n + a.amount, 0) * 100) / 100,
       bill_payer_reference: (billPayer as any)?.payment_reference ?? null,
@@ -98,8 +111,8 @@ export async function getFamilyCredits(billPayerId?: string): Promise<FamilyCred
   return ((data ?? []) as any[]).map((a) => ({ id: a.id, approvalId: a.approval_id, billPayerId: a.bill_payer_id, amount: Number(a.amount), date: String(a.payment_date).slice(0, 10) }));
 }
 
-export async function getInvoiceById(id: string): Promise<Invoice | null> {
-  const invoices = await getInvoicesList();
+export async function getInvoiceById(id: string, client?: InvoicesClient): Promise<Invoice | null> {
+  const invoices = await getInvoicesList({ ids: [id] }, client);
   return invoices.find((i) => i.id === id) ?? null;
 }
 
@@ -124,8 +137,8 @@ export async function getInvoicesForChild(childId: string): Promise<Invoice[]> {
  * moving onto this system from the old one will get the full explanation
  * once more here, which is a reasonable re-introduction rather than a
  * bug. */
-export async function hasPriorInvoiceForBillPayer(billPayerId: string, excludeInvoiceId: string): Promise<boolean> {
-  const supabase = createClient();
+export async function hasPriorInvoiceForBillPayer(billPayerId: string, excludeInvoiceId: string, client?: InvoicesClient): Promise<boolean> {
+  const supabase = client ?? createClient();
   const { data, error } = await supabase
     .from("invoices")
     .select("id")
@@ -205,4 +218,11 @@ export async function getOutstandingFamilyAccounts(): Promise<OutstandingFamilyA
     if (b.nextDueDate) return 1;
     return b.balance - a.balance;
   });
+}
+
+/** True once migration 0098 (approving and scheduling invoices) has been run. */
+export async function invoiceWorkflowReady(client?: InvoicesClient): Promise<boolean> {
+  const supabase = client ?? createClient();
+  const { error } = await (supabase.from("invoices") as any).select("approved_at").limit(1);
+  return !error;
 }

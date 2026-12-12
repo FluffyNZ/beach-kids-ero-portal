@@ -6,9 +6,10 @@ import { useRouter } from "next/navigation";
 import { StatusPill, type PillTone } from "@/components/ui/status-pill";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FilterChips, SearchField } from "@/components/finances/finance-page";
-import { createDraftInvoice } from "@/lib/actions/invoices";
+import { createDraftInvoice, createDraftInvoices, type BulkDraftResult } from "@/lib/actions/invoices";
+import { bulkDraftSummary, canDraft } from "@/lib/invoices/workflow";
 import { formatCurrency, cn } from "@/lib/utils";
-import { INVOICE_STATE_LABEL, fmtWeek } from "@/lib/finance-format";
+import { INVOICE_STATE_LABEL, fmtWeek, plural } from "@/lib/finance-format";
 import type { FeeReviewRow, FeeReviewStatus } from "@/lib/data/finance-hub";
 
 const STATUS: Record<FeeReviewStatus, { label: string; tone: PillTone }> = {
@@ -56,6 +57,129 @@ function DraftButton({ billPayerId, weekStart, held = false }: { billPayerId: st
         <p role="alert" className="text-sm text-charcoal">
           <span className="font-medium text-status-action">Not drafted.</span> {error}
         </p>
+      )}
+    </div>
+  );
+}
+
+/** The bar shown when family accounts are ticked: what will be drafted, and the button. */
+function BulkDraftBar({
+  rows,
+  ticked,
+  weekStart,
+  onClear,
+}: {
+  rows: FeeReviewRow[];
+  ticked: Set<string>;
+  weekStart: string;
+  onClear: () => void;
+}) {
+  const router = useRouter();
+  const busy = useRef(false);
+  const [confirming, setConfirming] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [result, setResult] = useState<BulkDraftResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const summary = bulkDraftSummary(rows, ticked);
+  const picked = rows.filter((r) => ticked.has(r.key) && canDraft(r));
+
+  async function create() {
+    if (busy.current) return;
+    busy.current = true;
+    setSaving(true);
+    setError(null);
+    try {
+      const r = await createDraftInvoices(weekStart, picked.map((p) => p.billPayerId as string));
+      setResult(r);
+      setConfirming(false);
+      onClear();
+      router.refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Nothing was drafted. Try again.");
+    } finally {
+      busy.current = false;
+      setSaving(false);
+    }
+  }
+
+  if (!summary.families && !result) return null;
+  return (
+    <div className="flex flex-col gap-3 border-b border-charcoal/10 bg-lilac-50 px-4 py-3 sm:px-5" data-fee-bulk-bar>
+      {result && (
+        <div role={result.failed.length ? "alert" : "status"} data-bulk-draft-result className={cn("rounded-xl px-3 py-2 text-sm text-charcoal", result.failed.length ? "border border-status-action/40 bg-status-actionBg" : "bg-status-readyBg")}>
+          <p>
+            {result.created.length} draft {result.created.length === 1 ? "invoice" : "invoices"} created
+            {result.skipped.length ? `, ${result.skipped.length} skipped` : ""}
+            {result.failed.length ? `, ${result.failed.length} failed` : ""}. Nothing has been sent.{" "}
+            {result.created.length > 0 && (
+              <Link href="/finances/invoices?status=drafts" className="font-medium text-lilac-700 underline-offset-4 hover:underline">
+                Review and approve them in Invoices
+              </Link>
+            )}
+          </p>
+          {[...result.skipped, ...result.failed].length > 0 && (
+            <ul className="mt-1 list-disc pl-5 text-xs text-charcoal/80">
+              {[...result.failed.map((f) => ({ ...f, kind: "Failed" })), ...result.skipped.map((f) => ({ ...f, kind: "Skipped" }))].map((f) => (
+                <li key={`${f.kind}-${f.billPayerId}`}>
+                  {f.kind}: {f.familyName} — {f.reason}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      {summary.families > 0 && (
+        <>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-charcoal" data-bulk-summary>
+            <span className="font-medium">{plural(summary.families, "family account")}</span>
+            <span>Billing period {fmtWeek(weekStart)}</span>
+            <span>Total {formatCurrency(summary.total)}</span>
+            <span className={summary.attention.length ? "font-medium text-status-action" : "text-charcoal/70"}>
+              {summary.attention.length ? `${plural(summary.attention.length, "account")} need${summary.attention.length === 1 ? "s" : ""} attention` : "None need attention"}
+            </span>
+          </div>
+          {!confirming ? (
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="btn-primary px-3 py-1.5" data-create-drafts onClick={() => setConfirming(true)}>
+                Create {summary.families} draft {summary.families === 1 ? "invoice" : "invoices"}…
+              </button>
+              <button type="button" className="btn-ghost px-2 py-1.5 text-sm" onClick={onClear}>
+                Clear
+              </button>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2 rounded-xl border border-charcoal/10 bg-white p-3" data-confirm-drafts>
+              <p className="text-sm text-charcoal">
+                Create draft invoices for {plural(summary.families, "family account")} for {fmtWeek(weekStart)}, totalling {formatCurrency(summary.total)}? Drafts aren&apos;t sent or owed — you approve them in Invoices first. Families that already have an invoice for this week are skipped.
+              </p>
+              {summary.attention.length > 0 && (
+                <div className="text-sm text-charcoal">
+                  <p className="font-medium">Check before approving:</p>
+                  <ul className="list-disc pl-5 text-charcoal/80">
+                    {summary.attention.map((a) => (
+                      <li key={a.key}>
+                        {a.familyName} — {a.reasons.join("; ")}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {error && (
+                <p role="alert" className="text-sm text-status-action">
+                  {error}
+                </p>
+              )}
+              <div className="flex flex-wrap justify-end gap-2">
+                <button type="button" className="btn-secondary" disabled={saving} onClick={() => setConfirming(false)}>
+                  Cancel
+                </button>
+                <button type="button" className="btn-primary" data-confirm-create disabled={saving} onClick={create}>
+                  {saving ? "Creating…" : `Create ${summary.families} draft${summary.families === 1 ? "" : "s"}`}
+                </button>
+              </div>
+            </div>
+          )}
+        </>
       )}
     </div>
   );
@@ -180,6 +304,8 @@ export function FeeReviewTable({ rows, weekStart, initialFilter }: { rows: FeeRe
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>(initialFilter ?? "all");
   const [open, setOpen] = useState<Set<string>>(() => new Set(initialFilter === "unlinked" ? ["unlinked"] : []));
+  const [ticked, setTicked] = useState<Set<string>>(new Set());
+  const [showBar, setShowBar] = useState(false);
 
   const counts = useMemo(() => {
     const c: Record<Filter, number> = { all: rows.length, estimated: 0, ready: 0, invoiced: 0, changed: 0, unlinked: 0, on_hold: 0 };
@@ -194,6 +320,23 @@ export function FeeReviewTable({ rows, weekStart, initialFilter }: { rows: FeeRe
       (!q || r.familyName.toLowerCase().includes(q) || r.children.some((c) => c.full_name.toLowerCase().includes(q)))
   );
 
+  const draftable = visible.filter(canDraft);
+  const allTicked = draftable.length > 0 && draftable.every((r) => ticked.has(r.key));
+  // Ticks for accounts that have since been invoiced drop off.
+  const liveTicked = new Set(Array.from(ticked).filter((k) => rows.some((r) => r.key === k && canDraft(r))));
+  const tick = (key: string) => {
+    setShowBar(true);
+    setTicked((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+  const tickAll = () => {
+    setShowBar(true);
+    setTicked(allTicked ? new Set() : new Set(draftable.map((r) => r.key)));
+  };
   const toggle = (key: string) =>
     setOpen((prev) => {
       const next = new Set(prev);
@@ -217,7 +360,11 @@ export function FeeReviewTable({ rows, weekStart, initialFilter }: { rows: FeeRe
       <div className="flex flex-col gap-3 border-b border-charcoal/10 px-4 py-3 sm:px-5">
         <SearchField id="fee-search" label="Search fees" value={query} onChange={setQuery} placeholder="Search family or child" />
         <FilterChips label="Review status" options={filterOptions.filter((o) => o.value === "all" || o.count > 0)} value={filter} onChange={setFilter} />
+        {rows.some(canDraft) && (
+          <p className="text-xs text-charcoal/70">Tick family accounts to create their draft invoices together. Accounts already invoiced for this week can&apos;t be ticked.</p>
+        )}
       </div>
+      {showBar && <BulkDraftBar rows={rows} ticked={liveTicked} weekStart={weekStart} onClear={() => setTicked(new Set())} />}
 
       {visible.length === 0 ? (
         <EmptyState title={rows.length === 0 ? "No fees for this week" : "No families match"} description={rows.length === 0 ? "There are no enrolled children with fees this week." : "Try another search or status."} />
@@ -226,6 +373,18 @@ export function FeeReviewTable({ rows, weekStart, initialFilter }: { rows: FeeRe
           <table className="w-full min-w-[720px] text-sm">
             <thead>
               <tr className="border-b border-charcoal/10 text-left text-xs font-medium text-charcoal/70">
+                <th scope="col" className="w-9 pl-4 pr-0 py-2.5">
+                  {draftable.length > 0 && (
+                    <input
+                      type="checkbox"
+                      data-fee-tick-all
+                      aria-label={allTicked ? "Untick all" : `Tick all ${draftable.length} that can be drafted`}
+                      checked={allTicked}
+                      onChange={tickAll}
+                      className="h-4 w-4 rounded border-charcoal/30 accent-lilac-600"
+                    />
+                  )}
+                </th>
                 <th scope="col" className="w-10 px-2 py-2.5"><span className="sr-only">Show breakdown</span></th>
                 <th scope="col" className="px-3 py-2.5">Family account</th>
                 <th scope="col" className="px-3 py-2.5">Children</th>
@@ -241,7 +400,19 @@ export function FeeReviewTable({ rows, weekStart, initialFilter }: { rows: FeeRe
                 const panelId = `fee-breakdown-${row.key}`;
                 return (
                   <Fragment key={row.key}>
-                    <tr className={cn("border-b border-charcoal/10 align-top", expanded && "bg-lilac-50/60")}>
+                    <tr className={cn("border-b border-charcoal/10 align-top", (expanded || liveTicked.has(row.key)) && "bg-lilac-50/60")} data-fee-row={row.familyName}>
+                      <td className="pl-4 pr-0 py-3">
+                        {canDraft(row) && (
+                          <input
+                            type="checkbox"
+                            data-fee-tick={row.familyName}
+                            aria-label={`Tick ${row.familyName}`}
+                            checked={liveTicked.has(row.key)}
+                            onChange={() => tick(row.key)}
+                            className="h-4 w-4 rounded border-charcoal/30 accent-lilac-600"
+                          />
+                        )}
+                      </td>
                       <td className="px-2 py-2.5">
                         <button
                           type="button"
@@ -280,7 +451,7 @@ export function FeeReviewTable({ rows, weekStart, initialFilter }: { rows: FeeRe
                     </tr>
                     {expanded && (
                       <tr id={panelId} className="border-b border-charcoal/10">
-                        <td colSpan={6} className="p-0">
+                        <td colSpan={7} className="p-0">
                           <Breakdown row={row} weekStart={weekStart} />
                         </td>
                       </tr>

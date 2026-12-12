@@ -4,7 +4,31 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { StatusPill } from "@/components/ui/status-pill";
-import { markInvoicePaid, sendInvoice, sendTestInvoiceEmail, voidInvoice } from "@/lib/actions/invoices";
+import { markInvoicePaid, voidInvoice } from "@/lib/actions/invoices";
+import {
+  approveInvoices,
+  approveAndScheduleInvoices,
+  cancelInvoiceSchedules,
+  returnInvoicesToDraft,
+  scheduleInvoices,
+  sendInvoiceTest,
+  sendInvoicesNow,
+  updateDraftInvoice,
+  type BulkInvoiceResult,
+} from "@/lib/actions/invoice-workflow";
+import { DeliveryStatus, ScheduleFields, defaultScheduleTime } from "@/components/finances/invoice-workflow-ui";
+import {
+  cannotApprove,
+  cannotEdit,
+  cannotReturnToDraft,
+  cannotSchedule,
+  cannotSend,
+  cannotUnschedule,
+  deliveryState,
+  editedLine,
+  isScheduleLate,
+} from "@/lib/invoices/workflow";
+import { formatNzDateTime } from "@/lib/nz-time";
 import { RecalculateDraftButton } from "@/components/finances/recalculate-draft-button";
 import { formatCurrency, cn } from "@/lib/utils";
 import {
@@ -21,9 +45,8 @@ import {
 } from "@/lib/finance-format";
 import type { Invoice } from "@/lib/types";
 
-const DEFAULT_TEST_EMAIL = "ethan@beachkids.co.nz";
 
-type Confirm = null | "send" | "pay" | "void" | "unpay" | "test";
+type Confirm = null | "send" | "pay" | "void" | "unpay" | "schedule" | "approveSchedule";
 type Result = { kind: "success" | "error"; message: string } | null;
 
 function HistoryItem({ when, title, detail }: { when: string; title: string; detail?: string }) {
@@ -40,16 +63,73 @@ function HistoryItem({ when, title, detail }: { when: string; title: string; det
 }
 
 /** The body of an open invoice: breakdown, payment history and status. */
-export function InvoiceDetailBody({ invoice, today, result }: { invoice: Invoice; today: string; result: Result }) {
+export function InvoiceDetailBody({
+  invoice,
+  today,
+  result,
+  now = new Date(),
+  workflowReady = true,
+  testAddresses = [],
+  onResult,
+}: {
+  invoice: Invoice;
+  today: string;
+  result: Result;
+  now?: Date;
+  workflowReady?: boolean;
+  testAddresses?: string[];
+  onResult?: (r: Result) => void;
+}) {
   const state = invoiceState(invoice, today);
   const balance = invoiceBalance(invoice);
+  const delivery = deliveryState(invoice, now);
+  const issued = invoice.status === "sent" || invoice.status === "paid";
+  const [editing, setEditing] = useState(false);
+  const [testing, setTesting] = useState(false);
+  useEffect(() => {
+    setEditing(false);
+    setTesting(false);
+  }, [invoice.id]);
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-center gap-2">
-        <StatusPill tone={INVOICE_STATE_TONE[state]}>{INVOICE_STATE_LABEL[state]}</StatusPill>
+      <div className="flex flex-wrap items-start gap-3">
+        <div className="flex flex-col gap-1">
+          <span className="text-xs font-medium text-charcoal/70">Delivery</span>
+          <DeliveryStatus invoice={invoice} now={now} />
+        </div>
+        <div className="flex flex-col gap-1">
+          <span className="text-xs font-medium text-charcoal/70">Payment</span>
+          {issued ? (
+            <StatusPill tone={INVOICE_STATE_TONE[state]}>{INVOICE_STATE_LABEL[state]}</StatusPill>
+          ) : (
+            <span className="py-1 text-xs text-charcoal/70">{invoice.status === "void" ? "Void" : "Not owed until sent"}</span>
+          )}
+        </div>
         {sentAsTest(invoice) && invoice.status === "sent" && <StatusPill tone="attention">Sent as a test</StatusPill>}
       </div>
+
+      {delivery === "failed" && (
+        <div role="alert" className="rounded-xl border border-status-action/40 bg-status-actionBg px-3 py-2 text-sm text-charcoal" data-delivery-failed>
+          <p className="font-semibold">Not delivered — the email service didn&apos;t accept it</p>
+          <p className="mt-0.5 break-words">{invoice.last_send_error}</p>
+          <p className="mt-0.5 text-charcoal/80">The family hasn&apos;t been sent this invoice and doesn&apos;t owe it yet. Fix the cause (often the email address), then Retry or schedule it again.</p>
+        </div>
+      )}
+      {isScheduleLate(invoice, now) && (
+        <div role="alert" className="rounded-xl border border-status-action/40 bg-status-actionBg px-3 py-2 text-sm text-charcoal" data-schedule-late>
+          <p className="font-semibold">Scheduled for {invoice.scheduled_for ? formatNzDateTime(invoice.scheduled_for) : "earlier"} but not sent yet</p>
+          <p className="mt-0.5">The Supabase scheduler (0099) may not be set up. Use Send now, or check the scheduler.</p>
+        </div>
+      )}
+      {delivery === "scheduled" && !isScheduleLate(invoice, now) && invoice.scheduled_for && (
+        <p className="rounded-xl bg-lilac-50 px-3 py-2 text-sm text-charcoal" data-scheduled-note>
+          Will be emailed to {invoice.bill_payer_email} on {formatNzDateTime(invoice.scheduled_for)} (NZ time), even if nobody is logged in.
+        </p>
+      )}
+      {delivery === "draft" && workflowReady && invoice.status === "draft" && !invoice.hold_reason && (
+        <p className="rounded-xl bg-canvas px-3 py-2 text-sm text-charcoal/80">Check the invoice, then approve it. Only approved invoices can be sent or scheduled.</p>
+      )}
 
       {invoice.status === "draft" && invoice.hold_reason && (
         <div role="alert" className="rounded-xl border border-status-attention/50 bg-status-attentionBg px-3 py-2 text-sm text-charcoal" data-invoice-hold>
@@ -89,6 +169,40 @@ export function InvoiceDetailBody({ invoice, today, result }: { invoice: Invoice
         <dt className="text-charcoal/70">Due date</dt>
         <dd className="text-charcoal">{fmtDate(invoice.due_date)}</dd>
       </dl>
+
+      {invoice.status !== "void" && (
+        <div className="flex flex-wrap gap-2">
+          <a href={`/finances/invoices/${invoice.id}/email-preview`} target="_blank" rel="noreferrer" className="btn-secondary px-3 py-1.5" data-preview-email>
+            Preview email
+          </a>
+          <a href={`/finances/invoices/${invoice.id}/pdf`} target="_blank" rel="noreferrer" className="btn-secondary px-3 py-1.5" data-preview-pdf>
+            Preview PDF
+          </a>
+          <button type="button" className="btn-secondary px-3 py-1.5" data-open-test aria-expanded={testing} onClick={() => setTesting((v) => !v)}>
+            Send test…
+          </button>
+          {!cannotEdit(invoice, now) && !editing && (
+            <button type="button" className="btn-secondary px-3 py-1.5" data-edit-draft onClick={() => setEditing(true)}>
+              Edit draft
+            </button>
+          )}
+        </div>
+      )}
+
+      {testing && (
+        <div className="rounded-xl border border-charcoal/10 p-3">
+          <TestSend invoice={invoice} addresses={testAddresses} onResult={onResult ?? (() => undefined)} />
+        </div>
+      )}
+
+      {editing && <DraftEditor invoice={invoice} onClose={() => setEditing(false)} onResult={onResult ?? (() => undefined)} />}
+
+      {invoice.notes && invoice.status !== "void" && !editing && (
+        <div className="rounded-xl border border-charcoal/10 px-3 py-2 text-sm">
+          <p className="text-xs font-medium text-charcoal/70">Note on the invoice</p>
+          <p className="whitespace-pre-line text-charcoal">{invoice.notes}</p>
+        </div>
+      )}
 
       <section aria-labelledby="inv-breakdown">
         <h3 id="inv-breakdown" className="mb-2 text-sm font-semibold text-charcoal">
@@ -149,10 +263,15 @@ export function InvoiceDetailBody({ invoice, today, result }: { invoice: Invoice
 
       <section aria-labelledby="inv-history">
         <h3 id="inv-history" className="mb-2 text-sm font-semibold text-charcoal">
-          Payment history
+          History
         </h3>
         <ol className="flex flex-col gap-3 border-l border-charcoal/10 pl-0">
           <HistoryItem when={fmtDateTime(invoice.created_at)} title="Drafted" />
+          {invoice.approved_at && <HistoryItem when={fmtDateTime(invoice.approved_at)} title="Approved" />}
+          {invoice.scheduled_for && invoice.status === "draft" && <HistoryItem when={formatNzDateTime(invoice.scheduled_for)} title="Scheduled to send" />}
+          {invoice.last_send_error && invoice.last_send_attempt_at && (
+            <HistoryItem when={fmtDateTime(invoice.last_send_attempt_at)} title="Delivery failed" detail={`attempt ${Math.max(1, invoice.send_attempts ?? 1)}`} />
+          )}
           {invoice.sent_at && (
             <HistoryItem
               when={fmtDateTime(invoice.sent_at)}
@@ -181,16 +300,168 @@ export function InvoiceDetailBody({ invoice, today, result }: { invoice: Invoice
   );
 }
 
-/** Actions for an open invoice. Every action asks for confirmation first,
- * runs once (repeat clicks are ignored while saving) and reports success
- * or the error. */
+/** Edit a draft: due date, a note shown to the family, and each child's fee. */
+function DraftEditor({ invoice, onClose, onResult }: { invoice: Invoice; onClose: () => void; onResult: (r: Result) => void }) {
+  const router = useRouter();
+  const busy = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [dueDate, setDueDate] = useState(invoice.due_date ?? "");
+  const [notes, setNotes] = useState(invoice.notes ?? "");
+  const [fees, setFees] = useState<Record<string, string>>(() => Object.fromEntries(invoice.line_items.map((l) => [l.id, l.fee_total.toFixed(2)])));
+  const preview = invoice.line_items.reduce((s, l) => s + editedLine(Number(fees[l.id] || 0), l.winz_payment).parent_pays, 0);
+
+  async function save() {
+    if (busy.current) return;
+    busy.current = true;
+    setSaving(true);
+    setError(null);
+    try {
+      const r = await updateDraftInvoice({ id: invoice.id, dueDate, notes, lines: invoice.line_items.map((l) => ({ id: l.id, fee: Number(fees[l.id]) })) });
+      if (!r.success) setError(r.error);
+      else {
+        onResult({ kind: "success", message: r.reapprove ? `Saved. ${invoice.invoice_number} changed after it was approved, so it's a draft again — approve it before sending.` : `Saved ${invoice.invoice_number}.` });
+        onClose();
+        router.refresh();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't save — nothing was changed.");
+    } finally {
+      busy.current = false;
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-3 rounded-xl border border-lilac-200 bg-lilac-50 p-3" data-draft-editor>
+      <p className="text-sm font-semibold text-charcoal">Edit draft</p>
+      {invoice.approved_at && <p className="text-xs text-charcoal/80">This invoice is approved{invoice.scheduled_for ? " and scheduled" : ""}. Saving a change makes it a draft again, to approve before it&apos;s sent.</p>}
+      <div className="flex flex-col gap-1">
+        <label htmlFor="edit-due" className="text-sm font-medium text-charcoal">
+          Due date
+        </label>
+        <input id="edit-due" type="date" className="input w-auto py-1.5" value={dueDate} min={invoice.issued_date} onChange={(e) => setDueDate(e.target.value)} />
+      </div>
+      {invoice.line_items.length > 0 && (
+        <fieldset className="flex flex-col gap-2">
+          <legend className="text-sm font-medium text-charcoal">Fee for each child (before WINZ)</legend>
+          {invoice.line_items.map((l) => (
+            <div key={l.id} className="flex flex-wrap items-center gap-2 text-sm">
+              <label htmlFor={`fee-${l.id}`} className="min-w-[9rem] text-charcoal">
+                {l.child_name}
+              </label>
+              <input
+                id={`fee-${l.id}`}
+                data-edit-fee={l.child_name}
+                type="number"
+                inputMode="decimal"
+                min={0}
+                step="0.01"
+                className="input w-28 py-1.5 text-right tabular-nums"
+                value={fees[l.id]}
+                onChange={(e) => setFees({ ...fees, [l.id]: e.target.value })}
+              />
+              {l.winz_payment > 0 && <span className="text-xs text-charcoal/70">− {formatCurrency(l.winz_payment)} WINZ</span>}
+            </div>
+          ))}
+          <p className="text-xs text-charcoal/70">
+            Family pays {formatCurrency(Math.round(preview * 100) / 100)} (was {formatCurrency(invoice.total_due)}).
+          </p>
+        </fieldset>
+      )}
+      <div className="flex flex-col gap-1">
+        <label htmlFor="edit-notes" className="text-sm font-medium text-charcoal">
+          Note to the family <span className="font-normal text-charcoal/70">(optional — shown on the email and PDF)</span>
+        </label>
+        <textarea id="edit-notes" rows={3} maxLength={600} className="input py-1.5" value={notes} onChange={(e) => setNotes(e.target.value)} />
+      </div>
+      {error && (
+        <p role="alert" className="text-sm text-status-action">
+          {error}
+        </p>
+      )}
+      <div className="flex justify-end gap-2">
+        <button type="button" className="btn-secondary" onClick={onClose} disabled={saving}>
+          Cancel
+        </button>
+        <button type="button" className="btn-primary" data-save-draft onClick={save} disabled={saving}>
+          {saving ? "Saving…" : "Save draft"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Send exactly what the family would get (email + PDF) to an authorised test address. Changes nothing. */
+function TestSend({ invoice, addresses, onResult }: { invoice: Invoice; addresses: string[]; onResult: (r: Result) => void }) {
+  const busy = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const [to, setTo] = useState(addresses[0] ?? "");
+  useEffect(() => setTo(addresses[0] ?? ""), [addresses]);
+
+  async function send() {
+    if (busy.current || !to) return;
+    busy.current = true;
+    setSaving(true);
+    onResult(null);
+    try {
+      const r = await sendInvoiceTest(invoice.id, to);
+      onResult(
+        r.success
+          ? { kind: "success", message: `Test sent to ${r.to}: the same email and PDF ${invoice.bill_payer_name} would get (subject starts “[Test]”). Nothing about ${invoice.invoice_number} changed.` }
+          : { kind: "error", message: r.error }
+      );
+    } catch (err) {
+      onResult({ kind: "error", message: err instanceof Error ? err.message : "The test wasn't sent." });
+    } finally {
+      busy.current = false;
+      setSaving(false);
+    }
+  }
+
+  if (!addresses.length) return <p className="text-sm text-charcoal/70">No authorised test address — add your email to your Earlydesk account.</p>;
+  return (
+    <div className="flex flex-col gap-2" data-test-send>
+      <label htmlFor="test-email" className="text-sm font-medium text-charcoal">
+        Send a test to
+      </label>
+      <div className="flex gap-2">
+        <select id="test-email" className="input py-1.5" value={to} onChange={(e) => setTo(e.target.value)}>
+          {addresses.map((a) => (
+            <option key={a} value={a}>
+              {a}
+            </option>
+          ))}
+        </select>
+        <button type="button" className="btn-secondary shrink-0 px-3 py-1.5" data-send-test onClick={send} disabled={saving}>
+          {saving ? "Sending…" : "Send test"}
+        </button>
+      </div>
+      <p className="text-xs text-charcoal/70">The exact email and PDF the family would get, sent only to this address. The invoice, the family&apos;s balance and statements don&apos;t change.</p>
+    </div>
+  );
+}
+
+function summarise(r: BulkInvoiceResult, success: string): Result {
+  if (r.done.length || r.queued?.length) return { kind: r.failed.length ? "error" : "success", message: r.done[0]?.reason ? `${success} ${r.done[0].reason}` : success };
+  const why = r.failed[0]?.reason ?? r.skipped[0]?.reason ?? r.message;
+  return { kind: "error", message: why };
+}
+
+/** Actions for an open invoice, by where it is in the workflow. Sending
+ * asks for confirmation first; every action runs once (repeat clicks are
+ * ignored while saving) and reports what happened. */
 export function InvoiceActions({
   invoice,
   today,
+  now = new Date(),
+  workflowReady = true,
   onResult,
 }: {
   invoice: Invoice;
   today: string;
+  now?: Date;
+  workflowReady?: boolean;
   onResult: (r: Result) => void;
 }) {
   const router = useRouter();
@@ -198,22 +469,23 @@ export function InvoiceActions({
   const [saving, setSaving] = useState(false);
   const [confirm, setConfirm] = useState<Confirm>(null);
   const [more, setMore] = useState(false);
-  const [testEmail, setTestEmail] = useState(DEFAULT_TEST_EMAIL);
+  const [when, setWhen] = useState(() => defaultScheduleTime(now));
+  const delivery = deliveryState(invoice, now);
 
   useEffect(() => {
     setConfirm(null);
     setMore(false);
-  }, [invoice.id, invoice.status]);
+  }, [invoice.id, invoice.status, delivery]);
 
-  async function run(action: () => Promise<void>, success: string) {
+  async function run(action: () => Promise<Result>) {
     if (busy.current) return;
     busy.current = true;
     setSaving(true);
     onResult(null);
     try {
-      await action();
-      onResult({ kind: "success", message: success });
-      setConfirm(null);
+      const r = await action();
+      onResult(r);
+      if (r?.kind === "success") setConfirm(null);
       router.refresh();
     } catch (err) {
       onResult({ kind: "error", message: err instanceof Error ? err.message : "Something went wrong — nothing was changed." });
@@ -222,48 +494,57 @@ export function InvoiceActions({
       setSaving(false);
     }
   }
-
+  const plain = (fn: () => Promise<void>, message: string) => run(async () => (await fn(), { kind: "success", message }));
+  const n = invoice.invoice_number;
   const amount = formatCurrency(invoiceBalance(invoice) ?? invoice.total_due);
 
   if (confirm) {
-    const copy: Record<Exclude<Confirm, null>, { text: string; button: string; danger?: boolean; go: () => void }> = {
+    const copy: Record<Exclude<Confirm, null>, { text: string; button: string; danger?: boolean; go: () => void; schedule?: boolean }> = {
       send: {
-        text: `Email ${invoice.invoice_number} (${amount}) to ${invoice.bill_payer_email}? It will then count as owed.`,
-        button: "Send invoice",
-        go: () => run(() => sendInvoice(invoice.id), `${invoice.invoice_number} was emailed to ${invoice.bill_payer_email}.`),
+        text: `Email ${n} (${formatCurrency(invoice.total_due)}) to ${invoice.bill_payer_email} now? It's sent once, and then counts as owed.`,
+        button: delivery === "failed" ? "Retry now" : "Send now",
+        go: () => run(async () => summarise(await sendInvoicesNow([invoice.id]), `${n} was emailed to ${invoice.bill_payer_email}.`)),
+      },
+      schedule: {
+        text: `Email ${n} to ${invoice.bill_payer_email} at:`,
+        button: delivery === "scheduled" ? "Reschedule" : "Schedule",
+        schedule: true,
+        go: () => run(async () => summarise(await scheduleInvoices([invoice.id], when.date, when.time), `${n} is scheduled.`)),
+      },
+      approveSchedule: {
+        text: `Approve ${n} and email it to ${invoice.bill_payer_email} at:`,
+        button: "Approve & schedule",
+        schedule: true,
+        go: () => run(async () => summarise(await approveAndScheduleInvoices([invoice.id], when.date, when.time), `${n} is approved and scheduled.`)),
       },
       pay: {
-        text: `Record a payment of ${amount} for ${invoice.invoice_number}, dated today (${fmtDate(today)})? The invoice will be marked paid. To match a bank payment (including part payments), use Fees → Match payments instead.`,
+        text: `Record a payment of ${amount} for ${n}, dated today (${fmtDate(today)})? The invoice will be marked paid. To match a bank payment instead, use Fees → Match payments.`,
         button: "Record payment",
-        go: () => run(() => markInvoicePaid(invoice.id, true), `Payment of ${amount} recorded for ${invoice.invoice_number}.`),
+        go: () => plain(() => markInvoicePaid(invoice.id, true), `Payment of ${amount} recorded for ${n}.`),
       },
       void: {
-        text: `Void ${invoice.invoice_number}? It stays in the invoice history but no longer counts as owed, and the family's week can be invoiced again. This can't be undone.`,
+        text: `Void ${n}? It stays in the invoice history but no longer counts as owed${invoice.scheduled_for && invoice.status === "draft" ? ", it won't be sent" : ""}, and the family's week can be invoiced again. This can't be undone.`,
         button: "Void invoice",
         danger: true,
-        go: () => run(() => voidInvoice(invoice.id), `${invoice.invoice_number} was voided.`),
+        go: () => plain(() => voidInvoice(invoice.id), `${n} was voided.`),
       },
       unpay: {
-        text: `Remove the recorded payment from ${invoice.invoice_number}? It will count as owed again${invoice.xero_transaction_id ? " and its Xero match will be cleared" : ""}.`,
+        text: `Remove the recorded payment from ${n}? It will count as owed again${invoice.xero_transaction_id ? " and its Xero match will be cleared" : ""}.`,
         button: "Remove payment",
         danger: true,
-        go: () => run(() => markInvoicePaid(invoice.id, false), `The payment was removed — ${invoice.invoice_number} is unpaid again.`),
-      },
-      test: {
-        text: `Send ${invoice.invoice_number} to ${testEmail.trim() || "the test address"} instead of the family? The invoice will be marked as sent and count as owed until it's paid or voided.`,
-        button: "Send test",
-        go: () => run(() => sendTestInvoiceEmail(invoice.id, testEmail), `Test email sent to ${testEmail.trim()}. ${invoice.invoice_number} now counts as owed.`),
+        go: () => plain(() => markInvoicePaid(invoice.id, false), `The payment was removed — ${n} is unpaid again.`),
       },
     };
     const c = copy[confirm];
     return (
-      <div className="flex flex-col gap-3" role="group" aria-label="Confirm action">
+      <div className="flex flex-col gap-3" role="group" aria-label="Confirm action" data-confirm={confirm}>
         <p className="text-sm text-charcoal">{c.text}</p>
+        {c.schedule && <ScheduleFields date={when.date} time={when.time} onChange={setWhen} idPrefix="one-schedule" />}
         <div className="flex flex-wrap justify-end gap-2">
           <button type="button" className="btn-secondary" disabled={saving} onClick={() => setConfirm(null)}>
             Cancel
           </button>
-          <button type="button" autoFocus className={c.danger ? "btn-danger" : "btn-primary"} disabled={saving} onClick={c.go}>
+          <button type="button" autoFocus className={c.danger ? "btn-danger" : "btn-primary"} disabled={saving} onClick={c.go} data-confirm-go>
             {saving ? "Saving…" : c.button}
           </button>
         </div>
@@ -271,36 +552,66 @@ export function InvoiceActions({
     );
   }
 
+  const isDraft = invoice.status === "draft";
+  const canApprove = workflowReady && !cannotApprove(invoice, now);
+  const canSend = workflowReady && !cannotSend(invoice, now);
+  const canSchedule = workflowReady && !cannotSchedule(invoice, now);
+  const canUnschedule = workflowReady && !cannotUnschedule(invoice, now);
+  const canReturn = workflowReady && !cannotReturnToDraft(invoice, now);
+
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-3" data-invoice-actions={delivery}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <a href={`/finances/invoices/${invoice.id}`} target="_blank" rel="noreferrer" className="btn-secondary">
           Printable invoice
         </a>
-        {invoice.status === "draft" && invoice.hold_reason && <RecalculateDraftButton invoiceId={invoice.id} className="btn-primary" />}
-        {invoice.status === "draft" &&
-          !invoice.hold_reason &&
-          (invoice.bill_payer_email ? (
-            <button type="button" className="btn-primary" onClick={() => setConfirm("send")}>
-              Send invoice
-            </button>
-          ) : (
+        <div className="flex flex-wrap justify-end gap-2">
+          {isDraft && invoice.hold_reason && <RecalculateDraftButton invoiceId={invoice.id} className="btn-primary" />}
+          {isDraft && !invoice.hold_reason && !invoice.bill_payer_email && (
             <Link href={`/finances/clients/${invoice.bill_payer_id}`} className="btn-primary">
               Add email to send
             </Link>
-          ))}
-        {invoice.status === "sent" && (
-          <button type="button" className="btn-primary" onClick={() => setConfirm("pay")}>
-            Record payment
-          </button>
-        )}
+          )}
+          {canApprove && (
+            <>
+              <button type="button" className="btn-secondary" data-act="approveSchedule" disabled={saving} onClick={() => setConfirm("approveSchedule")}>
+                Approve & schedule…
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                data-act="approve"
+                disabled={saving}
+                onClick={() => run(async () => summarise(await approveInvoices([invoice.id]), `${n} is approved. Send it now or schedule it.`))}
+              >
+                {saving ? "Saving…" : "Approve"}
+              </button>
+            </>
+          )}
+          {canSchedule && (
+            <button type="button" className="btn-secondary" data-act="schedule" disabled={saving} onClick={() => setConfirm("schedule")}>
+              {delivery === "scheduled" ? "Reschedule…" : "Schedule…"}
+            </button>
+          )}
+          {canSend && (
+            <button type="button" className="btn-primary" data-act="send" disabled={saving} onClick={() => setConfirm("send")}>
+              {delivery === "failed" ? "Retry now…" : "Send now…"}
+            </button>
+          )}
+          {delivery === "sending" && <p className="text-sm text-charcoal/70">Sending now…</p>}
+          {invoice.status === "sent" && (
+            <button type="button" className="btn-primary" onClick={() => setConfirm("pay")}>
+              Record payment
+            </button>
+          )}
+        </div>
       </div>
-
       {invoice.status !== "void" && (
         <div>
           <button
             type="button"
             aria-expanded={more}
+            data-more-actions
             onClick={() => setMore((v) => !v)}
             className="text-sm font-medium text-charcoal/70 underline-offset-4 hover:text-charcoal hover:underline"
           >
@@ -308,23 +619,32 @@ export function InvoiceActions({
           </button>
           {more && (
             <div className="mt-2 flex flex-col gap-3 rounded-xl border border-charcoal/10 p-3">
-              {invoice.status === "draft" && !invoice.hold_reason && (
+              {canUnschedule && (
+                <button
+                  type="button"
+                  className="btn-ghost justify-start px-0"
+                  data-act="unschedule"
+                  disabled={saving}
+                  onClick={() => run(async () => summarise(await cancelInvoiceSchedules([invoice.id]), `${n} won't be sent at that time. It's still approved.`))}
+                >
+                  Cancel schedule (keep approved)
+                </button>
+              )}
+              {canReturn && (
+                <button
+                  type="button"
+                  className="btn-ghost justify-start px-0"
+                  data-act="draft"
+                  disabled={saving}
+                  onClick={() => run(async () => summarise(await returnInvoicesToDraft([invoice.id]), `${n} is a draft again${invoice.scheduled_for ? " and won't be sent" : ""}.`))}
+                >
+                  Return to draft
+                </button>
+              )}
+              {isDraft && !invoice.hold_reason && !cannotEdit(invoice, now) && (
                 <div className="flex flex-col gap-1">
                   <span className="text-sm text-charcoal/80">Fees changed since this draft was made?</span>
                   <RecalculateDraftButton invoiceId={invoice.id} />
-                </div>
-              )}
-              {invoice.status === "draft" && !invoice.hold_reason && (
-                <div className="flex flex-col gap-2">
-                  <label htmlFor="test-email" className="text-sm font-medium text-charcoal">
-                    Send a test copy to
-                  </label>
-                  <div className="flex gap-2">
-                    <input id="test-email" type="email" className="input py-1.5" value={testEmail} onChange={(e) => setTestEmail(e.target.value)} />
-                    <button type="button" className="btn-secondary shrink-0 px-3 py-1.5" onClick={() => setConfirm("test")}>
-                      Send test
-                    </button>
-                  </div>
                 </div>
               )}
               {invoice.status === "paid" && (
@@ -332,7 +652,7 @@ export function InvoiceActions({
                   Remove recorded payment…
                 </button>
               )}
-              {(invoice.status === "draft" || invoice.status === "sent") && (
+              {(isDraft || invoice.status === "sent") && delivery !== "sending" && (
                 <button type="button" className="btn-ghost justify-start px-0 text-status-action" onClick={() => setConfirm("void")}>
                   Void invoice…
                 </button>

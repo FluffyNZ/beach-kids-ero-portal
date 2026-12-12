@@ -17,6 +17,7 @@ Nothing in the app, the database or the live centre records was changed to produ
 | 1F | Fees by booking: no weekly confirming, record exceptions only, one approval step (D9) | Agreed in principle. Not designed |
 | 1b | Home follow-up: staffing judged across the whole centre with floats, worded "on bookings"; over-two ratios corrected to the Schedule 2 table (one rule in `src/lib/ratios.ts` for Room Ratios, Coverage and Home); search for existing contacts when adding a contact to a child | **Delivered to the project folder 12 Dec 2026.** Regulation 44A first left off, then **turned on** the same evening: Beach Kids holds a mixed-age licence and children are together in one room at the start and end of the day (Ethan, 12 Dec). The switch is `CENTRE_RATIOS` in `src/lib/ratios.ts`. Home also names each short day's time and numbers. Waiting on: commit and push, then a read-only live check |
 | AI | AI "Organise" for tasks; Stock and Resources sections; fill in a product from a link, screenshot or pasted page text (Gilmours first) | Proposed 12 Dec 2026 (`EARLYDESK_AI_TASKS_STOCK_PROPOSAL.md`). **Stage A (Tasks Organise + shared AI connection) built and delivered 12 Dec 2026**; waiting on Ethan to run database update 0097 and push. Stages B (Stock & Resources) and C (product from link/screenshot/text) not started; each needs approval |
+| INV | Weekly invoicing: tick families on Fees to create drafts together; Invoices tabs (Drafts, Approved, Scheduled, Sent, Failed) with counts and tick boxes; approve, Approve & schedule, Send now, reschedule/cancel, return to draft, retry; test send of the exact email + PDF; PDF attached to every invoice email; scheduled sends work with nobody logged in | **Built and tested on the test copy 12 Dec 2026** (fictional families, fake email service). Needs Ethan to run `0098_invoice_workflow.sql`, then store CRON_SECRET in Supabase Vault and run `0099_invoice_send_scheduler.sql`, then push. Not yet checked live |
 | 2 | Finish staff logins: Health & Safety and Tasks for kaiako; leave balances | Paused by Ethan; logins themselves are live in the database |
 | 3 | Photo Library core: upload, library, tagging, storage overview | Not started |
 | 4 | Photos in child profiles, and "can this photo be used for…" checks | Not started |
@@ -32,7 +33,7 @@ Nothing in the app, the database or the live centre records was changed to produ
 | D2 | Which Vercel plan is Earlydesk on? If Hobby, move to Pro | Ethan to check | Open |
 | D3 | Photos of children: centre devices only, or personal phones too? | Ethan | **Decided 12 Dec 2026: personal phones are allowed for now.** Build the library so this can be tightened later (for example, centre devices only) |
 | D4 | Confirm the wording of each permission against the enrolment form, and add the missing ones | Ethan | **Decided 12 Dec 2026: go ahead with the permissions as recorded; wording can be changed later if needed.** The missing purposes (sharing with other whānau, learning stories, Instagram) still need settling when Stage 4 is designed |
-| D5 | Where do invoices come from (Earlydesk or Discover)? | Ethan | Open since the product review. Decides whether money belongs on Home |
+| D5 | Where do invoices come from (Earlydesk or Discover)? | Ethan | Probably Earlydesk: Ethan asked for the full weekly invoicing workflow to be built in Earlydesk (12 Dec 2026). To confirm with Ethan before money goes on Home |
 | D6 | Is Earlydesk ever going to record who is actually in the building (a live roll)? | Ethan | Open. Decides whether Home can say "attendance" |
 | D7 | Where do leave balances come from? | Ethan | Open from the staff login work |
 | D8 | One Earlydesk per centre, or many centres in one? | Ethan | Open. Not needed until a second centre is real |
@@ -333,3 +334,20 @@ Each stage is discussed and approved before it's built. Each is tested with made
 - NZ Privacy Commissioner, photography and filming of children and young people: https://www.privacy.org.nz/resources-and-learning/a-z-topics/children-and-young-people-photography-and-filming-guidance/
 - Storypark on group stories and permissions: https://www.storypark.com/cybersafety
 - Earlier documents in this folder: `EARLYDESK_PRODUCT_REVIEW.md`, `EARLYDESK_OVERNIGHT_AUDIT.md`
+
+## Weekly invoicing (built 12 Dec 2026)
+
+How it works now:
+
+- **Drafts** come from the weekly automatic run (unchanged) or from Fees: tick family accounts (or Tick all), check the summary (families, billing period, total, accounts needing attention), Create drafts. A family that already has an invoice for the week is skipped; the database also refuses a second one.
+- **Approve** a draft (one or many). Drafts on hold (a fee to check) or with no email can't be approved. Editing an approved draft (due date, note, a child's fee) sends it back to Draft; the database enforces this too (0098).
+- **Send now** or **Schedule** (NZ date and time) approved invoices; **Approve & schedule** does both for a batch. Scheduled invoices can be rescheduled, unscheduled (still approved) or returned to draft until they're sent.
+- **Sending** claims each invoice first, so it's emailed once even with double clicks, two tabs or the scheduler running at the same time. Each email carries a key so the email service ignores a repeat. If the email service refuses it, the invoice goes to **Failed** with the reason and stays unowed; Retry sends it once.
+- **Scheduled sends** are done by Supabase (pg_cron + pg_net, migration 0099) calling `/api/cron/send-scheduled-invoices` every 5 minutes when something is due, with CRON_SECRET read from Supabase Vault. Not Vercel Cron (Hobby runs once a day) and not Resend scheduling (it can't schedule emails with attachments).
+- **Test send**: the exact email and PDF to an authorised test address (your Earlydesk email first, plus EMAIL_TEST_ADDRESSES); subject starts "[Test]". Nothing about the invoice, balances, statements or history changes. The old test send, which marked the invoice sent, is gone.
+- **Money owed**: only sent invoices count (unchanged). Draft, approved, scheduled and failed invoices never appear on statements or balances. Payment status (Unpaid, Overdue, Paid) is shown separately from delivery.
+- **PDF**: written by Earlydesk itself (no new package), Helvetica with te reo Māori macrons. Preview email / Preview PDF on each invoice.
+
+Files: `src/lib/invoices/` (workflow rules, PDF, delivery), `src/lib/actions/invoice-workflow.ts`, `src/lib/cron/send-scheduled-invoices.ts`, `src/lib/nz-time.ts`, `src/components/finances/invoice-workflow-ui.tsx`; migrations 0098 and 0099.
+
+Possible next steps (not started): show the scheduler's last run in Settings; a reminder when a week's drafts haven't been approved by a set time; send statements on a schedule the same way.
