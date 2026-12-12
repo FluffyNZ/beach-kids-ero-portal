@@ -12,8 +12,9 @@ export function RecordFiltersBar({ allChildren }: { allChildren: Array<{ id: str
   const searchParams = useSearchParams();
   const child = searchParams.get("child") ?? "";
   const month = searchParams.get("month") ?? "";
+  const signed = searchParams.get("signed") === "no" ? "no" : "";
 
-  function setParam(key: "child" | "month", value: string) {
+  function setParam(key: "child" | "month" | "signed", value: string) {
     const params = new URLSearchParams(searchParams.toString());
     if (value) params.set(key, value);
     else params.delete(key);
@@ -44,7 +45,17 @@ export function RecordFiltersBar({ allChildren }: { allChildren: Array<{ id: str
         <input id="ai-filter-month" type="month" className="input min-h-[44px] w-auto" value={month} onChange={(e) => setParam("month", e.target.value)} />
       </div>
 
-      {(child || month) && (
+      <div>
+        <label htmlFor="ai-filter-signed" className="label">
+          Parent signature
+        </label>
+        <select id="ai-filter-signed" className="input min-h-[44px] w-auto" value={signed} onChange={(e) => setParam("signed", e.target.value)} data-filter-signed>
+          <option value="">All records</option>
+          <option value="no">Waiting for a signature</option>
+        </select>
+      </div>
+
+      {(child || month || signed) && (
         <button type="button" className="btn-ghost min-h-[44px] px-3" onClick={() => router.push(pathname)}>
           Clear
         </button>

@@ -16,17 +16,18 @@ export const dynamic = "force-dynamic";
 export default async function AccidentIllnessListPage({
   searchParams,
 }: {
-  searchParams: { child?: string; month?: string };
+  searchParams: { child?: string; month?: string; signed?: string };
 }) {
+  const unsignedOnly = searchParams.signed === "no";
   const [records, allChildren] = await Promise.all([
-    getAccidentIllnessRecords({ childId: searchParams.child, monthKey: searchParams.month }),
+    getAccidentIllnessRecords({ childId: searchParams.child, monthKey: searchParams.month, unsignedOnly }),
     // Both active and left children — an old record might well be for a
     // child who's since moved on, and it still needs to be filterable.
     getChildrenList(),
   ]);
 
   const childById = new Map(allChildren.map((c) => [c.id, c]));
-  const filtered = Boolean(searchParams.child || searchParams.month);
+  const filtered = Boolean(searchParams.child || searchParams.month || unsignedOnly);
 
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
@@ -55,13 +56,14 @@ export default async function AccidentIllnessListPage({
       <section aria-labelledby="ai-records" className="flex flex-col gap-2.5">
         <h2 id="ai-records" className="text-sm text-charcoal/70">
           {records.length} record{records.length === 1 ? "" : "s"}
+          {unsignedOnly ? " waiting for a parent's signature" : ""}
           {searchParams.month ? ` in ${monthLabel(searchParams.month)}` : ""}
           {searchParams.child ? " for this child" : ""}
         </h2>
         {records.length === 0 ? (
           <div className="card">
             <EmptyState
-              title={filtered ? "No records match these filters" : "No accident or illness records yet"}
+              title={unsignedOnly && !searchParams.child && !searchParams.month ? "Every record has a parent's signature" : filtered ? "No records match these filters" : "No accident or illness records yet"}
               description={filtered ? "Try another child or month, or clear the filters." : "Use New record to add one from a signed paper form."}
             />
           </div>

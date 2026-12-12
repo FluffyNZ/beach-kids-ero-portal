@@ -29,8 +29,13 @@ export function RecordCard({ record, child }: { record: AccidentIllnessRecord; c
           {record.incident_time ? ` · ${formatTime(record.incident_time)}` : ""}
           {record.staff_name ? ` · ${record.staff_name}` : ""}
         </span>
-        {(needsFollowUp || !record.evidence_id) && (
+        {(needsFollowUp || !record.evidence_id || !record.parent_signed) && (
           <span className="mt-1.5 flex flex-wrap gap-1.5">
+            {!record.parent_signed && (
+              <StatusPill tone="action">
+                <span data-needs-signature>Parent signature needed</span>
+              </StatusPill>
+            )}
             {needsFollowUp && <StatusPill tone="attention">Further first aid required</StatusPill>}
             {!record.evidence_id && <StatusPill tone="neutral">No signed photo yet</StatusPill>}
           </span>

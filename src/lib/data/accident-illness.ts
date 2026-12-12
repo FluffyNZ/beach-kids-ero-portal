@@ -83,6 +83,8 @@ async function mapRows(rows: RawRow[]): Promise<AccidentIllnessRecord[]> {
 export async function getAccidentIllnessRecords(filters?: {
   childId?: string;
   monthKey?: string; // "YYYY-MM"
+  /** Only records still waiting for a parent's signature. */
+  unsignedOnly?: boolean;
 }): Promise<AccidentIllnessRecord[]> {
   const supabase = createClient();
   let query = supabase.from("accident_illness_records").select("*").order("incident_date", { ascending: false });
@@ -96,6 +98,10 @@ export async function getAccidentIllnessRecords(filters?: {
     const endDate = new Date(Date.UTC(y, m, 1));
     const end = endDate.toISOString().slice(0, 10);
     query = query.gte("incident_date", start).lt("incident_date", end);
+  }
+
+  if (filters?.unsignedOnly) {
+    query = query.eq("parent_signed", false);
   }
 
   const { data: rows } = await query;

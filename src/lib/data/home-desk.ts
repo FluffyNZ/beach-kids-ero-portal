@@ -311,7 +311,7 @@ export async function getNeedsYou(overview: TodayOverview, feeWeekP?: Promise<Fe
         when: null,
         urgency: daysBetween(oldest, today) > 7 ? "high" : "medium",
         actionLabel: "Open records",
-        href: "/records/accidents-illness",
+        href: "/records/accidents-illness?signed=no",
         sortKey: 6,
       });
     }
