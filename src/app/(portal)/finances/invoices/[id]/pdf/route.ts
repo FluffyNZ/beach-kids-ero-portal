@@ -18,7 +18,9 @@ export async function GET(_req: Request, { params }: { params: { id: string } })
     phone: ADMIN_PHONE,
     centreName: BANK_ACCOUNT_NAME,
   });
-  return new NextResponse(pdf, {
+  // A plain ArrayBuffer copy of the bytes: what the response body type accepts.
+  const body = pdf.buffer.slice(pdf.byteOffset, pdf.byteOffset + pdf.byteLength) as ArrayBuffer;
+  return new NextResponse(body, {
     headers: {
       "Content-Type": "application/pdf",
       "Content-Disposition": `inline; filename="${invoicePdfName(invoice.invoice_number)}"`,
