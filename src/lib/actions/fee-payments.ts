@@ -7,6 +7,7 @@ import { ensureValidXeroAccessToken } from "@/lib/data/xero";
 import { getXeroBankTransactionsSince, getXeroInvoicePaymentsSince, type XeroFeeTransaction } from "@/lib/xero/client";
 import { nzTodayDateString } from "@/lib/utils";
 import {
+  WINZ_REASON,
   changeReason,
   classifyBankTransactionType,
   looksLikeInternalTransfer,
@@ -320,6 +321,47 @@ export async function setFeeReceiptsNotFees(receiptIds: string[], notFees: boole
       return { ok: false, error: `${friendly(error.message)}${changed ? ` (${changed} were already done)` : ""}` };
     }
     if (data?.state === (notFees ? "not_fees" : "pending")) changed++;
+    else skipped++;
+  }
+  refresh();
+  return { ok: true, changed, skipped };
+}
+
+/** Record payments as WINZ subsidy payments (or put them back in the
+ * queue). A WINZ payment is stored against WINZ, not a family: it leaves
+ * the matching queue and never changes a family's balance. Approved
+ * payments are skipped (reverse the match first). */
+export async function setFeeReceiptsWinz(receiptIds: string[], winz: boolean): Promise<FeeResult<{ changed: number; skipped: number }>> {
+  if (!(await requireApprover())) return { ok: false, error: ERRORS.fees_not_authorised };
+  const ids = Array.from(new Set(receiptIds)).slice(0, 500);
+  if (ids.length === 0) return { ok: true, changed: 0, skipped: 0 };
+  const supabase = createClient();
+  const { data: rows, error: readError } = await (supabase.from("fee_bank_receipts") as any).select("id, state, not_fees_reason").in("id", ids);
+  if (readError) return { ok: false, error: friendly(readError.message) };
+  const current = new Map(((rows ?? []) as Array<{ id: string; state: string; not_fees_reason: string | null }>).map((r) => [r.id, r]));
+  let changed = 0;
+  let skipped = 0;
+  for (const id of ids) {
+    const row = current.get(id);
+    const isWinz = row?.state === "not_fees" && row.not_fees_reason === WINZ_REASON;
+    if (!row || row.state === "approved" || (winz && isWinz) || (!winz && !isWinz)) {
+      skipped++;
+      continue;
+    }
+    // A line already marked "Not fees" goes back to the queue first, so the reason can be set.
+    if (winz && row.state === "not_fees") {
+      const back = await (supabase as any).rpc("set_fee_receipt_not_fees", { p_receipt_id: id, p_not_fees: false, p_reason: null });
+      if (back.error) {
+        refresh();
+        return { ok: false, error: `${friendly(back.error.message)}${changed ? ` (${changed} were already done)` : ""}` };
+      }
+    }
+    const { data, error } = await (supabase as any).rpc("set_fee_receipt_not_fees", { p_receipt_id: id, p_not_fees: winz, p_reason: winz ? WINZ_REASON : null });
+    if (error) {
+      refresh();
+      return { ok: false, error: `${friendly(error.message)}${changed ? ` (${changed} were already done)` : ""}` };
+    }
+    if (data?.state === (winz ? "not_fees" : "pending")) changed++;
     else skipped++;
   }
   refresh();

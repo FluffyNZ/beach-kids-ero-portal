@@ -82,7 +82,23 @@ export type Suggestion = {
   preferredInvoiceIds: string[];
 };
 
-export type ReceiptView = "suggested" | "checking" | "not_fees" | "approved" | "excluded";
+export type ReceiptView = "suggested" | "checking" | "winz" | "not_fees" | "approved" | "excluded";
+
+/** A bank line recorded as a WINZ (Work and Income) childcare subsidy
+ * payment. It's kept as its own kind of "not a family payment": it never
+ * reduces a family's balance, because each invoice already takes the
+ * subsidy off what the family pays. */
+export const WINZ_REASON = "WINZ subsidy payment";
+
+export function isWinzReceipt(r: Pick<FeeReceipt, "state" | "notFeesReason">): boolean {
+  return r.state === "not_fees" && r.notFeesReason === WINZ_REASON;
+}
+
+/** The payer or reference reads like Work and Income. Only ever a hint: nothing is marked without a person doing it. */
+export function looksLikeWinz(r: Pick<FeeReceipt, "payerName" | "reference" | "details">): boolean {
+  const text = [r.payerName, r.reference, r.details].filter(Boolean).join(" ");
+  return /\b(work\s*(&|and|n)\s*income|winz|w\s*&\s*i|msd|ministry of social development)\b/i.test(text);
+}
 
 const CENT = 0.005;
 export const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -303,7 +319,7 @@ export function possibleManualDuplicates(r: FeeReceipt, records: ManualRecord[],
 
 export function receiptView(r: FeeReceipt, families: FeeFamily[]): ReceiptView {
   if (r.state === "approved") return r.needsRecheck ? "checking" : "approved";
-  if (r.state === "not_fees") return "not_fees";
+  if (r.state === "not_fees") return isWinzReceipt(r) ? "winz" : "not_fees";
   if (!isCandidate(r)) return "excluded";
   return topSuggestion(suggestFamilies(r, families)) ? "suggested" : "checking";
 }

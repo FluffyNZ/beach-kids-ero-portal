@@ -408,6 +408,8 @@ Fixed: WINZ counted against a fee is never more than the fee (`winzApplied` in `
 
 Manual only, in Fees → Match payments: Ethan approves each match; nothing is matched or approved automatically. Earlydesk's own record of each bank line (its Xero id and a fingerprint) stops a payment being approved twice. **Match payments now lists only bank lines dated 23 Nov 2026 or later** (built 13 Dec); earlier lines stay stored but aren't offered. Load newer lines from Xero first (the last load covers up to 9 Dec).
 
+**WINZ payments (built 13 Dec 2026).** Work and Income pays the childcare subsidy into the same bank account (38 lines, about $17,900, in the data loaded on 13 Dec; 8 of them since 23 Nov). In Match payments each waiting line now has a **WINZ payment** button, ticked lines can be recorded together, and a hint offers to tick the lines that read like Work and Income (it never marks them itself). A WINZ payment is stored against WINZ, not a family: it leaves the queue, appears under the **WINZ payments** view with the total received beside the WINZ taken off invoices issued so far, and never changes a family's balance (each invoice already takes the subsidy off what the family pays). It can be restored to the queue. No database change was needed: it's saved through the existing "not fees" record with the reason "WINZ subsidy payment" (`WINZ_REASON` in `src/lib/fees/matching.ts`). Not built: splitting a WINZ payment across the children it covers.
+
 ### Step 4: the week of 7 Dec
 
 Already supported: Fees → tick families → Create drafts → review → Send test → Approve & schedule. The preview shows which families already have a draft for that week so nothing is duplicated. Scheduled sending needs migration 0099 (not run yet as of 13 Dec).

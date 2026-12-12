@@ -6,6 +6,8 @@ import { StatusPill } from "@/components/ui/status-pill";
 import { fmtDate, fmtDateTime, fmtRange } from "@/lib/finance-format";
 import { cn } from "@/lib/utils";
 import {
+  WINZ_REASON,
+  looksLikeWinz,
   money,
   receiptMatchesFilters,
   receiptView,
@@ -14,16 +16,20 @@ import {
   type FeeReceipt,
   type ReceiptView,
 } from "@/lib/fees/matching";
-import { setFeeReceiptsNotFees, syncFeePayments, type SyncSummary } from "@/lib/actions/fee-payments";
+import { setFeeReceiptsNotFees, setFeeReceiptsWinz, syncFeePayments, type SyncSummary } from "@/lib/actions/fee-payments";
 import type { MatchPaymentsData } from "@/lib/data/fee-payments";
 import { ApprovedPaymentDrawer, LEVEL_LABEL, LEVEL_TONE, ReviewPaymentDrawer, sourceLabel } from "@/components/finances/payment-review-drawer";
 
-type ViewKey = "awaiting" | "suggested" | "checking" | "not_fees" | "approved" | "excluded";
+type ViewKey = "awaiting" | "suggested" | "checking" | "winz" | "not_fees" | "approved" | "excluded";
+/** Where a quick decision puts a payment. */
+type Kind = "pending" | "not_fees" | "winz";
+const KIND_TEXT: Record<Kind, string> = { pending: "to the queue", not_fees: "as Not fees", winz: "as WINZ payments" };
 
 const VIEWS: { key: ViewKey; label: string }[] = [
   { key: "awaiting", label: "Awaiting decision" },
   { key: "suggested", label: "Suggested matches" },
   { key: "checking", label: "Needs checking" },
+  { key: "winz", label: "WINZ payments" },
   { key: "not_fees", label: "Not fees" },
   { key: "approved", label: "Approved" },
 ];
@@ -36,7 +42,7 @@ function inView(view: ViewKey, v: ReceiptView): boolean {
 export function PaymentMatching({ data, initialView }: { data: MatchPaymentsData; initialView?: string }) {
   const router = useRouter();
   const [view, setView] = useState<ViewKey>(
-    (["awaiting", "suggested", "checking", "not_fees", "approved", "excluded"] as const).find((v) => v === initialView) ?? "awaiting"
+    (["awaiting", "suggested", "checking", "winz", "not_fees", "approved", "excluded"] as const).find((v) => v === initialView) ?? "awaiting"
   );
   const [q, setQ] = useState("");
   const [from, setFrom] = useState("");
@@ -52,9 +58,9 @@ export function PaymentMatching({ data, initialView }: { data: MatchPaymentsData
 
   // Quick Not fees: the list updates straight away (overrides), the server
   // catches up behind it, and Undo puts things back.
-  const [overrides, setOverrides] = useState<Record<string, "not_fees" | "pending">>({});
+  const [overrides, setOverrides] = useState<Record<string, Kind>>({});
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [undo, setUndo] = useState<{ ids: string[]; notFees: boolean } | null>(null);
+  const [undo, setUndo] = useState<{ ids: string[]; to: Kind; back: Kind } | null>(null);
   useEffect(() => setOverrides({}), [data.receipts]);
 
   const familyById = useMemo(() => new Map(data.families.map((f) => [f.id, f])), [data.families]);
@@ -64,7 +70,10 @@ export function PaymentMatching({ data, initialView }: { data: MatchPaymentsData
     () =>
       data.receipts.map((r0) => {
         const o = overrides[r0.id];
-        const r: FeeReceipt = o && r0.state !== "approved" ? { ...r0, state: o, notFeesReason: o === "pending" ? null : r0.notFeesReason } : r0;
+        const r: FeeReceipt =
+          o && r0.state !== "approved"
+            ? { ...r0, state: o === "pending" ? "pending" : "not_fees", notFeesReason: o === "winz" ? WINZ_REASON : o === "pending" || r0.notFeesReason === WINZ_REASON ? null : r0.notFeesReason }
+            : r0;
         const suggestions = r.state === "pending" ? suggestFamilies(r, data.families) : [];
         const top = topSuggestion(suggestions);
         const approval = r.approvalId ? approvalById.get(r.approvalId) ?? null : null;
@@ -74,7 +83,7 @@ export function PaymentMatching({ data, initialView }: { data: MatchPaymentsData
   );
 
   const counts = useMemo(() => {
-    const c: Record<ViewKey, number> = { awaiting: 0, suggested: 0, checking: 0, not_fees: 0, approved: 0, excluded: 0 };
+    const c: Record<ViewKey, number> = { awaiting: 0, suggested: 0, checking: 0, winz: 0, not_fees: 0, approved: 0, excluded: 0 };
     for (const row of rows) for (const v of Object.keys(c) as ViewKey[]) if (inView(v, row.view)) c[v]++;
     return c;
   }, [rows]);
@@ -102,7 +111,11 @@ export function PaymentMatching({ data, initialView }: { data: MatchPaymentsData
   const filtersOn = !!(q || from || to || min || max);
   const selectable = visible.filter(({ r, view: v }) => (r.state === "pending" && v !== "excluded") || r.state === "not_fees").map(({ r }) => r.id);
   const selectedShown = selectable.filter((id) => selected.has(id));
-  const bulkRestore = view === "not_fees";
+  const bulkRestore = view === "not_fees" || view === "winz";
+  // Payments still waiting that read like Work and Income — a hint only; you tick and mark them.
+  const winzLooking = rows.filter((row) => row.r.state === "pending" && row.view !== "excluded" && looksLikeWinz(row.r));
+  const winzRows = rows.filter((row) => row.view === "winz");
+  const winzReceived = Math.round(winzRows.reduce((n, row) => n + row.r.amount, 0) * 100) / 100;
 
   const open = opened ? rows.find((row) => row.r.id === opened.id) ?? null : null;
 
@@ -117,18 +130,22 @@ export function PaymentMatching({ data, initialView }: { data: MatchPaymentsData
     });
   };
 
-  const setNotFees = (ids: string[], notFees: boolean, isUndo = false) => {
+  const mark = (ids: string[], to: Kind, isUndo = false) => {
     if (ids.length === 0) return;
     setRowError(null);
+    // What "Undo" goes back to: where these payments are now.
+    const first = rows.find((row) => row.r.id === ids[0]);
+    const back: Kind = first ? (first.r.state === "pending" ? "pending" : first.view === "winz" ? "winz" : "not_fees") : "pending";
     setOverrides((prev) => {
       const next = { ...prev };
-      ids.forEach((id) => (next[id] = notFees ? "not_fees" : "pending"));
+      ids.forEach((id) => (next[id] = to));
       return next;
     });
     setSelected(new Set());
-    setUndo(isUndo ? null : { ids, notFees });
+    setUndo(isUndo ? null : { ids, to, back });
     startRow(async () => {
-      const res = await setFeeReceiptsNotFees(ids, notFees);
+      // WINZ in or out goes through the WINZ action; everything else is plain Not fees / restore.
+      const res = to === "winz" ? await setFeeReceiptsWinz(ids, true) : back === "winz" && to === "pending" ? await setFeeReceiptsWinz(ids, false) : await setFeeReceiptsNotFees(ids, to === "not_fees");
       if (!res.ok) {
         setOverrides((prev) => {
           const next = { ...prev };
@@ -141,6 +158,7 @@ export function PaymentMatching({ data, initialView }: { data: MatchPaymentsData
       router.refresh();
     });
   };
+  const setNotFees = (ids: string[], notFees: boolean) => mark(ids, notFees ? "not_fees" : "pending");
   const toggle = (id: string) =>
     setSelected((prev) => {
       const next = new Set(prev);
@@ -301,11 +319,44 @@ export function PaymentMatching({ data, initialView }: { data: MatchPaymentsData
           data-undo
         >
           <span>
-            {undo.notFees ? "Marked" : "Restored"} {undo.ids.length} payment{undo.ids.length === 1 ? "" : "s"}
-            {undo.notFees ? " as Not fees." : " to the queue."}
+            {undo.to === "pending" ? "Restored" : "Recorded"} {undo.ids.length} payment{undo.ids.length === 1 ? "" : "s"} {KIND_TEXT[undo.to]}.
           </span>
-          <button type="button" className="btn-ghost h-9 font-medium text-lilac-700" onClick={() => setNotFees(undo.ids, !undo.notFees, true)}>
+          <button type="button" className="btn-ghost h-9 font-medium text-lilac-700" onClick={() => mark(undo.ids, undo.back, true)}>
             Undo
+          </button>
+        </div>
+      )}
+
+      {view === "winz" && (
+        <section className="rounded-2xl border border-charcoal/10 bg-white px-5 py-4 text-sm text-charcoal" data-winz-summary>
+          <p className="font-medium">
+            WINZ payments recorded: {money(winzReceived)} from {winzRows.length} {winzRows.length === 1 ? "payment" : "payments"} since {fmtDate(data.startDate)}.
+          </p>
+          <p className="mt-1 text-charcoal/80">
+            WINZ taken off families&apos; invoices issued so far: {money(data.winzInvoiced)}.{" "}
+            {data.winzInvoiced > 0 ? (winzReceived >= data.winzInvoiced ? `WINZ has paid ${money(Math.round((winzReceived - data.winzInvoiced) * 100) / 100)} more than that.` : `${money(Math.round((data.winzInvoiced - winzReceived) * 100) / 100)} of it hasn't been received yet.`) : ""}
+          </p>
+          <p className="mt-1 text-charcoal/70">
+            A WINZ payment is stored against WINZ, not a family. It doesn&apos;t change any family&apos;s balance, because each invoice already takes the subsidy off what the family pays.
+          </p>
+        </section>
+      )}
+
+      {(view === "awaiting" || view === "suggested" || view === "checking") && winzLooking.length > 0 && (
+        <div role="note" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-lilac-200 bg-lilac-50 px-4 py-3 text-sm text-charcoal" data-winz-hint>
+          <span>
+            {winzLooking.length} waiting {winzLooking.length === 1 ? "payment looks" : "payments look"} like Work and Income (WINZ): {money(Math.round(winzLooking.reduce((n, row) => n + row.r.amount, 0) * 100) / 100)}. Tick them, check the list, then record them as WINZ payments.
+          </span>
+          <button
+            type="button"
+            className="btn-secondary h-10"
+            data-winz-tick
+            onClick={() => {
+              setView("awaiting");
+              setSelected(new Set(winzLooking.map((row) => row.r.id)));
+            }}
+          >
+            Tick {winzLooking.length === 1 ? "it" : `all ${winzLooking.length}`}
           </button>
         </div>
       )}
@@ -330,6 +381,11 @@ export function PaymentMatching({ data, initialView }: { data: MatchPaymentsData
               <button type="button" className="btn-ghost h-10" onClick={() => setSelected(new Set())}>
                 Clear
               </button>
+              {view !== "winz" && (
+                <button type="button" className="btn-secondary h-10" onClick={() => mark(selectedShown, "winz")} data-bulk-winz>
+                  {`Record ${selectedShown.length} as WINZ ${selectedShown.length === 1 ? "payment" : "payments"}`}
+                </button>
+              )}
               <button type="button" className="btn-primary h-10" onClick={() => setNotFees(selectedShown, !bulkRestore)} data-bulk-action>
                 {bulkRestore ? `Restore ${selectedShown.length}` : `Mark ${selectedShown.length} not fees`}
               </button>
@@ -347,7 +403,9 @@ export function PaymentMatching({ data, initialView }: { data: MatchPaymentsData
               ? last
                 ? "Nothing waiting for a decision."
                 : "Sync from Xero to bring in recent payments."
-              : view === "not_fees"
+              : view === "winz"
+                ? "No WINZ payments recorded yet. On a waiting payment from Work and Income, choose “WINZ payment”."
+                : view === "not_fees"
                 ? "Nothing marked Not fees."
                 : view === "approved"
                   ? "No approved payments yet."
@@ -410,7 +468,7 @@ export function PaymentMatching({ data, initialView }: { data: MatchPaymentsData
                   )}
                   {r.state === "not_fees" && (
                     <p className="mt-2 text-charcoal/70">
-                      Not fees{r.notFeesReason ? `: ${r.notFeesReason}` : ""}
+                      {v === "winz" ? "WINZ subsidy payment — stored against WINZ, not a family" : `Not fees${r.notFeesReason ? `: ${r.notFeesReason}` : ""}`}
                       {r.decidedAt ? ` · ${fmtDateTime(r.decidedAt)}` : ""}
                       {r.decidedByName ? ` by ${r.decidedByName}` : ""}
                     </p>
@@ -446,13 +504,16 @@ export function PaymentMatching({ data, initialView }: { data: MatchPaymentsData
                       <button type="button" className="btn-secondary h-10 flex-1 justify-center sm:flex-none" onClick={() => setOpened({ id: r.id, mode: "review" })} data-review>
                         Review
                       </button>
+                      <button type="button" className="btn-ghost h-10 flex-1 justify-center sm:flex-none" onClick={() => mark([r.id], "winz")} data-winz>
+                        WINZ payment
+                      </button>
                       <button type="button" className="btn-ghost h-10 flex-1 justify-center sm:flex-none" onClick={() => setNotFees([r.id], true)} data-not-fees>
                         Not fees
                       </button>
                     </>
                   )}
                   {r.state === "not_fees" && (
-                    <button type="button" className="btn-secondary h-10 flex-1 justify-center sm:flex-none" onClick={() => setNotFees([r.id], false)} data-restore>
+                    <button type="button" className="btn-secondary h-10 flex-1 justify-center sm:flex-none" onClick={() => mark([r.id], "pending")} data-restore>
                       Restore
                     </button>
                   )}

@@ -59,6 +59,10 @@ export type MatchPaymentsData = {
   families: FeeFamily[];
   manual: ManualRecord[];
   approvals: FeeApprovalRecord[];
+  /** WINZ taken off families' invoices issued from Earlydesk's start date on — what WINZ is expected to pay. */
+  winzInvoiced: number;
+  /** Bank lines are listed from this date on. */
+  startDate: string;
 };
 
 function toSync(row: any): FeeSyncInfo {
@@ -165,6 +169,8 @@ export async function getMatchPaymentsData(): Promise<MatchPaymentsData> {
     families: [],
     manual: [],
     approvals: [],
+    winzInvoiced: 0,
+    startDate: TRANSITION.startDate,
   };
   if (!access.canApprove) return empty;
 
@@ -263,5 +269,7 @@ export async function getMatchPaymentsData(): Promise<MatchPaymentsData> {
     families,
     manual,
     approvals,
+    winzInvoiced: round2(invoices.filter((i) => (i.status === "sent" || i.status === "paid") && i.week_start_date >= TRANSITION.startDate).reduce((n, i) => n + Number(i.winz_total ?? 0), 0)),
+    startDate: TRANSITION.startDate,
   };
 }
