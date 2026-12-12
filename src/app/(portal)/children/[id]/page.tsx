@@ -10,6 +10,7 @@ import { getChildRecord } from "@/lib/data/child-records";
 import { getChildNsnView } from "@/lib/data/child-nsn";
 import { ChildQuickCards, ToConfirmPanel } from "@/components/children/record/quick-cards";
 import { ContactsSection } from "@/components/children/record/contacts-section";
+import { AddSibling } from "@/components/children/add-sibling";
 import { RestrictionsSection } from "@/components/children/record/restrictions-section";
 import { HealthSection } from "@/components/children/record/health-section";
 import { PermissionsSection } from "@/components/children/record/permissions-section";
@@ -182,7 +183,7 @@ export default async function ChildDetailPage({
               </p>
               <p className="mt-3 text-charcoal/70">Siblings enrolled</p>
               {child.siblings.length === 0 ? (
-                <p className="text-charcoal">None billed to the same bill payer</p>
+                <p className="text-charcoal" data-no-siblings>None yet. Siblings share a family account.</p>
               ) : (
                 <ul className="mt-1 flex flex-wrap gap-2">
                   {child.siblings.map((s) => (
@@ -197,6 +198,7 @@ export default async function ChildDetailPage({
                   ))}
                 </ul>
               )}
+              <AddSibling childId={child.id} childName={record?.child.preferred_name || child.full_name} />
             </Panel>
           </div>
         </div>

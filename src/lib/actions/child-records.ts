@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 import { getCurrentProfile, managementOnly } from "@/lib/data/profiles";
 import { phoneMatches, phonePattern, searchTerm } from "@/lib/search-text";
 import { contactsToOffer, type ContactSearchHit, type ContactSearchRow } from "@/lib/children/contact-search";
+import { matchFamilyAccount } from "@/lib/children/siblings";
 import { isEceEligible } from "@/lib/constants";
 import { getCurrentAge } from "@/lib/age";
 import { nzTodayDateString } from "@/lib/utils";
@@ -178,8 +179,9 @@ export async function createChildRecord(input: NewChildInput): Promise<Result<{ 
   let billPayerId: string | null = null;
   const bpName = text(input.bill_payer_name, 120);
   if (bpName) {
-    const { data: existing } = await supabase.from("bill_payers").select("id").eq("full_name", bpName).maybeSingle();
-    if (existing) billPayerId = (existing as any).id;
+    const { data: accounts } = await supabase.from("bill_payers").select("id, full_name");
+    const existing = matchFamilyAccount(bpName, (accounts ?? []) as Array<{ id: string; full_name: string }>);
+    if (existing) billPayerId = existing.id;
     else {
       const { data: created, error } = await supabase.from("bill_payers").insert({ full_name: bpName, created_by: userId } as any).select("id").single();
       if (error || !created) return { ok: false, error: `Couldn't save the bill payer: ${error?.message ?? "unknown error"}` };
@@ -380,6 +382,55 @@ export async function searchContactsToLink(childId: string, query: string): Prom
   const { data: kids } = await supabase.from("children").select("id, full_name").in("id", Array.from(new Set(rows.map((r) => r.child_id))));
   const childName = new Map<string, string>(((kids ?? []) as Array<{ id: string; full_name: string }>).map((k): [string, string] => [k.id, k.full_name]));
   return { ok: true, hits: contactsToOffer(rows, (own.data ?? []) as Array<{ person_id: string | null; full_name: string; phone: string | null }>, childName) };
+}
+
+/** Everyone recorded as a contact for another child, to pick from when
+ * adding contacts: one line per person (records of the same person are
+ * grouped), a sibling's contacts first, then A–Z. People this child already
+ * has, and anyone marked "no access" on the record they'd come from, aren't
+ * listed. Management logins only. Reads only. */
+export async function listContactsToLink(childId: string): Promise<Result<{ people: ContactSearchHit[] }>> {
+  const refused = await managementOnly();
+  if (refused) return { ok: false, error: refused };
+  const supabase = createClient();
+  const { data: child } = await supabase.from("children").select("id, bill_payer_id").eq("id", childId).maybeSingle();
+  if (!child) return { ok: false, error: "Child not found." };
+  const [own, others, kids] = await Promise.all([
+    supabase.from("child_contacts").select("person_id, full_name, phone").eq("child_id", childId),
+    supabase.from("child_contacts").select("id, child_id, person_id, full_name, relationship, phone, alt_phone, forbidden_access").neq("child_id", childId).limit(3000),
+    supabase.from("children").select("id, full_name, bill_payer_id"),
+  ]);
+  if (own.error || others.error || kids.error) return { ok: false, error: "The list of contacts couldn't be loaded. Try again in a moment." };
+  const kidRows = (kids.data ?? []) as Array<{ id: string; full_name: string; bill_payer_id: string | null }>;
+  const billPayer = (child as any).bill_payer_id as string | null;
+  // Siblings: the same family account (as everywhere else in Earlydesk), or a person already shared.
+  const siblingIds = new Set(kidRows.filter((k) => billPayer && k.bill_payer_id === billPayer && k.id !== childId).map((k) => k.id));
+  const ownRows = (own.data ?? []) as Array<{ person_id: string | null; full_name: string; phone: string | null }>;
+  const ownPeople = new Set(ownRows.map((c) => c.person_id).filter(Boolean));
+  for (const r of (others.data ?? []) as ContactSearchRow[]) if (r.person_id && ownPeople.has(r.person_id)) siblingIds.add(r.child_id);
+  const childName = new Map<string, string>(kidRows.map((k): [string, string] => [k.id, k.full_name]));
+  return { ok: true, people: contactsToOffer((others.data ?? []) as ContactSearchRow[], ownRows, childName, 2000, siblingIds) };
+}
+
+/** Adds several people at once (each as linkFamilyContact does: who they are,
+ * none of their permissions). Anyone already added is skipped, so pressing
+ * Add again after a dropped connection doesn't add anyone twice. */
+export async function linkContacts(childId: string, contactIds: string[]): Promise<Result<{ added: number; skipped: string[] }>> {
+  const refused = await managementOnly();
+  if (refused) return { ok: false, error: refused };
+  const ids = Array.from(new Set((Array.isArray(contactIds) ? contactIds : []).filter((x) => typeof x === "string")));
+  if (ids.length === 0) return { ok: false, error: "Tick at least one person to add." };
+  if (ids.length > 30) return { ok: false, error: "Add up to 30 people at a time." };
+  let added = 0;
+  const skipped: string[] = [];
+  for (const id of ids) {
+    const res = await linkFamilyContact(childId, id);
+    if (res.ok) added += 1;
+    else if (/already linked/i.test(res.error)) continue;
+    else skipped.push(res.error);
+  }
+  if (added === 0 && skipped.length > 0) return { ok: false, error: skipped[0] };
+  return { ok: true, added, skipped };
 }
 
 /** Links a contact already recorded for another child (a sibling, or anyone

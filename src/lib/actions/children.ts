@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { matchFamilyAccount } from "@/lib/children/siblings";
 import { validateBookingFields } from "@/lib/booking-times";
 import { randomUUID } from "crypto";
 import { createClient } from "@/lib/supabase/server";
@@ -39,11 +40,10 @@ async function findOrCreateBillPayer(
   const supabase = createClient();
   const userId = await currentUserId();
 
-  const { data: existing } = await supabase
-    .from("bill_payers")
-    .select("id, email, phone")
-    .eq("full_name", trimmed)
-    .maybeSingle();
+  // The same account even if the capitals or spacing differ — a near-miss
+  // used to create a second account and quietly split up siblings.
+  const { data: accounts } = await supabase.from("bill_payers").select("id, full_name, email, phone");
+  const existing = matchFamilyAccount(trimmed, (accounts ?? []) as Array<{ id: string; full_name: string; email: string | null; phone: string | null }>);
   if (existing) {
     // Fill in details the account is missing — never overwrite ones it has.
     const fill: Record<string, string> = {};

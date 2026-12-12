@@ -6,7 +6,7 @@ import { linkFamilyContact, removeContact, saveContact, type ContactInput } from
 import type { ContactRow, PickupEntry } from "@/lib/children/records";
 import type { LinkableContact } from "@/lib/data/child-records";
 import { Field, Notice, RecordSection, Toggle } from "./shared";
-import { ExistingContactSearch } from "./existing-contact-search";
+import { ExistingContactPicker } from "./existing-contact-search";
 import { cn } from "@/lib/utils";
 
 const EMPTY: ContactInput = { full_name: "", relationship: "", phone: "", alt_phone: "", email: "", postal_address: "", call_priority: null, is_parent_guardian: false, is_primary_caregiver: false, is_emergency_contact: false, can_pick_up: false, notes: "" };
@@ -233,22 +233,26 @@ export function ContactsSection({
 
         {editing === "new" ? (
           <>
-            <ExistingContactSearch
+            <ExistingContactPicker
               childId={childId}
               firstName={firstName}
-              pending={pending}
-              onAdd={(hit) => run(() => linkFamilyContact(childId, hit.contactId), `Added ${hit.full_name}. Nothing is authorised for ${firstName} yet — edit to set it.`, () => setEditing(null))}
+              onAdded={(message) => {
+                setError(null);
+                setNotice(message);
+                setEditing(null);
+                router.refresh();
+              }}
             />
-            <p className="text-sm font-medium text-charcoal">Or enter a new contact</p>
+            <p className="text-sm font-medium text-charcoal">Or enter someone new</p>
             <ContactForm idPrefix="new" initial={EMPTY} forbidden={false} pending={pending} submitLabel="Add contact" onCancel={() => setEditing(null)} onSave={(f) => run(() => saveContact(childId, null, f), `Added ${f.full_name}.`, () => setEditing(null))} />
           </>
         ) : (
           <button type="button" className="btn-secondary self-start" onClick={() => setEditing("new")} disabled={pending} data-add-contact>
-            + Add another contact
+            + Add contacts
           </button>
         )}
 
-        {offer.length > 0 && (
+        {offer.length > 0 && editing !== "new" && (
           <div className="rounded-xl bg-canvas px-3 py-3 sm:px-4" data-linkable>
             <p className="text-sm font-medium text-charcoal">Contacts already recorded for a sibling</p>
             <p className="text-xs text-charcoal/70">Linking shares their name, phone and email. Their permissions don&apos;t carry over — set what they&apos;re allowed for {firstName} after linking.</p>
