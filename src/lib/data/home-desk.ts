@@ -1,0 +1,869 @@
+import "server-only";
+import { createClient } from "@/lib/supabase/server";
+import { getRosterRooms } from "@/lib/data/roster";
+import type { RosterShift } from "@/lib/types";
+import { getWeekRoomRatioSummary, WEEKDAYS } from "@/lib/data/roster-ratios";
+import { getDayStatuses } from "@/lib/data/day-status";
+import { getStaffLeaveForRange } from "@/lib/data/calendar";
+import { getFeeReview, type FeeReviewData } from "@/lib/data/finance-hub";
+import { getOpenHazards } from "@/lib/data/health-safety";
+import { hazardDateLabel, hazardDateSummary, openSinceLabel, statusReviewText, statusReviewWord } from "@/lib/health-safety/hazard-labels";
+import { HAZARD_RISK_LABEL, STAFF_DOCUMENT_CATEGORY_LABEL } from "@/lib/constants";
+import { floatRoomIdOf, shiftActivity, shiftRooms } from "@/lib/roster-activity";
+import { pickupStatus, type ContactRow, type RestrictionRow } from "@/lib/children/records";
+import { taskTitle } from "@/lib/tasks/order";
+import { timeLabel } from "@/lib/calendar/dates";
+import { displayName } from "@/lib/name-format";
+import { addDays, formatCurrency, formatShortDate, mondayOfDateString, nzTodayDateString } from "@/lib/utils";
+import type { StaffDocumentCategory } from "@/lib/supabase/database.types";
+import { childGaps, homeTaskOrder, roomDayGaps, rosterJobWeek, upToDate, type AreaState, type ChildGapInput } from "@/lib/home/desk";
+import { daysBetween, dueWords, nzDateOf, plural, relativeDayLabel, type AttentionItem, type AttentionUrgency, type TodayOverview } from "@/lib/data/home-dashboard";
+
+// ---------------------------------------------------------------------------
+// Home, the management "working desk": this week's jobs, Needs you and the
+// open tasks. Today and Coming up are in lib/data/home-dashboard.ts; the
+// rules themselves are in lib/home/desk.ts.
+//
+// Ground rules:
+//   - Nothing here writes or changes any record.
+//   - Every read's failure is kept. An area whose check couldn't be read is
+//     reported as "couldn't check" — it is never counted as up to date.
+//   - Daily hazard checks are deliberately not a Needs you line yet: none
+//     are being recorded, so the line would be on every day.
+// ---------------------------------------------------------------------------
+
+/** Hazard notes older than this are summarised into one line pointing at
+ * the register, so months-old notes don't permanently crowd Home. */
+const HAZARD_RECENT_DAYS = 28;
+/** A drafted email is mentioned once it has sat unsent this long. */
+const DRAFT_STALE_DAYS = 2;
+/** More than this many ERO checklist items (or overdue tasks) become one line. */
+const COLLAPSE_OVER = 3;
+
+function namesList(names: string[], max = 3): string {
+  const shown = names.slice(0, max).join(", ");
+  return names.length > max ? `${shown} + ${names.length - max} more` : shown;
+}
+
+function timesList(times: string[]): string {
+  const labels = times.map((t) => timeLabel(t));
+  if (labels.length <= 1) return labels[0] ?? "";
+  return `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}`;
+}
+
+// ---------------------------------------------------------------------------
+// This week's fees — read once, used by the Fees job and by Needs you
+// ---------------------------------------------------------------------------
+
+export type FeeWeek = { ok: true; data: FeeReviewData } | { ok: false };
+
+/** The Fees page's own figures for a week. Never throws. */
+export async function loadFeeWeek(weekStart: string): Promise<FeeWeek> {
+  try {
+    return { ok: true, data: await getFeeReview(weekStart) };
+  } catch {
+    return { ok: false };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Needs you
+// ---------------------------------------------------------------------------
+
+/** Every area Needs you checks, in the order they're named. */
+export const NEEDS_YOU_AREAS = [
+  "rosters and cover",
+  "children's records",
+  "accident records",
+  "drills",
+  "hazards",
+  "staff documents",
+  "evidence documents",
+  "fees",
+  "family emails",
+  "ERO checklist",
+  "tasks",
+] as const;
+type Area = (typeof NEEDS_YOU_AREAS)[number];
+
+export type NeedsYou = {
+  items: AttentionItem[];
+  /** Areas that were checked on this load and had nothing. */
+  clear: string[];
+  /** Areas that couldn't be read — not counted as fine. */
+  failed: string[];
+};
+
+export async function getNeedsYou(overview: TodayOverview, feeWeekP?: Promise<FeeWeek>): Promise<NeedsYou> {
+  const supabase = createClient();
+  const today = overview.today;
+  const items: AttentionItem[] = [];
+  const areas: AreaState[] = [];
+  /** Records how an area's check went: failed beats found beats clear. */
+  const mark = (area: Area, failed: boolean, countBefore: number) => areas.push({ area, state: failed ? "failed" : items.length > countBefore ? "found" : "clear" });
+
+  const nextWeek = addDays(overview.weekStart, 7);
+  const [
+    weeksResult,
+    childrenResult,
+    accidentsResult,
+    drillResult,
+    openHazards,
+    staffResult,
+    staffDocsResult,
+    staffQualsResult,
+    evidenceResult,
+    draftsResult,
+    criteriaResult,
+    assessmentsResult,
+    actionsResult,
+    feeWeek,
+  ] = await Promise.all([
+    supabase.from("roster_weeks").select("id, week_start_date").in("week_start_date", [overview.weekStart, nextWeek]),
+    supabase.from("children").select("id, full_name, start_date, allergy_status, bill_payer_id").eq("status", "active"),
+    // Only the date and whether a parent has signed — no child or incident details.
+    supabase.from("accident_illness_records").select("id, incident_date, parent_signed").eq("parent_signed", false),
+    supabase.from("emergency_drills").select("drill_date, next_due_date").order("drill_date", { ascending: false }).limit(1),
+    getOpenHazards().catch(() => null),
+    supabase.from("staff").select("id, full_name").eq("status", "active"),
+    supabase.from("staff_documents").select("id, staff_id, category, expiry_date").not("expiry_date", "is", null),
+    supabase.from("staff_qualifications").select("staff_id, next_review_date").not("next_review_date", "is", null),
+    supabase.from("evidence").select("id, title, review_date, expiry_date"),
+    supabase.from("email_messages").select("id, staff_id, reminder_event_date, created_at, updated_at").eq("status", "draft"),
+    supabase.from("ero_criteria").select("id, code, title"),
+    supabase.from("criterion_assessments").select("criterion_id, compliance_status, evidence_status"),
+    supabase.from("actions").select("id, description, due_date, status, criterion_id, responsible_person").neq("status", "completed"),
+    feeWeekP ?? loadFeeWeek(overview.weekStart),
+  ]);
+
+  // --- Rosters and cover ----------------------------------------------------
+  {
+    const before = items.length;
+    let failed = Boolean(weeksResult.error);
+    const weekRows = (weeksResult.data ?? []) as Array<{ id: string; week_start_date: string }>;
+    const enteredWeekIds = new Set<string>();
+    if (!failed && weekRows.length > 0) {
+      const { data, error } = await supabase.from("roster_shifts").select("week_id").in("week_id", weekRows.map((w) => w.id));
+      if (error) failed = true;
+      else ((data ?? []) as Array<{ week_id: string }>).forEach((s) => enteredWeekIds.add(s.week_id));
+    }
+    const entered = (weekStart: string) => weekRows.some((w) => w.week_start_date === weekStart && enteredWeekIds.has(w.id));
+
+    if (!failed) {
+      const weekday = new Date(`${today}T00:00:00Z`).getUTCDay(); // 0 Sun … 6 Sat
+      const weekend = weekday === 0 || weekday === 6;
+      // This week matters Monday to Friday; next week from Thursday on.
+      if (!weekend && !entered(overview.weekStart)) {
+        items.push({
+          id: `roster-${overview.weekStart}`,
+          category: "Roster",
+          title: "This week's roster hasn't been entered",
+          context: `Week of ${formatShortDate(overview.weekStart)}`,
+          when: "This week",
+          urgency: "high",
+          actionLabel: "Open roster",
+          href: `/roster?week=${overview.weekStart}`,
+          sortKey: 0,
+        });
+      }
+      if ((weekend || weekday >= 4) && !entered(nextWeek)) {
+        items.push({
+          id: `roster-${nextWeek}`,
+          category: "Roster",
+          title: "Next week's roster hasn't been entered",
+          context: `Week of ${formatShortDate(nextWeek)}`,
+          when: `Starts ${formatShortDate(nextWeek)}`,
+          urgency: weekday === 4 ? "medium" : "high",
+          actionLabel: "Open roster",
+          href: `/roster?week=${nextWeek}`,
+          sortKey: 1,
+        });
+      }
+    }
+
+    // Today's rooms (only when the roster exists): the rule Coverage uses.
+    overview.rooms.forEach((room) => {
+      if (room.coverage.kind === "short") {
+        const missing = room.coverage.required - room.coverage.rostered;
+        items.push({
+          id: `coverage-${room.id}`,
+          category: "Staffing",
+          title: `${room.name} needs ${plural(missing, "more staff member", "more staff")} today`,
+          context: `${room.coverage.rostered} rostered · ${room.coverage.required} needed at the busiest time`,
+          when: "Today",
+          urgency: "high",
+          actionLabel: "Review coverage",
+          href: `/roster/coverage?week=${overview.weekStart}`,
+          sortKey: 1,
+        });
+      } else if (room.coverage.kind === "check_ages") {
+        items.push({
+          id: `ages-${room.id}`,
+          category: "Staffing",
+          title: `Can't confirm ${room.name}'s ratio today`,
+          context: `${plural(room.coverage.missingAges, "child has", "children have")} no date of birth on file`,
+          when: "Today",
+          urgency: "medium",
+          actionLabel: "Review ratios",
+          href: "/roster/ratios",
+          sortKey: 2,
+        });
+      }
+    });
+
+    // The whole centre at each check time (rooms share staff at the ends of the day).
+    if (overview.shortNow) {
+      const s = overview.shortNow;
+      items.push({
+        id: "centre-short",
+        category: "Staffing",
+        title: `Not enough staff across the centre at ${timesList(s.times)}`,
+        context: `${s.needed} needed · ${s.rostered} rostered${s.times.length > 1 ? " at the tightest time" : ""}`,
+        when: "Today",
+        urgency: "high",
+        actionLabel: "Open roster",
+        href: `/roster?week=${overview.weekStart}`,
+        sortKey: 1,
+      });
+    }
+    mark("rosters and cover", failed, before);
+  }
+
+  // --- Children's records -----------------------------------------------------
+  {
+    const before = items.length;
+    let failed = Boolean(childrenResult.error);
+    const kids = (childrenResult.data ?? []) as Array<{ id: string; full_name: string; start_date: string | null; allergy_status: string | null; bill_payer_id: string | null }>;
+    if (!failed && kids.length > 0) {
+      const ids = kids.map((k) => k.id);
+      const [contactsResult, restrictionsResult] = await Promise.all([
+        supabase.from("child_contacts").select("id, child_id, person_id, full_name, can_pick_up, forbidden_access").in("child_id", ids),
+        supabase.from("child_access_restrictions").select("id, child_id, person_name, contact_id, person_id, kind, restriction_text, staff_instructions, starts_on, ends_on, archived_at").in("child_id", ids).is("archived_at", null),
+      ]);
+      // Without the contacts (or the restrictions on them) nobody can be said
+      // to be cleared, so that half isn't guessed.
+      const contactsOk = !contactsResult.error && !restrictionsResult.error;
+      if (!contactsOk) failed = true;
+      const contacts = (contactsResult.data ?? []) as ContactRow[];
+      const restrictions = (restrictionsResult.data ?? []) as RestrictionRow[];
+      const input: ChildGapInput[] = kids.map((k) => ({
+        id: k.id,
+        name: k.full_name,
+        startDate: k.start_date,
+        hasFamilyAccount: Boolean(k.bill_payer_id),
+        allergyStatus: k.allergy_status,
+        clearedToCollect: contactsOk
+          ? pickupStatus(contacts.filter((c) => c.child_id === k.id), restrictions.filter((r) => r.child_id === k.id), today).filter((p) => p.cleared).length
+          : 1, // unknown: never reported as "nobody"
+      }));
+      const gaps = childGaps(input, today);
+
+      gaps.starting.forEach((c) => {
+        const days = daysBetween(today, c.startDate);
+        items.push({
+          id: `starting-${c.id}`,
+          category: "Children",
+          title: `${displayName(c.name)} starts ${formatShortDate(c.startDate)} with gaps in their record`,
+          context: c.gaps.map((g, i) => (i === 0 ? g.charAt(0).toUpperCase() + g.slice(1) : g)).join(" · "),
+          when: relativeDayLabel(c.startDate, today),
+          urgency: days <= 7 ? "high" : "medium",
+          actionLabel: "Open child",
+          href: `/children/${c.id}`,
+          sortKey: 3 + days,
+        });
+      });
+      if (gaps.nobodyToCollect.length > 0) {
+        const list = gaps.nobodyToCollect;
+        items.push({
+          id: "children-collect",
+          category: "Children",
+          title: `Nobody is cleared to collect ${list.length === 1 ? displayName(list[0].name) : plural(list.length, "child", "children")}`,
+          context: list.length === 1 ? "No contact is marked as able to collect" : namesList(list.map((c) => displayName(c.name))),
+          when: null,
+          urgency: "medium",
+          actionLabel: list.length === 1 ? "Open contacts" : "Open pick-up list",
+          href: list.length === 1 ? `/children/${list[0].id}?tab=contacts` : "/children/pickup",
+          sortKey: 12,
+        });
+      }
+      if (gaps.allergiesUnconfirmed.length > 0) {
+        const list = gaps.allergiesUnconfirmed;
+        items.push({
+          id: "children-allergies",
+          category: "Children",
+          title: `Allergies not confirmed for ${list.length === 1 ? displayName(list[0].name) : plural(list.length, "child", "children")}`,
+          context: list.length === 1 ? "Neither “none known” nor an allergy is recorded" : namesList(list.map((c) => displayName(c.name))),
+          when: null,
+          urgency: "medium",
+          actionLabel: list.length === 1 ? "Open health" : "Open children",
+          href: list.length === 1 ? `/children/${list[0].id}?tab=health` : "/children",
+          sortKey: 13,
+        });
+      }
+    }
+    mark("children's records", failed, before);
+  }
+
+  // --- Accident records waiting on a signature -------------------------------------
+  {
+    const before = items.length;
+    const unsigned = accidentsResult.error ? [] : ((accidentsResult.data ?? []) as Array<{ id: string; incident_date: string; parent_signed: boolean }>).filter((r) => !r.parent_signed);
+    if (unsigned.length > 0) {
+      const oldest = unsigned.map((r) => r.incident_date).sort()[0];
+      items.push({
+        id: "accidents-unsigned",
+        category: "Health & safety",
+        title: `${plural(unsigned.length, "accident record is", "accident records are")} waiting on a parent's signature`,
+        context: unsigned.length === 1 ? `From ${formatShortDate(oldest)}` : `Oldest from ${formatShortDate(oldest)}`,
+        when: null,
+        urgency: daysBetween(oldest, today) > 7 ? "high" : "medium",
+        actionLabel: "Open records",
+        href: "/records/accidents-illness",
+        sortKey: 6,
+      });
+    }
+    mark("accident records", Boolean(accidentsResult.error), before);
+  }
+
+  // --- Emergency drills ---------------------------------------------------------
+  {
+    const before = items.length;
+    if (!drillResult.error) {
+      const last = ((drillResult.data ?? []) as Array<{ drill_date: string; next_due_date: string | null }>)[0];
+      const dueDays = last?.next_due_date ? daysBetween(today, last.next_due_date) : null;
+      if (!last || (dueDays !== null && dueDays <= 30)) {
+        const words = dueDays !== null ? dueWords(dueDays) : { when: "None logged yet", urgency: "medium" as AttentionUrgency };
+        items.push({
+          id: "drill",
+          category: "Health & safety",
+          title: "Emergency drill due",
+          context: last ? `Last drill ${formatShortDate(last.drill_date)}` : "No drill has been logged yet",
+          when: words.when,
+          urgency: words.urgency,
+          actionLabel: "Log drill",
+          href: "/emergency-drills",
+          sortKey: 30 + (dueDays ?? 0),
+        });
+      }
+    }
+    mark("drills", Boolean(drillResult.error), before);
+  }
+
+  // --- Hazards -------------------------------------------------------------------
+  // One line per open hazard ENTRY from the last few weeks; older ones are
+  // one line pointing at the register. Entries are never merged because
+  // their wording looks alike. Dates use the same wording as Health & Safety.
+  {
+    const before = items.length;
+    const openEntries = openHazards ?? [];
+    const recentEntries: typeof openEntries = [];
+    const olderEntries: typeof openEntries = [];
+    openEntries.forEach((h) => {
+      const ref = h.foundOn ?? (h.weekStart || nzDateOf(h.createdAt));
+      (daysBetween(ref, today) <= HAZARD_RECENT_DAYS ? recentEntries : olderEntries).push(h);
+    });
+    const riskRank = { high: 0, medium: 1, low: 2 } as const;
+    recentEntries.forEach((h) => {
+      const review = statusReviewWord(h);
+      items.push({
+        id: `hazard-${h.id}`,
+        category: "Hazard",
+        title: h.description,
+        context: [h.roomName, `${HAZARD_RISK_LABEL[h.risk]} risk`, review ? statusReviewText(review) : null].filter(Boolean).join(" · "),
+        when: openSinceLabel(h, today) ?? hazardDateLabel(h, today),
+        urgency: h.risk === "high" ? "high" : "medium",
+        actionLabel: "Review hazard",
+        href: h.href,
+        sortKey: 5 + riskRank[h.risk],
+      });
+    });
+    if (olderEntries.length > 0) {
+      const rooms = Array.from(new Set(olderEntries.map((h) => h.roomName))).sort();
+      const toReview = olderEntries.filter((h) => statusReviewWord(h)).length;
+      items.push({
+        id: "hazard-older",
+        category: "Hazard",
+        title: `${plural(olderEntries.length, "hazard entry", "hazard entries")} from earlier weeks still marked open`,
+        context: [
+          rooms.join(", "),
+          olderEntries.length > 1 ? "each entry counted separately" : null,
+          toReview > 0 ? `${plural(toReview, "entry says", "entries say")} it was dealt with — manager to review status` : null,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        when: hazardDateSummary(olderEntries, today),
+        urgency: "low",
+        actionLabel: "Review hazard register",
+        href: "/records/hazards/register",
+        sortKey: 40,
+      });
+    }
+    mark("hazards", openHazards === null, before);
+  }
+
+  // --- Staff documents and qualifications ------------------------------------------
+  {
+    const before = items.length;
+    const failed = Boolean(staffResult.error || staffDocsResult.error || staffQualsResult.error);
+    const staffById = new Map<string, string>(((staffResult.data ?? []) as Array<{ id: string; full_name: string }>).map((s): [string, string] => [s.id, s.full_name]));
+    if (!staffResult.error) {
+      ((staffDocsResult.data ?? []) as Array<{ id: string; staff_id: string; category: string; expiry_date: string | null }>).forEach((d) => {
+        const name = staffById.get(d.staff_id);
+        if (!name || !d.expiry_date) return; // former staff don't clutter Home
+        const days = daysBetween(today, d.expiry_date);
+        if (days > 30) return;
+        items.push({
+          id: `staffdoc-${d.id}`,
+          category: "Staff",
+          title: `${STAFF_DOCUMENT_CATEGORY_LABEL[d.category as StaffDocumentCategory] ?? "Document"} ${days < 0 ? "has expired" : "expires soon"}`,
+          context: name,
+          when: days < 0 ? `Expired ${plural(Math.abs(days), "day", "days")} ago` : days === 0 ? "Expires today" : `Expires in ${plural(days, "day", "days")}`,
+          urgency: dueWords(days).urgency,
+          actionLabel: "Review document",
+          href: `/staff/${d.staff_id}`,
+          sortKey: 20 + days,
+        });
+      });
+      ((staffQualsResult.data ?? []) as Array<{ staff_id: string; next_review_date: string | null }>).forEach((q) => {
+        const name = staffById.get(q.staff_id);
+        if (!name || !q.next_review_date) return;
+        const days = daysBetween(today, q.next_review_date);
+        if (days > 30) return;
+        const { when, urgency } = dueWords(days);
+        items.push({
+          id: `qual-${q.staff_id}`,
+          category: "Staff",
+          title: "Qualification review due",
+          context: name,
+          when,
+          urgency,
+          actionLabel: "Review qualification",
+          href: `/staff/${q.staff_id}`,
+          sortKey: 25 + days,
+        });
+      });
+    }
+    mark("staff documents", failed, before);
+  }
+
+  // --- Evidence documents due for review ----------------------------------------------
+  {
+    const before = items.length;
+    ((evidenceResult.data ?? []) as Array<{ id: string; title: string; review_date: string | null; expiry_date: string | null }>).forEach((e) => {
+      const dates = [e.review_date, e.expiry_date].filter((d): d is string => Boolean(d));
+      if (dates.length === 0) return;
+      const soonest = dates.map((d) => daysBetween(today, d)).sort((a, b) => a - b)[0];
+      if (soonest > 30) return;
+      const { when, urgency } = dueWords(soonest);
+      items.push({
+        id: `evidence-${e.id}`,
+        category: "Document",
+        title: e.title,
+        context: "Evidence library",
+        when: soonest < 0 ? when.replace("Overdue", "Review overdue") : when.replace("Due", "Review due"),
+        urgency,
+        actionLabel: "Review document",
+        href: "/evidence",
+        sortKey: 20 + soonest,
+      });
+    });
+    mark("evidence documents", Boolean(evidenceResult.error), before);
+  }
+
+  // --- Fees with nobody to bill -----------------------------------------------------------
+  {
+    const before = items.length;
+    if (feeWeek.ok) {
+      const unlinked = feeWeek.data.rows.find((r) => r.status === "unlinked");
+      if (unlinked && unlinked.children.length > 0) {
+        const amount = feeWeek.data.totals.unlinkedParentPays;
+        items.push({
+          id: "fees-unlinked",
+          category: "Fees",
+          title: `${plural(unlinked.children.length, "child has", "children have")} fees this week and no family account to bill`,
+          context: amount > 0 ? `${formatCurrency(amount)} for the week of ${formatShortDate(feeWeek.data.weekStart)}` : `Week of ${formatShortDate(feeWeek.data.weekStart)}`,
+          when: "This week",
+          urgency: "medium",
+          actionLabel: "Open Fees",
+          href: `/finances/fees?week=${feeWeek.data.weekStart}&status=unlinked`,
+          sortKey: 8,
+        });
+      }
+    }
+    mark("fees", !feeWeek.ok, before);
+  }
+
+  // --- Emails drafted to families and not sent ------------------------------------------------
+  // A draft prepared ahead for a birthday or first day that hasn't come yet
+  // is waiting, not forgotten.
+  {
+    const before = items.length;
+    const stale = ((draftsResult.data ?? []) as Array<{ id: string; staff_id: string | null; reminder_event_date: string | null; created_at: string; updated_at: string | null }>)
+      .filter((d) => !d.staff_id)
+      .filter((d) => !d.reminder_event_date || d.reminder_event_date <= today)
+      .map((d) => nzDateOf(d.updated_at ?? d.created_at))
+      .filter((date) => daysBetween(date, today) >= DRAFT_STALE_DAYS)
+      .sort();
+    if (stale.length > 0) {
+      items.push({
+        id: "email-drafts",
+        category: "Email",
+        title: `${plural(stale.length, "drafted email hasn't", "drafted emails haven't")} been sent`,
+        context: stale.length === 1 ? `Drafted ${formatShortDate(stale[0])}` : `Oldest drafted ${formatShortDate(stale[0])}`,
+        when: null,
+        urgency: "medium",
+        actionLabel: "Open drafts",
+        href: "/email/history?status=draft",
+        sortKey: 14,
+      });
+    }
+    mark("family emails", Boolean(draftsResult.error), before);
+  }
+
+  const criterionById = new Map<string, { id: string; code: string; title: string }>(
+    ((criteriaResult.data ?? []) as Array<{ id: string; code: string; title: string }>).map((c): [string, { id: string; code: string; title: string }] => [c.id, c])
+  );
+
+  // --- ERO checklist (standing items) ---------------------------------------------------------
+  {
+    const before = items.length;
+    const ero: AttentionItem[] = [];
+    let notCompliant = 0;
+    let unsure = 0;
+    let evidenceOnly = 0;
+    ((assessmentsResult.data ?? []) as Array<{ criterion_id: string; compliance_status: string; evidence_status: string }>).forEach((a) => {
+      const criterion = criterionById.get(a.criterion_id);
+      if (!criterion) return;
+      const status = a.compliance_status;
+      const evidenceMissing = a.evidence_status === "missing" && status !== "not_assessed" && status !== "na";
+      if (status === "no" || status === "unsure") {
+        if (status === "no") notCompliant += 1;
+        else unsure += 1;
+        // One row per criterion — missing evidence is mentioned alongside.
+        ero.push({
+          id: `criterion-${criterion.id}-${status}`,
+          category: "ERO checklist",
+          title: `${criterion.code} — ${criterion.title}`,
+          context: `${status === "no" ? "Marked not compliant" : "Marked unsure"}${evidenceMissing ? " · evidence missing" : ""}`,
+          when: null,
+          urgency: status === "no" ? "medium" : "low",
+          actionLabel: "Review criterion",
+          href: `/checklist/${criterion.code}`,
+          sortKey: 50,
+        });
+      } else if (evidenceMissing) {
+        evidenceOnly += 1;
+        ero.push({
+          id: `criterion-${criterion.id}-evidence`,
+          category: "ERO checklist",
+          title: `${criterion.code} — ${criterion.title}`,
+          context: "Evidence still missing",
+          when: null,
+          urgency: "low",
+          actionLabel: "Add evidence",
+          href: `/checklist/${criterion.code}`,
+          sortKey: 55,
+        });
+      }
+    });
+    if (ero.length > COLLAPSE_OVER) {
+      items.push({
+        id: "ero-checklist",
+        category: "ERO checklist",
+        title: `${ero.length} ERO checklist items need a look`,
+        context: [
+          notCompliant > 0 ? `${notCompliant} marked not compliant` : null,
+          unsure > 0 ? `${unsure} marked unsure` : null,
+          evidenceOnly > 0 ? `${evidenceOnly} with evidence missing` : null,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        when: null,
+        urgency: notCompliant > 0 ? "medium" : "low",
+        actionLabel: "Open checklist",
+        href: "/checklist",
+        sortKey: 50,
+      });
+    } else items.push(...ero);
+    mark("ERO checklist", Boolean(criteriaResult.error || assessmentsResult.error), before);
+  }
+
+  // --- Tasks that are overdue or due today -----------------------------------------------------
+  // Everything else that's open is in the Tasks card beside this list.
+  {
+    const before = items.length;
+    const due = ((actionsResult.data ?? []) as Array<{ id: string; description: string; due_date: string | null; criterion_id: string | null; responsible_person: string | null }>)
+      .filter((a) => a.due_date && a.due_date <= today)
+      .sort((a, b) => a.due_date!.localeCompare(b.due_date!));
+    if (due.length > COLLAPSE_OVER) {
+      items.push({
+        id: "tasks-due",
+        category: "Task",
+        title: `${due.length} tasks are overdue or due today`,
+        context: `Oldest was due ${formatShortDate(due[0].due_date!)}`,
+        when: dueWords(daysBetween(today, due[0].due_date!)).when,
+        urgency: "high",
+        actionLabel: "Open tasks",
+        href: "/tasks",
+        sortKey: 10,
+      });
+    } else {
+      due.forEach((a) => {
+        const criterion = a.criterion_id ? criterionById.get(a.criterion_id) : undefined;
+        const days = daysBetween(today, a.due_date!);
+        const { when, urgency } = dueWords(days);
+        items.push({
+          id: `action-${a.id}`,
+          category: "Task",
+          title: taskTitle(a.description ?? ""),
+          context: criterion ? `ERO criterion ${criterion.code}` : a.responsible_person?.trim() || null,
+          when,
+          urgency,
+          actionLabel: "Open task",
+          href: criterion ? `/checklist/${criterion.code}` : `/tasks?open=${a.id}`,
+          sortKey: 10 + days,
+        });
+      });
+    }
+    mark("tasks", Boolean(actionsResult.error), before);
+  }
+
+  const urgencyRank: Record<AttentionUrgency, number> = { high: 0, medium: 1, low: 2 };
+  items.sort((a, b) => urgencyRank[a.urgency] - urgencyRank[b.urgency] || a.sortKey - b.sortKey);
+  return { items, ...upToDate(areas) };
+}
+
+/** What Needs you shows if the whole check broke: nothing was checked, so
+ * nothing is called fine. */
+export function needsYouUnreadable(): NeedsYou {
+  return { items: [], clear: [], failed: [...NEEDS_YOU_AREAS] };
+}
+
+// ---------------------------------------------------------------------------
+// This week's jobs
+// ---------------------------------------------------------------------------
+
+export type JobTile = {
+  key: "fees" | "roster" | "leave";
+  title: string;
+  /** Which week, or what the job covers. */
+  scope: string;
+  state: string;
+  detail: string;
+  tone: "ready" | "attention" | "action" | "neutral";
+  chip: string | null;
+  button: { label: string; href: string } | null;
+  /** True when the job's records couldn't be read. */
+  failed?: boolean;
+};
+
+function failedTile(key: JobTile["key"], title: string, scope: string, href: string): JobTile {
+  return { key, title, scope, state: "Couldn't check", detail: "This couldn't be loaded just now. Refresh the page, or open it to see.", tone: "neutral", chip: null, button: { label: `Open ${title}`, href }, failed: true };
+}
+
+function feesJob(weekStart: string, feeWeek: FeeWeek): JobTile {
+  const scope = `Week of ${formatShortDate(weekStart)}`;
+  const href = `/finances/fees?week=${weekStart}`;
+  if (!feeWeek.ok) return failedTile("fees", "Fees", scope, href);
+  const { rows, totals } = feeWeek.data;
+  const linked = rows.filter((r) => r.billPayerId);
+  const count = (status: string) => linked.filter((r) => r.status === status).length;
+  const invoiced = count("invoiced") + count("changed");
+  const changed = count("changed");
+  const ready = count("ready");
+  const estimated = count("estimated");
+  const onHold = count("on_hold");
+  const unlinked = rows.find((r) => r.status === "unlinked");
+  const unlinkedCount = unlinked?.children.length ?? 0;
+
+  if (linked.length === 0 && unlinkedCount === 0) {
+    return { key: "fees", title: "Fees", scope, state: "Nothing to bill", detail: "No fees are worked out for this week.", tone: "neutral", chip: null, button: { label: "Open Fees", href } };
+  }
+  const allInvoiced = linked.length > 0 && invoiced === linked.length;
+  const state = allInvoiced
+    ? `All ${linked.length} invoiced`
+    : invoiced > 0
+      ? `${invoiced} of ${linked.length} invoiced`
+      : ready > 0
+        ? `${ready} of ${linked.length} ready to invoice`
+        : "Not invoiced yet";
+  const detail = [
+    `${formatCurrency(totals.parentPays)} for families to pay`,
+    invoiced > 0 && !allInvoiced && ready > 0 ? `${ready} ready` : null,
+    estimated > 0 ? `${estimated} estimated from bookings` : null,
+    onHold > 0 ? `${onHold} with 20 Hours ECE to confirm` : null,
+    changed > 0 ? `${changed} changed since invoicing` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return {
+    key: "fees",
+    title: "Fees",
+    scope,
+    state,
+    detail,
+    tone: unlinkedCount > 0 || changed > 0 ? "attention" : allInvoiced ? "ready" : ready > 0 ? "attention" : "neutral",
+    chip: unlinkedCount > 0 ? (totals.unlinkedParentPays > 0 ? `${formatCurrency(totals.unlinkedParentPays)} with no family account` : `${plural(unlinkedCount, "child", "children")} with no family account`) : null,
+    button: { label: allInvoiced && changed === 0 ? "Open Fees" : "Review fees", href },
+  };
+}
+
+async function rosterJob(today: string): Promise<JobTile> {
+  const supabase = createClient();
+  const thisWeek = mondayOfDateString(today);
+  const nextWeek = addDays(thisWeek, 7);
+  try {
+    // Read here, with the error kept: the shared roster loader can't tell
+    // "no roster" from "couldn't read".
+    const { data: weekRows, error } = await supabase.from("roster_weeks").select("id, week_start_date, status, needs_review").in("week_start_date", [thisWeek, nextWeek]);
+    if (error) return failedTile("roster", "Roster", `Week of ${formatShortDate(thisWeek)}`, `/roster?week=${thisWeek}`);
+    const rows = (weekRows ?? []) as Array<{ id: string; week_start_date: string; status: string; needs_review: boolean | null }>;
+    const thisRow = rows.find((r) => r.week_start_date === thisWeek);
+    const thisApproved = Boolean(thisRow && thisRow.status === "approved" && !thisRow.needs_review);
+    const week = rosterJobWeek(today, thisApproved);
+    const scope = `${week === thisWeek ? "This week" : "Next week"} · ${formatShortDate(week)}`;
+    const href = `/roster?week=${week}`;
+
+    const weekRow = rows.find((r) => r.week_start_date === week);
+    let shifts: RosterShift[] = [];
+    if (weekRow) {
+      const { data: shiftRows, error: shiftError } = await supabase.from("roster_shifts").select("*").eq("week_id", weekRow.id);
+      if (shiftError) return failedTile("roster", "Roster", scope, href);
+      shifts = (shiftRows ?? []) as RosterShift[];
+    }
+    if (!weekRow || shifts.length === 0) {
+      return {
+        key: "roster",
+        title: "Roster",
+        scope,
+        state: "Not started",
+        detail: "No shifts have been entered yet.",
+        tone: week === thisWeek ? "action" : "attention",
+        chip: null,
+        button: { label: "Start roster", href },
+      };
+    }
+
+    // Gaps: the Coverage rule, for each open day of that week.
+    const dayStatus = await getDayStatuses(week, addDays(week, 4)).catch(() => null);
+    const [rooms, ratios, leave] = await Promise.all([
+      getRosterRooms(),
+      getWeekRoomRatioSummary(dayStatus ? { weekStartDate: week, centreDays: dayStatus.centreDays } : undefined),
+      getStaffLeaveForRange(week, addDays(week, 5)),
+    ]);
+    const floatRoomId = floatRoomIdOf(rooms);
+    const realRoomIds = new Set(shiftRooms(rooms).map((r) => r.id));
+    const requirements = ratios.rows
+      .filter((r) => r.room && realRoomIds.has(r.room.id))
+      .flatMap((r) => WEEKDAYS.map((w, i) => ({ roomId: r.room!.id, date: addDays(week, i), required: r.cells[w.key].peakMinStaff })));
+    const gaps = roomDayGaps(
+      requirements,
+      shifts.map((s) => {
+        const a = shiftActivity(s, floatRoomId);
+        return { staffId: s.staff_id, roomId: a.kind === "room" ? a.roomId : null, date: s.shift_date, kind: a.kind };
+      }),
+      (staffId, date) => leave.some((l) => l.staff_id === staffId && l.status === "approved" && !l.start_time && date >= l.start_date && date <= l.end_date)
+    );
+
+    const approved = weekRow.status === "approved";
+    const changed = approved && Boolean(weekRow.needs_review);
+    return {
+      key: "roster",
+      title: "Roster",
+      scope,
+      state: changed ? "Changed since approval" : approved ? "Approved" : "Draft",
+      detail: gaps.length > 0 ? `A room is short of staff on ${plural(new Set(gaps.map((g) => g.date)).size, "day", "days")} — see Coverage.` : "Every room has enough people rostered for its busiest time.",
+      tone: gaps.length > 0 || changed || !approved ? "attention" : "ready",
+      chip: gaps.length > 0 ? plural(gaps.length, "gap", "gaps") : null,
+      button: { label: approved && !changed ? "Open roster" : "Continue roster", href },
+    };
+  } catch {
+    return failedTile("roster", "Roster", `Week of ${formatShortDate(thisWeek)}`, `/roster?week=${thisWeek}`);
+  }
+}
+
+async function leaveJob(today: string): Promise<JobTile> {
+  const supabase = createClient();
+  const href = "/roster/leave";
+  const [requests, staff] = await Promise.all([
+    supabase.from("staff_leave").select("id, staff_id, start_date").eq("status", "requested").gte("end_date", today).order("start_date", { ascending: true }),
+    supabase.from("staff").select("id, full_name"),
+  ]);
+  if (requests.error) return failedTile("leave", "Leave", "Requests from staff", href);
+  const rows = (requests.data ?? []) as Array<{ id: string; staff_id: string; start_date: string }>;
+  if (rows.length === 0) {
+    return { key: "leave", title: "Leave", scope: "Requests from staff", state: "Nothing waiting", detail: "No leave requests to decide.", tone: "ready", chip: null, button: { label: "Open leave", href } };
+  }
+  const nameById = new Map<string, string>(((staff.data ?? []) as Array<{ id: string; full_name: string }>).map((s): [string, string] => [s.id, s.full_name]));
+  const names = Array.from(new Set(rows.map((r) => nameById.get(r.staff_id)?.trim().split(/\s+/)[0] ?? "A staff member")));
+  const first = rows.map((r) => r.start_date).sort()[0];
+  const soon = daysBetween(today, first) <= 14;
+  return {
+    key: "leave",
+    title: "Leave",
+    scope: "Requests from staff",
+    state: `${plural(rows.length, "request", "requests")} waiting`,
+    detail: `From ${namesList(names)} · earliest starts ${formatShortDate(first)}`,
+    tone: soon ? "action" : "attention",
+    chip: soon ? "Starts within 2 weeks" : null,
+    button: { label: "Review leave", href },
+  };
+}
+
+/** The three weekly jobs, each with where it's up to. A job whose records
+ * couldn't be read says so; the others still show. */
+export async function getJobs(today: string, feeWeekP?: Promise<FeeWeek>): Promise<JobTile[]> {
+  const weekStart = mondayOfDateString(today);
+  const [feeWeek, roster, leave] = await Promise.all([
+    feeWeekP ?? loadFeeWeek(weekStart),
+    rosterJob(today),
+    leaveJob(today).catch(() => failedTile("leave", "Leave", "Requests from staff", "/roster/leave")),
+  ]);
+  return [feesJob(weekStart, feeWeek), roster, leave];
+}
+
+/** The three tiles when the jobs couldn't be read at all. */
+export function jobsUnreadable(today: string): JobTile[] {
+  const weekStart = mondayOfDateString(today);
+  const scope = `Week of ${formatShortDate(weekStart)}`;
+  return [
+    failedTile("fees", "Fees", scope, `/finances/fees?week=${weekStart}`),
+    failedTile("roster", "Roster", scope, `/roster?week=${weekStart}`),
+    failedTile("leave", "Leave", "Requests from staff", "/roster/leave"),
+  ];
+}
+
+// ---------------------------------------------------------------------------
+// Tasks on Home
+// ---------------------------------------------------------------------------
+
+export type HomeTask = { id: string; title: string; who: string | null; due: string | null; overdue: boolean; dueToday: boolean };
+export type HomeTasks = { items: HomeTask[]; total: number; failed: boolean };
+
+/** The open tasks, overdue and due today first, then soonest due. */
+export async function getHomeTasks(limit = 5): Promise<HomeTasks> {
+  const supabase = createClient();
+  const today = nzTodayDateString();
+  const { data, error } = await supabase.from("actions").select("id, description, due_date, status, responsible_person, assigned_staff_id, created_at").neq("status", "completed");
+  if (error) return { items: [], total: 0, failed: true };
+  const rows = (data ?? []) as Array<{ id: string; description: string | null; due_date: string | null; responsible_person: string | null; assigned_staff_id: string | null; created_at: string }>;
+  const ordered = homeTaskOrder(rows.map((r) => ({ ...r, due: r.due_date ? r.due_date.slice(0, 10) : null, createdAt: r.created_at })), today).slice(0, limit);
+  const staffIds = Array.from(new Set(ordered.map((r) => r.assigned_staff_id).filter((id): id is string => Boolean(id))));
+  const nameById = new Map<string, string>();
+  if (staffIds.length > 0) {
+    const { data: staff } = await supabase.from("staff").select("id, full_name").in("id", staffIds);
+    ((staff ?? []) as Array<{ id: string; full_name: string }>).forEach((s) => nameById.set(s.id, s.full_name));
+  }
+  return {
+    items: ordered.map((r) => ({
+      id: r.id,
+      title: taskTitle(r.description ?? ""),
+      who: (r.assigned_staff_id ? nameById.get(r.assigned_staff_id) : null) ?? (r.responsible_person?.trim() || null),
+      due: r.due,
+      overdue: r.due !== null && r.due < today,
+      dueToday: r.due === today,
+    })),
+    total: rows.length,
+    failed: false,
+  };
+}

@@ -5,10 +5,13 @@ export function DashboardHeader({
   greeting,
   dateLabel,
   centreName,
+  search,
 }: {
   greeting: string;
   dateLabel: string;
   centreName: string;
+  /** The search box (management Home). */
+  search?: React.ReactNode;
 }) {
   return (
     <header className="flex flex-wrap items-end justify-between gap-4">
@@ -23,7 +26,8 @@ export function DashboardHeader({
           </span>
         </p>
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+        {search}
         <QuickTaskButton />
         <QuickCreateMenu />
       </div>

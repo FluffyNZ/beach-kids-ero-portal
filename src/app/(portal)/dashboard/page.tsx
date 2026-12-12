@@ -1,120 +1,120 @@
 import { Suspense } from "react";
 import { getCurrentProfile } from "@/lib/data/profiles";
-import {
-  getHeaderInfo,
-  getTodayOverview,
-  getAttentionItems,
-  getComingUp,
-  getActivityEntries,
-  type AttentionItem,
-} from "@/lib/data/home-dashboard";
+import { getHeaderInfo, getTodayOverview, getComingUp } from "@/lib/data/home-dashboard";
+import { getHomeTasks, getJobs, getNeedsYou, jobsUnreadable, loadFeeWeek, needsYouUnreadable, type HomeTasks, type JobTile, type NeedsYou } from "@/lib/data/home-desk";
 import { DashboardHeader } from "@/components/home/dashboard-header";
-import { Metric, NeedsAttentionMetric, TodayPanel } from "@/components/home/today-panel";
+import { HomeSearch } from "@/components/home/home-search";
+import { JobsStrip, JobsStripLoading } from "@/components/home/jobs-strip";
 import { AttentionList } from "@/components/home/attention-list";
-import { RoomOverview } from "@/components/home/room-overview";
+import { TodayCard } from "@/components/home/today-card";
 import { ComingUp } from "@/components/home/coming-up";
-import { QuickActions } from "@/components/home/quick-actions";
-import { RecentActivity } from "@/components/home/recent-activity";
+import { TasksCard } from "@/components/home/tasks-card";
 import { NewEmailsCard } from "@/components/home/new-emails-card";
 import { Panel } from "@/components/ui/panel";
+import { mondayOfDateString } from "@/lib/utils";
 
 export const metadata = { title: "Home" };
 
 export const dynamic = "force-dynamic";
 
-// The Earlydesk Home screen — the operational "what's happening today and
-// what needs doing" view for Beach Kids. Everything shown comes from real
-// records; where a record doesn't exist yet (no roster this week, no
-// attendance sign-in) it says so rather than showing a misleading zero.
-// All dates are worked out in NZ time (see lib/data/home-dashboard.ts).
+// The Earlydesk Home screen for management — a working desk: where each
+// weekly job is up to, what needs a decision, what today looks like, what's
+// coming and the open tasks. Everything shown comes from real records and
+// Home only reads; where something couldn't be read it says so rather than
+// looking fine. All dates are worked out in NZ time. (Kaiako logins never
+// reach this page — the portal layout sends them to /my.)
 //
-// Speed: Today and Rooms today are sent as soon as they're ready. Needs
-// attention, Coming up and Recent activity load separately (each in its own
-// Suspense boundary) and appear when they arrive, so the rooms never wait
-// for them.
+// Speed: the header and Today are sent as soon as Today is ready. The jobs,
+// Needs you, Coming up and Tasks each load in their own Suspense boundary
+// and appear when they arrive. This week's fees are read once and shared by
+// the Fees job and Needs you.
 //
-// Layout: on phones it's a single column in priority order — Today, Needs
-// attention, Rooms, Coming up, Quick actions, Recent activity. On large
-// screens the main column holds attention / rooms / activity and the right
-// column stacks Coming up and Quick actions. (The ERO readiness overview
-// lives at the top of /checklist; the weekly booked-sessions roll lives at
-// /roster/attendance-roll.)
+// Layout: on phones it's one column — jobs, Needs you, Today, Coming up,
+// Tasks, email. On large screens the main column holds Needs you and
+// Coming up; the side column holds Today, Tasks and the unread email card.
 export default async function DashboardPage() {
   // Start everything at once; only the profile and today's overview are
   // waited for here.
+  const today = getHeaderInfo(null).today;
   const overviewP = getTodayOverview();
-  const attentionP = overviewP.then((o) => getAttentionItems(o));
-  // Rejections are handled where each promise is awaited (inside its own
-  // section); these stop an unawaited failure being reported twice.
-  attentionP.catch(() => {});
-  const comingUpP = (async () => getComingUp(getHeaderInfo(null).today))();
-  comingUpP.catch(() => {});
-  const activityP = getActivityEntries(6);
-  activityP.catch(() => {});
+  const feeWeekP = loadFeeWeek(mondayOfDateString(today));
+  // A section whose loading breaks says so in its own place; the rest of
+  // Home still shows. (Needs you then lists every area as not checked.)
+  const needsYouP = overviewP.then((o) => getNeedsYou(o, feeWeekP)).catch(() => needsYouUnreadable());
+  const jobsP = getJobs(today, feeWeekP).catch(() => jobsUnreadable(today));
+  const comingUpP = (async () => getComingUp(today))().catch(() => null);
+  const tasksP = getHomeTasks(5).catch((): HomeTasks => ({ items: [], total: 0, failed: true }));
   const [profile, overview] = await Promise.all([getCurrentProfile(), overviewP]);
   const header = getHeaderInfo(profile?.full_name);
 
   return (
     <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-6">
-      <DashboardHeader greeting={header.greeting} dateLabel={header.dateLabel} centreName="Beach Kids Waihi" />
+      <DashboardHeader greeting={header.greeting} dateLabel={header.dateLabel} centreName="Beach Kids Waihi" search={<HomeSearch />} />
 
-      <TodayPanel
-        overview={overview}
-        attentionMetric={
-          <Suspense fallback={<Metric label="Needs attention" value="…" note="Checking…" />}>
-            <AttentionMetricSection items={attentionP} />
-          </Suspense>
-        }
-      />
+      <Suspense fallback={<JobsStripLoading />}>
+        <JobsSection jobs={jobsP} />
+      </Suspense>
 
+      {/* Two columns on large screens. On phones both columns dissolve
+          (display: contents) and the cards are put in reading order:
+          Needs you, Today, Coming up, Tasks, email. */}
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-3">
-        <div className="lg:col-span-2 lg:row-start-1">
-          <Suspense fallback={<SectionLoading id="needs-attention" title="Needs attention" />}>
-            <AttentionSection items={attentionP} />
-          </Suspense>
+        <div className="contents lg:col-span-2 lg:flex lg:min-w-0 lg:flex-col lg:gap-6">
+          <div className="order-1 min-w-0 lg:order-none">
+            <Suspense fallback={<SectionLoading id="needs-you" title="Needs you" />}>
+              <NeedsYouSection data={needsYouP} />
+            </Suspense>
+          </div>
+          <div className="order-3 min-w-0 lg:order-none">
+            <Suspense fallback={<SectionLoading id="coming-up" title="Coming up" description="Next 14 days" />}>
+              <ComingUpSection data={comingUpP} today={header.today} />
+            </Suspense>
+          </div>
         </div>
-        <div className="lg:col-span-2 lg:row-start-2">
-          <RoomOverview
-            rooms={overview.rooms}
-            weekStart={overview.weekStart}
-            rosterEntered={overview.rosterEntered}
-            closedReason={overview.closedReason}
-          />
-        </div>
-        <div className="flex flex-col gap-6 lg:col-start-3 lg:row-span-3 lg:row-start-1">
+        <div className="contents lg:flex lg:min-w-0 lg:flex-col lg:gap-6">
+          <div className="order-2 min-w-0 lg:order-none">
+            <TodayCard overview={overview} />
+          </div>
+          <div className="order-4 min-w-0 lg:order-none">
+            <Suspense fallback={<SectionLoading id="home-tasks" title="Tasks" />}>
+              <TasksSection data={tasksP} />
+            </Suspense>
+          </div>
           {/* Only shown to logins with Business Inbox access. */}
-          <NewEmailsCard />
-          <Suspense fallback={<SectionLoading id="coming-up" title="Coming up" description="Next 14 days" />}>
-            <ComingUpSection data={comingUpP} today={header.today} />
-          </Suspense>
-          <QuickActions />
-        </div>
-        <div className="lg:col-span-2 lg:col-start-1 lg:row-start-3">
-          <Suspense fallback={<SectionLoading id="recent-activity" title="Recent activity" description="Latest changes to your ERO self-review." />}>
-            <ActivitySection entries={activityP} />
-          </Suspense>
+          <div className="order-5 min-w-0 empty:hidden lg:order-none">
+            <NewEmailsCard />
+          </div>
         </div>
       </div>
     </div>
   );
 }
 
-async function AttentionMetricSection({ items }: { items: Promise<AttentionItem[]> }) {
-  const list = await items;
-  return <NeedsAttentionMetric attentionCount={list.length} urgentCount={list.filter((a) => a.urgency === "high").length} />;
+async function JobsSection({ jobs }: { jobs: Promise<JobTile[]> }) {
+  return <JobsStrip jobs={await jobs} />;
 }
 
-async function AttentionSection({ items }: { items: Promise<AttentionItem[]> }) {
-  return <AttentionList items={await items} />;
+async function NeedsYouSection({ data }: { data: Promise<NeedsYou> }) {
+  const needs = await data;
+  return <AttentionList items={needs.items} clear={needs.clear} failed={needs.failed} />;
 }
 
-async function ComingUpSection({ data, today }: { data: ReturnType<typeof getComingUp>; today: string }) {
+async function ComingUpSection({ data, today }: { data: Promise<Awaited<ReturnType<typeof getComingUp>> | null>; today: string }) {
   const comingUp = await data;
+  if (!comingUp) {
+    return (
+      <Panel id="coming-up" title="Coming up" description="Next 14 days" action={{ label: "View calendar", href: "/calendar" }}>
+        <p role="alert" data-coming-up-failed className="border-t border-charcoal/10 bg-status-actionBg px-5 py-3 text-sm text-charcoal">
+          Coming up couldn&apos;t be loaded. Refresh the page to try again, or check the Calendar.
+        </p>
+      </Panel>
+    );
+  }
   return <ComingUp items={comingUp.items} centreEvents={comingUp.centreEvents} today={today} />;
 }
 
-async function ActivitySection({ entries }: { entries: ReturnType<typeof getActivityEntries> }) {
-  return <RecentActivity entries={await entries} />;
+async function TasksSection({ data }: { data: Promise<HomeTasks> }) {
+  return <TasksCard tasks={await data} />;
 }
 
 /** Same panel, while its contents load. */

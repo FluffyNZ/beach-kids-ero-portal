@@ -1,0 +1,333 @@
+# Earlydesk roadmap and recommendations
+
+Written 12 December 2026 for Ethan (Beach Kids Waihi). This is the reference for future sessions: read it first, update the **Status** and **Decisions** sections as things are agreed, and don't build a stage until Ethan has approved it. (Dates first written here as the 13th were a day out and have been corrected to the 12th.)
+
+Nothing in the app, the database or the live centre records was changed to produce this. No services were upgraded.
+
+**How to read the evidence.** "Live" means a read-only count from the BeachKidsERO database on 12 December 2026 (no names). "Code" means read in the project. "Research" means published pages, listed at the end. "My view" is judgement, and is marked.
+
+---
+
+## Status
+
+| Stage | What | State |
+|---|---|---|
+| 0 | Safety net: backups, storage room, permission wording, photo device policy | Recommended. Waiting on Ethan |
+| 1 | Home dashboard (management) | **1a built and delivered to the project folder 12 Dec 2026** (design `EARLYDESK_STAGE1_HOME_DESIGN.md`, approved by Ethan; steps `EARLYDESK_STAGE1_HOME_PLAN.md`). Tested on a test copy with made-up data. **Waiting on:** Ethan to commit and push; then a read-only check of the live Home; and Ethan to confirm the calls listed under "As built" in the design, in particular that staffing by time of day is checked across the whole centre |
+| 1F | Fees by booking: no weekly confirming, record exceptions only, one approval step (D9) | Agreed in principle. Not designed |
+| 2 | Finish staff logins: Health & Safety and Tasks for kaiako; leave balances | Paused by Ethan; logins themselves are live in the database |
+| 3 | Photo Library core: upload, library, tagging, storage overview | Not started |
+| 4 | Photos in child profiles, and "can this photo be used for…" checks | Not started |
+| 5 | Photos on Home; kaiako home additions | Not started |
+| 6 | One media library for email, marketing and learning stories; albums; second copy of files | Not started |
+| Later | Portfolios, whānau feed, planning, video | Not started |
+
+## Decisions
+
+| # | Decision | Who | State |
+|---|---|---|---|
+| D1 | Move Supabase to Pro (backups, storage room) | Ethan | **Done 12 Dec 2026**, by Ethan. Not yet confirmed from the Supabase side: check Database → Backups lists a backup |
+| D2 | Which Vercel plan is Earlydesk on? If Hobby, move to Pro | Ethan to check | Open |
+| D3 | Photos of children: centre devices only, or personal phones too? | Ethan | **Decided 12 Dec 2026: personal phones are allowed for now.** Build the library so this can be tightened later (for example, centre devices only) |
+| D4 | Confirm the wording of each permission against the enrolment form, and add the missing ones | Ethan | **Decided 12 Dec 2026: go ahead with the permissions as recorded; wording can be changed later if needed.** The missing purposes (sharing with other whānau, learning stories, Instagram) still need settling when Stage 4 is designed |
+| D5 | Where do invoices come from (Earlydesk or Discover)? | Ethan | Open since the product review. Decides whether money belongs on Home |
+| D6 | Is Earlydesk ever going to record who is actually in the building (a live roll)? | Ethan | Open. Decides whether Home can say "attendance" |
+| D7 | Where do leave balances come from? | Ethan | Open from the staff login work |
+| D8 | One Earlydesk per centre, or many centres in one? | Ethan | Open. Not needed until a second centre is real |
+| D9 | Stop confirming every child's hours each week; bill from bookings | Ethan | **Agreed in principle 12 Dec 2026.** Beach Kids charges booked hours whether or not the child attends. **Charging rule confirmed by Ethan:** no charge for any day the centre is closed (statutory holiday, staff training, emergency closure, Christmas break); on a short day only the hours the centre is open are charged. This is what Earlydesk's fee rules already do (code), so no rule changes. Not yet designed or built |
+
+---
+
+## 1. Where things stand (facts)
+
+- **One login, now three roles.** The database update for staff logins (0095 and 0096) is live. There is still one account, Ethan's (live). Kaiako pages exist at `/my`: today's children, the published roster, own leave.
+- **Home today** (code): a Today strip (children booked, staff rostered, rooms operating, needs attention), a Needs attention list, Rooms today, Coming up (14 days: events, birthdays, starts, leavers, leave, public holidays), an emails card, four quick actions and Recent activity.
+- **What Needs attention checks** (code): roster entered, room coverage, staff documents and qualifications, emergency drills, hazards, ERO checklist items, tasks, and leave requests (added this week). Thirteen checks; none looks at children's records, families, money or email.
+- **Photos today** (live): 45 of 48 enrolled children have a profile photo. There is no photo library. Photos live in separate stores for child profiles, staff, tasks, email pictures, marketing and learning stories, and three of those have their own way of saying which children are in a picture (code).
+- **Permissions** (live): eight purposes per child, five of them about images (Facebook, whānau newsletters, centre notices, programme planning, study or training). Every enrolled child shows Yes for all five. **None of the eight has its wording marked as confirmed.** The newsletter editor already blocks a photo of a child without newsletter permission (code).
+- **Storage** (live): 0.88 GB of files are stored, almost all staff documents (0.55 GB) and ERO evidence (0.31 GB). The Supabase organisation is on the Free plan (seen in Ethan's screenshot), which allows 1 GB (research). The database itself is small: 23 MB of 500 MB.
+- **Not in use** (live): enquiries (0 records), marketing (0 posts), daily hazard checks (none in 30 days), accident records (none in 30 days). The Business Inbox is connected.
+
+---
+
+## 2. Overall recommendations
+
+**1. Do the safety net before anything else (Stage 0).** This is not about photos.
+
+- The Free plan has **no automatic backups** of the database (research). Every child's record, the roster history, fees and ERO evidence index currently have no backup Earlydesk can restore from. Pro adds daily backups kept for 7 days.
+- File storage is **88% full**. A few more scanned staff documents and uploads will start failing, with or without a photo library.
+- Free projects are paused after a week without activity (research). Unlikely while it's used daily, but it shouldn't be possible for a centre's system.
+- If Vercel is on the Hobby plan: Vercel's terms restrict Hobby to personal, non-commercial use (research). Worth checking which plan it is.
+
+**2. Home first, as you asked, and I agree.** It needs no new services, no new tables for its first version, and it fixes the thing you see every day. See section 4.
+
+**3. Home has one job: tell the truth about today.** Its value is that "Nothing needs you" can be trusted. That means fewer cards than your list, not more, and a strict rule for what earns a place (section 4).
+
+**4. Build the Photo Library as the one place pictures live, not as a sixth store.** The email editor, marketing and learning stories should eventually pick from it and share one record of who is in each photo. Otherwise a permission withdrawn in one place won't be respected in another.
+
+**5. The permission check is the product.** Other systems store photos. What Earlydesk can do that they don't make easy is answer "can this photo be used for this purpose?" for every child in it, at the moment of use, and say why not. Design the library around that question from day one, even though publishing features come later.
+
+**6. Kaiako uploading depends on the staff login rollout.** Until staff are actually signing in, the library is a manager's upload tool. That's a fine way to start, but the tagging workload should not land on you alone. Plan Stage 2 before Stage 3 goes to the floor.
+
+**7. Don't design for a second centre yet, but don't block it.** Earlydesk has no concept of more than one centre anywhere (code). Adding a "centre" label to photos alone would be a half-measure that protects nothing. Keep photo files under a per-centre folder so they can be moved later, and treat D8 as its own piece of work.
+
+---
+
+## 3. Where I'd push back on the brief
+
+| Your suggestion | My view |
+|---|---|
+| **"Today's attendance" on Home** | Earlydesk knows who is *booked*, not who is here. Home should say "expected", as it does now. Showing attendance needs a sign-in roll (D6), which is a product decision, not a dashboard card. |
+| **Fourteen things on Home** | Too many to read at 8am. Four areas: Today, Needs you, This week, and (later) Money. Most of your list fits inside those as lines, not cards. |
+| **A personalised dashboard** | Don't build drag-and-drop or settings for Home. It's expensive, and most people never touch it. Personalise by role and by relevance instead: management and kaiako get different Homes, and things only appear when they matter. |
+| **Recent centre activity** | With one login it's a list of your own actions (10 entries in 30 days, live), currently mislabelled as ERO changes. Remove it now. Bring it back as "Since you were last here" once staff are signing in, when it becomes the most useful thing on the page. |
+| **Recently uploaded photos on Home** | Not a gallery: it slows the page and adds noise. One line that appears only when there's something to do ("14 photos need tagging"), plus the birthday shortcut. |
+| **Outstanding fees and financial overview** | Only exceptions, and only after D5. Today no invoice has gone out from Earlydesk, so a financial overview would show figures nobody acts on. |
+| **Upload directly from a phone** | Decide D3 first. Since 27 February 2026 Australian law has restricted centre staff to service-supplied devices for taking and storing images of children (research). I haven't found an equivalent New Zealand rule, and I'm not giving legal advice, but it shows where expectations are heading. Earlydesk can help either way: a photo taken *inside* Earlydesk's own camera screen needn't be kept on the phone at all (to be tested on real phones). |
+| **A simplified Google Photos** | The parts that matter for a centre are: fast upload, who's in it, find by child and date. Albums, favourites and collections are nice and can wait. Start without them. |
+| **Keep quality for printing** | Agreed, but don't keep phone originals. A copy 2,560 pixels on the long side prints sharply at A4 and is about a quarter of the size. Keeping originals multiplies storage by roughly four for no visible gain. |
+| **Future video** | Park it. One minute of phone video is the size of about a hundred photos. When it comes, give it a length limit and its own budget. |
+| **Filters by room and album inside a child's profile** | A timeline by month is enough to start. A child's photos are already a small set. |
+| **Selecting photos for a birthday email** | Good use case, with a catch you may not have considered: a group photo emailed to one family shows *other* families' children. That's a different permission from "newsletter". See section 5. |
+
+---
+
+## 4. Home dashboard
+
+*This is the direction only. The layout, wording and each item are for the next discussion, and nothing here is approved.*
+
+**Mock-ups (made-up data, nothing approved):** https://claude.ai/artifact/WES7utxKAmwojv8pTbUEnr shows two management layouts, A "Working desk" (this week's jobs first) and B "Day briefing" (today's rooms first), and the kaiako Home on a phone. It is private to Ethan's Claude account.
+
+**Chosen by Ethan, 12 Dec 2026: layout A, "Working desk".** He also wants upcoming things kept on Home, in particular birthdays for children and for staff, with the email draft for them one click away. Layout A now has a Coming up list for the next 14 days (this week, next week) carrying birthdays, first days, events and closures, with "Prepare birthday email" and "Continue email" beside the relevant lines. That reuses what Home's current Coming up and the email reminders already do (code). Photos join this list once the Photo Library exists (pick photos for a birthday email). Ethan accepted the proposed contents of Needs you without changes. The written design is in `EARLYDESK_STAGE1_HOME_DESIGN.md`.
+
+### What Ethan uses Earlydesk for today (his words, 12 Dec 2026)
+
+"For fees, roster and checking what's due or needed, tasks." He is still building it out and adding information, and staff aren't in it yet. So for now Home is a working desk for a weekly routine more than a morning briefing. That adds a fifth element to the sketch below, which I'd make the centre of the page: **This week's jobs**, showing where each weekly job is up to with one button to carry on (fees for the week, next week's roster, leave requests waiting), and his open tasks listed on Home itself.
+
+### What I meant by "an audit list"
+
+Home's list is built from thirteen checks. Nine are compliance or paperwork (documents expiring, drills due, hazards, ERO items, tasks) and the other four are about staffing (roster, cover, leave). On the live site it showed one item ("Emergency drill due") and "Nothing urgent", on a morning when other pages held seven accident records waiting on a parent signature, $436.02 of fees with no family account, a child starting in a fortnight with no bill payer, and two email drafts. Home was accurate about the audit and silent about the day.
+
+### The rule for what goes on Home
+
+1. **Always visible:** what is true about today. Who is expected in each room, who is working, where the gaps are.
+2. **Visible only when it needs you:** a decision or a fix, with one button that takes you to the place to do it. If nothing needs you, Home says so in one line.
+3. **Visible when it's coming:** the next seven days, most important first.
+4. **Everything else stays on its own page.** No statistics for their own sake.
+
+### Management Home, as a sketch
+
+```
+Mōrena, Ethan                                   [ Search children, whānau, staff ]
+Monday 14 December
+
+TODAY
+  Tainui      9 expected   2 staff   fine all day        1 allergy   Mia's first day
+  Pukewa     18 expected   2 staff   1 short 2.30–3pm    3 allergies
+  Ohinemuri  16 expected   2 staff   fine all day        Ari turns 4 today
+  Away: Sam (covered by Rewi) · Pia (no cover yet)
+  Opens 8am, closes 4pm · Daily checks: Tainui done, Pukewa and Ohinemuri not yet
+
+NEEDS YOU (3)
+  Pukewa is one staff member short from 2.30 to 3pm today        [Arrange cover]
+  2 leave requests are waiting for a decision                    [Review]
+  Xaviier starts 28 Dec with no bill payer and allergies unconfirmed  [Open profile]
+  Everything else is up to date: documents, drills, hazards, tasks.
+
+THIS WEEK                                       UNREAD EMAIL (2)
+  Tue  Roster for next week not approved yet      ...
+  Wed  Aroha turns 3: 20 Hours ECE can start
+  Thu  Staff hui 3.30pm
+  Fri  Centre closes 3.30pm
+```
+
+### What I'd add that isn't on your list
+
+- **Search at the top of Home**, for a child, a parent's name, a phone number or a staff member. It was the gap that stood out most in the product review, and Home is where the phone gets answered.
+- **Age milestones.** Turning 2 changes which ratio a child counts in; turning 3 can start 20 Hours ECE; turning 5 usually means leaving. Four enrolled children reach one of these in the next 90 days (live). Nobody should have to remember that.
+- **The tight moment, not just the total.** The roster already works out staffing at 8am, 8.30am, 2.30pm and 3pm (code). Home should say *when* a room is short, because that's what you act on.
+- **"Since you were last here"**, once staff sign in: an accident recorded, a check signed off, a leave request, photos uploaded. This replaces Recent activity.
+- **A reason to say nothing is wrong.** A short "everything else is up to date" line that names what was checked. It's what makes an empty list believable.
+- **An end-of-day view** (later): the same page after 3pm shifts to what's unfinished today: checks not signed, accident forms not signed by a parent, tomorrow's gaps.
+- **A morning email** (later): the same Today and Needs you, sent at 7am. My view: this would do more to make Earlydesk the first thing you look at than any dashboard design.
+
+### What I'd remove or move
+
+- Recent activity (as above).
+- The "Rooms operating" figure: it is almost always 3 of 3.
+- Quick actions down to the two or three you actually use, or dropped in favour of search.
+- Upcoming visits: there is no visit date on an enquiry and no enquiries have been recorded (live). Add it when enquiries are in use.
+- Room transitions: Earlydesk only stores a child's current room (code). A planned move needs a small new record. Worth doing, but it's a feature of its own, not a Home card.
+
+### Kaiako Home
+
+It already exists as "My day": their shift, today's children by room with allergy, restriction, diet and sunblock flags. I'd grow it in this order, as each piece becomes available to kaiako: today's daily check for their room, tasks assigned to them, birthdays in their room, and a camera button once the library exists. They should never see money, family accounts or other people's leave, and they don't.
+
+### Things to fix while we're there
+
+- Home only knows three rooms by name: "Tainui", "Ohinemuri" and "Pukewa" are written into the code. The rebuild should read rooms from the database.
+- Home loads in stages so the page appears quickly (code). Keep that, and load anything about photos last.
+
+---
+
+## 5. Photo Library
+
+*Direction only. To be designed in detail at Stage 3.*
+
+### The shape
+
+- **One photo, stored once**, with a list of the children in it. A child's profile shows the photos they're tagged in; removing a tag never deletes the photo.
+- **Three sizes made on the device before upload**: a small one for grids, a screen-sized one, and the 2,560-pixel copy. Quick-task photos are already resized on the device this way, with a small copy for lists (code). It needs no extra service, and it removes the camera's location data as a side effect.
+- **Private storage, short-lived links.** Nothing in the library is ever public. A photo only leaves it through a deliberate "use for…" step.
+- **Duplicates caught by fingerprint** at upload, so the same photo sent twice is stored once.
+- **Deleting moves to Recently deleted for 30 days.** This matters more than usual: a deleted file can't be recovered from Supabase's backups (section 6).
+
+### Navigation, to start
+
+Photos (all, newest first, grouped by day) · Needs tagging · By child · By room. Later: Albums, Favourites. Recently deleted lives under a menu, not in the main row.
+
+### Uploading
+
+Choose or take photos → pick the room and date once for the batch (date read from the photo when available) → upload runs in the background with progress and retry → "Tag now" or "Later". Tagging later is the default, because a kaiako with children around them has thirty seconds, not five minutes.
+
+### Tagging
+
+- Children shown as faces and names, the batch's room first, search for anyone else.
+- Tag several photos at once.
+- Each photo ends in one of three states, and this is the important part:
+  - **Tagged, and that's everyone** (someone has confirmed it).
+  - **No children can be identified** (a painting, hands, backs of heads).
+  - **Not finished.** A photo in this state can be viewed in the library but can't be used for anything outside it.
+
+### "Can this photo be used for…?"
+
+One check, used everywhere a photo leaves the library:
+
+- Every tagged child must have a current Yes for that purpose. "Not recorded" counts as No, as it does today.
+- Not finished tagging: blocked.
+- The answer names who is stopping it ("Mia: no permission for Facebook"), so a kaiako can choose a different photo or crop.
+- Checked **at the moment of use**, not when tagging, so a withdrawal takes effect immediately.
+- Each use is recorded against the photo ("in the 3 March newsletter"). When a permission is withdrawn, Earlydesk can then list where that child's photos have already been used, so anything still public can be taken down. Emails already sent can't be recalled, and the page should say so.
+
+### What needs settling first (D4)
+
+- The wording of all eight permissions is unconfirmed. Before Earlydesk enforces them on photos, each should be checked against the enrolment form.
+- Every enrolled child currently shows Yes for all five image purposes. That may well be right, but a 100% Yes is worth a spot check against a few paper forms.
+- Purposes that don't exist yet: learning stories and portfolios; Instagram (or confirm that "Facebook" covers it on the form); **sharing with other whānau** (the group photo in a birthday email or a future newsfeed); internal display on the wall.
+- People who aren't enrolled children: staff, siblings, visitors. A simple "includes other people" flag is enough to start.
+- Children who leave: how long their photos are kept, and what happens to group photos they're in. This is a policy for Beach Kids to set; Earlydesk should then apply it.
+
+### In a child's profile
+
+A Photos tab: timeline by month, full-screen view, and a "Use for…" action that runs the check above. A strip of the latest few on the overview. The birthday case then works as: open the profile → Photos → pick → "Use in birthday email" → the email editor opens with them placed, having checked every child in each one.
+
+### Who can do what (my proposal)
+
+Kaiako: upload, tag, view all rooms (matching what they can already see). Delete only their own uploads, and only for a short time. No bulk download. Management: everything, including Recently deleted and storage. Every download and "use for" is logged.
+
+---
+
+## 6. Storage and infrastructure
+
+### Recommended approach
+
+- Stay on Supabase for files: private bucket, the three sizes made in the browser, short-lived links fetched in batches for a grid.
+- **Don't use Supabase's image resizing service.** It's charged per source image (research) and the browser can do the job for free.
+- **Don't use Vercel's image optimiser for library photos** either; serve the stored sizes directly.
+- Upgrade to Supabase Pro (D1) before the library holds anything you'd miss.
+- **Second copy of the files.** Supabase's database backups do not include stored files, and a deleted file can't be restored from them (research). So: Recently deleted in the app (Stage 3), and a scheduled copy of new files to a second storage provider (Stage 6, a few dollars a month at these sizes).
+- A **Storage** panel in Settings: used, remaining, by area (photos, staff documents, evidence), and how fast it's growing.
+
+### How much storage
+
+Assumptions: the centre is open 240 days a year (48 weeks). Each photo stores about **1.1 MB** in total: 0.9 MB for the 2,560-pixel copy, 0.18 MB for the screen size, 0.02 MB for the grid size. Real photos vary; busy outdoor scenes are larger.
+
+| Photos a day | After 1 year | After 3 years | After 5 years |
+|---|---|---|---|
+| 20 | 4,800 photos · 5 GB | 14,400 · 16 GB | 24,000 · 26 GB |
+| 50 | 12,000 · 13 GB | 36,000 · 39 GB | 60,000 · 65 GB |
+| 100 | 24,000 · 26 GB | 72,000 · 77 GB | 120,000 · 129 GB |
+
+If phone originals were kept as well (about 4.2 MB a photo), every figure is roughly four times larger: 100 a day reaches about 490 GB in five years.
+
+### What it costs
+
+Prices in US dollars, from Supabase's pricing page in December 2026; they can change.
+
+- **Supabase Pro: $25 a month.** Includes 100 GB of files, 250 GB of downloads a month, daily database backups for 7 days, and no pausing.
+- Files beyond 100 GB: about $0.021 per GB per month.
+- Every row in the table above fits inside $25 a month except 100 a day at five years, which comes to about **$25.63**.
+- Keeping originals instead: 100 a day at five years is about $33 a month.
+- Downloads: browsing grids uses small files. My estimate is a few GB a month for a whole team, far inside the 250 GB allowance.
+- **Vercel:** if it's on Hobby, Pro is $20 a month.
+- Second copy of files: a few dollars a month at most at these sizes.
+
+So the realistic running cost with the library is about **US$25 to $50 a month in total**, and the number of photos barely moves it. Video would.
+
+---
+
+## 7. Things that may have been overlooked
+
+1. **There is no database backup today** (section 2). This is the most important line in this document.
+2. **Three separate records of "who is in this picture"** already exist (email editor, marketing, learning stories). The library should replace them over time, not become a fourth.
+3. **Group photos sent to one family** need their own permission.
+4. **Withdrawing permission** needs a trail of where photos were used.
+5. **Leavers' photos** need a retention rule.
+6. **Location data in phone photos** should never be stored. The resize step removes it; this should be tested, not assumed.
+7. **Search** is still missing everywhere.
+8. **Age milestones** affect ratios and funding and aren't surfaced.
+9. **Planned room moves** have nowhere to be recorded.
+10. **The tagging workload.** At 50 photos a day, untagged photos pile up within a week unless tagging is quick and shared. The "Needs tagging" count on Home is there to keep it honest.
+11. **Enquiries, marketing and daily checks aren't being used.** Home shouldn't give space to features nobody is using yet; it should earn its space from what happens daily.
+
+---
+
+## 8. Order of development
+
+Each stage is discussed and approved before it's built. Each is tested with made-up children and staff before anything reaches the live centre.
+
+**Stage 0. Safety net.** *Decisions and settings, no building.* D1 Supabase Pro. D2 check the Vercel plan. D3 photo device policy. D4 permission wording. None of these stops Home being designed.
+
+**Stage 1. Home, management.** Uses information Earlydesk already holds; no database change expected for the first version.
+- 1a. Today by room with the tight moment and who's away; Needs you rebuilt to look across children, families, email and health and safety as well as compliance; This week with milestones; search; remove Recent activity; rooms read from the database.
+- 1b. "Since you were last here" and the end-of-day view, once staff are signing in.
+- Later, if wanted: the morning email.
+
+**Stage 1F. Fees by booking (D9).** A change to the weekly fees routine, not to Home, but Home's "This week's jobs" depends on it. Bookings are the bill by default (closures, start dates and booking changes already feed in); only exceptions are recorded; one "approve this week" step before anything is invoiced. Must not change any invoice already issued. Caution recorded with Ethan: this is separate from the attendance record the Ministry expects, and bookings have to be kept right.
+
+**Stage 2. Finish staff logins.** Health & Safety and Tasks for kaiako, leave balances (D7), and the first real kaiako logins in use. Paused by Ethan; it needs to be in use before Stage 3 reaches the floor.
+
+**Stage 3. Photo Library core.** Private storage, upload with the three sizes, the library grid, tagging with the three states, Needs tagging, Recently deleted, and the Storage panel in Settings. Needs D1 and D3.
+
+**Stage 4. Photos in child profiles, and the permission check.** The Photos tab, "Use for…", the birthday email path through the existing email editor, and the record of where a photo was used. Needs D4.
+
+**Stage 5. Photos on Home, and the kaiako Home additions.** The one-line "needs tagging", the birthday shortcut, the camera button on My day.
+
+**Stage 6. One library for everything.** The email editor, marketing and learning stories pick from the library; albums and favourites; the scheduled second copy of files; the leavers' retention rule applied.
+
+**Later, in the order I'd take them:** end-of-year and leaving portfolios (a child's photos gathered into something to hand over) → planning and curriculum → whānau newsfeed (parent logins: the biggest step, and a new privacy surface) → video. Learning Stories stay hidden until there is a way for whānau to see them.
+
+**Running alongside, each a decision rather than a build:** D5 invoices, D6 a live roll, D8 more than one centre.
+
+---
+
+## 9. What was checked, and what wasn't
+
+- Home, the photo stores, the permission check and the roster calculations were read in the code on 12 December 2026.
+- Live figures are read-only counts from that day.
+- Plan limits and prices were read from the published pages below, not from the Beach Kids billing pages. I could not see which Vercel plan is in use.
+- I did not find a New Zealand rule on personal devices and photos of children. That is not the same as there being none. Beach Kids' own policy and the Ministry's current licensing criteria should be checked before D3 is decided.
+- The storage figures are estimates built on the stated assumptions. They should be replaced with real averages after the first month of use.
+- Nothing here is legal advice.
+
+### Sources
+
+- Supabase pricing: https://supabase.com/pricing
+- Supabase billing and plan quotas: https://supabase.com/docs/guides/platform/billing-on-supabase
+- Supabase backups (files are not included): https://supabase.com/docs/guides/platform/backups
+- Vercel Hobby plan and fair use: https://vercel.com/docs/plans/hobby and https://vercel.com/docs/limits/fair-use-guidelines
+- Vercel pricing: https://vercel.com/pricing
+- ACECQA, safe use of devices in education and care services (Australia): https://www.acecqa.gov.au/national-model-code-images-ecec
+- NZ Privacy Commissioner, photography and filming of children and young people: https://www.privacy.org.nz/resources-and-learning/a-z-topics/children-and-young-people-photography-and-filming-guidance/
+- Storypark on group stories and permissions: https://www.storypark.com/cybersafety
+- Earlier documents in this folder: `EARLYDESK_PRODUCT_REVIEW.md`, `EARLYDESK_OVERNIGHT_AUDIT.md`
