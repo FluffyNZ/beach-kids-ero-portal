@@ -18,6 +18,7 @@ Nothing in the app, the database or the live centre records was changed to produ
 | 1b | Home follow-up: staffing judged across the whole centre with floats, worded "on bookings"; over-two ratios corrected to the Schedule 2 table (one rule in `src/lib/ratios.ts` for Room Ratios, Coverage and Home); search for existing contacts when adding a contact to a child | **Delivered to the project folder 12 Dec 2026.** Regulation 44A first left off, then **turned on** the same evening: Beach Kids holds a mixed-age licence and children are together in one room at the start and end of the day (Ethan, 12 Dec). The switch is `CENTRE_RATIOS` in `src/lib/ratios.ts`. Home also names each short day's time and numbers. Waiting on: commit and push, then a read-only live check |
 | AI | AI "Organise" for tasks; Stock and Resources sections; fill in a product from a link, screenshot or pasted page text (Gilmours first) | Proposed 12 Dec 2026 (`EARLYDESK_AI_TASKS_STOCK_PROPOSAL.md`). **Stage A (Tasks Organise + shared AI connection) built and delivered 12 Dec 2026**; waiting on Ethan to run database update 0097 and push. Stages B (Stock & Resources) and C (product from link/screenshot/text) not started; each needs approval |
 | INV | Weekly invoicing: tick families on Fees to create drafts together; Invoices tabs (Drafts, Approved, Scheduled, Sent, Failed) with counts and tick boxes; approve, Approve & schedule, Send now, reschedule/cancel, return to draft, retry; test send of the exact email + PDF; PDF attached to every invoice email; scheduled sends work with nobody logged in | **Built and tested on the test copy 12 Dec 2026** (fictional families, fake email service). Needs Ethan to run `0098_invoice_workflow.sql`, then store CRON_SECRET in Supabase Vault and run `0099_invoice_send_scheduler.sql`, then push. Not yet checked live |
+| START | Clean financial start in Earlydesk from Mon 23 Nov 2026: $0 opening balances, recreate the weeks of 23 Nov and 30 Nov from the week of 7 Dec's fee arrangements, then manual Xero payment matching | **Step 1 (read-only preview) built 13 Dec 2026**: Fees → Starting balances (`/finances/transition`). It changes nothing. Waiting on Ethan to push, review the preview with the real figures and answer the decisions below. The apply step (with backup and rollback) is designed but **not built** — see "Starting balances" at the end |
 | 2 | Finish staff logins: Health & Safety and Tasks for kaiako; leave balances | Paused by Ethan; logins themselves are live in the database |
 | 3 | Photo Library core: upload, library, tagging, storage overview | Not started |
 | 4 | Photos in child profiles, and "can this photo be used for…" checks | Not started |
@@ -351,3 +352,50 @@ How it works now:
 Files: `src/lib/invoices/` (workflow rules, PDF, delivery), `src/lib/actions/invoice-workflow.ts`, `src/lib/cron/send-scheduled-invoices.ts`, `src/lib/nz-time.ts`, `src/components/finances/invoice-workflow-ui.tsx`; migrations 0098 and 0099.
 
 Possible next steps (not started): show the scheduler's last run in Settings; a reminder when a week's drafts haven't been approved by a set time; send statements on a schedule the same way.
+
+## Starting balances: a clean financial start from 23 November 2026
+
+Asked for by Ethan, 13 Dec 2026. Earlydesk becomes the childcare management system; its first financial day is **Monday 23 November 2026**. This is an Earlydesk change only: nothing in Xero is changed.
+
+### What the live database held on 13 Dec 2026 (read-only check)
+
+- Invoices: 3 void (week of 5 Oct) and 1 draft (week of 7 Dec). **No invoice has ever been sent**, so no family owes anything in Earlydesk today and there is nothing historical to remove.
+- Payments: none approved, none matched, no family credits. 189 incoming bank lines from Xero are loaded (11 Sep to 9 Dec), all waiting; 2 marked "not fees".
+- Fee arrangements were recorded 10 to 12 Dec, almost all taking effect from 7 Dec. That is why the two earlier weeks are charged from the week of 7 Dec's arrangements and not from what was on file for those weeks.
+- The week of 7 Dec has confirmed hours for every child; for 4 children they differ from the booking.
+- One closure in the period: Friday 4 Dec, closed from 12pm (Children's Christmas Party).
+
+### Step 1: the preview (built, read-only)
+
+`/finances/transition` (Fees → Starting balances), management logins only. Worked out live each time it's opened, by the same fee calculation as Fees and invoices. For each family and the whole centre: owing now, historical amounts to remove, opening balance ($0), the charge for each of the two weeks, payments and credits already recorded, the proposed balance, and the week of 7 Dec (not yet owed). "Needs your attention" lists every exception. There is no button on the page and no code path from it that writes.
+
+Rule used: each child's charge for a recreated week = the week of 7 Dec's fee arrangement and booking, on booked hours, in that week's own circumstances (start date, closures, age). Where the booking or a dated fee arrangement on file for that week was different, the page shows what that would have come to, so Ethan can choose.
+
+Files: `src/lib/finance-transition.ts` (rules), `src/lib/data/finance-transition.ts` (read-only loader), `src/app/(portal)/finances/transition/page.tsx`.
+
+### Decisions needed from Ethan before anything is applied
+
+1. Friday 4 Dec closed from 12pm: charge the afternoon or not? (The preview doesn't charge it for hourly fees, the same as Fees does for closures; fixed weekly fees are unchanged.)
+2. Children whose booking changed from 7 Dec: use the 7 Dec booking (as asked) or the booking they had then?
+3. Children with a fee arrangement dated 30 Nov as well as 7 Dec: which applies to the week of 30 Nov?
+4. Children whose 7 Dec confirmed hours differ from their booking: the preview uses booked hours. Right?
+5. A child who started part-way through a week on a fixed weekly fee: full fee or part?
+6. Fees still marked "estimate" (20 Hours ECE not confirmed): confirm them first, or invoice the estimate?
+7. Dates on the historical invoices: issue date and due date (suggested: issued the day they're created, due 7 days later, so nothing shows as overdue before payments are matched).
+
+### Step 2: applying it (designed, not built; only after Ethan approves the preview)
+
+- **Backup first.** A new table holds one "run": who, when, the full preview as approved, and a copy of every invoice, line and payment row it is about to touch. Separately, confirm a Supabase backup exists for that day (Database → Backups).
+- **Set aside history.** Any unpaid invoice from a week before 23 Nov is voided (kept in the list, no longer owed), never deleted. One with payments matched to it is left alone and listed for Ethan. Credits and advance payments are never changed automatically.
+- **Create the two weeks.** One invoice per family per week with the amounts from the approved preview, marked as issued **without emailing** (a note says so). The database's one-invoice-per-family-per-week rule prevents duplicates; a family already invoiced for a week is skipped. Estimates and fees needing checking are not created until confirmed.
+- **Apply only what was approved.** The apply step recalculates and refuses to run if any figure differs from the approved preview.
+- **Rollback.** "Undo this run" voids the invoices the run created (refused if a payment has since been matched to one, until that match is reversed) and restores the voided historical invoices from the copy. Nothing is ever hard-deleted.
+- **No emails.** Nothing in this step sends an invoice or statement. Statement sending stays manual.
+
+### Step 3: Xero payments from 23 Nov (after step 2)
+
+Manual only, in Fees → Match payments: Ethan approves each match; nothing is matched or approved automatically. Earlydesk's own record of each bank line (its Xero id and a fingerprint) stops a payment being approved twice. Proposed: lines dated before 23 Nov are left out of the matching list. Load newer lines from Xero first (the last load covers up to 9 Dec).
+
+### Step 4: the week of 7 Dec
+
+Already supported: Fees → tick families → Create drafts → review → Send test → Approve & schedule. The preview shows which families already have a draft for that week so nothing is duplicated. Scheduled sending needs migration 0099 (not run yet as of 13 Dec).

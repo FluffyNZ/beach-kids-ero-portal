@@ -22,6 +22,7 @@ export const FEES_SECTIONS = [
   { label: "Invoices", href: "/finances/invoices" },
   { label: "Statements", href: "/finances/statements" },
   { label: "Match payments", href: "/finances/payments" },
+  { label: "Starting balances", href: "/finances/transition" },
 ] as const;
 
 export const FEES_PATHS = FEES_SECTIONS.map((s) => s.href);
