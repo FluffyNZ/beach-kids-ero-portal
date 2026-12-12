@@ -40,12 +40,34 @@ export function readToolInput(reply: unknown, toolName: string): unknown | null 
   return block && block.input && typeof block.input === "object" ? block.input : null;
 }
 
+/** The key as stored in Vercel, without stray spaces, line breaks or quote
+ * marks that can come along when it's pasted. null when there isn't one. */
+export function cleanKey(raw: string | undefined | null): string | null {
+  const key = (raw ?? "").trim().replace(/^["']+|["']+$/g, "").trim();
+  return key || null;
+}
+
+/** Anthropic's own short reason, if it gave one — never anything that looks like a key. */
+function anthropicReason(body: string): string {
+  let message = "";
+  try {
+    message = String(JSON.parse(body)?.error?.message ?? "");
+  } catch {
+    message = "";
+  }
+  message = message.replace(/sk-ant-[A-Za-z0-9_-]+/g, "[key]").replace(/\s+/g, " ").trim();
+  return message ? ` Anthropic said: “${message.slice(0, 160)}${message.length > 160 ? "…" : ""}”` : "";
+}
+
 /** What to tell staff when Anthropic says no. */
 export function aiErrorMessage(status: number, body: string): string {
-  if (status === 401 || status === 403) return "The AI key was refused. Check ANTHROPIC_API_KEY in Vercel.";
   if (/credit balance/i.test(body)) return "The Anthropic account is out of credit. Add credit in Anthropic's console, then try again.";
+  if (status === 401)
+    return `The AI key isn't valid. In Anthropic's console, check the key is still active (or create a new one), put it in ANTHROPIC_API_KEY in Vercel, then redeploy.${anthropicReason(body)}`;
+  if (status === 403) return `The AI key is not allowed to do this. Check the key's workspace and limits in Anthropic's console.${anthropicReason(body)}`;
+  if (status === 404) return `The AI model isn't available to this Anthropic account.${anthropicReason(body)}`;
   if (status === 429 || status === 529 || status === 503) return "AI help is busy right now. Try again in a minute.";
-  return `AI help couldn't be reached (error ${status}). Try again in a moment.`;
+  return `AI help couldn't be reached (error ${status}). Try again in a moment.${anthropicReason(body)}`;
 }
 
 export async function askClaudeWithTool(args: {
@@ -58,7 +80,7 @@ export async function askClaudeWithTool(args: {
   maxTokens?: number;
   timeoutMs?: number;
 }): Promise<AiResult> {
-  const key = process.env.ANTHROPIC_API_KEY;
+  const key = cleanKey(process.env.ANTHROPIC_API_KEY);
   if (!key) {
     return { ok: false, notConfigured: true, error: `${args.feature} isn't switched on: there's no ANTHROPIC_API_KEY in the app's settings. You can still do this by hand.` };
   }
