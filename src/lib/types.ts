@@ -624,7 +624,10 @@ export type ChildWeeklyFee = {
   // WINZ/parent split — a special weekly override replaces this entirely.
   fee_total: number;
   is_special_override: boolean;
+  // WINZ applied to this fee (never more than the fee).
   winz_payment: number;
+  /** The weekly WINZ subsidy on the child's record; more than winz_payment when it exceeds the fee. */
+  winz_on_file?: number;
   // fee_total minus winz_payment, floored at 0.
   parent_pays: number;
   // true when `hours` came from the child's enrolled schedule (their usual
@@ -645,6 +648,8 @@ export type ChildWeeklyFee = {
 
 export type WeeklyFeesSummary = {
   weekStartDate: string;
+  /** Set when this week is billed as an identical copy of another week (the Earlydesk start). */
+  copiedFrom?: string | null;
   hasAnyHoursEntered: boolean;
   /** The week's closed and reduced-hours days, which estimates leave out.
    * `complete` is false when the Calendar's closures couldn't be read

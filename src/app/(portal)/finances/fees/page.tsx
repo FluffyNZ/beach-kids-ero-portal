@@ -32,6 +32,18 @@ export default async function FeesPage({ searchParams }: { searchParams: { week?
     <FinancePage title="Fees" description="Review each family account's fees for a billing week before invoicing.">
       <FinanceWeekPicker weekStart={weekStart} thisWeek={thisWeek} basePath="/finances/fees" />
 
+      {data.copiedFrom && (
+        <div role="note" className="rounded-xl border border-lilac-200 bg-lilac-50 px-4 py-3 text-sm text-charcoal" data-fees-copied-week>
+          <p className="font-medium">One-off for the move to Earlydesk: this week is billed as an identical copy of the week of {fmtWeek(data.copiedFrom)}.</p>
+          <p className="mt-0.5">
+            Bookings, 20 Hours ECE, rates, WINZ, discounts and totals are that week&apos;s; only the billing dates differ. No attendance, fee arrangement or 20 Hours ECE record for this week has been changed.{" "}
+            <Link href="/finances/transition" className="font-medium text-lilac-700 underline-offset-4 hover:underline">
+              Compare the three weeks
+            </Link>
+          </p>
+        </div>
+      )}
+
       {data.rows.some((r) => r.children.some((c) => c.fee_status === "needs_checking")) && (
         <div role="note" className="rounded-xl border border-status-attention/40 bg-status-attentionBg px-4 py-3 text-sm text-charcoal" data-fees-on-hold>
           <p className="font-medium">
@@ -100,18 +112,20 @@ export default async function FeesPage({ searchParams }: { searchParams: { week?
           {
             label: "WINZ subsidies",
             value: formatCurrency(data.totals.winz),
-            scope: "Deducted from family fees this week",
+            scope: "Applied to family fees this week (never more than the fee)",
+            detail: data.winzUnused > 0 ? `${formatCurrency(data.winzUnused)} more is on file than the fees it covers — check those children` : undefined,
+            emphasis: data.winzUnused > 0 ? "attention" : undefined,
           },
           {
             label: "Total fees",
             value: formatCurrency(data.totals.feeTotal),
-            scope: "Before WINZ is deducted; 20 Hours ECE hours aren't charged",
+            scope: "Families pay + WINZ subsidies; 20 Hours ECE hours aren't charged",
             detail: data.hoursConfirmed ? undefined : "Estimate",
           },
         ]}
       />
 
-      <FeeReviewTable rows={data.rows} weekStart={weekStart} initialFilter={initialFilter} />
+      <FeeReviewTable rows={data.rows} weekStart={weekStart} initialFilter={initialFilter} historical={Boolean(data.copiedFrom)} />
 
       <p className="text-xs text-charcoal/70">
         Fees use the rates, 20 Hours ECE caps and sibling discount in{" "}

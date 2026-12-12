@@ -18,7 +18,7 @@ Nothing in the app, the database or the live centre records was changed to produ
 | 1b | Home follow-up: staffing judged across the whole centre with floats, worded "on bookings"; over-two ratios corrected to the Schedule 2 table (one rule in `src/lib/ratios.ts` for Room Ratios, Coverage and Home); search for existing contacts when adding a contact to a child | **Delivered to the project folder 12 Dec 2026.** Regulation 44A first left off, then **turned on** the same evening: Beach Kids holds a mixed-age licence and children are together in one room at the start and end of the day (Ethan, 12 Dec). The switch is `CENTRE_RATIOS` in `src/lib/ratios.ts`. Home also names each short day's time and numbers. Waiting on: commit and push, then a read-only live check |
 | AI | AI "Organise" for tasks; Stock and Resources sections; fill in a product from a link, screenshot or pasted page text (Gilmours first) | Proposed 12 Dec 2026 (`EARLYDESK_AI_TASKS_STOCK_PROPOSAL.md`). **Stage A (Tasks Organise + shared AI connection) built and delivered 12 Dec 2026**; waiting on Ethan to run database update 0097 and push. Stages B (Stock & Resources) and C (product from link/screenshot/text) not started; each needs approval |
 | INV | Weekly invoicing: tick families on Fees to create drafts together; Invoices tabs (Drafts, Approved, Scheduled, Sent, Failed) with counts and tick boxes; approve, Approve & schedule, Send now, reschedule/cancel, return to draft, retry; test send of the exact email + PDF; PDF attached to every invoice email; scheduled sends work with nobody logged in | **Built and tested on the test copy 12 Dec 2026** (fictional families, fake email service). Needs Ethan to run `0098_invoice_workflow.sql`, then store CRON_SECRET in Supabase Vault and run `0099_invoice_send_scheduler.sql`, then push. Not yet checked live |
-| START | Clean financial start in Earlydesk from Mon 23 Nov 2026: $0 opening balances, recreate the weeks of 23 Nov and 30 Nov from the week of 7 Dec's fee arrangements, then manual Xero payment matching | **Preview and apply/undo built 13 Dec 2026** (Fees → Starting balances, `/finances/transition`). Ethan's seven decisions are recorded below. Tested on the test copy only. **Nothing has been applied live.** Waiting on Ethan to: push, run `0100_finance_transition_runs.sql`, confirm the fees still marked as estimates, review the real figures, then press Create himself |
+| START | Clean financial start in Earlydesk from Mon 23 Nov 2026: $0 opening balances; the weeks of 23 Nov and 30 Nov billed as **identical copies** of the week of 7 Dec; then manual Xero payment matching | **Built 13 Dec 2026** (Fees → Starting balances, `/finances/transition`, and the Fees page for those two weeks). Tested on the test copy only. **Nothing has been applied live.** Waiting on Ethan to: push, run `0100_finance_transition_runs.sql`, review the three-week comparison, decide the enrolment difference, confirm the fees still marked as estimates, then press Create himself |
 | 2 | Finish staff logins: Health & Safety and Tasks for kaiako; leave balances | Paused by Ethan; logins themselves are live in the database |
 | 3 | Photo Library core: upload, library, tagging, storage overview | Not started |
 | 4 | Photos in child profiles, and "can this photo be used for…" checks | Not started |
@@ -369,21 +369,29 @@ Asked for by Ethan, 13 Dec 2026. Earlydesk becomes the childcare management syst
 
 `/finances/transition` (Fees → Starting balances), management logins only. Worked out live each time it's opened, by the same fee calculation as Fees and invoices. For each family and the whole centre: owing now, historical amounts to remove, opening balance ($0), the charge for each of the two weeks, payments and credits already recorded, the proposed balance, and the week of 7 Dec (not yet owed). "Needs your attention" lists every exception. Opening the page writes nothing; the only thing on it that changes anything is the approve-and-create step at the bottom (step 2).
 
-Rule used: each child's charge for a recreated week = the week of 7 Dec's fee arrangement and booking, on booked hours, in that week's own circumstances (start date, closures, age). Where the booking or a dated fee arrangement on file for that week was different, the page shows what that would have come to, so Ethan can choose.
+It shows the three weeks side by side (family accounts, families pay, WINZ, total fees, and whether they're identical), then each family's three weeks with every child's breakdown.
 
 Files: `src/lib/finance-transition.ts` (rules), `src/lib/data/finance-transition.ts` (read-only loader), `src/app/(portal)/finances/transition/page.tsx`.
 
-### Decisions (Ethan, 13 Dec 2026)
+### The rule (Ethan, 13 Dec 2026, second instruction — replaces his earlier answers 1 to 5)
 
-1. Friday 4 Dec from 12pm (centre closed): **not charged** for hourly fees.
-2. Children whose booking changed from 7 Dec: **use the 7 Dec booking** for both earlier weeks.
-3. Children with a fee arrangement dated 30 Nov as well as 7 Dec: **use 7 Dec**.
-4. Booked hours are used, not the 7 Dec confirmed hours: **yes**.
-5. A fixed weekly fee for a part week: **charged in full**.
-6. Fees still marked "estimate" (20 Hours ECE not confirmed): **confirm them first**. No invoice is created for a family's week until its fees are confirmed; apply again afterwards for those.
-7. Historical invoices: **issued the day they're created, due 7 days later**.
+The Fees page for the week of 7 Dec 2026 is the **master reference**. The weeks of 23–27 Nov and 30 Nov–4 Dec are **identical copies** of it: booked days and hours, confirmed 20 Hours ECE allocations (days and hours), rates and session fees, WINZ, discounts and special arrangements, free sessions, total fees and what each family pays. Going back through the three weeks on Fees shows the same figures and breakdowns; only the billing dates differ.
 
-These are `TRANSITION_RULES` in `src/lib/finance-transition.ts` and are listed on the page.
+How it's done: `src/lib/fee-week-copies.ts` names the two weeks and the reference week. When Fees (or an invoice) asks for one of the two weeks, the fee calculation is run for the reference week. **Nothing is stored to do this**: no attendance record, fee arrangement, booking or 20 Hours ECE attestation is written or backdated, no funding claim is touched, and every other week (all current and future ones) is worked out as before. Each copied week on Fees carries a note saying so.
+
+Still in force from the earlier answers: fees marked "estimate" are **confirmed first** (no historical invoice until then); historical invoices are **issued the day they're created, due 7 days later, not emailed**.
+
+What was actually different in those weeks is **listed for review, not applied** (Starting balances → "For your review"):
+
+- **Enrolment** (a child who hadn't started in a copied week) and **20 Hours ECE eligibility** (a child who turned 3 during the period): shown as a copy, but that family's week is **not invoiced until Ethan decides**. On 13 Dec: one child started on Tue 1 Dec, so their week of 23 Nov waits; no child turned 3 in the period.
+- **Closures**: Fri 4 Dec closed from 12pm. As a copy the afternoon is charged; the page says what leaving it out would come to. (Earlier answer 1 was not to charge it; the identical-copy instruction is the later one. Ethan to confirm.)
+- Bookings or a dated fee arrangement on file that differ; the reference week's confirmed hours where they differ from the booking (4 children); a child who started part-way through a week.
+
+### Why the Fees totals didn't add up (found 13 Dec 2026)
+
+Fees showed Families pay $1,542.03 + WINZ $1,464.77 = $3,006.80, but Total fees $2,580.86: $425.94 apart. Cause: the WINZ figure was the full weekly subsidy on each child's record, even where the subsidy is bigger than the child's fee, while "families pay" stops at $0. Sixteen children have WINZ; for some the subsidy on file is more than the fee (at least three on fixed weekly fees, $241.02 between them). No family was over- or under-charged by this; only the WINZ total was overstated.
+
+Fixed: WINZ counted against a fee is never more than the fee (`winzApplied` in `src/lib/data/fees.ts`), so **Total fees = Families pay + WINZ subsidies** on Fees, invoices and Starting balances. The extra on file is shown separately ("$X on file — more than the fee") for Ethan to check: either the fee or the subsidy amount on those children's records is likely out of date. What families pay did not change.
 
 ### Step 2: applying it (built 13 Dec 2026; only Ethan runs it, from the page)
 
@@ -392,7 +400,7 @@ These are `TRANSITION_RULES` in `src/lib/finance-transition.ts` and are listed o
 - **Backup first.** Each run is recorded before anything changes: who, when, every invoice it will create (family, week, amount), and a full copy of any invoice it sets aside. Also confirm a Supabase backup exists for the day (Database → Backups).
 - **Set aside history.** An unpaid or draft invoice from a week before 23 Nov is voided (kept in the list, no longer owed), never deleted. One with payments matched to it is left alone and listed. Credits are never changed. (On 13 Dec there were none of either.)
 - **Create the two weeks.** One invoice per family per week, all in one step (all or none), issued and owed but **not emailed** (`sent_to_email` empty; shown as "Issued, not emailed"). A family already invoiced for a week is skipped and the database refuses a second invoice anyway. Families with no fee to pay get no invoice. Children with no family account aren't invoiced.
-- **Several runs are fine.** Each run creates whatever is ready and not yet invoiced, so the families waiting on a confirmed fee are picked up by a later run.
+- **Several runs are fine.** Each run creates whatever is ready and not yet invoiced, so a family week waiting on a confirmed fee or on Ethan's decision is picked up by a later run.
 - **Undo.** "Undo" on a run voids the invoices it created and restores what it set aside. It's refused while a payment is matched to one of them (reverse the match first). Nothing is hard-deleted.
 - **No emails, no Xero.** Nothing here sends an invoice or statement or writes to Xero. A family's first emailed invoice still gets the full first-invoice wording, because invoices that were never emailed don't count as a previous invoice.
 

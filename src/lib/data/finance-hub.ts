@@ -358,6 +358,10 @@ export type FeeReviewData = {
   today: string;
   weekStart: string;
   hoursConfirmed: boolean;
+  /** This week is billed as an identical copy of that week (the Earlydesk start), or null. */
+  copiedFrom: string | null;
+  /** WINZ on children's records beyond the fees it covers (0 when everything is used). */
+  winzUnused: number;
   /** Closed / reduced-hours days this week, left out of estimated fees. */
   closures: WeeklyFeesSummary["closures"];
   rows: FeeReviewRow[];
@@ -415,6 +419,8 @@ export async function getFeeReview(weekStart: string): Promise<FeeReviewData> {
     today,
     weekStart,
     hoursConfirmed: summary.hasAnyHoursEntered,
+    copiedFrom: summary.copiedFrom ?? null,
+    winzUnused: round2(summary.children.filter((c) => c.fee_status !== "needs_checking").reduce((n, c) => n + Math.max(0, (c.winz_on_file ?? c.winz_payment) - c.winz_payment), 0)),
     closures: summary.closures,
     rows,
     totals: {

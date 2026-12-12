@@ -4,6 +4,12 @@ import { getChildrenList } from "@/lib/data/children";
 import { calculateFee } from "@/lib/fees/agreement";
 import { loadFeeInputs } from "@/lib/data/fee-agreements";
 import { startsByWeekEnd } from "@/lib/attending";
+import { billedAsWeek, copiedFromWeek } from "@/lib/fee-week-copies";
+
+/** The part of a child's weekly WINZ subsidy that goes against this fee. */
+export function winzApplied(winzOnFile: number, feeTotal: number | null): number {
+  return Math.round(Math.max(0, Math.min(winzOnFile, feeTotal ?? 0)) * 100) / 100;
+}
 import type {
   ChildWeeklyFee,
   WeekdayHours,
@@ -52,11 +58,15 @@ export async function getWeeklyFeesSummary(weekStartDate: string, client?: FeesR
 /** The week's fees once, with the children list they came from (so the
  * family rollup doesn't load and calculate everything a second time). */
 async function weeklyFees(weekStartDate: string, client?: FeesReadClient) {
+  // The two weeks before Earlydesk's reference week are billed as identical
+  // copies of it (see lib/fee-week-copies.ts): everything below is worked
+  // out for the reference week, and only the billing dates differ.
+  const feesWeek = billedAsWeek(weekStartDate);
   // Fees never show photos, so photo links aren't signed (one less round trip).
   // A child who starts after this week isn't in this week's fees at all;
   // one who starts during it is charged from their start date.
-  const children = (await getChildrenList({ status: "active", photos: false }, client)).filter((c) => startsByWeekEnd(c.start_date, weekStartDate));
-  const inputs = await loadFeeInputs(children, weekStartDate, client);
+  const children = (await getChildrenList({ status: "active", photos: false }, client)).filter((c) => startsByWeekEnd(c.start_date, feesWeek));
+  const inputs = await loadFeeInputs(children, feesWeek, client);
 
   const fees: ChildWeeklyFee[] = children.map((child) => {
     const input = inputs.byChild.get(child.id)!;
@@ -76,7 +86,10 @@ async function weeklyFees(weekStartDate: string, client?: FeesReadClient) {
       sibling_discount_amount: calc.siblingDiscount,
       fee_total: calc.feeTotal ?? 0,
       is_special_override: calc.feeType === "fixed",
-      winz_payment: calc.status !== "needs_checking" ? calc.winz : 0,
+      // WINZ applied to this fee: never more than the fee itself, so that
+      // fee = WINZ + what the family pays. Any more on file is kept separately.
+      winz_payment: calc.status !== "needs_checking" ? winzApplied(calc.winz, calc.feeTotal) : 0,
+      winz_on_file: calc.winz,
       parent_pays: calc.parentPays ?? 0,
       is_estimated: !input.ctx.actualHours,
       fee_status: calc.status,
@@ -90,6 +103,7 @@ async function weeklyFees(weekStartDate: string, client?: FeesReadClient) {
   const ok = fees.filter((f) => f.fee_status !== "needs_checking");
   const summary: WeeklyFeesSummary = {
     weekStartDate,
+    copiedFrom: copiedFromWeek(weekStartDate),
     hasAnyHoursEntered: inputs.hasAnyHoursEntered,
     closures: { days: inputs.centre, complete: inputs.closuresComplete },
     children: fees,

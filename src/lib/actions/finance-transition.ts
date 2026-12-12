@@ -142,7 +142,7 @@ export async function applyTransition(fingerprint: string): Promise<TransitionRe
   revalidate();
   const parts = [`${createdIds.length} historical ${createdIds.length === 1 ? "invoice" : "invoices"} created ($${plan.createTotal.toFixed(2)}), not emailed.`];
   if (setAsideIds.length) parts.push(`${setAsideIds.length} earlier ${setAsideIds.length === 1 ? "invoice" : "invoices"} set aside.`);
-  if (plan.waiting.length) parts.push(`${plan.waiting.length} still waiting on a fee to be confirmed — confirm it, then apply again for those.`);
+  if (plan.waiting.length) parts.push(`${plan.waiting.length} family ${plan.waiting.length === 1 ? "week is" : "weeks are"} still waiting (a fee to confirm, or your decision) — apply again for those afterwards.`);
   return { ok: true, message: parts.join(" ") };
 }
 

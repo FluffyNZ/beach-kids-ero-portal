@@ -11,6 +11,10 @@ import { managementOnly } from "@/lib/data/profiles";
 import { deliverInvoice } from "@/lib/invoices/deliver";
 import { sendInvoiceTest } from "@/lib/actions/invoice-workflow";
 import { addDays, nzTodayDateString } from "@/lib/utils";
+import { copiedFromWeek } from "@/lib/fee-week-copies";
+
+/** The two weeks copied for the move to Earlydesk are invoiced from Starting balances only, so they're never emailed. */
+const HISTORICAL_WEEK = "Invoices for this week are created from Fees → Starting balances (issued without emailing), not drafted here. Nothing was drafted.";
 
 async function currentUserId(): Promise<string | null> {
   const supabase = createClient();
@@ -92,6 +96,7 @@ function revalidateInvoicing() {
  * family + week, so re-running this after a draft already exists for that
  * week just surfaces a clear error instead of double-billing. */
 export async function createDraftInvoice(billPayerId: string, weekStartDate: string): Promise<{ id: string }> {
+  if (copiedFromWeek(weekStartDate)) throw new Error(HISTORICAL_WEEK);
   const summary = await getWeeklyFeesByFamily(weekStartDate);
   const supabase = createClient();
   const result = await insertDraft(supabase, summary, billPayerId, weekStartDate, await currentUserId());
@@ -114,6 +119,7 @@ export async function createDraftInvoices(weekStartDate: string, billPayerIds: s
   const refused = await managementOnly();
   if (refused) throw new Error(refused);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(weekStartDate)) throw new Error("Choose a billing week first.");
+  if (copiedFromWeek(weekStartDate)) throw new Error(HISTORICAL_WEEK);
   const ids = Array.from(new Set(billPayerIds.filter(Boolean)));
   if (ids.length === 0) throw new Error("Tick at least one family account.");
   if (ids.length > 300) throw new Error("Draft at most 300 family accounts at a time.");

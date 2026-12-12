@@ -15,7 +15,7 @@ export type ApplySummary = {
   setAsideCount: number;
   setAsideTotal: number;
   leftAlone: string[];
-  waiting: Array<{ familyName: string; week: string }>;
+  waiting: Array<{ familyName: string; week: string; why: "decision" | "confirm" }>;
   dueDays: number;
 };
 
@@ -72,7 +72,7 @@ export function TransitionApply({ summary, ready, runs }: { summary: ApplySummar
         </p>
       ) : nothing ? (
         <p className="mt-2 text-charcoal/80" data-transition-nothing>
-          There&apos;s nothing to create or set aside right now{summary.waiting.length ? ` — ${plural(summary.waiting.length, "family week")} still waiting on a fee to be confirmed` : ""}.
+          There&apos;s nothing to create or set aside right now{summary.waiting.length ? ` — ${plural(summary.waiting.length, "family week")} still waiting on a fee to confirm or your decision` : ""}.
         </p>
       ) : (
         <>
@@ -91,7 +91,7 @@ export function TransitionApply({ summary, ready, runs }: { summary: ApplySummar
             {summary.leftAlone.length > 0 && <li>Left alone for your review (payments are matched to them): {summary.leftAlone.join(", ")}.</li>}
             {summary.waiting.length > 0 && (
               <li>
-                Not created yet — a fee needs confirming first: {summary.waiting.map((w) => `${w.familyName} (week of ${fmtDate(w.week)})`).join("; ")}. Confirm it, then apply again for those.
+                Not created yet: {summary.waiting.map((w) => `${w.familyName} (week of ${fmtDate(w.week)} — ${w.why === "decision" ? "needs your decision" : "fee to confirm"})`).join("; ")}. Apply again for those afterwards.
               </li>
             )}
             <li>No statements are sent, and nothing in Xero is changed. A family already invoiced for a week is skipped, so nothing is duplicated.</li>

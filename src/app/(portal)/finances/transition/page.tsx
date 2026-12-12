@@ -1,11 +1,11 @@
 import Link from "next/link";
 import { FinancePage, FigureStrip } from "@/components/finances/finance-page";
 import { StatusPill } from "@/components/ui/status-pill";
-import { getTransitionPreview, getTransitionRuns } from "@/lib/data/finance-transition";
 import { TransitionApply } from "@/components/finances/transition-apply";
-import { TRANSITION_DUE_DAYS, TRANSITION_RULES, transitionPlan } from "@/lib/finance-transition";
+import { getTransitionPreview, getTransitionRuns } from "@/lib/data/finance-transition";
 import { isManagementLogin } from "@/lib/data/profiles";
 import { fmtDate, fmtDateTime, fmtWeek, plural } from "@/lib/finance-format";
+import { TRANSITION_DUE_DAYS, TRANSITION_RULES, transitionPlan } from "@/lib/finance-transition";
 import { formatCurrency } from "@/lib/utils";
 import type { ChildWeek, FamilyPreview, FamilyWeek } from "@/lib/finance-transition";
 
@@ -21,42 +21,51 @@ function ChildLine({ c }: { c: ChildWeek }) {
       <div className="flex flex-wrap items-baseline justify-between gap-x-4">
         <span className="font-medium text-charcoal">
           {c.childName}
-          <span className="font-normal text-charcoal/70">{c.roomName ? ` · ${c.roomName}` : ""}{c.isFixed ? " · fixed weekly fee" : ""}</span>
+          <span className="font-normal text-charcoal/70">
+            {c.roomName ? ` · ${c.roomName}` : ""}
+            {c.isFixed ? " · fixed weekly fee" : ""}
+          </span>
         </span>
-        <span className="tabular-nums text-charcoal">
-          {c.status === "not_started" ? "Not charged" : c.status === "needs_checking" ? "Needs checking" : money(c.parentPays)}
-          {c.winz > 0 && c.included ? <span className="text-charcoal/70"> after {money(c.winz)} WINZ</span> : null}
-          {c.status === "estimate" ? <span className="text-charcoal/70"> (estimate)</span> : null}
-        </span>
+        <span className="tabular-nums text-charcoal">{c.status === "not_started" ? "Not charged" : c.status === "needs_checking" ? "Needs checking" : money(c.parentPays)}</span>
       </div>
-      {c.notes.map((n) => (
+      {c.included && c.status !== "needs_checking" && (
+        <p className="text-xs text-charcoal/70">
+          Fee {money(c.feeTotal)}
+          {c.winz > 0 ? ` − ${money(c.winz)} WINZ` : ""}
+          {c.fundedHours > 0 ? ` · ${c.fundedHours} h 20 Hours ECE` : ""}
+          {c.status === "estimate" ? " · estimate" : ""}
+        </p>
+      )}
+      {c.winzOnFile > c.winz + 0.004 && c.included && <p className="text-xs text-status-action">{money(c.winzOnFile)} WINZ on file — more than the fee.</p>}
+      {[...(c.status === "needs_checking" || c.status === "not_started" ? c.notes : []), ...c.differences.map((d) => d.text)].map((n) => (
         <p key={n} className="text-xs text-charcoal/80">
           {n}
         </p>
       ))}
-      {c.alternative && (
-        <p className="text-xs text-charcoal/80">
-          {c.alternative.label}: {c.alternative.parentPays === null ? "can't be worked out" : money(c.alternative.parentPays)}.
-        </p>
-      )}
+      {c.ownPays !== null && <p className="text-xs text-charcoal/80">On booked hours in that week&apos;s own circumstances it would be {money(c.ownPays)}.</p>}
     </li>
   );
 }
 
-function WeekCell({ w }: { w: FamilyWeek }) {
-  if (w.existing) {
-    return (
-      <span className="text-charcoal/70">
-        {w.existing.number} ({w.existing.status})
-      </span>
-    );
-  }
+function WeekCell({ w, same }: { w: FamilyWeek; same: boolean }) {
   return (
-    <>
-      <span className="font-medium tabular-nums">{money(w.proposed)}</span>
-      {w.blocked.length > 0 && <span className="block text-xs text-status-action">to confirm first</span>}
-      {w.blocked.length === 0 && Math.abs(w.proposed - w.reference) > 0.004 && <span className="block text-xs text-charcoal/70">ref. {money(w.reference)}</span>}
-    </>
+    <td className="px-3 py-2.5 text-right align-top">
+      <span className="font-medium tabular-nums">{money(w.familyPays)}</span>
+      <span className="block text-xs tabular-nums text-charcoal/70">
+        fee {money(w.feeTotal)}
+        {w.winz > 0 ? ` · WINZ ${money(w.winz)}` : ""}
+      </span>
+      {w.existing && (
+        <span className="block text-xs text-charcoal/70">
+          {w.existing.number} ({w.existing.status})
+        </span>
+      )}
+      {!w.existing && !w.isReference && (w.blocked.length > 0 || w.decisions.length > 0) && (
+        <span className="block text-xs text-status-action">{w.decisions.length ? "your decision first" : "to confirm first"}</span>
+      )}
+      {!w.existing && w.isReference && <span className="block text-xs text-charcoal/70">not drafted yet</span>}
+      {!same && !w.isReference && <span className="block text-xs font-medium text-status-action">differs</span>}
+    </td>
   );
 }
 
@@ -71,16 +80,19 @@ function FamilyDetail({ f }: { f: FamilyPreview }) {
         </ul>
       )}
       <div className="grid gap-3 md:grid-cols-3">
-        {[...f.weeks.map((w) => ({ title: `Week of ${fmtWeek(w.week)}`, children: w.children, total: w.calculated })), { title: `Week of ${fmtWeek(f.current.week)} (current — not yet owed)`, children: f.current.children, total: f.current.amount }].map((w) => (
-          <div key={w.title} className="rounded-xl border border-charcoal/10 bg-white px-3 py-2">
-            <p className="text-xs font-semibold text-charcoal">{w.title}</p>
+        {f.weeks.map((w) => (
+          <div key={w.week} className="rounded-xl border border-charcoal/10 bg-white px-3 py-2">
+            <p className="text-xs font-semibold text-charcoal">
+              Week of {fmtWeek(w.week)}
+              {w.isReference ? " (reference — not yet owed)" : " (copy)"}
+            </p>
             <ul className="divide-y divide-charcoal/10">
               {w.children.map((c) => (
                 <ChildLine key={c.childId} c={c} />
               ))}
               {w.children.length === 0 && <li className="py-1.5 text-charcoal/70">No children charged.</li>}
             </ul>
-            <p className="border-t border-charcoal/20 pt-1.5 text-right font-semibold tabular-nums">{money(w.total)}</p>
+            <p className="border-t border-charcoal/20 pt-1.5 text-right font-semibold tabular-nums">{money(w.familyPays)}</p>
           </div>
         ))}
       </div>
@@ -94,12 +106,12 @@ function FamilyDetail({ f }: { f: FamilyPreview }) {
 }
 
 /** Starting Fees in Earlydesk from a clean date. Opening the page only
- * works out a preview; the one thing that changes anything is the approve
- * and confirm step at the bottom (TransitionApply). */
+ * works out a comparison; the one thing that changes anything is the
+ * approve and confirm step at the bottom (TransitionApply). */
 export default async function TransitionPreviewPage() {
   if (!(await isManagementLogin())) {
     return (
-      <FinancePage title="Starting balances" description="Preview of starting Fees in Earlydesk.">
+      <FinancePage title="Starting balances" description="Starting Fees in Earlydesk.">
         <p className="rounded-xl border border-charcoal/10 bg-white px-4 py-3 text-sm text-charcoal">This needs a manager or admin login.</p>
       </FinancePage>
     );
@@ -107,20 +119,18 @@ export default async function TransitionPreviewPage() {
   const [{ preview: p, closuresComplete, agreementsReady, bank }, { ready, runs }] = await Promise.all([getTransitionPreview(), getTransitionRuns()]);
   const plan = transitionPlan(p);
   const t = p.totals;
-  const cols = 8 + p.historicalWeeks.length;
+  const copied = t.weeks.filter((w) => !w.isReference);
+  const cols = 6 + t.weeks.length;
 
   return (
-    <FinancePage
-      title="Starting balances"
-      description={`Preview of starting Fees, Invoices and Statements in Earlydesk from ${fmtDate(p.startDate)}.`}
-    >
+    <FinancePage title="Starting balances" description={`Starting Fees, Invoices and Statements in Earlydesk from ${fmtDate(p.startDate)}.`}>
       <div role="note" className="rounded-xl border border-lilac-200 bg-lilac-50 px-4 py-3 text-sm text-charcoal" data-transition-readonly>
-        <p className="font-semibold">This is a preview. Opening this page changes nothing.</p>
+        <p className="font-semibold">This is a comparison. Opening this page changes nothing.</p>
         <p className="mt-0.5">
-          It&apos;s worked out live from Earlydesk each time you open it. The weeks of {p.historicalWeeks.map((w) => fmtWeek(w)).join(" and ")} use the fee arrangements of the week of {fmtWeek(p.referenceWeek)} (bookings, rates, 20 Hours ECE, discounts, fixed fees), adjusted only for start dates and closures in each week. Nothing is created until you approve and confirm at the bottom of the page. No invoices or statements are emailed, and Xero isn&apos;t touched.
+          The weeks of {p.historicalWeeks.map((w) => fmtWeek(w)).join(" and ")} are identical copies of the week of {fmtWeek(p.referenceWeek)}, worked out live by the same calculation as Fees. No invoice is created until you approve and confirm at the bottom of the page. Nothing is emailed, no payment is matched for you, and Xero isn&apos;t touched.
         </p>
         <details className="mt-1">
-          <summary className="cursor-pointer font-medium">Rules agreed on 13 December 2026</summary>
+          <summary className="cursor-pointer font-medium">How this one-off setup works</summary>
           <ul className="mt-1 list-disc pl-5">
             {TRANSITION_RULES.map((r) => (
               <li key={r}>{r}</li>
@@ -131,33 +141,93 @@ export default async function TransitionPreviewPage() {
 
       {(!closuresComplete || !agreementsReady) && (
         <div role="alert" className="rounded-xl border border-status-action/40 bg-status-actionBg px-4 py-3 text-sm text-charcoal">
-          {!closuresComplete && <p>Centre closures couldn&apos;t be loaded, so these figures may include closed days. Refresh before relying on them.</p>}
+          {!closuresComplete && <p>Centre closures couldn&apos;t be loaded. Refresh before relying on these figures.</p>}
           {!agreementsReady && <p>Fee arrangements couldn&apos;t be loaded.</p>}
         </div>
       )}
+
+      <section aria-labelledby="tr-compare" className="rounded-2xl border border-charcoal/10 bg-white" data-transition-compare>
+        <div className="flex flex-wrap items-center justify-between gap-2 px-5 pt-4">
+          <h2 id="tr-compare" className="text-base font-semibold text-charcoal">
+            The three weeks side by side
+          </h2>
+          <StatusPill tone={t.identical ? "ready" : "action"}>{t.identical ? "All three weeks are identical" : "The weeks differ — see the family rows marked “differs”"}</StatusPill>
+        </div>
+        <div className="overflow-x-auto px-2 pb-3 pt-2">
+          <table className="w-full min-w-[640px] text-sm">
+            <thead>
+              <tr className="border-b border-charcoal/10 text-left text-xs font-medium text-charcoal/70">
+                <th scope="col" className="px-3 py-2">Description</th>
+                {t.weeks.map((w) => (
+                  <th key={w.week} scope="col" className="px-3 py-2 text-right">
+                    {fmtWeek(w.week)}
+                    <span className="block font-normal">{w.isReference ? "master reference" : "copy"}</span>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-charcoal/10">
+              <tr>
+                <th scope="row" className="px-3 py-2 text-left font-medium">Family accounts</th>
+                {t.weeks.map((w) => (
+                  <td key={w.week} className="px-3 py-2 text-right tabular-nums">{w.families}</td>
+                ))}
+              </tr>
+              <tr>
+                <th scope="row" className="px-3 py-2 text-left font-medium">Families pay</th>
+                {t.weeks.map((w) => (
+                  <td key={w.week} className="px-3 py-2 text-right tabular-nums">{money(w.familiesPay)}</td>
+                ))}
+              </tr>
+              <tr>
+                <th scope="row" className="px-3 py-2 text-left font-medium">
+                  WINZ subsidies <span className="font-normal text-charcoal/70">(applied to fees)</span>
+                </th>
+                {t.weeks.map((w) => (
+                  <td key={w.week} className="px-3 py-2 text-right tabular-nums">{money(w.winz)}</td>
+                ))}
+              </tr>
+              <tr className="font-semibold">
+                <th scope="row" className="px-3 py-2 text-left">Total fees</th>
+                {t.weeks.map((w) => (
+                  <td key={w.week} className="px-3 py-2 text-right tabular-nums">
+                    {money(w.feeTotal)}
+                    <span className="block text-xs font-normal text-charcoal/70">{w.reconciles ? "= families pay + WINZ" : "doesn't add up — tell Claude"}</span>
+                  </td>
+                ))}
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        {t.winzUnused > 0 && (
+          <p className="border-t border-charcoal/10 px-5 py-2 text-sm text-charcoal" data-transition-winz>
+            <span className="font-medium">WINZ:</span> {money(t.winzUnused)} more WINZ is on children&apos;s records each week than the fees it covers (their subsidy is bigger than their fee). It isn&apos;t counted above, so the three figures add up. The children are listed under “WINZ on file is more than the fee” below.
+          </p>
+        )}
+      </section>
 
       <FigureStrip
         figures={[
           { label: "Owing now", value: money(t.outstandingNow), scope: "Unpaid sent invoices today, all families", detail: t.overdueNow > 0 ? `${money(t.overdueNow)} overdue` : "Nothing overdue" },
           { label: "Historical to remove", value: money(t.historicalToRemove), scope: `Owing from weeks before ${fmtDate(p.startDate)}`, detail: `Opening balance for every family: ${money(0)}` },
           {
-            label: "Charges to create",
-            value: money(t.weeks.reduce((s, w) => s + w.proposed, 0)),
-            scope: t.weeks.map((w) => `${fmtDate(w.week)}: ${money(w.proposed)}`).join(" · "),
-            detail: `${plural(t.weeks.reduce((s, w) => s + w.invoices, 0), "invoice")}, not emailed`,
+            label: "Historical invoices to create",
+            value: money(plan.createTotal),
+            scope: copied.map((w) => `${fmtDate(w.week)}: ${money(plan.create.filter((c) => c.week === w.week).reduce((s, c) => s + c.totalDue, 0))}`).join(" · "),
+            detail: `${plural(plan.create.length, "invoice")} ready, not emailed${plan.waiting.length ? ` · ${plan.waiting.length} waiting` : ""}`,
           },
-          { label: "Proposed balance", value: money(t.proposedBalance), scope: "Owing across all families after the change, before any payments are matched", detail: t.credit > 0 ? `${money(t.credit)} in credits to review` : "No credits recorded" },
+          { label: "Proposed balance", value: money(t.proposedBalance), scope: "Owing across all families once every copied week is invoiced, before payments are matched", detail: t.credit > 0 ? `${money(t.credit)} in credits to review` : "No credits recorded" },
         ]}
       />
 
       {p.attention.length > 0 && (
         <section aria-labelledby="tr-attention" className="rounded-2xl border border-charcoal/10 bg-white px-5 py-4" data-transition-attention>
           <h2 id="tr-attention" className="text-base font-semibold text-charcoal">
-            Needs your attention
+            For your review
           </h2>
           <div className="mt-2 flex flex-col gap-3">
             {p.attention.map((a) => (
-              <details key={a.topic} open={a.items.length <= 8} className="text-sm">
+              <details key={a.topic} open={a.items.length <= 8 || /decision/.test(a.topic)} className="text-sm">
                 <summary className="cursor-pointer font-medium text-charcoal">
                   {a.topic} <span className="font-normal text-charcoal/70">({a.items.length})</span>
                 </summary>
@@ -174,22 +244,21 @@ export default async function TransitionPreviewPage() {
 
       <section aria-label="By family account" className="flex flex-col rounded-2xl border border-charcoal/10 bg-white">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[1040px] text-sm" data-transition-table>
+          <table className="w-full min-w-[1080px] text-sm" data-transition-table>
             <thead>
               <tr className="border-b border-charcoal/10 text-left text-xs font-medium text-charcoal/70">
                 <th scope="col" className="px-4 py-2.5">Family account</th>
                 <th scope="col" className="px-3 py-2.5 text-right">Owing now</th>
                 <th scope="col" className="px-3 py-2.5 text-right">Historical removed</th>
                 <th scope="col" className="px-3 py-2.5 text-right">Opening {fmtDate(p.startDate)}</th>
-                {p.historicalWeeks.map((w) => (
-                  <th key={w} scope="col" className="px-3 py-2.5 text-right">
-                    Week of {fmtDate(w)}
+                {t.weeks.map((w) => (
+                  <th key={w.week} scope="col" className="px-3 py-2.5 text-right">
+                    Week of {fmtDate(w.week)}
+                    <span className="block font-normal">{w.isReference ? "reference, not yet owed" : "copy"}</span>
                   </th>
                 ))}
-                <th scope="col" className="px-3 py-2.5 text-right">Payments recorded</th>
-                <th scope="col" className="px-3 py-2.5 text-right">Credits (review)</th>
-                <th scope="col" className="px-3 py-2.5 text-right">Proposed balance</th>
-                <th scope="col" className="px-3 py-2.5 pr-4 text-right">Week of {fmtDate(p.referenceWeek)} (not yet owed)</th>
+                <th scope="col" className="px-3 py-2.5 text-right">Payments &amp; credits</th>
+                <th scope="col" className="px-3 py-2.5 pr-4 text-right">Proposed balance</th>
               </tr>
             </thead>
             <tbody>
@@ -206,20 +275,18 @@ export default async function TransitionPreviewPage() {
                 <td className="px-3 py-2.5 text-right tabular-nums">{money(t.historicalToRemove)}</td>
                 <td className="px-3 py-2.5 text-right tabular-nums">{money(0)}</td>
                 {t.weeks.map((w) => (
-                  <td key={w.week} className="px-3 py-2.5 text-right tabular-nums">
-                    {money(w.proposed)}
+                  <td key={w.week} className="px-3 py-2.5 text-right tabular-nums" data-week-total={w.week}>
+                    {money(w.familiesPay)}
                   </td>
                 ))}
-                <td className="px-3 py-2.5 text-right tabular-nums">{money(t.paymentsRecorded)}</td>
-                <td className="px-3 py-2.5 text-right tabular-nums">{money(t.credit)}</td>
-                <td className="px-3 py-2.5 text-right tabular-nums">{money(t.proposedBalance)}</td>
-                <td className="px-3 py-2.5 pr-4 text-right tabular-nums">{money(t.current)}</td>
+                <td className="px-3 py-2.5 text-right tabular-nums">{money(t.paymentsRecorded + t.credit)}</td>
+                <td className="px-3 py-2.5 pr-4 text-right tabular-nums">{money(t.proposedBalance)}</td>
               </tr>
             </tfoot>
           </table>
         </div>
         <p className="border-t border-charcoal/10 px-4 py-2 text-xs text-charcoal/70">
-          Open a family to see each child&apos;s charge and anything that differs. Proposed balance = opening + anything still owing from {fmtDate(p.startDate)} on + the new charges. Credits are shown for review and not deducted.
+          Each week shows what the family pays, with the fee and WINZ underneath. Open a family for each child&apos;s breakdown. Proposed balance = opening + anything still owing from {fmtDate(p.startDate)} on + the two copied weeks. Credits are shown for review and not deducted.
         </p>
       </section>
 
@@ -235,9 +302,15 @@ export default async function TransitionPreviewPage() {
             </li>
             <li>{money(t.paymentsRecorded)} of payments are already recorded against invoices from the start date on, so nothing can be counted twice.</li>
             <li>
-              {plural(bank.beforeStart.count, "incoming line")} dated before {fmtDate(p.startDate)} ({bank.beforeStart.pending} still waiting) would be left out of matching.
+              {plural(bank.beforeStart.count, "incoming line")} dated before {fmtDate(p.startDate)} ({bank.beforeStart.pending} still waiting) are left out of matching.
             </li>
-            <li>Last successful load from Xero: {bank.lastSync ? fmtDateTime(bank.lastSync) : "none recorded"}. Nothing is matched or approved automatically — you approve each one in <Link href="/finances/payments" className="font-medium text-lilac-700 underline-offset-4 hover:underline">Match payments</Link>.</li>
+            <li>
+              Last successful load from Xero: {bank.lastSync ? fmtDateTime(bank.lastSync) : "none recorded"}. Nothing is matched or approved automatically — you approve each one in{" "}
+              <Link href="/finances/payments" className="font-medium text-lilac-700 underline-offset-4 hover:underline">
+                Match payments
+              </Link>
+              .
+            </li>
           </ul>
         ) : (
           <p className="mt-1">Bank lines couldn&apos;t be loaded.</p>
@@ -259,7 +332,7 @@ export default async function TransitionPreviewPage() {
             setAsideCount: plan.setAside.length,
             setAsideTotal: plan.setAsideTotal,
             leftAlone: plan.leftAlone.map((l) => `${l.number} (${l.familyName})`),
-            waiting: plan.waiting.map((w) => ({ familyName: w.familyName, week: w.week })),
+            waiting: plan.waiting.map((w) => ({ familyName: w.familyName, week: w.week, why: w.decision ? ("decision" as const) : ("confirm" as const) })),
             dueDays: TRANSITION_DUE_DAYS,
           }}
         />
@@ -269,7 +342,7 @@ export default async function TransitionPreviewPage() {
 }
 
 function FamilyRows({ f, cols }: { f: FamilyPreview; cols: number }) {
-  const flagged = f.attention.length > 0 || f.weeks.some((w) => w.children.some((c) => c.notes.length > 0));
+  const flagged = f.attention.length > 0 || f.weeks.some((w) => w.children.some((c) => c.differences.length > 0 || (w.isReference && c.winzOnFile > c.winz + 0.004)));
   return (
     <>
       <tr className="border-b border-charcoal/10 align-top" data-transition-family={f.familyName}>
@@ -292,17 +365,13 @@ function FamilyRows({ f, cols }: { f: FamilyPreview; cols: number }) {
         <td className="px-3 py-2.5 text-right tabular-nums">{f.historicalToRemove > 0 ? `−${money(f.historicalToRemove)}` : money(0)}</td>
         <td className="px-3 py-2.5 text-right tabular-nums">{money(f.opening)}</td>
         {f.weeks.map((w) => (
-          <td key={w.week} className="px-3 py-2.5 text-right">
-            <WeekCell w={w} />
-          </td>
+          <WeekCell key={w.week} w={w} same={f.identical} />
         ))}
-        <td className="px-3 py-2.5 text-right tabular-nums">{money(f.paymentsRecorded)}</td>
-        <td className="px-3 py-2.5 text-right tabular-nums">{f.credit > 0 ? money(f.credit) : "—"}</td>
-        <td className="px-3 py-2.5 text-right font-semibold tabular-nums">{money(f.proposedBalance)}</td>
-        <td className="px-3 py-2.5 pr-4 text-right tabular-nums">
-          {money(f.current.amount)}
-          <span className="block text-xs text-charcoal/70">{f.current.existing ? `${f.current.existing.number} (${f.current.existing.status})` : "not drafted yet"}</span>
+        <td className="px-3 py-2.5 text-right tabular-nums">
+          {money(f.paymentsRecorded)}
+          {f.credit > 0 && <span className="block text-xs text-charcoal/70">{money(f.credit)} credit to review</span>}
         </td>
+        <td className="px-3 py-2.5 pr-4 text-right font-semibold tabular-nums">{money(f.proposedBalance)}</td>
       </tr>
       <tr className="border-b border-charcoal/10">
         <td colSpan={cols} className="p-0">

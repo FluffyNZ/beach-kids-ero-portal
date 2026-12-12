@@ -185,7 +185,7 @@ function BulkDraftBar({
   );
 }
 
-function Breakdown({ row, weekStart }: { row: FeeReviewRow; weekStart: string }) {
+function Breakdown({ row, weekStart, historical = false }: { row: FeeReviewRow; weekStart: string; historical?: boolean }) {
   return (
     <div className="flex flex-col gap-4 bg-canvas/60 px-4 py-4 sm:px-5">
       <div className="overflow-x-auto rounded-xl border border-charcoal/10 bg-white">
@@ -246,7 +246,14 @@ function Breakdown({ row, weekStart }: { row: FeeReviewRow; weekStart: string })
                   {formatCurrency(c.fee_total)}
                   {c.is_special_override && <span className="block text-xs text-charcoal/70">Fixed weekly fee</span>}
                 </td>
-                <td className="px-3 py-2 text-right tabular-nums">{c.winz_payment > 0 ? `−${formatCurrency(c.winz_payment)}` : "—"}</td>
+                <td className="px-3 py-2 text-right tabular-nums">
+                  {c.winz_payment > 0 ? `−${formatCurrency(c.winz_payment)}` : "—"}
+                  {(c.winz_on_file ?? 0) > c.winz_payment + 0.004 && (
+                    <span className="block text-xs text-status-action" data-winz-over-fee>
+                      {formatCurrency(c.winz_on_file ?? 0)} on file — more than the fee
+                    </span>
+                  )}
+                </td>
                 <td className="px-3 py-2 text-right font-semibold tabular-nums">{formatCurrency(c.parent_pays)}</td>
               </tr>
               )
@@ -273,13 +280,13 @@ function Breakdown({ row, weekStart }: { row: FeeReviewRow; weekStart: string })
       )}
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        {row.billPayerId && !row.invoice && <DraftButton billPayerId={row.billPayerId} weekStart={weekStart} held={row.status === "on_hold"} />}
+        {row.billPayerId && !row.invoice && !historical && <DraftButton billPayerId={row.billPayerId} weekStart={weekStart} held={row.status === "on_hold"} />}
         {row.invoice && (
           <Link href={`/finances/invoices?invoice=${row.invoice.id}`} className="btn-secondary px-3 py-1.5">
             Open {row.invoice.number}
           </Link>
         )}
-        {row.isEstimated && (
+        {row.isEstimated && !historical && (
           <Link href={`/children/hours?week=${weekStart}`} className="text-sm font-medium text-lilac-700 underline-offset-4 hover:underline">
             Confirm hours for this week
           </Link>
@@ -300,7 +307,18 @@ function Breakdown({ row, weekStart }: { row: FeeReviewRow; weekStart: string })
 /** One row per family account for the selected week, with the per-child
  * calculation in an expandable breakdown. Amounts come straight from the
  * existing fee calculation; nothing here changes them. */
-export function FeeReviewTable({ rows, weekStart, initialFilter }: { rows: FeeReviewRow[]; weekStart: string; initialFilter?: Filter }) {
+export function FeeReviewTable({
+  rows,
+  weekStart,
+  initialFilter,
+  historical = false,
+}: {
+  rows: FeeReviewRow[];
+  weekStart: string;
+  initialFilter?: Filter;
+  /** One of the weeks copied for the move to Earlydesk: invoiced from Starting balances, never drafted (or emailed) from here. */
+  historical?: boolean;
+}) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>(initialFilter ?? "all");
   const [open, setOpen] = useState<Set<string>>(() => new Set(initialFilter === "unlinked" ? ["unlinked"] : []));
@@ -320,7 +338,7 @@ export function FeeReviewTable({ rows, weekStart, initialFilter }: { rows: FeeRe
       (!q || r.familyName.toLowerCase().includes(q) || r.children.some((c) => c.full_name.toLowerCase().includes(q)))
   );
 
-  const draftable = visible.filter(canDraft);
+  const draftable = historical ? [] : visible.filter(canDraft);
   const allTicked = draftable.length > 0 && draftable.every((r) => ticked.has(r.key));
   // Ticks for accounts that have since been invoiced drop off.
   const liveTicked = new Set(Array.from(ticked).filter((k) => rows.some((r) => r.key === k && canDraft(r))));
@@ -360,7 +378,16 @@ export function FeeReviewTable({ rows, weekStart, initialFilter }: { rows: FeeRe
       <div className="flex flex-col gap-3 border-b border-charcoal/10 px-4 py-3 sm:px-5">
         <SearchField id="fee-search" label="Search fees" value={query} onChange={setQuery} placeholder="Search family or child" />
         <FilterChips label="Review status" options={filterOptions.filter((o) => o.value === "all" || o.count > 0)} value={filter} onChange={setFilter} />
-        {rows.some(canDraft) && (
+        {historical && (
+          <p className="text-xs text-charcoal/70" data-fees-historical>
+            Invoices for this week are created from{" "}
+            <Link href="/finances/transition" className="font-medium text-lilac-700 underline-offset-4 hover:underline">
+              Starting balances
+            </Link>
+            , so they&apos;re issued without being emailed. They can&apos;t be drafted here.
+          </p>
+        )}
+        {!historical && rows.some(canDraft) && (
           <p className="text-xs text-charcoal/70">Tick family accounts to create their draft invoices together. Accounts already invoiced for this week can&apos;t be ticked.</p>
         )}
       </div>
@@ -402,7 +429,7 @@ export function FeeReviewTable({ rows, weekStart, initialFilter }: { rows: FeeRe
                   <Fragment key={row.key}>
                     <tr className={cn("border-b border-charcoal/10 align-top", (expanded || liveTicked.has(row.key)) && "bg-lilac-50/60")} data-fee-row={row.familyName}>
                       <td className="pl-4 pr-0 py-3">
-                        {canDraft(row) && (
+                        {!historical && canDraft(row) && (
                           <input
                             type="checkbox"
                             data-fee-tick={row.familyName}
@@ -452,7 +479,7 @@ export function FeeReviewTable({ rows, weekStart, initialFilter }: { rows: FeeRe
                     {expanded && (
                       <tr id={panelId} className="border-b border-charcoal/10">
                         <td colSpan={7} className="p-0">
-                          <Breakdown row={row} weekStart={weekStart} />
+                          <Breakdown row={row} weekStart={weekStart} historical={historical} />
                         </td>
                       </tr>
                     )}
