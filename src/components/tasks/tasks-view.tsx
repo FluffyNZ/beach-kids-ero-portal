@@ -105,6 +105,7 @@ export function TasksView({
       else put(task);
       if (change === "completed") setNotice({ message: `${title} is complete.`, undo: task });
       else if (change === "moved") setNotice({ message: `${title} moved out of the Inbox. It’s still open in the task list.` });
+      else if (change === "organised") setNotice({ message: `${title} is organised and out of the Inbox.` });
       else if (change === "reopened") setNotice({ message: `${title} is open again.` });
     },
     [put, todayNz]

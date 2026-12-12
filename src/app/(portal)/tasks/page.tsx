@@ -6,6 +6,8 @@ import type { TaskView } from "@/lib/tasks/types";
 export const metadata = { title: "Tasks" };
 
 export const dynamic = "force-dynamic";
+// Organise asks Claude for suggestions, which can take several seconds.
+export const maxDuration = 60;
 
 // Tasks. Every task is a row in the `actions` table, so this page and the
 // criterion page always show the same state. Quick tasks (0086) are captured

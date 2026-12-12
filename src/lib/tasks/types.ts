@@ -1,4 +1,5 @@
 import type { ActionPriority, ActionStatusValue } from "@/lib/supabase/database.types";
+import type { TaskCategory } from "@/lib/tasks/organise";
 
 /**
  * A task as Earlydesk shows it. Every task is a row in the `actions` table,
@@ -33,6 +34,8 @@ export type TaskRow = {
   roomId: string | null;
   roomName: string | null;
   area: string | null;
+  /** Migration 0097 — one of TASK_CATEGORIES, or null. */
+  category: TaskCategory | null;
   photos: TaskPhoto[];
 };
 

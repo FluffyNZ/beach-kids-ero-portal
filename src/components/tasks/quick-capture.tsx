@@ -2,12 +2,15 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createQuickTask, discardUnattachedPhoto } from "@/lib/actions/quick-tasks";
+import { organiseTaskText, saveOrganisedTasks, type OrganiseRoom } from "@/lib/actions/task-organise";
+import type { SaveItem, TaskSuggestion } from "@/lib/tasks/organise";
+import { OrganiseReview } from "./organise-review";
 import { QUICK_TITLE_LIMIT } from "@/lib/tasks/quick";
 import type { TaskRow } from "@/lib/tasks/types";
 import { cn } from "@/lib/utils";
 import { newKey, preparePhoto, uploadPhoto, type PreparedPhoto } from "./photo-upload";
 
-type Phase = "idle" | "preparing" | "uploading" | "saving" | "error";
+type Phase = "idle" | "preparing" | "uploading" | "saving" | "organising" | "error";
 
 export function CameraIcon({ className = "h-5 w-5" }: { className?: string }) {
   return (
@@ -30,7 +33,9 @@ function useTouchDevice(): boolean {
 
 /**
  * "What needs doing?" — type and press Enter, or take a photo, and keep
- * walking. Nothing else is asked for. A task is only reported as saved once
+ * walking. Nothing else is asked for. "Organise" is the optional extra: AI
+ * suggests tidy tasks from what was typed (several if several jobs were
+ * typed) for a person to check and confirm; Save still saves as typed. A task is only reported as saved once
  * it (and its photo) has really saved; if anything fails, the text and photo
  * stay on screen and Retry uses the same key, so it never saves twice.
  */
@@ -46,7 +51,10 @@ export function QuickCapture({ onSaved, autoFocus = false, idPrefix = "qc", comp
   const inputRef = useRef<HTMLInputElement>(null);
   const cameraRef = useRef<HTMLInputElement>(null);
   const libraryRef = useRef<HTMLInputElement>(null);
-  const busy = phase === "preparing" || phase === "uploading" || phase === "saving";
+  const [review, setReview] = useState<{ suggestions: TaskSuggestion[]; rooms: OrganiseRoom[]; text: string } | null>(null);
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const busy = phase === "preparing" || phase === "uploading" || phase === "saving" || phase === "organising" || reviewBusy;
 
   useEffect(() => {
     if (autoFocus) inputRef.current?.focus();
@@ -132,8 +140,50 @@ export function QuickCapture({ onSaved, autoFocus = false, idPrefix = "qc", comp
     requestAnimationFrame(() => inputRef.current?.focus());
   }
 
+  async function organise() {
+    if (busy) return;
+    const note = text.trim();
+    if (!note) {
+      setError("Type what needs doing first, then Organise.");
+      inputRef.current?.focus();
+      return;
+    }
+    setError(null);
+    setReview(null);
+    setPhase("organising");
+    let res;
+    try {
+      res = await organiseTaskText(note);
+    } catch {
+      res = { ok: false as const, error: "Organise couldn't be reached. Check your connection, or Save it as typed." };
+    }
+    setPhase("idle");
+    if (!res.ok) return setError(res.error);
+    setReviewError(null);
+    setReview({ suggestions: res.suggestions, rooms: res.rooms, text: note });
+  }
+
+  async function confirmOrganised(items: SaveItem[]) {
+    setReviewBusy(true);
+    setReviewError(null);
+    let res;
+    try {
+      res = await saveOrganisedTasks({ items });
+    } catch {
+      res = { ok: false as const, error: "Not saved — check your connection and press Confirm again. Nothing will be saved twice." };
+    }
+    setReviewBusy(false);
+    if (!res.ok) return setReviewError(res.error);
+    res.tasks.forEach((t) => onSaved(t));
+    setReview(null);
+    setText("");
+    keyRef.current = newKey();
+    setFlash(res.warning ?? (res.tasks.length === 1 ? "Task saved." : `${res.tasks.length} tasks saved.`));
+    requestAnimationFrame(() => inputRef.current?.focus());
+  }
+
   const status =
-    phase === "preparing" ? "Getting the photo ready…" : phase === "uploading" ? "Uploading photo…" : phase === "saving" ? "Saving…" : null;
+    phase === "organising" ? "Organising…" : phase === "preparing" ? "Getting the photo ready…" : phase === "uploading" ? "Uploading photo…" : phase === "saving" ? "Saving…" : null;
 
   return (
     <form
@@ -194,6 +244,16 @@ export function QuickCapture({ onSaved, autoFocus = false, idPrefix = "qc", comp
         <button type="submit" className="btn-primary hidden h-12 px-4 sm:inline-flex" disabled={busy} data-save-desktop>
           {phase === "uploading" ? "Uploading…" : phase === "saving" ? "Saving…" : "Save"}
         </button>
+        <button
+          type="button"
+          className="btn-secondary hidden h-12 px-4 sm:inline-flex"
+          disabled={busy || Boolean(photo)}
+          title={photo ? "Save photo tasks to the Inbox, then organise them there." : "Suggest tidy tasks from what you've typed"}
+          onClick={() => void organise()}
+          data-organise
+        >
+          {phase === "organising" ? "Organising…" : "Organise"}
+        </button>
         <input ref={cameraRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={pick} aria-label="Take a photo" data-camera-input />
         <input ref={libraryRef} type="file" accept="image/*" className="hidden" onChange={pick} aria-label="Choose a photo" data-library-input />
       </div>
@@ -215,6 +275,11 @@ export function QuickCapture({ onSaved, autoFocus = false, idPrefix = "qc", comp
       <button type="submit" className="btn-primary min-h-[48px] w-full text-base sm:hidden" disabled={busy} data-save-mobile>
         {phase === "uploading" ? "Uploading photo…" : phase === "saving" ? "Saving…" : phase === "error" ? "Retry saving" : "Save task"}
       </button>
+      {!photo && (
+        <button type="button" className="btn-secondary min-h-[48px] w-full text-base sm:hidden" disabled={busy} onClick={() => void organise()} data-organise-mobile>
+          {phase === "organising" ? "Organising…" : "Organise into tasks"}
+        </button>
+      )}
 
       <div aria-live="polite" className="min-h-0 text-sm">
         {status && (
@@ -239,6 +304,27 @@ export function QuickCapture({ onSaved, autoFocus = false, idPrefix = "qc", comp
           </p>
         )}
       </div>
+
+      {review && (
+        <OrganiseReview
+          key={review.text}
+          suggestions={review.suggestions}
+          rooms={review.rooms}
+          busy={reviewBusy}
+          error={reviewError}
+          altLabel="Save as I typed it"
+          onConfirm={(items) => void confirmOrganised(items)}
+          onAlt={() => {
+            setReview(null);
+            void save();
+          }}
+          onCancel={() => {
+            setReview(null);
+            setReviewError(null);
+            requestAnimationFrame(() => inputRef.current?.focus());
+          }}
+        />
+      )}
     </form>
   );
 }

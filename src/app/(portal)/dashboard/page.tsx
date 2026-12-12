@@ -16,6 +16,8 @@ import { mondayOfDateString } from "@/lib/utils";
 export const metadata = { title: "Home" };
 
 export const dynamic = "force-dynamic";
+// Organise asks Claude for suggestions, which can take several seconds.
+export const maxDuration = 60;
 
 // The Earlydesk Home screen for management — a working desk: where each
 // weekly job is up to, what needs a decision, what today looks like, what's

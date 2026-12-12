@@ -261,7 +261,9 @@ export default async function RosterRatiosPage({
         decision. Counts reflect each child&apos;s regular enrolled schedule for a normal week, not a specific
         calendar date — actual attendance on any given day (sick days, casual bookings) can differ.
         &quot;Min. staff&quot; is the regulatory floor under Schedule 2 of the Education (Early Childhood Services)
-        Regulations 2008 (1 adult : 5 children under 2, 1 adult : 10 aged 2 and over) — it&apos;s a minimum, not a
+        Regulations 2008 for an all-day centre (under 2: 1 adult for each 5 children; 2 and over: 1 adult for up to
+        6 children, 2 for 7 to 20, then one more for each further 10; up to 3 children of both ages together need 1
+        adult) — it&apos;s a minimum, not a
         target, and doesn&apos;t account for qualified-teacher requirements or Beach Kids&apos; own staffing policy.
       </p>
     </div>

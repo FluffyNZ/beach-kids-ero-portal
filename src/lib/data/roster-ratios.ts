@@ -4,6 +4,7 @@ import { getRosterRooms } from "@/lib/data/roster";
 import { classifyAgeGroup } from "@/lib/age";
 import { addDays } from "@/lib/utils";
 import { hasStarted } from "@/lib/attending";
+import { minAdults } from "@/lib/ratios";
 import type { CentreDay } from "@/lib/centre-days";
 import { buildRoll, RATIO_SNAPSHOT_TIMES, timeToMinutes, type BookedChild, type RoomDayRoll } from "@/lib/expected-roll";
 
@@ -20,10 +21,6 @@ export const WEEKDAYS: { key: Weekday; label: string }[] = [
   { key: "fri", label: "Friday" },
 ];
 
-// NZ minimum adult:child ratios for a centre-based, all-day ECE service —
-// Schedule 2, Education (Early Childhood Services) Regulations 2008.
-export const MIN_RATIO_UNDER_2 = 5; // 1 adult : 5 children under 2
-export const MIN_RATIO_OVER_2 = 10; // 1 adult : 10 children aged 2 and over
 
 type ChildRow = {
   id: string;
@@ -94,8 +91,10 @@ export async function getWeekdayRoomRoll(weekday: Weekday, asOfDate: Date = new 
   return rolls;
 }
 
+/** Minimum adults for the children present: the Schedule 2 table for an
+ * all-day centre (see lib/ratios.ts, the one place the rule lives). */
 export function minStaffRequired(under2: number, over2: number): number {
-  return Math.ceil(under2 / MIN_RATIO_UNDER_2) + Math.ceil(over2 / MIN_RATIO_OVER_2);
+  return minAdults(under2, over2);
 }
 
 export type WeekdayRatioCell = {

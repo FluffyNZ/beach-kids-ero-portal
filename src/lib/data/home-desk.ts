@@ -2,22 +2,22 @@ import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import { getRosterRooms } from "@/lib/data/roster";
 import type { RosterShift } from "@/lib/types";
-import { getWeekRoomRatioSummary, WEEKDAYS } from "@/lib/data/roster-ratios";
+import { getWeekdayRoomRoll, WEEKDAYS } from "@/lib/data/roster-ratios";
 import { getDayStatuses } from "@/lib/data/day-status";
 import { getStaffLeaveForRange } from "@/lib/data/calendar";
 import { getFeeReview, type FeeReviewData } from "@/lib/data/finance-hub";
 import { getOpenHazards } from "@/lib/data/health-safety";
 import { hazardDateLabel, hazardDateSummary, openSinceLabel, statusReviewText, statusReviewWord } from "@/lib/health-safety/hazard-labels";
 import { HAZARD_RISK_LABEL, STAFF_DOCUMENT_CATEGORY_LABEL } from "@/lib/constants";
-import { floatRoomIdOf, shiftActivity, shiftRooms } from "@/lib/roster-activity";
+import { floatRoomIdOf } from "@/lib/roster-activity";
 import { pickupStatus, type ContactRow, type RestrictionRow } from "@/lib/children/records";
 import { taskTitle } from "@/lib/tasks/order";
 import { timeLabel } from "@/lib/calendar/dates";
 import { displayName } from "@/lib/name-format";
 import { addDays, formatCurrency, formatShortDate, mondayOfDateString, nzTodayDateString } from "@/lib/utils";
 import type { StaffDocumentCategory } from "@/lib/supabase/database.types";
-import { childGaps, homeTaskOrder, roomDayGaps, rosterJobWeek, upToDate, type AreaState, type ChildGapInput } from "@/lib/home/desk";
-import { daysBetween, dueWords, nzDateOf, plural, relativeDayLabel, type AttentionItem, type AttentionUrgency, type TodayOverview } from "@/lib/data/home-dashboard";
+import { centreShortDays, childGaps, homeTaskOrder, rosterJobWeek, upToDate, type AreaState, type ChildGapInput } from "@/lib/home/desk";
+import { centreNeeds, daysBetween, dueWords, nzDateOf, plural, relativeDayLabel, timedShifts, type AttentionItem, type AttentionUrgency, type TodayOverview } from "@/lib/data/home-dashboard";
 
 // ---------------------------------------------------------------------------
 // Home, the management "working desk": this week's jobs, Needs you and the
@@ -45,10 +45,18 @@ function namesList(names: string[], max = 3): string {
   return names.length > max ? `${shown} + ${names.length - max} more` : shown;
 }
 
+function wordList(parts: string[]): string {
+  if (parts.length <= 1) return parts[0] ?? "";
+  return `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+}
+
 function timesList(times: string[]): string {
-  const labels = times.map((t) => timeLabel(t));
-  if (labels.length <= 1) return labels[0] ?? "";
-  return `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}`;
+  return wordList(times.map((t) => timeLabel(t)));
+}
+
+const weekdayFormat = new Intl.DateTimeFormat("en-NZ", { weekday: "long", timeZone: "UTC" });
+function weekdayName(date: string): string {
+  return weekdayFormat.format(new Date(`${date}T00:00:00Z`));
 }
 
 // ---------------------------------------------------------------------------
@@ -181,49 +189,34 @@ export async function getNeedsYou(overview: TodayOverview, feeWeekP?: Promise<Fe
       }
     }
 
-    // Today's rooms (only when the roster exists): the rule Coverage uses.
-    overview.rooms.forEach((room) => {
-      if (room.coverage.kind === "short") {
-        const missing = room.coverage.required - room.coverage.rostered;
-        items.push({
-          id: `coverage-${room.id}`,
-          category: "Staffing",
-          title: `${room.name} needs ${plural(missing, "more staff member", "more staff")} today`,
-          context: `${room.coverage.rostered} rostered · ${room.coverage.required} needed at the busiest time`,
-          when: "Today",
-          urgency: "high",
-          actionLabel: "Review coverage",
-          href: `/roster/coverage?week=${overview.weekStart}`,
-          sortKey: 1,
-        });
-      } else if (room.coverage.kind === "check_ages") {
-        items.push({
-          id: `ages-${room.id}`,
-          category: "Staffing",
-          title: `Can't confirm ${room.name}'s ratio today`,
-          context: `${plural(room.coverage.missingAges, "child has", "children have")} no date of birth on file`,
-          when: "Today",
-          urgency: "medium",
-          actionLabel: "Review ratios",
-          href: "/roster/ratios",
-          sortKey: 2,
-        });
-      }
-    });
-
-    // The whole centre at each check time (rooms share staff at the ends of the day).
+    // Today, across the whole centre and going by bookings (floats count).
+    // Earlydesk doesn't know who actually turns up, so this is a heads-up
+    // for planning — not a statement that the centre is out of ratio.
+    // Room-by-room figures aren't raised here; they're on Roster → Coverage.
     if (overview.shortNow) {
       const s = overview.shortNow;
       items.push({
         id: "centre-short",
         category: "Staffing",
-        title: `Not enough staff across the centre at ${timesList(s.times)}`,
-        context: `${s.needed} needed · ${s.rostered} rostered${s.times.length > 1 ? " at the tightest time" : ""}`,
+        title: `On bookings, the centre is ${plural(s.short, "adult", "adults")} short at ${timesList(s.times)}`,
+        context: `${s.needed} needed for the children booked · ${s.rostered} rostered, floats included${s.times.length > 1 ? " (at the tightest time)" : ""}`,
         when: "Today",
         urgency: "high",
         actionLabel: "Open roster",
         href: `/roster?week=${overview.weekStart}`,
         sortKey: 1,
+      });
+    } else if (overview.cover.some((c) => c.uncertain)) {
+      items.push({
+        id: "centre-ages",
+        category: "Staffing",
+        title: "Today's staffing can't be confirmed",
+        context: `${plural(overview.unknownAges, "child booked today has", "children booked today have")} no date of birth, and it matters whether they're under two`,
+        when: "Today",
+        urgency: "medium",
+        actionLabel: "Review ratios",
+        href: "/roster/ratios",
+        sortKey: 2,
       });
     }
     mark("rosters and cover", failed, before);
@@ -744,25 +737,23 @@ async function rosterJob(today: string): Promise<JobTile> {
       };
     }
 
-    // Gaps: the Coverage rule, for each open day of that week.
-    const dayStatus = await getDayStatuses(week, addDays(week, 4)).catch(() => null);
-    const [rooms, ratios, leave] = await Promise.all([
+    // Going by bookings, the days that week on which the whole centre
+    // (floats included) wouldn't have enough adults at a check time.
+    const dates = WEEKDAYS.map((_, i) => addDays(week, i));
+    const dayStatus = await getDayStatuses(week, dates[4]).catch(() => null);
+    const [rooms, rolls, leave] = await Promise.all([
       getRosterRooms(),
-      getWeekRoomRatioSummary(dayStatus ? { weekStartDate: week, centreDays: dayStatus.centreDays } : undefined),
+      Promise.all(WEEKDAYS.map((w, i) => getWeekdayRoomRoll(w.key, new Date(`${dates[i]}T12:00:00Z`), dayStatus?.centreDays[dates[i]], dates[i]))),
       getStaffLeaveForRange(week, addDays(week, 5)),
     ]);
     const floatRoomId = floatRoomIdOf(rooms);
-    const realRoomIds = new Set(shiftRooms(rooms).map((r) => r.id));
-    const requirements = ratios.rows
-      .filter((r) => r.room && realRoomIds.has(r.room.id))
-      .flatMap((r) => WEEKDAYS.map((w, i) => ({ roomId: r.room!.id, date: addDays(week, i), required: r.cells[w.key].peakMinStaff })));
-    const gaps = roomDayGaps(
-      requirements,
-      shifts.map((s) => {
-        const a = shiftActivity(s, floatRoomId);
-        return { staffId: s.staff_id, roomId: a.kind === "room" ? a.roomId : null, date: s.shift_date, kind: a.kind };
-      }),
-      (staffId, date) => leave.some((l) => l.staff_id === staffId && l.status === "approved" && !l.start_time && date >= l.start_date && date <= l.end_date)
+    const shortDays = centreShortDays(
+      dates.map((date, i) => ({
+        date,
+        needs: centreNeeds(rolls[i]),
+        shifts: timedShifts(shifts.filter((s) => s.shift_date === date), floatRoomId),
+        awayAllDay: new Set(leave.filter((l) => l.status === "approved" && !l.start_time && date >= l.start_date && date <= l.end_date).map((l) => l.staff_id)),
+      }))
     );
 
     const approved = weekRow.status === "approved";
@@ -772,9 +763,14 @@ async function rosterJob(today: string): Promise<JobTile> {
       title: "Roster",
       scope,
       state: changed ? "Changed since approval" : approved ? "Approved" : "Draft",
-      detail: gaps.length > 0 ? `A room is short of staff on ${plural(new Set(gaps.map((g) => g.date)).size, "day", "days")} — see Coverage.` : "Every room has enough people rostered for its busiest time.",
-      tone: gaps.length > 0 || changed || !approved ? "attention" : "ready",
-      chip: gaps.length > 0 ? plural(gaps.length, "gap", "gaps") : null,
+      detail:
+        shortDays.length === 1
+          ? `On bookings, the centre is short on ${weekdayName(shortDays[0].date)} at ${timesList(shortDays[0].times)}: ${shortDays[0].rostered} rostered, ${shortDays[0].needed} needed.`
+          : shortDays.length > 1
+            ? `On bookings, the centre is short on ${wordList(shortDays.map((d) => weekdayName(d.date)))}.`
+            : "Enough staff are rostered for the children booked, every day (floats included).",
+      tone: shortDays.length > 0 || changed || !approved ? "attention" : "ready",
+      chip: shortDays.length > 0 ? `${plural(shortDays.length, "day", "days")} short` : null,
       button: { label: approved && !changed ? "Open roster" : "Continue roster", href },
     };
   } catch {

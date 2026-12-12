@@ -6,6 +6,10 @@ import { Drawer } from "@/components/ui/drawer";
 import { StatusPill } from "@/components/ui/status-pill";
 import { completeAction, deleteAction, reopenAction } from "@/lib/actions/actions";
 import { addTaskPhotos, moveOutOfInbox, organiseTask, removeTaskPhoto } from "@/lib/actions/quick-tasks";
+import { organiseTaskText, saveOrganisedTasks, type OrganiseRoom } from "@/lib/actions/task-organise";
+import { TASK_CATEGORIES, type SaveItem, type TaskSuggestion } from "@/lib/tasks/organise";
+import { ACTION_PRIORITY_LABEL } from "@/lib/constants";
+import { OrganiseReview } from "./organise-review";
 import { MAX_PHOTOS_PER_TASK, PHOTO_TASK_TITLE, capturedLabel } from "@/lib/tasks/quick";
 import { dueLabel, isOverdueTask, taskTitle } from "@/lib/tasks/order";
 import { nzDateOf, taskLongDate } from "@/lib/tasks/dates";
@@ -15,7 +19,7 @@ import { PhotoViewer } from "./task-inbox";
 import { CameraIcon } from "./quick-capture";
 import { preparePhoto, uploadPhoto, type PreparedPhoto } from "./photo-upload";
 
-export type QuickChange = "saved" | "completed" | "reopened" | "moved" | "deleted" | "photos";
+export type QuickChange = "saved" | "completed" | "reopened" | "moved" | "deleted" | "photos" | "organised";
 
 /** A task that isn't an ERO follow-up: organise it whenever you're ready. Everything is optional. */
 export function QuickTaskDetail({
@@ -48,6 +52,8 @@ function Body({ task, todayNz, options, onChanged, onClose }: { task: TaskRow; t
     place: task.roomId ? `room:${task.roomId}` : task.area ? "other" : "",
     area: task.area ?? "",
     dueDate: task.dueDate ?? "",
+    category: task.category ?? "",
+    priority: task.priority,
   });
   const [f, setF] = useState(initial);
   const [busy, setBusy] = useState<string | null>(null);
@@ -104,6 +110,8 @@ function Body({ task, todayNz, options, onChanged, onClose }: { task: TaskRow; t
           roomId: f.place.startsWith("room:") ? f.place.slice(5) : null,
           area: f.place === "other" ? f.area : "",
           dueDate: f.dueDate || null,
+          category: f.category || null,
+          priority: f.priority,
         }),
       "saved",
       () => setSaved("Saved.")
@@ -132,6 +140,58 @@ function Body({ task, todayNz, options, onChanged, onClose }: { task: TaskRow; t
       return;
     }
     await run("photo", () => addTaskPhotos(task.id, [up.upload]), "photos", () => setPendingPhoto(null));
+  }
+
+  // Organise with AI: turns this task's text into suggested tasks (several
+  // if several jobs were typed). The first replaces this task, keeping its
+  // photos; any others are added. Nothing is saved until Confirm.
+  const [review, setReview] = useState<{ suggestions: TaskSuggestion[]; rooms: OrganiseRoom[] } | null>(null);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const organiseText = [task.description === PHOTO_TASK_TITLE ? "" : task.description, task.notes ?? ""].filter((x) => x.trim()).join("\n");
+
+  async function organiseThis() {
+    setBusy("organise");
+    setError(null);
+    setSaved(null);
+    try {
+      const res = await organiseTaskText(organiseText);
+      if (!res.ok) setError(res.error);
+      else {
+        setReviewError(null);
+        setReview({ suggestions: res.suggestions, rooms: res.rooms });
+      }
+    } catch {
+      setError("Organise couldn't be reached. Check your connection and try again.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function confirmOrganised(items: SaveItem[]) {
+    setBusy("organise-save");
+    setReviewError(null);
+    try {
+      const res = await saveOrganisedTasks({ items, fromTaskId: task.id });
+      if (!res.ok) return setReviewError(res.error);
+      router.refresh();
+      res.tasks.forEach((t) => onChanged(t, t.id === task.id ? "organised" : "saved"));
+      setReview(null);
+      setF({
+        title: res.tasks[0]?.description ?? f.title,
+        notes: res.tasks[0]?.notes ?? "",
+        assignedStaffId: f.assignedStaffId,
+        place: res.tasks[0]?.roomId ? `room:${res.tasks[0].roomId}` : res.tasks[0]?.area ? "other" : "",
+        area: res.tasks[0]?.area ?? "",
+        dueDate: f.dueDate,
+        category: res.tasks[0]?.category ?? "",
+        priority: res.tasks[0]?.priority ?? f.priority,
+      });
+      setSaved(res.warning ?? (res.tasks.length === 1 ? "Organised." : `Organised into ${res.tasks.length} tasks.`));
+    } catch {
+      setReviewError("Not saved — check your connection and press Confirm again. Nothing will be saved twice.");
+    } finally {
+      setBusy(null);
+    }
   }
 
   const status = done ? { tone: "ready" as const, label: "Completed" } : isOverdueTask(task, todayNz) ? { tone: "action" as const, label: "Overdue" } : task.inInbox ? { tone: "neutral" as const, label: "In the Inbox" } : { tone: "neutral" as const, label: "Open" };
@@ -179,6 +239,28 @@ function Body({ task, todayNz, options, onChanged, onClose }: { task: TaskRow; t
         )}
       </section>
 
+      {!done && task.inInbox && organiseText.trim() && !review && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl bg-canvas px-3 py-2.5" data-organise-this-row>
+          <p className="min-w-0 flex-1 text-sm text-charcoal/80">Let AI suggest a tidy name, description, category, room and priority. Several jobs become several tasks.</p>
+          <button type="button" className="btn-secondary px-3 py-1.5" disabled={busy !== null || dirty} onClick={() => void organiseThis()} data-organise-this>
+            {busy === "organise" ? "Organising…" : "Organise"}
+          </button>
+        </div>
+      )}
+      {review && (
+        <OrganiseReview
+          suggestions={review.suggestions}
+          rooms={review.rooms}
+          busy={busy === "organise-save"}
+          error={reviewError}
+          onConfirm={(items) => void confirmOrganised(items)}
+          onCancel={() => {
+            setReview(null);
+            setReviewError(null);
+          }}
+        />
+      )}
+
       <form
         className="flex flex-col gap-4"
         onSubmit={(e) => {
@@ -199,6 +281,31 @@ function Body({ task, todayNz, options, onChanged, onClose }: { task: TaskRow; t
           <textarea id={`${idp}-notes`} className="input min-h-[88px] text-base" value={f.notes} onChange={(e) => set("notes", e.target.value)} disabled={done} maxLength={4000} data-detail-notes />
         </div>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div>
+            <label className="label" htmlFor={`${idp}-category`}>
+              Category (optional)
+            </label>
+            <select id={`${idp}-category`} className="input" value={f.category} onChange={(e) => set("category", e.target.value)} disabled={done} data-detail-category>
+              <option value="">Not set</option>
+              {TASK_CATEGORIES.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="label" htmlFor={`${idp}-priority`}>
+              Priority
+            </label>
+            <select id={`${idp}-priority`} className="input" value={f.priority} onChange={(e) => set("priority", e.target.value as TaskRow["priority"])} disabled={done} data-detail-priority>
+              {(["low", "medium", "high", "critical"] as const).map((p) => (
+                <option key={p} value={p}>
+                  {ACTION_PRIORITY_LABEL[p]}
+                </option>
+              ))}
+            </select>
+          </div>
           <div>
             <label className="label" htmlFor={`${idp}-staff`}>
               Assigned to (optional)

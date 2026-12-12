@@ -14,7 +14,9 @@ import { hazardDateLabel, hazardDateSummary, openSinceLabel, statusReviewText, s
 import { floatRoomIdOf, shiftActivity, shiftRooms } from "@/lib/roster-activity";
 import { bookingOverlapsOpenHours, timeToMinutes } from "@/lib/expected-roll";
 import { hasStarted } from "@/lib/attending";
-import { ageMilestones, centreCoverByTime, shortSummary, type TimeCover } from "@/lib/home/desk";
+import { ageMilestones, centreCoverByTime, shortSummary, type TimeCover, type TimedShift, type TimeNeed } from "@/lib/home/desk";
+import type { RoomDayRoll } from "@/lib/expected-roll";
+import type { RosterShift } from "@/lib/types";
 import { EMAIL_REMINDER_TEMPLATE_KEY, HAZARD_RISK_LABEL, STAFF_DOCUMENT_CATEGORY_LABEL, STAFF_LEAVE_TYPE_LABEL } from "@/lib/constants";
 import { addDays, formatShortDate, mondayOfDateString, nzTodayDateString, weekdayKeyOfDateString } from "@/lib/utils";
 import type { StaffDocumentCategory } from "@/lib/supabase/database.types";
@@ -135,6 +137,10 @@ export type TodayOverview = {
   rooms: DashboardRoom[];
   /** Children booked today who aren't in any room yet. */
   unassignedChildren: number;
+  /** Floats rostered today (not on leave) — they count towards the centre, not a room. */
+  floatNames: string[];
+  /** Children booked today with no date of birth (they're counted as over two). */
+  unknownAges: number;
   /** Staff on approved leave today; null when leave couldn't be read. */
   away: AwayToday[] | null;
   /** Adults needed and rostered across the whole centre at each roster check
@@ -143,6 +149,25 @@ export type TodayOverview = {
   /** The times the centre as a whole is short today, or null. */
   shortNow: ReturnType<typeof shortSummary>;
 };
+
+/** Children expected across the whole centre at each roster check time. */
+export function centreNeeds(roll: RoomDayRoll[]): TimeNeed[] {
+  return RATIO_SNAPSHOT_TIMES.map((time, i) => ({
+    time,
+    under2: roll.reduce((sum, r) => sum + (r.snapshots[i]?.under2 ?? 0), 0),
+    over2: roll.reduce((sum, r) => sum + (r.snapshots[i]?.over2 ?? 0), 0),
+    unknown: roll.reduce((sum, r) => sum + (r.snapshots[i]?.unknown ?? 0), 0),
+  }));
+}
+
+/** A day's shifts as the staffing check reads them: who, when, and whether
+ * it's a room shift (null) or float / admin / event. */
+export function timedShifts(shifts: RosterShift[], floatRoomId: string | null): TimedShift[] {
+  return shifts.map((s) => {
+    const activity = shiftActivity(s, floatRoomId);
+    return { staffId: s.staff_id, role: activity.kind === "room" ? null : activity.kind, start: s.start_time, end: s.end_time };
+  });
+}
 
 export async function getTodayOverview(): Promise<TodayOverview> {
   const supabase = createClient();
@@ -289,25 +314,14 @@ export async function getTodayOverview(): Promise<TodayOverview> {
     };
   });
 
-  // Enough adults across the whole centre at each of the roster's check
-  // times. Rooms share staff at the ends of the day, so the time of day is
-  // judged for the centre, not room by room (see lib/home/desk.ts).
-  const cover: TimeCover[] =
-    closedReason || !rosterEntered
-      ? []
-      : centreCoverByTime(
-          RATIO_SNAPSHOT_TIMES.map((time, i) => ({
-            time,
-            under2: roll.reduce((sum, r) => sum + (r.snapshots[i]?.under2 ?? 0), 0),
-            over2: roll.reduce((sum, r) => sum + (r.snapshots[i]?.over2 ?? 0), 0),
-            unknown: roll.reduce((sum, r) => sum + (r.snapshots[i]?.unknown ?? 0), 0),
-          })),
-          todayShifts.map((s) => {
-            const activity = shiftActivity(s, floatRoomId);
-            return { staffId: s.staff_id, role: activity.kind === "room" ? null : activity.kind, start: s.start_time, end: s.end_time };
-          }),
-          awayAllDay
-        );
+  // Enough adults across the whole centre, floats included, at each of the
+  // roster's check times — going by bookings. Rooms share staff and floats
+  // move to where they're needed, so Home judges the centre, not each room
+  // (see lib/home/desk.ts). Room-by-room figures are on Roster → Coverage.
+  const cover: TimeCover[] = closedReason || !rosterEntered ? [] : centreCoverByTime(centreNeeds(roll), timedShifts(todayShifts, floatRoomId), awayAllDay);
+  const floatNames = Array.from(
+    new Set(todayShifts.filter((s) => shiftActivity(s, floatRoomId).kind === "float" && !awayAllDay.has(s.staff_id)).map((s) => nameOf(s.staff_id)))
+  ).sort();
 
   const away: AwayToday[] | null = leaveToday
     ? leaveToday
@@ -338,6 +352,8 @@ export async function getTodayOverview(): Promise<TodayOverview> {
     dailyChecks: checks.length > 0 ? { signedOff: checks.filter((c) => c.todaySignedOff === true).length, total: checks.length } : null,
     rooms: dashboardRooms,
     unassignedChildren,
+    floatNames,
+    unknownAges: closedReason ? 0 : roll.reduce((sum, r) => sum + r.enrolledUnknown, 0),
     away,
     cover,
     shortNow: shortSummary(cover),

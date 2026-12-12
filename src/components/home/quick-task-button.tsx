@@ -31,18 +31,22 @@ export function QuickTaskButton() {
         title="Quick task"
       >
         <div className="flex flex-col gap-3" data-home-quick-sheet>
-          <p className="text-sm text-charcoal/70">Type it or take a photo — it goes to the Inbox in Tasks to organise later.</p>
+          <p className="text-sm text-charcoal/70">Type it or take a photo. Save puts it in the Inbox in Tasks; Organise suggests tidy tasks for you to check first.</p>
           <QuickCapture compact autoFocus idPrefix="home-qc" onSaved={(t) => setSaved((s) => [t, ...s])} />
           {saved.length > 0 && (
             <div className="rounded-xl bg-canvas px-3 py-2 text-sm" data-home-saved>
-              <p className="font-medium text-charcoal">Saved to the Inbox</p>
+              <p className="font-medium text-charcoal">Saved</p>
               <ul className="mt-1 list-disc pl-5 text-charcoal/80">
                 {saved.slice(0, 5).map((t) => (
-                  <li key={t.id}>{taskTitle(t.description)}{t.photos.length ? " (with photo)" : ""}</li>
+                  <li key={t.id}>
+                    {taskTitle(t.description)}
+                    {t.photos.length ? " (with photo)" : ""}
+                    {t.inInbox ? " — in the Inbox" : " — in Tasks"}
+                  </li>
                 ))}
               </ul>
               <Link href="/tasks" className="mt-1 inline-block font-medium text-lilac-700 underline-offset-4 hover:underline" data-open-inbox>
-                Open the Inbox
+                Open Tasks
               </Link>
             </div>
           )}

@@ -3,6 +3,7 @@
 // nothing here changes a record.
 
 import { addDays, mondayOfDateString } from "@/lib/utils";
+import { minAdults } from "@/lib/ratios";
 
 // ---------------------------------------------------------------------------
 // Staffing by time of day, across the whole centre
@@ -11,18 +12,28 @@ import { addDays, mondayOfDateString } from "@/lib/utils";
 // Rooms share staff at the start and end of the day (one or two children in
 // a room at 8am or 3pm with nobody rostered to that room at that minute), so
 // a room-by-room check at a given minute would raise an alarm almost every
-// day. Whether there are enough adults at a given time is therefore judged
-// for the centre as a whole. Each room's own check — enough different people
-// rostered for its busiest time — is the existing rule and is unchanged.
+// day, and floats move to wherever they're needed. Whether there are enough
+// adults is therefore judged for the centre as a whole, floats included.
+// It goes by BOOKINGS: Earlydesk doesn't know who actually turns up, so this
+// is a planning prompt, never a statement that the centre is in or out of
+// ratio. Room-by-room figures stay on Roster → Coverage.
 
 /** Children expected across the centre at one of the roster's check times. */
 export type TimeNeed = { time: string; under2: number; over2: number; unknown: number };
 export type TimedShift = { staffId: string; role: string | null; start: string; end: string };
-export type TimeCover = { time: string; required: number; present: number; short: number };
+export type TimeCover = {
+  time: string;
+  required: number;
+  present: number;
+  short: number;
+  /** Enough adults if the children with no date of birth are over two, but
+   * not if they're under two — so it can't be said either way. */
+  uncertain: boolean;
+};
 
-/** Schedule 2 minimums: 1 adult to 5 under-twos, 1 to 10 over-twos. */
+/** Minimum adults for the children present — the one rule in lib/ratios.ts. */
 export function minStaffFor(under2: number, over2: number): number {
-  return Math.ceil(under2 / 5) + Math.ceil(over2 / 10);
+  return minAdults(under2, over2);
 }
 
 const hhmm = (t: string) => t.slice(0, 5);
@@ -40,7 +51,9 @@ export function centreCoverByTime(needs: TimeNeed[], shifts: TimedShift[], awayA
       if (hhmm(s.start) <= n.time && n.time < hhmm(s.end)) people.add(s.staffId);
     }
     const required = minStaffFor(n.under2, n.over2 + n.unknown);
-    return { time: n.time, required, present: people.size, short: Math.max(0, required - people.size) };
+    const short = Math.max(0, required - people.size);
+    const uncertain = short === 0 && n.unknown > 0 && minStaffFor(n.under2 + n.unknown, n.over2) > people.size;
+    return { time: n.time, required, present: people.size, short, uncertain };
   });
 }
 
@@ -167,65 +180,25 @@ export function rosterJobWeek(today: string, thisWeekApproved: boolean): string 
 // Search
 // ---------------------------------------------------------------------------
 
-/** What to search for, made safe to put in a "contains" filter: null when
- * there's too little to search. `digits` is set when the text looks like a
- * phone number. */
-export function searchTerm(raw: string): { text: string; digits: string } | null {
-  const cleaned = (raw ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
-  if (cleaned.length < 2) return null;
-  const digits = cleaned.replace(/\D/g, "");
-  // The filter characters (, ( ) and quotes) would break the query's own
-  // syntax, and * is read as "anything" by the database's web layer with no
-  // way to escape it, so those are dropped; % _ and \ are wildcards and are
-  // matched literally instead.
-  const text = cleaned
-    .replace(/[,()"'*]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .replace(/[\\%_]/g, (ch) => `\\${ch}`);
-  if (text.length < 2) return null;
-  return { text, digits: digits.length >= 4 ? digits : "" };
-}
-
-/** The part of a typed phone number that's the same however it was saved:
- * a full number loses its leading 0 or 64, so "021 555 0103" and
- * "+64 21 555 0103" find each other. A short run of digits is left alone. */
-function phoneCore(digits: string): string {
-  const stripped = digits.replace(/^(?:64|0)/, "");
-  return digits.length >= 7 && stripped.length >= 6 ? stripped : digits;
-}
-
-/** A "contains" pattern that finds a phone number however it was typed in
- * (spaces, dashes, +64): the digits in order with anything between. It
- * over-matches on purpose; `phoneMatches` then decides. */
-export function phonePattern(digits: string): string {
-  return `%${phoneCore(digits).split("").join("%")}%`;
-}
-
-/** True when the saved number, with everything but digits removed, contains the digits typed. */
-export function phoneMatches(saved: string | null | undefined, digits: string): boolean {
-  if (!saved || !digits) return false;
-  return saved.replace(/\D/g, "").includes(phoneCore(digits));
-}
+// The search-text rules are shared with the contacts search; see lib/search-text.ts.
+export { searchTerm, phonePattern, phoneMatches } from "@/lib/search-text";
 
 // ---------------------------------------------------------------------------
-// Roster gaps over a week
+// Staffing for each day of a week
 // ---------------------------------------------------------------------------
 
-/** The same rule Roster → Coverage uses: a room-day is short when fewer
- * different people are rostered IN that room than its busiest time needs.
- * Float, admin and event shifts never count towards a room; someone on
- * leave for the whole day isn't counted. */
-export function roomDayGaps(
-  requirements: Array<{ roomId: string; date: string; required: number }>,
-  shifts: Array<{ staffId: string; roomId: string | null; date: string; kind: "room" | "float" | "admin" | "event" }>,
-  awayAllDay: (staffId: string, date: string) => boolean
-): Array<{ roomId: string; date: string; required: number; rostered: number; short: number }> {
-  const out: Array<{ roomId: string; date: string; required: number; rostered: number; short: number }> = [];
-  for (const r of requirements) {
-    if (r.required <= 0) continue;
-    const people = new Set(shifts.filter((s) => s.kind === "room" && s.roomId === r.roomId && s.date === r.date && !awayAllDay(s.staffId, s.date)).map((s) => s.staffId));
-    if (people.size < r.required) out.push({ roomId: r.roomId, date: r.date, required: r.required, rostered: people.size, short: r.required - people.size });
+export type DayStaffing = { date: string; needs: TimeNeed[]; shifts: TimedShift[]; awayAllDay: Set<string> };
+export type ShortDay = { date: string; times: string[]; needed: number; rostered: number; short: number };
+
+/** The days of a week on which, going by bookings, the centre as a whole
+ * wouldn't have enough adults at one of the check times. Floats count
+ * (they're in the building); rooms aren't judged one by one — that's on
+ * Roster → Coverage. */
+export function centreShortDays(days: DayStaffing[]): ShortDay[] {
+  const out: ShortDay[] = [];
+  for (const d of days) {
+    const summary = shortSummary(centreCoverByTime(d.needs, d.shifts, d.awayAllDay));
+    if (summary) out.push({ date: d.date, ...summary });
   }
   return out;
 }

@@ -6,6 +6,8 @@ import { getTaskById } from "@/lib/data/actions";
 import { isIsoDate } from "@/lib/tasks/dates";
 import { MAX_PHOTOS_PER_TASK, QUICK_TITLE_LIMIT, TASK_PHOTO_BUCKET, TASK_PHOTO_TYPES, isUuid, quickTaskError } from "@/lib/tasks/quick";
 import type { TaskRow } from "@/lib/tasks/types";
+import type { ActionPriority } from "@/lib/supabase/database.types";
+import { taskCategoryOf } from "@/lib/tasks/organise";
 
 // Quick Task Inbox (migration 0086). Tasks are rows in the existing `actions`
 // table, visible to everyone signed in (as before). Photos are in the private
@@ -100,6 +102,10 @@ export type OrganiseInput = {
   roomId: string | null;
   area: string;
   dueDate: string | null;
+  /** Migration 0097. Left unchanged when not given. */
+  category?: string | null;
+  /** Left unchanged when not given. */
+  priority?: ActionPriority;
 };
 
 /** Rename, notes, who it's assigned to, where, and when it's due. All optional except a title. */
@@ -113,6 +119,8 @@ export async function organiseTask(taskId: string, input: OrganiseInput): Promis
   const area = (input.area ?? "").replace(/\s+/g, " ").trim();
   if (area.length > 80) return { success: false, error: "Keep the area under 80 characters." };
   if (input.dueDate && !isIsoDate(input.dueDate)) return { success: false, error: "Enter a valid due date." };
+  if (input.category && !taskCategoryOf(input.category)) return { success: false, error: "Choose a category from the list." };
+  if (input.priority !== undefined && !["low", "medium", "high", "critical"].includes(input.priority)) return { success: false, error: "Choose a priority from the list." };
 
   const supabase = createClient();
   const { data: row } = await supabase.from("actions").select("id, criterion_id, status").eq("id", taskId).maybeSingle();
@@ -130,18 +138,24 @@ export async function organiseTask(taskId: string, input: OrganiseInput): Promis
     if (!room) return { success: false, error: "That room couldn't be found. Refresh and choose again." };
   }
 
-  const { error } = await (supabase.from("actions") as any)
-    .update({
-      description: title,
-      notes: notes || null,
-      assigned_staff_id: input.assignedStaffId || null,
-      // Keeps "Responsible" readable everywhere tasks are listed.
-      responsible_person: staffName,
-      room_id: input.roomId || null,
-      area: input.roomId ? null : area || null,
-      due_date: input.dueDate || null,
-    })
-    .eq("id", taskId);
+  const changes: Record<string, unknown> = {
+    description: title,
+    notes: notes || null,
+    assigned_staff_id: input.assignedStaffId || null,
+    // Keeps "Responsible" readable everywhere tasks are listed.
+    responsible_person: staffName,
+    room_id: input.roomId || null,
+    area: input.roomId ? null : area || null,
+    due_date: input.dueDate || null,
+  };
+  if (input.priority !== undefined) changes.priority = input.priority;
+  if (input.category !== undefined) changes.category = taskCategoryOf(input.category);
+  let { error } = await (supabase.from("actions") as any).update(changes).eq("id", taskId);
+  // Before database update 0097 there's no category to save; keep everything else.
+  if (error && "category" in changes && /category/i.test(error.message ?? "") && /column|schema cache|does not exist/i.test(error.message ?? "")) {
+    delete changes.category;
+    ({ error } = await (supabase.from("actions") as any).update(changes).eq("id", taskId));
+  }
   if (error) return { success: false, error: quickTaskError(error.message, "Your changes couldn't be saved. Check your connection and try again.") };
   const task = await getTaskById(taskId);
   revalidateTasks();

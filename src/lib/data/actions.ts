@@ -1,4 +1,5 @@
 import "server-only";
+import { taskCategoryOf } from "@/lib/tasks/organise";
 import { createClient } from "@/lib/supabase/server";
 import type { ActionItem } from "@/lib/types";
 import type { ActionPriority, ActionStatusValue } from "@/lib/supabase/database.types";
@@ -190,6 +191,7 @@ async function buildTaskRows(rows: any[]): Promise<TaskRow[]> {
     roomId: r.room_id ?? null,
     roomName: r.room_id ? roomName.get(r.room_id) ?? null : null,
     area: r.area ?? null,
+    category: taskCategoryOf(r.category),
     photos: photosByAction.get(r.id) ?? [],
   }));
 }

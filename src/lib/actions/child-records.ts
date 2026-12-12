@@ -3,7 +3,9 @@
 import { randomUUID } from "crypto";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
-import { getCurrentProfile } from "@/lib/data/profiles";
+import { getCurrentProfile, managementOnly } from "@/lib/data/profiles";
+import { phoneMatches, phonePattern, searchTerm } from "@/lib/search-text";
+import { contactsToOffer, type ContactSearchHit, type ContactSearchRow } from "@/lib/children/contact-search";
 import { isEceEligible } from "@/lib/constants";
 import { getCurrentAge } from "@/lib/age";
 import { nzTodayDateString } from "@/lib/utils";
@@ -338,7 +340,50 @@ export async function removeContact(childId: string, contactId: string): Promise
   return { ok: true };
 }
 
-/** Links a contact already recorded for a sibling. Copies who they are
+/** Finds people already recorded as a contact for ANOTHER child, by name or
+ * phone number, so they can be added to this child without typing them in
+ * again. Management logins only. Reads only: adding is linkFamilyContact,
+ * which copies who they are and none of their permissions. People marked
+ * "no access" on the record they'd come from aren't offered. */
+export async function searchContactsToLink(childId: string, query: string): Promise<Result<{ hits: ContactSearchHit[] }>> {
+  const refused = await managementOnly();
+  if (refused) return { ok: false, error: refused };
+  const term = searchTerm(query);
+  if (!term) return { ok: true, hits: [] };
+
+  const supabase = createClient();
+  const columns = "id, child_id, person_id, full_name, relationship, phone, alt_phone, forbidden_access";
+  const phone = term.digits ? phonePattern(term.digits) : null;
+  const none = Promise.resolve({ data: [] as unknown[], error: null });
+  const [own, byName, byPhone, byAltPhone] = await Promise.all([
+    supabase.from("child_contacts").select("person_id, full_name, phone").eq("child_id", childId),
+    supabase.from("child_contacts").select(columns).neq("child_id", childId).ilike("full_name", `%${term.text}%`).limit(40),
+    phone ? supabase.from("child_contacts").select(columns).neq("child_id", childId).ilike("phone", phone).limit(60) : none,
+    phone ? supabase.from("child_contacts").select(columns).neq("child_id", childId).ilike("alt_phone", phone).limit(60) : none,
+  ]);
+  if (own.error || byName.error || byPhone.error || byAltPhone.error) return { ok: false, error: "Search couldn't be loaded. Try again in a moment." };
+
+  const seen = new Set<string>();
+  const rows = [
+    ...((byName.data ?? []) as ContactSearchRow[]),
+    ...[...((byPhone.data ?? []) as ContactSearchRow[]), ...((byAltPhone.data ?? []) as ContactSearchRow[])].filter((r) => phoneMatches(r.phone, term.digits) || phoneMatches(r.alt_phone, term.digits)),
+  ].filter((r) => (seen.has(r.id) ? false : (seen.add(r.id), true)));
+  if (rows.length === 0) return { ok: true, hits: [] };
+
+  // Every record of the people found, so each is offered once with all the
+  // children they're already a contact for.
+  const personIds = Array.from(new Set(rows.map((r) => r.person_id).filter((id): id is string => Boolean(id))));
+  if (personIds.length > 0) {
+    const { data: linked } = await supabase.from("child_contacts").select(columns).neq("child_id", childId).in("person_id", personIds);
+    for (const r of (linked ?? []) as ContactSearchRow[]) if (!seen.has(r.id)) (seen.add(r.id), rows.push(r));
+  }
+  const { data: kids } = await supabase.from("children").select("id, full_name").in("id", Array.from(new Set(rows.map((r) => r.child_id))));
+  const childName = new Map<string, string>(((kids ?? []) as Array<{ id: string; full_name: string }>).map((k): [string, string] => [k.id, k.full_name]));
+  return { ok: true, hits: contactsToOffer(rows, (own.data ?? []) as Array<{ person_id: string | null; full_name: string; phone: string | null }>, childName) };
+}
+
+/** Links a contact already recorded for another child (a sibling, or anyone
+ * found by search). Copies who they are
  * (name, relationship, phone, email) and links the two records so those
  * stay in step — but none of their roles or permissions: they start with
  * no authorisation for this child. */
@@ -349,7 +394,7 @@ export async function linkFamilyContact(childId: string, sourceContactId: string
   const { data: src } = await supabase.from("child_contacts").select("*").eq("id", sourceContactId).maybeSingle();
   const s = src as any;
   if (!s || s.child_id === childId) return { ok: false, error: "That contact wasn't found." };
-  if (s.forbidden_access) return { ok: false, error: "That person is marked “no access” for the sibling, so they can't be linked." };
+  if (s.forbidden_access) return { ok: false, error: "That person is marked “no access” on the other child's record, so they can't be linked." };
 
   let personId: string | null = s.person_id;
   if (!personId) {
