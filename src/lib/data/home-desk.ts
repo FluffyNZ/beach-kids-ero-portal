@@ -16,7 +16,7 @@ import { timeLabel } from "@/lib/calendar/dates";
 import { displayName } from "@/lib/name-format";
 import { addDays, formatCurrency, formatShortDate, mondayOfDateString, nzTodayDateString } from "@/lib/utils";
 import type { StaffDocumentCategory } from "@/lib/supabase/database.types";
-import { centreShortDays, childGaps, homeTaskOrder, rosterJobWeek, upToDate, type AreaState, type ChildGapInput } from "@/lib/home/desk";
+import { centreShortDays, shortDaysText, childGaps, homeTaskOrder, rosterJobWeek, upToDate, type AreaState, type ChildGapInput } from "@/lib/home/desk";
 import { centreNeeds, daysBetween, dueWords, nzDateOf, plural, relativeDayLabel, timedShifts, type AttentionItem, type AttentionUrgency, type TodayOverview } from "@/lib/data/home-dashboard";
 
 // ---------------------------------------------------------------------------
@@ -54,10 +54,6 @@ function timesList(times: string[]): string {
   return wordList(times.map((t) => timeLabel(t)));
 }
 
-const weekdayFormat = new Intl.DateTimeFormat("en-NZ", { weekday: "long", timeZone: "UTC" });
-function weekdayName(date: string): string {
-  return weekdayFormat.format(new Date(`${date}T00:00:00Z`));
-}
 
 // ---------------------------------------------------------------------------
 // This week's fees — read once, used by the Fees job and by Needs you
@@ -763,12 +759,7 @@ async function rosterJob(today: string): Promise<JobTile> {
       title: "Roster",
       scope,
       state: changed ? "Changed since approval" : approved ? "Approved" : "Draft",
-      detail:
-        shortDays.length === 1
-          ? `On bookings, the centre is short on ${weekdayName(shortDays[0].date)} at ${timesList(shortDays[0].times)}: ${shortDays[0].rostered} rostered, ${shortDays[0].needed} needed.`
-          : shortDays.length > 1
-            ? `On bookings, the centre is short on ${wordList(shortDays.map((d) => weekdayName(d.date)))}.`
-            : "Enough staff are rostered for the children booked, every day (floats included).",
+      detail: shortDays.length > 0 ? shortDaysText(shortDays) : "Enough staff are rostered for the children booked, every day (floats included).",
       tone: shortDays.length > 0 || changed || !approved ? "attention" : "ready",
       chip: shortDays.length > 0 ? `${plural(shortDays.length, "day", "days")} short` : null,
       button: { label: approved && !changed ? "Open roster" : "Continue roster", href },

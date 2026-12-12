@@ -203,6 +203,28 @@ export function centreShortDays(days: DayStaffing[]): ShortDay[] {
   return out;
 }
 
+const WEEKDAY = new Intl.DateTimeFormat("en-NZ", { weekday: "long", timeZone: "UTC" });
+function clock(t: string): string {
+  const [h, m] = t.split(":").map(Number);
+  return `${h % 12 === 0 ? 12 : h % 12}:${String(m).padStart(2, "0")}${h >= 12 ? "pm" : "am"}`;
+}
+function andList(parts: string[]): string {
+  return parts.length <= 1 ? parts[0] ?? "" : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+}
+
+/** The short days in words, with the time and the numbers for each, e.g.
+ * "On bookings, the centre is short on Monday at 8:00am (2 rostered, 3
+ * needed) and Thursday at 8:00am (2 rostered, 3 needed)." */
+export function shortDaysText(days: ShortDay[]): string {
+  if (days.length === 0) return "";
+  // Every one of the roster's four check times short: "all day".
+  const one = (d: ShortDay) => `${WEEKDAY.format(new Date(`${d.date}T00:00:00Z`))} ${d.times.length >= 4 ? "all day" : `at ${andList(d.times.map(clock))}`}`;
+  const numbers = (d: ShortDay) => `${d.rostered} rostered, ${d.needed} needed`;
+  if (days.length === 1) return `On bookings, the centre is short on ${one(days[0])}: ${numbers(days[0])}.`;
+  if (days.length > 3) return `On bookings, the centre is short on ${one(days[0])} (${numbers(days[0])}) and ${days.length - 1} other days — see the roster.`;
+  return `On bookings, the centre is short on ${andList(days.map((d) => `${one(d)} (${numbers(d)})`))}.`;
+}
+
 // ---------------------------------------------------------------------------
 // Tasks on Home
 // ---------------------------------------------------------------------------

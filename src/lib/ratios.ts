@@ -11,8 +11,9 @@
 //
 // Regulation 44A lets a mixed-age centre set spare under-2 places against
 // the number of children aged 2 and over: with 1 under-two, one adult has 4
-// under-2 places spare, so 8 over-twos count as 4. Whether Beach Kids works
-// that way is the centre's decision — it's the one switch below.
+// under-2 places spare, so 8 over-twos count as 4. Beach Kids holds a
+// mixed-age licence and works this way (Ethan, 12 December 2026) — the
+// switch below; the plain table is still there for anything that asks for it.
 //
 // The figure is a minimum, not a target. It doesn't cover qualified-teacher
 // requirements or breaks, and it goes by whichever children it's given —
@@ -24,7 +25,7 @@ export type RatioOptions = {
 };
 
 /** How Beach Kids applies the ratios. */
-export const CENTRE_RATIOS: RatioOptions = { offsetSpareUnder2: false };
+export const CENTRE_RATIOS: RatioOptions = { offsetSpareUnder2: true };
 
 function count(n: number): number {
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;

@@ -263,7 +263,8 @@ export default async function RosterRatiosPage({
         &quot;Min. staff&quot; is the regulatory floor under Schedule 2 of the Education (Early Childhood Services)
         Regulations 2008 for an all-day centre (under 2: 1 adult for each 5 children; 2 and over: 1 adult for up to
         6 children, 2 for 7 to 20, then one more for each further 10; up to 3 children of both ages together need 1
-        adult) — it&apos;s a minimum, not a
+        adult). Beach Kids is a mixed-age centre, so spare under-2 places are counted against the over-2s (regulation
+        44A): one under-two leaves room for four more children with that adult. It&apos;s a minimum, not a
         target, and doesn&apos;t account for qualified-teacher requirements or Beach Kids&apos; own staffing policy.
       </p>
     </div>
