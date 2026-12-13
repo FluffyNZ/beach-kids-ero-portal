@@ -103,7 +103,7 @@ export function NeedsAttention({ items }: { items: AttentionItem[] }) {
   return (
     <Panel title="Needs attention" count={items.length} bodyClassName="">
       {items.length === 0 ? (
-        <EmptyState tone="positive" title="Nothing needs attention" description="No overdue invoices, unsent drafts or missing details." />
+        <EmptyState tone="positive" title="Nothing needs attention" description="No overdue invoices, drafts to approve, failed sends or missing details." />
       ) : (
         <ul className="divide-y divide-charcoal/10 border-t border-charcoal/10">
           {items.map((item) => (

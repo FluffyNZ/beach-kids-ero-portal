@@ -476,8 +476,13 @@ export type RosterWeekDetail = {
 export type BillPayer = {
   id: string;
   full_name: string;
-  /** Unique payment reference (0088), e.g. "BK1042". */
+  /** Unique payment reference (0088), e.g. "BK1042". Still recognised in Match payments. */
   payment_reference?: string | null;
+  /** 0103: the child's-name reference families put on bank transfers, e.g. "Oliver" (max 12 characters). */
+  bank_reference?: string | null;
+  bank_reference_child_id?: string | null;
+  bank_reference_manual?: boolean;
+  pays_by_automatic_payment?: boolean;
   phone: string | null;
   email: string | null;
   address: string | null;
@@ -781,7 +786,7 @@ export type Invoice = {
   allocations?: InvoicePayment[];
   /** Total of those payments. */
   paid_amount?: number;
-  /** The family's payment reference (e.g. BK1042), once 0088 has given them one. */
+  /** What the family puts on a bank transfer: their child's-name reference (0103, e.g. "Oliver"), or their BK reference until they have one. */
   bill_payer_reference?: string | null;
   /** 0089: why this draft can't be sent yet (a child's fee on hold). */
   hold_reason?: string | null;
@@ -804,6 +809,10 @@ export type Invoice = {
   bill_payer_ap?: boolean;
   /** 0100: created by a "starting balances" run — issued without being emailed. */
   transition_run_id?: string | null;
+  /** 0103: the account summary as it was when this invoice was sent (null for drafts and invoices sent before 0103). */
+  account_summary?: unknown;
+  /** 0103: the family's invoice emails are switched off (sending issues the invoice without emailing it). */
+  bill_payer_emails_off?: boolean;
 };
 
 /** Part (or all) of a bank payment, approved against an invoice. */

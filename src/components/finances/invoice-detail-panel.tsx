@@ -143,9 +143,10 @@ export function InvoiceDetailPanel({ invoice, onClose }: { invoice: Invoice; onC
 
           {invoice.sent_at && (
             <>
-              <dt className="text-charcoal/50">Sent</dt>
+              <dt className="text-charcoal/50">Issued</dt>
               <dd className="text-charcoal">
-                {formatDate(invoice.sent_at.slice(0, 10))} to {invoice.sent_to_email}
+                {formatDate(invoice.sent_at.slice(0, 10))}
+                {invoice.sent_to_email ? ` · emailed to ${invoice.sent_to_email}` : " · not emailed"}
               </dd>
             </>
           )}

@@ -75,7 +75,7 @@ export function greeting(name: string, lineHtml: string): string {
 }
 
 /** The lilac panel with the coastline: a label, a big figure and a line under it. */
-export function amountPanel(o: { label: string; figure: string; currency?: string | null; hint: string; assetBase?: string | null }): string {
+export function amountPanel(o: { label: string; figure: string; currency?: string | null; hint: string; /** Extra lines under the hint, each on its own line. */ hintMore?: string[]; assetBase?: string | null }): string {
   const base = assetBaseOf(o.assetBase);
   const long = o.figure.length > 9;
   return row(
@@ -83,7 +83,7 @@ export function amountPanel(o: { label: string; figure: string; currency?: strin
 <td class="sum" valign="middle" style="padding:20px 0 20px 24px;">
 <p class="label" style="margin:0;${F}font-weight:bold;font-size:16px;line-height:22px;letter-spacing:-.25px;color:${BRAND.lilacInk};">${esc(o.label)}</p>
 <p class="big${long ? " long" : ""}" style="margin:4px 0 6px;${F}font-size:${long ? 36 : 49}px;line-height:56px;letter-spacing:-1.9px;font-weight:bold;color:${BRAND.charcoal};overflow-wrap:anywhere;">${esc(o.figure)}${o.currency === null ? "" : ` <span class="currency" style="font-size:13px;letter-spacing:0;color:${BRAND.lilacInk};line-height:16px;">${esc(o.currency ?? "NZD")}</span>`}</p>
-<p class="due" style="margin:0;${F}font-size:16px;letter-spacing:-.2px;line-height:22px;color:${BRAND.charcoal};">${esc(o.hint)}</p></td>
+<p class="due" style="margin:0;${F}font-size:16px;letter-spacing:-.2px;line-height:22px;color:${BRAND.charcoal};">${[o.hint, ...(o.hintMore ?? [])].map(esc).join("<br>")}</p></td>
 <td width="52%" class="art" align="right" valign="bottom" style="width:52%;padding:0;"><img src="${esc(base)}/coast-lilac.png" width="288" alt="" style="width:100%;max-width:288px;height:auto;display:block;border:0;border-radius:0 16px 16px 0;"></td>
 </tr></table>`,
     ""
@@ -113,10 +113,31 @@ export function bankDetails(o: { payee: string; account: string; reference: stri
     `${sectionHead("Bank transfer", { pill: "No fee", linkHref: o.copyUrl ?? null, linkText: "Copy bank details" })}${keyValueRows([
       { key: "Account name", value: o.payee, copyable: true },
       { key: "Account number", value: o.account, copyable: true },
-      { key: "Family reference", value: o.reference, copyable: true },
+      { key: "Reference", value: o.reference, copyable: true },
     ])}`,
     "padding:18px 0 0;",
     "bankhead"
+  );
+}
+
+/**
+ * The account summary on an invoice: what was owed before, payments since,
+ * this invoice, and the total outstanding (in a lilac band, largest). Each
+ * row is a label and an amount already formatted ("−$45.00").
+ */
+export function accountSummaryBlock(rows: Array<{ label: string; amount: string; emphasis?: "subtotal" | "total" }>, caption?: string): string {
+  const line = (r: (typeof rows)[number], last: boolean) => {
+    if (r.emphasis === "total") {
+      return `<tr><td colspan="2" style="padding:10px 0 0;">${tb(`border-radius:12px;background:${BRAND.lilacSoft};`, `bgcolor="${BRAND.lilacSoft}"`)}<tr><td class="sumtotal" style="${F}padding:16px 18px;font-size:17px;line-height:24px;font-weight:bold;color:${BRAND.lilacInk};letter-spacing:-.2px;">${esc(r.label)}</td><td class="sumtotal" align="right" style="${F}padding:16px 18px;font-size:24px;line-height:28px;font-weight:bold;color:${BRAND.charcoal};letter-spacing:-.6px;white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums;">${esc(r.amount)}</td></tr></table></td></tr>`;
+    }
+    const bold = r.emphasis === "subtotal";
+    const css = `${F}padding:9px 2px;font-size:15px;line-height:21px;color:${BRAND.charcoal};${bold ? "font-weight:bold;" : ""}${last ? "" : `border-bottom:1px solid ${BRAND.line};`}`;
+    return `<tr><td style="${css}">${esc(r.label)}</td><td align="right" style="${css}white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums;">${esc(r.amount)}</td></tr>`;
+  };
+  const body = rows.map((r, i) => line(r, i === rows.length - 1 || rows[i + 1]?.emphasis === "total")).join("");
+  return row(
+    `${sectionHead("Account summary")}${tb("margin-top:4px;")}${body}</table>${caption ? para(esc(caption), `font-size:13px;line-height:19px;color:${BRAND.muted};margin:10px 0 0;`) : ""}`,
+    "padding:20px 0 0;"
   );
 }
 

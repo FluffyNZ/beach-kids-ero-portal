@@ -54,7 +54,10 @@ export type OpenInvoice = {
 export type FeeFamily = {
   id: string;
   name: string;
+  /** The reference families are asked to use now (child's name, or BK number). */
   reference: string | null;
+  /** Every reference this family uses or used: child's-name reference, BK number and replaced ones (0103). */
+  references?: string[];
   childNames: string[];
   /** Owed across sent invoices minus any credit held. Negative = in credit. */
   balance: number;
@@ -205,6 +208,47 @@ export function isCandidate(r: FeeReceipt): boolean {
   return true;
 }
 
+/** All of a family's references, current and earlier. */
+export function allReferences(f: Pick<FeeFamily, "reference" | "references">): string[] {
+  return Array.from(new Set([...(f.references ?? []), ...(f.reference ? [f.reference] : [])].filter(Boolean)));
+}
+
+const refKey = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim();
+
+/**
+ * The family whose child's-name reference a payment's reference (or
+ * particulars) starts with — "OLIVER", "Oliver M fees", "oliver-m". BK
+ * numbers are handled separately. Null when none fits, or when the best
+ * fit belongs to more than one family.
+ */
+export function childNameReferenceHit(r: Pick<FeeReceipt, "reference" | "details">, families: FeeFamily[]): { family: FeeFamily; reference: string; old: boolean } | null {
+  const texts = [r.reference, r.details].filter((t): t is string => Boolean(t && t.trim())).map(refKey);
+  if (!texts.length) return null;
+  let best: { family: FeeFamily; reference: string; old: boolean; len: number }[] = [];
+  for (const f of families) {
+    for (const ref of allReferences(f)) {
+      if (/^BK\s?-?\d{4,6}$/i.test(ref.trim())) continue;
+      const k = refKey(ref);
+      if (!k) continue;
+      // Word by word from the start: the first word exactly ("OLIVER"), later
+      // ones may be cut short or spelled out ("M" fits "MARTIN"); or the
+      // whole thing run together ("OLIVERM").
+      const rw = k.split(" ");
+      const fits = texts.some((t) => {
+        const tw = t.split(" ");
+        if (tw.length >= rw.length && tw[0] === rw[0] && rw.every((w, i) => i === 0 || tw[i].startsWith(w))) return true;
+        return t.replace(/ /g, "") === k.replace(/ /g, "");
+      });
+      if (!fits) continue;
+      const len = k.replace(/ /g, "").length;
+      const hit = { family: f, reference: ref, old: f.reference !== ref, len };
+      if (!best.length || len > best[0].len) best = [hit];
+      else if (len === best[0].len && !best.some((b) => b.family.id === f.id)) best.push(hit);
+    }
+  }
+  return best.length === 1 ? { family: best[0].family, reference: best[0].reference, old: best[0].old } : null;
+}
+
 export function suggestFamilies(r: FeeReceipt, families: FeeFamily[]): Suggestion[] {
   const text = receiptText(r);
   const refs = findFamilyReferences(text);
@@ -222,11 +266,18 @@ export function suggestFamilies(r: FeeReceipt, families: FeeFamily[]): Suggestio
     for (const id of invoiceIds) if (!cur.preferredInvoiceIds.includes(id)) cur.preferredInvoiceIds.push(id);
   };
 
-  // 1. The family's own payment reference.
+  // 1. The family's own payment reference: a BK number (current or an older one).
   for (const ref of refs) {
-    const fam = families.find((f) => f.reference && f.reference.toUpperCase() === ref);
+    const fam = families.find((f) => allReferences(f).some((r) => r.toUpperCase() === ref));
     if (fam) add(fam.id, "strong", `Reference ${ref} is ${fam.name}'s payment reference`);
   }
+
+  // 1b. A child's-name reference ("Oliver", "Oliver M") in the bank's
+  // reference or particulars. Only the longest reference that fits counts
+  // ("OLIVER M" is Oliver M's family, not Oliver's), and only if one family
+  // has it. A suggestion only — a person still approves every match.
+  const byName = childNameReferenceHit(r, families);
+  if (byName) add(byName.family.id, "strong", `Reference “${byName.reference}” is ${byName.family.name}'s payment reference${byName.old ? " (an earlier one)" : ""}`);
 
   // 2. An Earlydesk invoice number.
   if (invNums.length) {
@@ -428,7 +479,7 @@ export function receiptMatchesFilters(
 export function familyMatchesSearch(f: FeeFamily, q: string): boolean {
   const s = q.trim().toLowerCase();
   if (!s) return true;
-  const hay = [f.name, f.reference ?? "", ...f.childNames, ...f.openInvoices.map((i) => i.number)].join(" ").toLowerCase();
+  const hay = [f.name, ...allReferences(f), ...f.childNames, ...f.openInvoices.map((i) => i.number)].join(" ").toLowerCase();
   return s.split(/\s+/).every((part) => hay.includes(part));
 }
 

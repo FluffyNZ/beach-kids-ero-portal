@@ -1,4 +1,9 @@
 import "server-only";
+import { deliveryState } from "@/lib/invoices/workflow";
+import { bankReferenceFor } from "@/lib/billing/bank-reference-store";
+import { bankReferenceOf } from "@/lib/billing/bank-reference";
+import { billingPreferencesReady, getFamilyBillingPreferences } from "@/lib/data/billing-preferences";
+import type { FamilyBillingPreferences } from "@/lib/billing/preferences";
 import { createClient } from "@/lib/supabase/server";
 import {
   getFeeRevenueForPeriod,
@@ -12,7 +17,7 @@ import { getWeeklyFeesByFamily, getWeeklyFeesSummary, getWeeklyFeesWithFamilies 
 import { getXeroConnectionStatus } from "@/lib/data/xero";
 import { FINANCE_INCOME_SOURCE_LABEL } from "@/lib/constants";
 import { addDays, formatCurrency, mondayOfDateString, nzTodayDateString } from "@/lib/utils";
-import { fmtDate, fmtRange, fmtWeek, invoiceState, nzDateOf, plural, sentAsTest } from "@/lib/finance-format";
+import { fmtDate, fmtDateTime, fmtRange, fmtWeek, invoiceState, nzDateOf, plural, sentAsTest } from "@/lib/finance-format";
 import { accountBalances, buildStatement, ledgerEntries, round2, type LedgerEntry, type StatementSummary } from "@/lib/finance-ledger";
 import type { BillPayer, ChildWeeklyFee, FamilyCredit, FeeRevenueForPeriod, FinanceIncomeEntry, Invoice, WeeklyFeesSummary } from "@/lib/types";
 import { displayName } from "@/lib/name-format";
@@ -252,15 +257,51 @@ export async function getFinanceOverviewData(key: FinancePeriodKey): Promise<Fin
       linkLabel: "Review invoice",
     });
   }
-  const drafts = invoices.filter((i) => i.status === "draft");
-  if (drafts.length > 0) {
+  // Approval, scheduling and sending are separate steps: an approved or
+  // scheduled invoice isn't a draft waiting on anyone, so it isn't counted
+  // as one. None of these are owed until they're sent.
+  const states = invoices.filter((i) => i.status === "draft").map((i) => deliveryState(i));
+  const count = (s: string) => states.filter((x) => x === s).length;
+  if (count("failed") > 0) {
+    attention.push({
+      id: "failed",
+      tone: "attention",
+      title: `${plural(count("failed"), "invoice")} failed to send`,
+      detail: "The email service didn't accept them. Retry from Invoices",
+      href: "/finances/invoices?status=failed",
+      linkLabel: "View failed",
+    });
+  }
+  if (count("draft") > 0) {
     attention.push({
       id: "drafts",
       tone: "neutral",
-      title: `${drafts.length} draft invoice${drafts.length === 1 ? "" : "s"} not sent`,
+      title: `${plural(count("draft"), "draft invoice")} to approve`,
       detail: "Drafts aren't owed until they're sent",
-      href: "/finances/invoices?status=draft",
+      href: "/finances/invoices?status=drafts",
       linkLabel: "View drafts",
+    });
+  }
+  if (count("approved") > 0) {
+    attention.push({
+      id: "approved",
+      tone: "neutral",
+      title: `${plural(count("approved"), "approved invoice")} not scheduled or sent`,
+      detail: "Approved, waiting to be sent or scheduled",
+      href: "/finances/invoices?status=approved",
+      linkLabel: "View approved",
+    });
+  }
+  const scheduled = invoices.filter((i) => i.status === "draft" && deliveryState(i) === "scheduled");
+  if (scheduled.length > 0) {
+    const first = scheduled.map((i) => i.scheduled_for as string).sort()[0];
+    attention.push({
+      id: "scheduled",
+      tone: "neutral",
+      title: `${plural(scheduled.length, "invoice")} scheduled to send`,
+      detail: `Approved. The first goes ${fmtDateTime(first)}. Not owed until sent`,
+      href: "/finances/invoices?status=scheduled",
+      linkLabel: "View scheduled",
     });
   }
   if (!feeWeek) {
@@ -496,7 +537,7 @@ export async function getFamilyAccounts(): Promise<{ today: string; rows: Family
       outstanding: b.outstanding,
       overdue: b.overdue,
       credit: b.credit,
-      reference: (p as any).payment_reference ?? null,
+      reference: bankReferenceOf(p as any),
       lastPayment: paidDates.length ? paidDates[paidDates.length - 1] : null,
     };
   });
@@ -544,6 +585,9 @@ export type FamilyAccountDetail = {
   balances: ReturnType<typeof accountBalances>;
   payments: PaymentEvent[];
   statements: StatementSend[];
+  /** 0103: Billing & payment settings (null = none saved yet), and whether 0103 has been run. */
+  billing: { ready: boolean; prefs: FamilyBillingPreferences | null };
+  reference: { current: string | null; saved: boolean; manual: boolean; childId: string | null; previous: string[] };
 };
 
 export async function getFamilyAccountDetail(id: string): Promise<FamilyAccountDetail | null> {
@@ -551,13 +595,21 @@ export async function getFamilyAccountDetail(id: string): Promise<FamilyAccountD
   const supabase = createClient();
   const { data: account } = await supabase.from("bill_payers").select("*").eq("id", id).maybeSingle();
   if (!account) return null;
-  const [{ data: kids }, invoices, statements, credits] = await Promise.all([
+  const [{ data: kids }, invoices, statements, credits, ready, prefs, current, history] = await Promise.all([
     supabase.from("children").select("id, full_name, status").eq("bill_payer_id", id).order("full_name"),
-    getInvoicesList().then((all) => all.filter((i) => i.bill_payer_id === id)),
+    getInvoicesList({ billPayerId: id }),
     getStatementHistory(id),
     getFamilyCredits(id),
+    billingPreferencesReady(supabase),
+    getFamilyBillingPreferences(supabase, id),
+    bankReferenceFor(supabase, id, { save: false }).catch(() => bankReferenceOf(account as BillPayer)),
+    (supabase.from("bill_payer_reference_history") as any).select("reference, replaced_at").eq("bill_payer_id", id).order("replaced_at", { ascending: false }),
   ]);
+  const bp = account as BillPayer;
+  const previous = Array.from(new Set([...((history?.error ? [] : history?.data ?? []) as Array<{ reference: string }>).map((h) => h.reference), ...(bp.payment_reference ? [bp.payment_reference] : [])])).filter((r) => r && r !== current);
   return {
+    billing: { ready, prefs },
+    reference: { current, saved: Boolean(bp.bank_reference), manual: bp.bank_reference_manual === true, childId: bp.bank_reference_child_id ?? null, previous },
     today,
     account: account as BillPayer,
     children: (kids ?? []) as Array<{ id: string; full_name: string; status: string }>,
@@ -576,6 +628,10 @@ export async function getFamilyAccountDetail(id: string): Promise<FamilyAccountD
 export type StatementData = {
   today: string;
   account: BillPayer;
+  /** The bank reference this family is asked to use (worked out, not saved, if they don't have one yet). */
+  reference: string | null;
+  /** 0103: statements are switched off in the family's Billing & payment settings. */
+  statementsOff: boolean;
   children: string[];
   statement: StatementSummary;
   unpaid: Invoice[];
@@ -587,14 +643,18 @@ export async function getStatementData(billPayerId: string, from: string, to: st
   const supabase = createClient();
   const { data: account } = await supabase.from("bill_payers").select("*").eq("id", billPayerId).maybeSingle();
   if (!account) return null;
-  const [{ data: kids }, invoices, credits] = await Promise.all([
+  const [{ data: kids }, invoices, credits, reference, prefs] = await Promise.all([
     supabase.from("children").select("full_name").eq("bill_payer_id", billPayerId).eq("status", "active").order("full_name"),
-    getInvoicesList().then((all) => all.filter((i) => i.bill_payer_id === billPayerId)),
+    getInvoicesList({ billPayerId }),
     getFamilyCredits(billPayerId),
+    bankReferenceFor(supabase, billPayerId, { save: false }).catch(() => bankReferenceOf(account as BillPayer)),
+    getFamilyBillingPreferences(supabase, billPayerId),
   ]);
   return {
     today,
     account: account as BillPayer,
+    reference,
+    statementsOff: prefs?.statementFrequency === "disabled",
     children: (kids ?? []).map((k: { full_name: string }) => k.full_name),
     statement: buildStatement(invoices, from, to, credits),
     unpaid: invoices.filter((i) => i.status === "sent").sort((a, b) => (a.issued_date < b.issued_date ? -1 : 1)),

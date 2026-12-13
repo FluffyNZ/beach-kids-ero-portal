@@ -1,4 +1,5 @@
 import "server-only";
+import { bankReferenceOf } from "@/lib/billing/bank-reference";
 import type { BillPayer, FamilyStatement, Invoice } from "@/lib/types";
 import type { StatementSummary } from "@/lib/finance-ledger";
 import { invoiceBalance, fmtDate, fmtRange } from "@/lib/finance-format";
@@ -201,7 +202,8 @@ export function renderStatementEmail(statement: FamilyStatement): string {
 /** A statement for a chosen period: opening balance, the charges and
  * payments dated in the period, and the closing balance. In the Earlydesk
  * design (shared pieces in ./brand). */
-export function renderPeriodStatementEmail(account: Pick<BillPayer, "full_name"> & { payment_reference?: string | null }, statement: StatementSummary): string {
+export function renderPeriodStatementEmail(account: Pick<BillPayer, "full_name"> & { payment_reference?: string | null; bank_reference?: string | null }, statement: StatementSummary): string {
+  const reference = bankReferenceOf(account);
   const range = fmtRange(statement.from, statement.to);
   const closingBal = statement.closingBalance;
   const body = [
@@ -227,9 +229,9 @@ export function renderPeriodStatementEmail(account: Pick<BillPayer, "full_name">
         )
       : row(small("No charges or payments in this period."), "padding:16px 0 0;"),
     closingBal > 0
-      ? bankDetails({ payee: BANK_ACCOUNT_NAME, account: bankAccountShown(BANK_ACCOUNT_NUMBER), reference: account.payment_reference || "Your child’s first name" })
-      : account.payment_reference
-      ? row(small(`Your family reference is <strong>${escapeHtml(account.payment_reference)}</strong>.`), "padding:16px 0 0;")
+      ? bankDetails({ payee: BANK_ACCOUNT_NAME, account: bankAccountShown(BANK_ACCOUNT_NUMBER), reference: reference || "Your child’s first name" })
+      : reference
+      ? row(small(`Your payment reference is <strong>${escapeHtml(reference)}</strong>.`), "padding:16px 0 0;")
       : "",
     closing({ linesHtml: ["If you’ve paid recently it may not show yet. Let us know and we’ll check."], phone: ADMIN_PHONE, signoff: "The Beach Kids Waihi team" }),
   ].join("\n");

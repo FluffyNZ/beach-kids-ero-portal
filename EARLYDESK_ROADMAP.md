@@ -503,3 +503,65 @@ What was built (test copy only, nothing deployed):
 - **Email clients:** Apple Mail and iOS load DM Sans. Gmail ignores web fonts and shows the system sans-serif with the same layout. Outlook for Windows is told to use Arial and never sees the web font. Not yet checked in real Gmail, Outlook or Apple Mail with a real send.
 
 Old pictures (`waihi.png`) stay in `public/email` so emails already sent still show them.
+
+## Account balances on invoices, child's-name references and family billing settings (14 Dec 2026)
+
+Ethan's request (14 Dec 2026): billing preferences, running balances, automatic payments, FamilyBoost. Agreed stages: 1 statuses and billing settings, 2 running balances, 3 posting without email and automatic payments, 4 family account filters and bulk statements, 5 FamilyBoost. Ethan approved stage 1 and asked for the balance on invoices and the child's-name reference with it.
+
+### Why the balance wasn't on invoices
+
+It had never been built. Invoices, previews and test sends all come from one builder (`src/lib/invoices/document.ts`), and it only ever had the invoice's own amount and a credit note. The ledger behind the Family account page and Statements (`src/lib/finance-ledger.ts`) wasn't used there.
+
+### Built (tested on a test copy only, not live)
+
+- **Account summary** (`src/lib/invoices/account-summary.ts`), on the PDF, email, preview and test sends:
+  - Previous outstanding balance, payments received, balance brought forward.
+  - This week's fees, WINZ subsidy and current invoice total.
+  - Total outstanding balance, which is also the big figure.
+  - It uses the same ledger as the Family account page and Statements, so it matches them exactly.
+  - Drafts never count. Earlier invoices only reach a new invoice through the balance brought forward, so they are never charged twice. The invoice's own total is unchanged, which keeps it right for accounting and FamilyBoost.
+  - Credit shows as "Credit brought forward" and "Account in credit".
+  - It is worked out at the moment of sending (scheduled sends too) and saved on the invoice (`invoices.account_summary`), so a later PDF shows what was sent. The database refuses changes once the invoice is sent.
+  - Invoices sent before this keep their old layout.
+- **Child's-name bank reference** (`src/lib/billing/bank-reference.ts`), e.g. "Oliver":
+  - At most 12 characters, with macrons removed.
+  - A surname initial is added when another family has a child with the same first name.
+  - It comes from the youngest current child. In Billing & payment settings Ethan can choose a sibling or type one.
+  - Saved once, so it stays the same. Used on invoices, emails, statements, previews, test sends and the pay page, labelled "Reference".
+  - BK numbers and replaced references are still recognised in Match payments, never approved automatically.
+- **Billing & payment settings** on the family account page, replacing "Paying":
+  - Payment method, expected amount, frequency and day.
+  - Invoice emails (every invoice or off), statements (weekly, fortnightly, monthly, manual or off), FamilyBoost statements and overdue reminders.
+  - "Off" for invoice emails works now: sending issues the invoice without emailing it.
+  - "Off" for statements blocks sending one.
+  - The other frequencies are kept for when Earlydesk sends them automatically, which it doesn't yet.
+- **Finance overview** no longer calls approved or scheduled invoices "draft invoices not sent". Drafts to approve, approved, scheduled (with the first send time) and failed are listed separately.
+- **Family account page and list** show the account balance net of credit, the same figure as Statements and the invoice summary.
+
+### Migration 0103 (Ethan runs it after reviewing)
+
+`supabase/migrations/0103_family_billing_settings.sql` adds:
+
+- `family_billing_preferences` and `bill_payer_reference_history`.
+- `bill_payers.bank_reference` (plus the chosen child and whether it was typed), unique across families.
+- `invoices.account_summary`, with a lock once the invoice is sent.
+
+It fills in references for the 38 families with a current child; a read-only check on 14 Dec showed all 38 would get one. It changes no invoice, amount, payment or BK reference and sends nothing. Until it is run, the code behaves as before: BK reference and no summary.
+
+### Checked
+
+- Unit tests:
+  - balref 75/75: summary maths, wording, the PDF (one page with three children), the email, references and matching.
+  - delivery103 30/30: real send path against the in-memory database, sends emails off, scheduled send with a payment before delivery, settings, references, before 0103.
+- Postgres 16 copy: test_0103 33/33.
+- Browser:
+  - billing103 20/20.
+  - invoicing, feepayments, transition, winz, paypage, cardpay, testemail, bulkdrafts and design all pass.
+- No new type errors.
+- Not checked: the live site, real mail apps, Vercel's build.
+
+### Still to decide (later stages)
+
+- Card payments cover this week's invoice only. The email says earlier balances go by bank transfer. Paying the whole balance by card would change the Stripe integration, so it needs Ethan's say-so.
+- Whether invoice emails need fortnightly or monthly options (stage 3).
+- FamilyBoost for October–December needs the 1 Oct–22 Nov totals from the old system (stage 5).

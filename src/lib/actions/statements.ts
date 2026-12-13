@@ -6,6 +6,7 @@ import { getStatementData, STATEMENT_TEMPLATE_KEY } from "@/lib/data/finance-hub
 import { getInvoiceFromAddress, getResendClient } from "@/lib/email/resend-client";
 import { renderPeriodStatementEmail } from "@/lib/email/invoice-email";
 import { fmtRange } from "@/lib/finance-format";
+import { bankReferenceFor } from "@/lib/billing/bank-reference-store";
 
 export type SendStatementResult = { success: true; recipient: string } | { success: false; error: string };
 
@@ -28,6 +29,7 @@ export async function sendPeriodStatement(input: {
   }
   const data = await getStatementData(input.billPayerId, input.from, input.to);
   if (!data) return { success: false, error: "This family account couldn't be found." };
+  if (data.statementsOff) return { success: false, error: "Statements are switched off for this family (Billing & payment settings on their account page). Turn them back on to send one." };
   const recipient = data.account.email?.trim();
   if (!recipient) return { success: false, error: "This family account has no email address. Add one before sending." };
   if (recipient !== input.expectedRecipient) {
@@ -42,7 +44,9 @@ export async function sendPeriodStatement(input: {
     data: { user },
   } = await supabase.auth.getUser();
   const subject = `Statement ${fmtRange(input.from, input.to)} — Beach Kids`;
-  const html = renderPeriodStatementEmail(data.account, data.statement);
+  // The family's bank reference: given to them now if they don't have one yet, so it stays the same from here on.
+  const reference = await bankReferenceFor(supabase, input.billPayerId, { save: true }).catch(() => data.reference);
+  const html = renderPeriodStatementEmail({ ...data.account, bank_reference: reference }, data.statement);
 
   const { data: logRow, error: logError } = await (supabase.from("email_messages") as any)
     .insert({

@@ -2,6 +2,7 @@ import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import { isOverdue } from "@/lib/utils";
 import { invoiceBalance } from "@/lib/finance-format";
+import { bankReferenceOf } from "@/lib/billing/bank-reference";
 import type { FamilyCredit, Invoice, InvoiceLineItem, InvoicePayment, InvoiceStatus, FamilyStatement } from "@/lib/types";
 
 /** Loads invoices (optionally filtered by status) together with their line
@@ -12,13 +13,15 @@ import type { FamilyCredit, Invoice, InvoiceLineItem, InvoicePayment, InvoiceSta
 /** The scheduler passes its own (service) client; everything else uses the signed-in user's. */
 type InvoicesClient = ReturnType<typeof createClient>;
 
-export async function getInvoicesList(filters?: { status?: InvoiceStatus; weekStart?: string; ids?: string[] }, client?: InvoicesClient): Promise<Invoice[]> {
+export async function getInvoicesList(filters?: { status?: InvoiceStatus; weekStart?: string; ids?: string[]; billPayerId?: string }, client?: InvoicesClient): Promise<Invoice[]> {
   const supabase = client ?? createClient();
 
   let query = supabase.from("invoices").select("*").order("issued_date", { ascending: false });
   if (filters?.status) query = query.eq("status", filters.status);
   // One billing week only (Finance → Fees) — not every invoice ever issued.
   if (filters?.weekStart) query = query.eq("week_start_date", filters.weekStart);
+  // One family account (the account summary on an invoice).
+  if (filters?.billPayerId) query = query.eq("bill_payer_id", filters.billPayerId);
   if (filters?.ids) query = query.in("id", filters.ids.length ? filters.ids : ["00000000-0000-0000-0000-000000000000"]);
   const { data: invoiceRows, error } = await query;
   if (error) throw new Error(`Could not load invoices: ${error.message}`);
@@ -33,6 +36,9 @@ export async function getInvoicesList(filters?: { status?: InvoiceStatus; weekSt
     // Approved payments (0088) — before that migration there are none.
     supabase.from("fee_payment_allocations").select("id, approval_id, invoice_id, amount, payment_date").in("invoice_id", invoiceIds).is("reversed_at", null),
   ]);
+  // Families whose invoice emails are switched off (0103) — none before that update.
+  const prefsRes: any = await (supabase.from("family_billing_preferences") as any).select("bill_payer_id").in("bill_payer_id", billPayerIds).eq("invoice_emails", "none");
+  const emailsOff = new Set<string>(((prefsRes as any)?.error ? [] : ((prefsRes as any)?.data ?? [])).map((r: { bill_payer_id: string }) => r.bill_payer_id));
   const paymentsByInvoiceId = new Map<string, InvoicePayment[]>();
   const allocRows = (allocRes as any).error ? [] : (((allocRes as any).data ?? []) as any[]);
   // Which of those were card payments (0102)? None before that update; a failed read just leaves them unlabelled.
@@ -107,14 +113,18 @@ export async function getInvoicesList(filters?: { status?: InvoiceStatus; weekSt
       bill_payer_ap: (billPayer as any)?.pays_by_automatic_payment === true,
       allocations: (paymentsByInvoiceId.get(row.id) ?? []).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)),
       paid_amount: Math.round((paymentsByInvoiceId.get(row.id) ?? []).reduce((n, a) => n + a.amount, 0) * 100) / 100,
-      bill_payer_reference: (billPayer as any)?.payment_reference ?? null,
+      bill_payer_reference: bankReferenceOf(billPayer as any),
+      bill_payer_emails_off: emailsOff.has(row.bill_payer_id),
+      // 0103 — the account summary saved when it was sent.
+      // undefined (not null) when 0103 hasn't been run, so nothing tries to save one.
+      account_summary: "account_summary" in (row as any) ? (row as any).account_summary ?? null : undefined,
     };
   });
 }
 
 /** Payment kept as family credit (approved in Fees → Match payments), by family. Empty before 0088. */
-export async function getFamilyCredits(billPayerId?: string): Promise<FamilyCredit[]> {
-  const supabase = createClient();
+export async function getFamilyCredits(billPayerId?: string, client?: InvoicesClient): Promise<FamilyCredit[]> {
+  const supabase = client ?? createClient();
   let q = supabase.from("fee_payment_allocations").select("id, approval_id, bill_payer_id, amount, payment_date").is("invoice_id", null).is("reversed_at", null);
   if (billPayerId) q = q.eq("bill_payer_id", billPayerId);
   const { data, error } = await q;

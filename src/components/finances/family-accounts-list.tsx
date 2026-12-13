@@ -52,7 +52,7 @@ export function FamilyAccountsList({ rows, initialFilter }: { rows: FamilyAccoun
                 <th scope="col" className="px-5 py-2.5">Family account</th>
                 <th scope="col" className="px-3 py-2.5">Linked children</th>
                 <th scope="col" className="px-3 py-2.5">Contact</th>
-                <th scope="col" className="px-3 py-2.5 text-right">Outstanding</th>
+                <th scope="col" className="px-3 py-2.5 text-right">Balance</th>
                 <th scope="col" className="px-3 py-2.5 pr-5 text-right">Overdue</th>
               </tr>
             </thead>
@@ -74,7 +74,15 @@ export function FamilyAccountsList({ rows, initialFilter }: { rows: FamilyAccoun
                     <span className="block max-w-[16rem] truncate text-charcoal">{r.email ?? <span className="text-charcoal/70">No email</span>}</span>
                     {r.phone && <span className="block text-xs text-charcoal/70">{r.phone}</span>}
                   </td>
-                  <td className="px-3 py-2.5 text-right tabular-nums">{r.invoiceCount === 0 ? <span className="text-charcoal/70">No invoices</span> : formatCurrency(r.outstanding)}</td>
+                  <td className="px-3 py-2.5 text-right tabular-nums">{r.invoiceCount === 0 ? (
+                      <span className="text-charcoal/70">No invoices</span>
+                    ) : r.outstanding - (r.credit ?? 0) < -0.004 ? (
+                      // Same balance as the family's account page, statements and invoices: unpaid invoices less credit held.
+                      <span className="text-status-ready">{formatCurrency(Math.abs(r.outstanding - (r.credit ?? 0)))} credit</span>
+                    ) : (
+                      formatCurrency(Math.round((r.outstanding - (r.credit ?? 0)) * 100) / 100)
+                    )}
+                  </td>
                   <td className="px-3 py-2.5 pr-5 text-right tabular-nums">{r.overdue > 0 ? <span className="font-semibold">{formatCurrency(r.overdue)}</span> : "—"}</td>
                 </tr>
               ))}

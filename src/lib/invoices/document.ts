@@ -12,6 +12,9 @@ import { payUrl } from "@/lib/invoices/pay-link";
 import { cardFee } from "@/lib/invoices/card-fee";
 import { createClient } from "@/lib/supabase/server";
 import { nzTodayDateString } from "@/lib/utils";
+import { getFamilyCredits, getInvoicesList } from "@/lib/data/invoices";
+import { bankReferenceFor } from "@/lib/billing/bank-reference-store";
+import { computeAccountSummary, readAccountSummary, type AccountSummary } from "@/lib/invoices/account-summary";
 import type { Invoice } from "@/lib/types";
 
 type Client = ReturnType<typeof createClient>;
@@ -23,15 +26,19 @@ export type InvoiceDocuments = {
   pdf: Uint8Array;
   filename: string;
   settings: BillingSettings;
+  /** The account summary shown (null when there isn't one: invoices sent before it existed). */
+  account: AccountSummary | null;
+  /** The bank reference shown. */
+  reference: string;
 };
 
 const firstName = (full: string) => full.trim().split(/\s+/)[0] || full;
 
-export function pdfPaymentInfo(invoice: Pick<Invoice, "bill_payer_reference" | "line_items">, settings: BillingSettings): PaymentInfo {
+export function pdfPaymentInfo(invoice: Pick<Invoice, "bill_payer_reference" | "line_items">, settings: BillingSettings, reference?: string | null): PaymentInfo {
   return {
     accountName: settings.bankAccountName,
     accountNumber: settings.bankAccountNumber,
-    reference: paymentReferenceSuggestion(invoice),
+    reference: reference || paymentReferenceSuggestion(invoice),
     phone: settings.phone,
     centreName: settings.centreName,
     address: settings.address,
@@ -49,7 +56,7 @@ async function familyCredit(supabase: Client, billPayerId: string): Promise<numb
   return Math.round(((data ?? []) as Array<{ amount: number }>).reduce((n, a) => n + Number(a.amount), 0) * 100) / 100;
 }
 
-export async function emailInputFor(invoice: Invoice, settings: BillingSettings, extras: { credit: number; payUrl: string | null; today: string; assetBase?: string }): Promise<InvoiceEmailInput> {
+export async function emailInputFor(invoice: Invoice, settings: BillingSettings, extras: { credit: number; payUrl: string | null; today: string; assetBase?: string; account?: AccountSummary | null; reference?: string | null }): Promise<InvoiceEmailInput> {
   return {
     greeting: firstName(invoice.bill_payer_name),
     number: invoice.invoice_number,
@@ -64,9 +71,10 @@ export async function emailInputFor(invoice: Invoice, settings: BillingSettings,
     today: extras.today,
     payee: settings.bankAccountName,
     account: settings.bankAccountNumber,
-    reference: paymentReferenceSuggestion(invoice),
+    reference: extras.reference || paymentReferenceSuggestion(invoice),
     phone: settings.phone,
     payUrl: extras.payUrl,
+    summary: extras.account ?? null,
     cardPayments: cardPaymentsLive(settings),
     cardFee: cardFee(Math.max(0, invoice.status === "paid" ? 0 : invoice.total_due - (invoice.paid_amount ?? 0)), settings.cardFee).fee,
     note: invoice.notes,
@@ -74,10 +82,38 @@ export async function emailInputFor(invoice: Invoice, settings: BillingSettings,
   };
 }
 
-export async function buildInvoiceDocuments(invoice: Invoice, client?: Client, opts: { assetBase?: string } = {}): Promise<InvoiceDocuments> {
+/**
+ * The account summary for this invoice. A draft's is worked out now, from
+ * the family's issued invoices and approved payments (the same figures as
+ * the Family account page and Statements). A sent invoice shows the one it
+ * was sent with; invoices sent before summaries existed have none, and keep
+ * their original layout. Before 0103 is run there is none at all, so a
+ * summary is never shown that couldn't be kept with the invoice.
+ */
+export async function accountSummaryFor(supabase: Client, invoice: Invoice, today: string): Promise<AccountSummary | null> {
+  if (invoice.account_summary === undefined) return null;
+  if (invoice.status !== "draft") return readAccountSummary(invoice.account_summary);
+  const [family, credits] = await Promise.all([getInvoicesList({ billPayerId: invoice.bill_payer_id }, supabase), getFamilyCredits(invoice.bill_payer_id, supabase)]);
+  return computeAccountSummary(invoice, family, credits, today);
+}
+
+/**
+ * `forSend` is for the real send only: it gives a family their
+ * child's-name reference if they don't have one yet. Previews and test
+ * sends work out the same reference without saving anything.
+ */
+export async function buildInvoiceDocuments(invoice: Invoice, client?: Client, opts: { assetBase?: string; forSend?: boolean } = {}): Promise<InvoiceDocuments> {
   const supabase = client ?? createClient();
-  const [settings, credit, link] = await Promise.all([getBillingSettings(supabase), familyCredit(supabase, invoice.bill_payer_id), payUrl(invoice.id)]);
-  const email = renderWeeklyInvoiceEmail(await emailInputFor(invoice, settings, { credit, payUrl: link, today: nzTodayDateString(), assetBase: opts.assetBase }));
-  const pdf = buildInvoicePdf(invoice, pdfPaymentInfo(invoice, settings));
-  return { from: getInvoiceFromAddress(), replyTo: settings.email, email, pdf, filename: invoicePdfName(invoice.invoice_number), settings };
+  const today = nzTodayDateString();
+  const [settings, credit, link, reference, account] = await Promise.all([
+    getBillingSettings(supabase),
+    familyCredit(supabase, invoice.bill_payer_id),
+    payUrl(invoice.id),
+    bankReferenceFor(supabase, invoice.bill_payer_id, { save: opts.forSend === true }).catch(() => null),
+    accountSummaryFor(supabase, invoice, today),
+  ]);
+  const shownReference = reference || paymentReferenceSuggestion(invoice);
+  const email = renderWeeklyInvoiceEmail(await emailInputFor(invoice, settings, { credit, payUrl: link, today, assetBase: opts.assetBase, account, reference: shownReference }));
+  const pdf = buildInvoicePdf(invoice, pdfPaymentInfo(invoice, settings, shownReference), account);
+  return { from: getInvoiceFromAddress(), replyTo: settings.email, email, pdf, filename: invoicePdfName(invoice.invoice_number), settings, account, reference: shownReference };
 }

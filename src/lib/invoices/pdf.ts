@@ -9,6 +9,7 @@
 import type { Invoice, InvoiceLineItem } from "@/lib/types";
 import { ART, EARLYDESK, LOGO } from "@/lib/invoices/pdf-assets";
 import { DM_SANS_BOLD, DM_SANS_REGULAR, type PdfFontData } from "@/lib/invoices/pdf-fonts";
+import { accountHeadline, accountSummaryRows, summaryMoney, type AccountSummary } from "@/lib/invoices/account-summary";
 
 export type InvoicePdfInput = Pick<
   Invoice,
@@ -234,14 +235,19 @@ function fit(s: string, size: number, maxWidth: number, font: PdfFont = "regular
 
 const cents = (n: number) => Math.round(n * 100);
 
-function drawInvoice(inv: InvoicePdfInput, pay: PaymentInfo): string[] {
+function drawInvoice(inv: InvoicePdfInput, pay: PaymentInfo, sum: AccountSummary | null = null): string[] {
   const pages: Page[] = [new Page()];
   let p = pages[0];
   const net = Math.round(inv.total_due * 100) / 100;
   const applied = inv.status === "paid" ? net : Math.min(net, Math.max(0, Math.round((inv.paid_amount ?? 0) * 100) / 100));
   const due = Math.max(0, (cents(net) - cents(applied)) / 100);
-  const settled = cents(due) === 0;
   const voided = inv.status === "void";
+  // With an account summary (invoices sent from 0103 on), the big figure is
+  // the total outstanding balance — unless the invoice has since been paid
+  // or cancelled, which the panel says instead.
+  const summary = voided ? null : sum;
+  const head = summary && inv.status !== "paid" ? accountHeadline(summary, inv.due_date ? `This invoice due ${longDate(inv.due_date)}` : "This invoice due within 7 days") : null;
+  const settled = head ? head.nothingToPay : cents(due) === 0;
 
   // Spacing follows the design (measured in points on A4). With more
   // children, a breakdown under each name or a note, it tightens so the
@@ -249,12 +255,17 @@ function drawInvoice(inv: InvoicePdfInput, pay: PaymentInfo): string[] {
   const noteLines = inv.notes && inv.notes.trim() ? wrapText(inv.notes.trim(), 11, RIGHT - LEFT) : [];
   const subLines = new Map(inv.line_items.map((li) => [li, feeDetailText(li) ? wrapText(feeDetailText(li), 8.6, cols().net - cols().child) : []] as const));
   const extra = (li: (typeof inv.line_items)[number]) => { const n = subLines.get(li)?.length ?? 0; return n ? 4 + n * 11 : 0; };
-  const roomy = { row: 38.1, rowBase: 24.5, totals: 93.4, tStep: 25.2, bankHead: 35.1, bankFirst: 35.3, bankStep: 35.4, bankNote: 29.3, gapPanel: 37.8, footGap: 20.8, footer: 123.2, foot: [28.7, 49.8, 69.2, 101.1] };
-  const snug = { row: 28, rowBase: 18.5, totals: 72, tStep: 19.5, bankHead: 28, bankFirst: 30, bankStep: 26, bankNote: 22, gapPanel: 26, footGap: 16, footer: 98, foot: [25, 43, 60, 84] };
+  const roomy = { row: 38.1, rowBase: 24.5, totals: 93.4, tStep: 25.2, bankHead: 35.1, bankFirst: 35.3, bankStep: 35.4, bankNote: 29.3, gapPanel: 37.8, footGap: 20.8, footer: 123.2, foot: [28.7, 49.8, 69.2, 101.1], sumHead: 34, sumStep: 24, sumTotal: 44 };
+  // Invoices with an account summary have more to fit, so their compact spacing is a little tighter;
+  // invoices without one keep exactly the spacing they were sent with.
+  const snug = summary
+    ? { row: 26, rowBase: 17.5, totals: 72, tStep: 19.5, bankHead: 25, bankFirst: 26, bankStep: 22.5, bankNote: 20, gapPanel: 20, footGap: 12, footer: 92, foot: [24, 41, 57, 79], sumHead: 25, sumStep: 17.5, sumTotal: 33 }
+    : { row: 28, rowBase: 18.5, totals: 72, tStep: 19.5, bankHead: 28, bankFirst: 30, bankStep: 26, bankNote: 22, gapPanel: 26, footGap: 16, footer: 98, foot: [25, 43, 60, 84], sumHead: 26, sumStep: 18, sumTotal: 34 };
+  const summaryH = (S: typeof roomy) => S.sumHead + S.sumStep * 3 + S.sumTotal;
   // From the divider above "Bank transfer" to the line under the bank details.
   const bankH = (S: typeof roomy) => (voided ? 0 : settled ? 55 : S.bankHead + S.bankFirst + S.bankStep * 2 + S.bankNote);
   const heightWith = (S: typeof roomy) =>
-    310.4 + (voided ? 40 : 0) + S.gapPanel + 47.7 + inv.line_items.reduce((n, l) => n + S.row + extra(l), inv.line_items.length ? 0 : S.row) + S.totals + (noteLines.length ? 34 + noteLines.length * 15 : 0) + bankH(S) + S.footGap + S.footer;
+    310.4 + (voided ? 40 : 0) + S.gapPanel + 47.7 + inv.line_items.reduce((n, l) => n + S.row + extra(l), inv.line_items.length ? 0 : S.row) + (summary ? summaryH(S) : S.totals) + (noteLines.length ? 34 + noteLines.length * 15 : 0) + bankH(S) + S.footGap + S.footer;
   // Tighten only as much as this invoice needs: anywhere from the design's spacing (roomy) to the compact one (snug).
   const need = heightWith(roomy) - PAGE_H;
   const t = need <= 0 ? 0 : Math.min(1, need / Math.max(1, heightWith(roomy) - heightWith(snug)));
@@ -286,13 +297,19 @@ function drawInvoice(inv: InvoicePdfInput, pay: PaymentInfo): string[] {
   p.roundRect(LEFT, y, RIGHT - LEFT, panelH, 12, LILAC_SOFT);
   const artW = (panelH * ART.width) / ART.height;
   p.image("ImArt", RIGHT - artW, y, artW, panelH, { x: LEFT, y, w: RIGHT - LEFT, h: panelH, r: 12 });
-  const label = voided ? "Not payable" : settled ? "Balance remaining" : cents(applied) > 0 ? "Left to pay" : "Amount due";
+  const label = head ? head.label : voided ? "Not payable" : settled ? "Balance remaining" : cents(applied) > 0 ? "Left to pay" : "Amount due";
   p.text(63.1, y + 31.3, label, 13.4, { font: "bold", color: LILAC_INK, spacing: -0.15 });
-  const figure = money(voided ? 0 : due);
+  const figure = money(head ? head.figure : voided ? 0 : due);
   const figSize = textWidth(figure, 41.2, "bold") > 240 ? 32 : 41.2;
   p.text(61.4, y + 79.3, figure, figSize, { font: "bold", spacing: -1.3 });
   p.text(61.4 + textWidth(figure, figSize, "bold") - 1.3 * (figure.length - 1) + 8, y + 77.5, "NZD", 10.9, { font: "bold", color: LILAC_INK });
-  p.text(63.1, y + 106.1, voided ? "This invoice was cancelled" : settled ? "Paid in full. Thank you" : inv.due_date ? `Due ${longDate(inv.due_date)}` : "Due within 7 days", 13.4);
+  const textRoom = RIGHT - artW - 63.1 + 40;
+  if (head && head.hint.includes(" · ")) {
+    // "Includes $90.00 from earlier invoices" / "This invoice due …" on two lines.
+    head.hint.split(" · ").slice(0, 2).forEach((t, i) => p.text(63.1, y + 100.5 + i * 15.2, fit(t, 11.7, textRoom), 11.7));
+  } else {
+    p.text(63.1, y + 106.1, fit(head ? head.hint : voided ? "This invoice was cancelled" : settled ? "Paid in full. Thank you" : inv.due_date ? `Due ${longDate(inv.due_date)}` : "Due within 7 days", 13.4, textRoom), 13.4);
+  }
   y += panelH + S.gapPanel;
 
   // Fee table
@@ -338,8 +355,39 @@ function drawInvoice(inv: InvoicePdfInput, pay: PaymentInfo): string[] {
     p.line(LEFT, y, RIGHT);
   }
 
+  // Account summary: what was owed before, payments since, this invoice, and the total now outstanding.
+  if (summary) {
+    if (y + summaryH(S) > PAGE_H - 40) continued();
+    const rows = accountSummaryRows(summary);
+    const mid = (LEFT + RIGHT) / 2;
+    const cols2 = [
+      { x0: LEFT, x1: mid - 12, rows: rows.slice(0, 3) },
+      { x0: mid + 12, x1: RIGHT, rows: rows.slice(3, 6) },
+    ];
+    p.text(LEFT, y + S.sumHead - 8, "Account summary", 14.3, { font: "bold", spacing: -0.3 });
+    p.text(RIGHT, y + S.sumHead - 8, `As at ${shortDate(summary.asAt)}`, 10.9, { color: MUTED, align: "right" });
+    const top = y + S.sumHead;
+    for (const col of cols2) {
+      col.rows.forEach((r, i) => {
+        const base = top + S.sumStep * (i + 1) - S.sumStep * 0.32;
+        const font: PdfFont = r.emphasis ? "bold" : "regular";
+        p.text(col.x0, base, fit(r.label, 11.7, col.x1 - col.x0 - 80, font), 11.7, { font });
+        p.text(col.x1, base, summaryMoney(r.amount, r.minus).replace("−", "-"), 11.7, { font, align: "right" });
+        if (i < 2) p.line(col.x0, top + S.sumStep * (i + 1), col.x1);
+      });
+    }
+    const total = rows[6];
+    const bandY = top + S.sumStep * 3 + 6;
+    const bandH = S.sumTotal - 8;
+    p.roundRect(LEFT, bandY, RIGHT - LEFT, bandH, 10, LILAC_SOFT);
+    p.text(LEFT + 14, bandY + bandH / 2 + 4.6, total.label, 13.4, { font: "bold", color: LILAC_INK, spacing: -0.15 });
+    p.text(RIGHT - 14, bandY + bandH / 2 + 6, summaryMoney(total.amount), 17.7, { font: "bold", align: "right", spacing: -0.3 });
+    y += summaryH(S);
+  }
+
   // Totals
-  if (y + S.totals > PAGE_H - 40) continued();
+  if (!summary && y + S.totals > PAGE_H - 40) continued();
+  if (!summary) {
   p.text(c.child, y + S.tStep - 1, "Net fees for this period", 12.6, { font: "bold" });
   p.text(c.net, y + S.tStep - 1, money(net), 12.6, { font: "bold", align: "right" });
   p.text(c.child, y + S.tStep * 2 - 0.8, "Payments and credits applied", 12.6);
@@ -348,6 +396,7 @@ function drawInvoice(inv: InvoicePdfInput, pay: PaymentInfo): string[] {
   p.text(c.net, y + S.tStep * 3 - 0.9, money(voided ? 0 : due), 14.3, { font: "bold", color: LILAC_INK, align: "right" });
   y += S.totals;
   p.line(LEFT, y, RIGHT);
+  }
 
   // A note to the family, if there is one
   if (noteLines.length) {
@@ -372,7 +421,7 @@ function drawInvoice(inv: InvoicePdfInput, pay: PaymentInfo): string[] {
     const rows: Array<[string, string]> = [
       ["Account name", pay.accountName],
       ["Account number", formatBankAccount(pay.accountNumber)],
-      ["Family reference", pay.reference || inv.invoice_number],
+      ["Reference", pay.reference || inv.invoice_number],
     ];
     rows.forEach(([k, v], i) => {
       const b = head + S.bankFirst + i * S.bankStep;
@@ -381,11 +430,18 @@ function drawInvoice(inv: InvoicePdfInput, pay: PaymentInfo): string[] {
       if (i < rows.length - 1) p.line(LEFT, b + 11.5, RIGHT);
     });
     const last = head + S.bankFirst + 2 * S.bankStep;
-    p.text(LEFT, last + S.bankNote, pay.cardPayments ? "To pay by card, use the link in your invoice email. A card fee applies." : "If you’ve paid in full or your automatic payment covers this invoice, you’re all sorted.", 11.7, { color: MUTED });
+    const bankNote = pay.cardPayments
+      ? summary && summary.broughtForward > 0
+        ? "Card payments (this week’s invoice only) use the link in your invoice email. A card fee applies."
+        : "To pay by card, use the link in your invoice email. A card fee applies."
+      : summary && summary.broughtForward > 0
+      ? "If you’ve already paid the total outstanding, thank you — there’s nothing more to do."
+      : "If you’ve paid in full or your automatic payment covers this invoice, you’re all sorted.";
+    p.text(LEFT, last + S.bankNote, fit(bankNote, 11.7, RIGHT - LEFT), 11.7, { color: MUTED });
     y = last + S.bankNote;
   } else if (settled && !voided) {
     p.text(LEFT, y + 34, "Thank you", 16.8, { font: "bold", spacing: -0.35 });
-    p.text(LEFT, y + 55, "This invoice is paid in full. There’s nothing more to pay.", 11.7, { color: MUTED });
+    p.text(LEFT, y + 55, head ? (summary && summary.totalOutstanding < 0 ? "Your account is in credit. There’s nothing to pay this week." : "There’s nothing to pay this week.") : "This invoice is paid in full. There’s nothing more to pay.", 11.7, { color: MUTED });
     y += 55;
   }
 
@@ -456,8 +512,8 @@ function fromBase64(b64: string): string {
 }
 
 /** The invoice as PDF bytes. */
-export function buildInvoicePdf(inv: InvoicePdfInput, pay: PaymentInfo): Uint8Array {
-  const contents = drawInvoice(inv, pay);
+export function buildInvoicePdf(inv: InvoicePdfInput, pay: PaymentInfo, summary: AccountSummary | null = null): Uint8Array {
+  const contents = drawInvoice(inv, pay, summary);
   const objects: string[] = [];
   const add = (body: string) => objects.push(body);
   // 1 catalog, 2 pages, 3-4 fonts, 5-6 font descriptors, 7 info, then per

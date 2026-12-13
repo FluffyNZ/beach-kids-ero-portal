@@ -10,7 +10,8 @@ import { getFamilyAccountDetail } from "@/lib/data/finance-hub";
 import { INVOICE_STATE_LABEL, INVOICE_STATE_TONE, fmtDate, fmtWeek, invoiceBalance, invoiceState, linkedChildrenSummary, plural, splitLinkedChildren } from "@/lib/finance-format";
 import { formatCurrency } from "@/lib/utils";
 import { displayName } from "@/lib/name-format";
-import { AutomaticPaymentToggle } from "@/components/finances/automatic-payment-toggle";
+import { FamilyBillingSettings } from "@/components/finances/family-billing-settings";
+import { DEFAULT_PREFERENCES } from "@/lib/billing/preferences";
 
 export const metadata = { title: "Family account" };
 
@@ -45,10 +46,11 @@ export default async function FamilyAccountPage({ params }: { params: { id: stri
       <FigureStrip
         figures={[
           {
-            label: "Outstanding",
-            value: formatCurrency(balances.outstanding),
+            // The same balance as Statements and the account summary on invoices: unpaid invoices less any credit held.
+            label: balances.net < 0 ? "In credit" : "Account balance",
+            value: formatCurrency(Math.abs(balances.net)),
             scope: `As of ${fmtDate(today)}`,
-            detail: `${plural(balances.unpaidCount, "unpaid invoice")}${balances.credit > 0 ? ` · ${formatCurrency(balances.credit)} credit held` : ""}`,
+            detail: `${plural(balances.unpaidCount, "unpaid invoice")}${balances.unpaidCount ? ` (${formatCurrency(balances.outstanding)})` : ""}${balances.credit > 0 ? ` · ${formatCurrency(balances.credit)} credit held` : ""}`,
           },
           { label: "Overdue", value: formatCurrency(balances.overdue), scope: "Part of outstanding", emphasis: balances.overdue > 0 ? "action" : undefined },
           {
@@ -63,22 +65,10 @@ export default async function FamilyAccountPage({ params }: { params: { id: stri
       <div className="grid gap-4 lg:grid-cols-3">
         <Panel title="Contact" bodyClassName="px-5 pb-5">
           <dl className="grid grid-cols-[5rem_1fr] gap-x-3 gap-y-2 text-sm">
-            {account.payment_reference && (
-              <>
-                <dt className="text-charcoal/70">Pay ref</dt>
-                <dd className="font-semibold tracking-wide text-charcoal" data-payment-reference>
-                  {account.payment_reference}
-                </dd>
-              </>
-            )}
             <dt className="text-charcoal/70">Email</dt>
             <dd className="min-w-0 break-words text-charcoal">{account.email || <span className="text-charcoal/70">Not recorded — invoices can&apos;t be emailed</span>}</dd>
             <dt className="text-charcoal/70">Phone</dt>
             <dd className="text-charcoal">{account.phone || <span className="text-charcoal/70">Not recorded</span>}</dd>
-            <dt className="text-charcoal/70">Paying</dt>
-            <dd>
-              <AutomaticPaymentToggle billPayerId={account.id} on={(account as { pays_by_automatic_payment?: boolean }).pays_by_automatic_payment === true} />
-            </dd>
             <dt className="text-charcoal/70">Address</dt>
             <dd className="text-charcoal">{account.address || <span className="text-charcoal/70">Not recorded</span>}</dd>
             {account.notes && (
@@ -111,6 +101,17 @@ export default async function FamilyAccountPage({ params }: { params: { id: stri
           )}
         </Panel>
       </div>
+
+      <Panel title="Billing & payment settings" description="How this family pays, their bank reference, and which emails they get" bodyClassName="px-5 pb-5">
+        <FamilyBillingSettings
+          billPayerId={account.id}
+          ready={d.billing.ready}
+          saved={d.billing.prefs !== null}
+          prefs={d.billing.prefs ?? { ...DEFAULT_PREFERENCES, paymentMethod: account.pays_by_automatic_payment ? "automatic_payment" : "bank_transfer" }}
+          reference={d.reference}
+          childOptions={[...enrolled, ...former].map((c) => ({ id: c.id, name: displayName(c.full_name), current: c.status === "active" }))}
+        />
+      </Panel>
 
       <Panel title="Ledger" description="Charges when invoices are issued and payments when they're recorded, newest first" bodyClassName="">
         {ledger.length === 0 ? (

@@ -10,7 +10,7 @@ export type DeliveryState = "draft" | "approved" | "scheduled" | "sending" | "fa
 export type InvoiceTab = "drafts" | "approved" | "scheduled" | "sent" | "failed" | "void" | "all";
 
 type WorkflowFields = Pick<Invoice, "status"> &
-  Partial<Pick<Invoice, "approved_at" | "scheduled_for" | "send_claimed_at" | "last_send_error" | "hold_reason" | "bill_payer_email" | "total_due">>;
+  Partial<Pick<Invoice, "approved_at" | "scheduled_for" | "send_claimed_at" | "last_send_error" | "hold_reason" | "bill_payer_email" | "total_due" | "bill_payer_emails_off">>;
 
 /** A send that started this long ago with no result is treated as stuck and can be picked up again. */
 export const CLAIM_STALE_MINUTES = 10;
@@ -97,7 +97,8 @@ export function cannotApprove(inv: WorkflowFields, now: Date = new Date()): stri
   if (inv.approved_at) return "Already approved.";
   if (isClaimActive(inv, now)) return "This invoice is being sent right now.";
   if (inv.hold_reason) return "This draft is flagged — a fee needs checking first. Recalculate it once the fee is confirmed.";
-  if (!inv.bill_payer_email) return "The family account has no email address.";
+  // A family whose invoice emails are off can be issued without one.
+  if (!inv.bill_payer_email && !inv.bill_payer_emails_off) return "The family account has no email address.";
   return null;
 }
 
@@ -105,7 +106,7 @@ export function cannotSend(inv: WorkflowFields, now: Date = new Date()): string 
   if (inv.status === "void") return "This invoice is void.";
   if (inv.status !== "draft") return "Already sent.";
   if (inv.hold_reason) return "This draft is flagged — a fee needs checking first.";
-  if (!inv.bill_payer_email) return "The family account has no email address.";
+  if (!inv.bill_payer_email && !inv.bill_payer_emails_off) return "The family account has no email address.";
   if (!inv.approved_at) return "Approve it first.";
   if (isClaimActive(inv, now)) return "Already being sent.";
   return null;

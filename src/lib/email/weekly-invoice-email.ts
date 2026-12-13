@@ -8,7 +8,8 @@
 // What the family sees adapts to where the invoice stands:
 //   due · partial · overdue · ap (automatic payment) · pending · credit · paid
 
-import { amountPanel, bankDetails, button, closing, esc as escHtml, greeting, money as moneyOf, notice, para, plainText, renderEmailDocument, row } from "@/lib/email/brand";
+import { accountSummaryBlock, amountPanel, bankDetails, button, closing, esc as escHtml, greeting, money as moneyOf, notice, para, plainText, renderEmailDocument, row } from "@/lib/email/brand";
+import { accountHeadline, accountSummaryRows, summaryMoney, type AccountSummary } from "@/lib/invoices/account-summary";
 
 export type InvoiceEmailMode = "due" | "partial" | "overdue" | "ap" | "pending" | "credit" | "paid";
 
@@ -47,6 +48,8 @@ export type InvoiceEmailInput = {
   note?: string | null;
   /** Where the three pictures are hosted (no trailing slash). */
   assetBase?: string;
+  /** The account summary (balance brought forward and total outstanding). Invoices sent before it existed have none. */
+  summary?: AccountSummary | null;
 };
 
 export type InvoiceEmailFacts = {
@@ -92,6 +95,7 @@ export function formatAccount(s: string): string {
 
 /** Where the invoice stands for the family, and the few words that go with it. */
 export function invoiceEmailFacts(d: InvoiceEmailInput): InvoiceEmailFacts {
+  if (d.summary) return summaryFacts(d, d.summary);
   const net = cents(d.net);
   const applied = Math.min(net, Math.max(0, cents(d.applied)));
   const owing = net - applied;
@@ -119,6 +123,21 @@ export function invoiceEmailFacts(d: InvoiceEmailInput): InvoiceEmailFacts {
   return { mode, period: periodOf(d.weekStart), amount: money(left / 100), leftToPay: left / 100, label, hint, canPay: !settled && mode !== "ap" && mode !== "pending" };
 }
 
+/**
+ * With an account summary, the big figure is the total outstanding balance
+ * (everything the family owes, this invoice included), or the credit when
+ * they're ahead. A family on automatic payment still sees the bank details
+ * if earlier invoices are unpaid.
+ */
+function summaryFacts(d: InvoiceEmailInput, s: AccountSummary): InvoiceEmailFacts {
+  const dueText = d.due ? dateNZ(d.due) : "within 7 days";
+  const head = accountHeadline(s, d.due ? `This invoice due ${dueText}` : "This invoice due within 7 days");
+  const left = head.nothingToPay ? 0 : s.totalOutstanding;
+  const mode: InvoiceEmailMode = head.nothingToPay ? (s.totalOutstanding < 0 ? "credit" : "paid") : d.paymentPending ? "pending" : d.automaticPayment ? "ap" : d.due && d.due < d.today ? "overdue" : "due";
+  const canPay = !head.nothingToPay && mode !== "pending" && (mode !== "ap" || s.broughtForward > 0);
+  return { mode, period: periodOf(d.weekStart), amount: money(head.figure), leftToPay: left, label: head.label, hint: head.hint, canPay };
+}
+
 export type RenderedInvoiceEmail = { subject: string; preheader: string; html: string; text: string; facts: InvoiceEmailFacts };
 
 export function renderWeeklyInvoiceEmail(d: InvoiceEmailInput): RenderedInvoiceEmail {
@@ -128,10 +147,15 @@ export function renderWeeklyInvoiceEmail(d: InvoiceEmailInput): RenderedInvoiceE
   const name = d.greeting.trim() || "there";
   const dueLong = d.due ? dateNZ(d.due) : "";
   const issued = dateNZ(d.issued, "short");
+  const sum = d.summary ?? null;
   const payUrl = canPay && d.payUrl ? d.payUrl : null;
-  const card = payUrl && d.cardPayments ? `${payUrl}${payUrl.includes("?") ? "&" : "?"}pay=card` : null;
+  // The card page takes payment for this invoice only, so there's no card
+  // button when this invoice has nothing to pay, and with an earlier balance
+  // the note says the rest goes by bank transfer.
+  const card = payUrl && d.cardPayments && (!sum || sum.invoiceTotal > 0) ? `${payUrl}${payUrl.includes("?") ? "&" : "?"}pay=card` : null;
   // The card fee is paid by the parent: say so before they choose card.
-  const cardNote = card ? (d.cardFee && d.cardFee > 0 ? `A ${money(d.cardFee)} card fee applies. You’ll see it and the total before you pay.` : "You’ll see the card fee and total before you pay.") : "";
+  const cardFeeNote = d.cardFee && d.cardFee > 0 ? `A ${money(d.cardFee)} card fee applies. You’ll see it and the total before you pay.` : "You’ll see the card fee and total before you pay.";
+  const cardNote = card ? (sum && sum.broughtForward > 0 ? `Paying by card covers this week’s invoice (${money(sum.invoiceTotal)}). Please pay the earlier ${money(sum.broughtForward)} by bank transfer. ${cardFeeNote}` : cardFeeNote) : "";
   const payee = d.payee.trim();
   const bankNo = formatAccount(d.account);
   const phone = d.phone.trim();
@@ -139,7 +163,15 @@ export function renderWeeklyInvoiceEmail(d: InvoiceEmailInput): RenderedInvoiceE
   const creditUsed = Math.min(d.net - applied, Math.max(0, d.credit));
 
   const subject = `Beach Kids Waihi | ${settled ? "Nothing to pay" : mode === "pending" ? "Payment pending" : mode === "overdue" ? "Payment overdue" : "Weekly invoice"} | ${period}`;
-  const preheader = settled
+  const preheader = sum
+    ? settled
+      ? sum.totalOutstanding < 0
+        ? `Your account is ${amount} in credit. Nothing to pay this week.`
+        : "Nothing to pay this week. Your PDF invoice is attached."
+      : mode === "pending"
+      ? "We’re confirming your payment. Please don’t pay again."
+      : `${amount} total outstanding, including this week’s ${money(sum.invoiceTotal)}${dueLong ? ` due ${dueLong}` : ""}.`
+    : settled
     ? "No payment needed. Your PDF invoice is attached."
     : mode === "ap"
     ? "Your automatic payment details and weekly invoice."
@@ -148,13 +180,20 @@ export function renderWeeklyInvoiceEmail(d: InvoiceEmailInput): RenderedInvoiceE
     : mode === "overdue"
     ? `${amount} was due ${dueLong}. ${card ? "Pay by card or bank transfer." : "Bank transfer details inside."}`
     : `${amount} due ${dueLong || "within 7 days"}. ${card ? "Pay by card or bank transfer." : "Bank transfer details inside."}`;
-  const detail =
-    mode === "credit"
+  const detail = sum
+    ? ""
+    : mode === "credit"
       ? `This week’s fees are ${money(d.net)}. Your account has ${money(d.credit)} in credit, and ${money(creditUsed)} of it goes towards this invoice${applied > 0 ? `, along with ${money(applied)} already paid` : ""}.`
       : applied > 0
       ? `This week’s fees are ${money(d.net)}. We’ve applied ${money(applied)} in payments or credits.`
       : "";
-  const note = settled
+  const note = sum && settled
+    ? sum.totalOutstanding < 0
+      ? "Thanks, there’s nothing to pay. Your credit will go towards your next invoice."
+      : "Thanks, you’re all sorted — there’s nothing to pay."
+    : sum && mode === "ap" && sum.broughtForward > 0
+    ? `If your automatic payment covers this week’s invoice, that part is sorted. There’s also ${money(sum.broughtForward)} from earlier invoices still to pay — the bank details are above.`
+    : settled
     ? "Thanks, you’re all sorted for this invoice."
     : mode === "pending"
     ? "We’re checking your payment. Please wait for confirmation before paying again."
@@ -162,18 +201,23 @@ export function renderWeeklyInvoiceEmail(d: InvoiceEmailInput): RenderedInvoiceE
     ? "If your automatic payment covers this invoice, you’re all sorted. If the amount has changed, please check your payment in your banking app."
     : mode === "overdue"
     ? "If you’ve already paid, thank you, and there’s no need to pay again. If you need a bit more time, just get in touch and we’ll sort out a plan."
+    : sum && sum.broughtForward > 0
+    ? "If you’ve already paid the total outstanding, thank you — there’s nothing more to do."
     : "If you’ve paid in full or your automatic payment covers this invoice, you’re all sorted.";
   const intro = `Your invoice for ${period} is attached.`;
   const family = d.note?.trim() ? d.note.trim() : "";
 
+  const rows = sum ? accountSummaryRows(sum).map((r) => ({ label: r.label, amount: summaryMoney(r.amount, r.minus), emphasis: r.emphasis })) : [];
+  const summaryText = rows.length ? `Account summary\n${rows.map((r) => `${r.label}   ${r.amount}`).join("\n")}` : "";
   const text = plainText([
     `Kia ora ${name},`,
     intro,
     `Invoice ${d.number}\nIssued ${issued}`,
-    `${label}   ${amount} NZD\n${hint}`,
+    `${label}   ${amount} NZD\n${hint.split(" · ").join("\n")}`,
+    summaryText,
     detail,
     family ? `Note: ${family}` : "",
-    canPay ? `Bank transfer (no fee)\nAccount name   ${payee}\nAccount number   ${bankNo}\nFamily reference   ${d.reference}${payUrl ? `\nCopy bank details\n${payUrl}` : ""}` : "",
+    canPay ? `Bank transfer (no fee)\nAccount name   ${payee}\nAccount number   ${bankNo}\nReference   ${d.reference}${payUrl ? `\nCopy bank details\n${payUrl}` : ""}` : "",
     card ? `Pay by credit or debit card\n${card}\n${cardNote}` : "",
     note,
     `Need a hand? Just reply or text us on ${phone}.`,
@@ -182,7 +226,9 @@ export function renderWeeklyInvoiceEmail(d: InvoiceEmailInput): RenderedInvoiceE
 
   const body = [
     greeting(name, `Your invoice for <strong>${esc(period)}</strong> is attached.`),
-    amountPanel({ label, figure: amount, hint, assetBase: d.assetBase }),
+    // "Includes $90.00 from earlier invoices" and "This invoice due …" on their own lines.
+    amountPanel({ label, figure: amount, hint: hint.split(" · ")[0], hintMore: hint.split(" · ").slice(1), assetBase: d.assetBase }),
+    rows.length ? accountSummaryBlock(rows) : "",
     detail ? row(para(esc(detail), "font-size:15px;line-height:22px;"), "padding:14px 0 0;") : "",
     family ? `<tr><td style="font-size:1px;line-height:14px;height:14px;">&nbsp;</td></tr>${notice(`<strong>Note:</strong> ${esc(family).replace(/\n/g, "<br>")}`, "canvas")}` : "",
     canPay ? bankDetails({ payee, account: bankNo, reference: d.reference, copyUrl: payUrl }) : "",

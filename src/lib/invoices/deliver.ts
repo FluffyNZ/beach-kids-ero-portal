@@ -27,7 +27,10 @@ export type InvoiceEmail = {
 
 /** Exactly what the family receives: the designed invoice email, its plain-text version and the PDF. */
 export async function buildInvoiceEmail(invoice: Invoice, client?: Client): Promise<InvoiceEmail> {
-  const doc = await buildInvoiceDocuments(invoice, client);
+  return emailOf(await buildInvoiceDocuments(invoice, client));
+}
+
+function emailOf(doc: Awaited<ReturnType<typeof buildInvoiceDocuments>>): InvoiceEmail {
   return {
     from: doc.from,
     ...(doc.replyTo ? { replyTo: doc.replyTo } : {}),
@@ -39,7 +42,8 @@ export async function buildInvoiceEmail(invoice: Invoice, client?: Client): Prom
 }
 
 export type DeliveryResult =
-  | { outcome: "sent"; id: string; number: string; to: string; warning?: string }
+  /** `emailed: false` — the family's invoice emails are off, so it was issued without an email (`to` is empty). */
+  | { outcome: "sent"; id: string; number: string; to: string; warning?: string; emailed?: boolean }
   | { outcome: "failed"; id: string; number: string; reason: string }
   | { outcome: "skipped"; id: string; number: string; reason: string };
 
@@ -89,12 +93,33 @@ export async function deliverInvoice(
   const to = fresh.bill_payer_email as string;
   const attempt = fresh.send_attempts ?? 0;
 
+  // Worked out now, just before it goes: the account summary (balance
+  // brought forward, payments since the last invoice) and the family's
+  // bank reference. The summary is saved with the invoice below.
   let email: InvoiceEmail;
+  let doc: Awaited<ReturnType<typeof buildInvoiceDocuments>>;
   try {
-    email = await buildInvoiceEmail(fresh, client);
+    doc = await buildInvoiceDocuments(fresh, client, { forSend: true });
+    email = emailOf(doc);
   } catch (err) {
     await client.from("invoices").update({ send_claimed_at: null }).eq("id", invoiceId);
     return { outcome: "skipped", id: invoiceId, number, reason: `Couldn't prepare the email: ${err instanceof Error ? err.message : String(err)}` };
+  }
+  const summary = fresh.account_summary === undefined ? {} : { account_summary: doc.account };
+
+  // The family's invoice emails are switched off (Billing & payment
+  // settings): the invoice is issued — it's owed from now — but not emailed.
+  if (fresh.bill_payer_emails_off) {
+    const { error: issueError } = await client
+      .from("invoices")
+      .update({ status: "sent", sent_at: new Date().toISOString(), sent_to_email: null, send_claimed_at: null, last_send_error: null, delivery_id: null, ...summary })
+      .eq("id", invoiceId)
+      .eq("status", "draft");
+    if (issueError) {
+      await client.from("invoices").update({ send_claimed_at: null }).eq("id", invoiceId);
+      return { outcome: "skipped", id: invoiceId, number, reason: `Couldn't issue it: ${issueError.message}` };
+    }
+    return { outcome: "sent", id: invoiceId, number, to: "", emailed: false, warning: "Invoice emails are off for this family, so it was issued without an email." };
   }
 
   let accepted: string | null = null;
@@ -123,7 +148,7 @@ export async function deliverInvoice(
 
   const { error: markError } = await client
     .from("invoices")
-    .update({ status: "sent", sent_at: new Date().toISOString(), sent_to_email: to, send_claimed_at: null, last_send_error: null, delivery_id: accepted })
+    .update({ status: "sent", sent_at: new Date().toISOString(), sent_to_email: to, send_claimed_at: null, last_send_error: null, delivery_id: accepted, ...summary })
     .eq("id", invoiceId)
     .eq("status", "draft");
   if (markError) {

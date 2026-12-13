@@ -115,7 +115,7 @@ export default async function PayPage({ params, searchParams }: { params: { toke
   const rows: CopyRow[] = [
     { key: "name", label: "Account name", shown: page.payee, copied: page.payee },
     { key: "account", label: "Account number", shown: page.account, copied: page.accountDigits, note: "without hyphens" },
-    { key: "reference", label: "Family reference", shown: page.reference, copied: page.reference },
+    { key: "reference", label: "Reference", shown: page.reference, copied: page.reference },
     { key: "amount", label: "Amount (NZD)", shown: money(page.amount), copied: page.amount.toFixed(2) },
   ];
   const due = longDate(page.dueDate);
@@ -199,7 +199,7 @@ export default async function PayPage({ params, searchParams }: { params: { toke
           <NoFee />
         </h2>
         <p className="mb-1 mt-1 text-[15px] leading-6" style={{ color: C.muted }}>
-          Copy each detail into your banking app. Please include your family reference so we can match your payment.
+          Copy each detail into your banking app. Please use the reference shown so we can match your payment.
         </p>
         <CopyDetails rows={rows} />
       </section>

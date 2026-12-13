@@ -1,4 +1,5 @@
 import "server-only";
+import { bankReferenceOf } from "@/lib/billing/bank-reference";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentProfile, getProfilesMap } from "@/lib/data/profiles";
 import { getFamilyCredits, getInvoicesList } from "@/lib/data/invoices";
@@ -110,12 +111,16 @@ export function toReceipt(row: any, names: Map<string, { full_name: string }>): 
  * balances shown here are the statement balances. */
 export async function getFeeFamilies(): Promise<FeeFamily[]> {
   const supabase = createClient();
-  const [{ data: payers }, { data: kids }, invoices, credits] = await Promise.all([
+  const [{ data: payers }, { data: kids }, invoices, credits, history] = await Promise.all([
     supabase.from("bill_payers").select("*").order("full_name"),
     supabase.from("children").select("full_name, bill_payer_id, status").not("bill_payer_id", "is", null),
     getInvoicesList(),
     getFamilyCredits(),
+    // References a family used before (0103) — still recognised. None before that update.
+    (supabase.from("bill_payer_reference_history") as any).select("bill_payer_id, reference"),
   ]);
+  const oldRefs = new Map<string, string[]>();
+  ((history?.error ? [] : history?.data ?? []) as Array<{ bill_payer_id: string; reference: string }>).forEach((h) => oldRefs.set(h.bill_payer_id, [...(oldRefs.get(h.bill_payer_id) ?? []), h.reference]));
   const kidsByPayer = new Map<string, string[]>();
   ((kids ?? []) as any[]).forEach((c) => {
     const list = kidsByPayer.get(c.bill_payer_id) ?? [];
@@ -141,7 +146,8 @@ export async function getFeeFamilies(): Promise<FeeFamily[]> {
     return {
       id: p.id,
       name: p.full_name,
-      reference: p.payment_reference ?? null,
+      reference: bankReferenceOf(p),
+      references: [p.bank_reference, p.payment_reference, ...(oldRefs.get(p.id) ?? [])].filter(Boolean),
       childNames: kidsByPayer.get(p.id) ?? [],
       balance: round2(owed - (creditByPayer.get(p.id) ?? 0)),
       openInvoices: open,
