@@ -19,6 +19,7 @@ Nothing in the app, the database or the live centre records was changed to produ
 | AI | AI "Organise" for tasks; Stock and Resources sections; fill in a product from a link, screenshot or pasted page text (Gilmours first) | Proposed 12 Dec 2026 (`EARLYDESK_AI_TASKS_STOCK_PROPOSAL.md`). **Stage A (Tasks Organise + shared AI connection) built and delivered 12 Dec 2026**; waiting on Ethan to run database update 0097 and push. Stages B (Stock & Resources) and C (product from link/screenshot/text) not started; each needs approval |
 | INV | Weekly invoicing: tick families on Fees to create drafts together; Invoices tabs (Drafts, Approved, Scheduled, Sent, Failed) with counts and tick boxes; approve, Approve & schedule, Send now, reschedule/cancel, return to draft, retry; test send of the exact email + PDF; PDF attached to every invoice email; scheduled sends work with nobody logged in | **Built and tested on the test copy 12 Dec 2026** (fictional families, fake email service). Needs Ethan to run `0098_invoice_workflow.sql`, then store CRON_SECRET in Supabase Vault and run `0099_invoice_send_scheduler.sql`, then push. Not yet checked live |
 | START | Clean financial start in Earlydesk from Mon 23 Nov 2026: $0 opening balances; the weeks of 23 Nov and 30 Nov billed as **identical copies** of the week of 7 Dec; then manual Xero payment matching | **Built 13 Dec 2026** (Fees → Starting balances, `/finances/transition`, and the Fees page for those two weeks). Tested on the test copy only. **Nothing has been applied live.** Waiting on Ethan to: push, run `0100_finance_transition_runs.sql`, review the three-week comparison, decide the enrolment difference, confirm the fees still marked as estimates, then press Create himself |
+| INVD | Invoice redesign (Ethan's kit, 13 Dec 2026): new invoice email that adapts to the family's payment state, new one-page PDF with what a FamilyBoost claim needs, a payment page on earlydesk.nz with Copy buttons for bank transfer, "Invoices & payments" in Settings, and card payments by Stripe | **Stage 1 built 13 Dec 2026** (email, PDF, payment page, settings, automatic-payment note). Tested on the test copy only; nothing sent to a family; not yet checked live. Ethan saw the previews and asked for the files on 13 Dec 2026; they are in the project folder. Next: Ethan pushes, runs `0101_billing_settings.sql`, then sends himself a test invoice from the live site before sending to any family. **Stage 2 (Stripe card payments) is designed, not built**: waiting on Ethan's go-ahead and his Stripe test account |
 | 2 | Finish staff logins: Health & Safety and Tasks for kaiako; leave balances | Paused by Ethan; logins themselves are live in the database |
 | 3 | Photo Library core: upload, library, tagging, storage overview | Not started |
 | 4 | Photos in child profiles, and "can this photo be used for…" checks | Not started |
@@ -413,3 +414,57 @@ Manual only, in Fees → Match payments: Ethan approves each match; nothing is m
 ### Step 4: the week of 7 Dec
 
 Already supported: Fees → tick families → Create drafts → review → Send test → Approve & schedule. The preview shows which families already have a draft for that week so nothing is duplicated. Scheduled sending needs migration 0099 (not run yet as of 13 Dec).
+
+## Invoice redesign and card payments (13 Dec 2026)
+
+Ethan's brief: redesign the weekly invoice email and PDF from his kit (`Earlydesk-Invoice-Kit.zip` and `Beach-Kids-Invoice-Design.pdf`), add card payments with Stripe, a bank-transfer page with Copy buttons, emails that fit what the family has already paid, and a PDF with what FamilyBoost needs. His limits: keep every financial record, fee calculation, balance and the invoicing schedule as they are; recalculate nothing historical; send nothing to parents, switch on no live card payments and deploy nothing until he has reviewed it.
+
+### Stage 1: built (test copy only)
+
+- **Email** (`src/lib/email/weekly-invoice-email.ts`): the kit's design (colour bar, logo, serif heading, sand panel with the coast illustration, Earlydesk mark), built for phones and desktop. One renderer for preview, test send, single, bulk and scheduled sends, so they can't differ. Subject: `Beach Kids Waihi | Weekly invoice | <billing week>`. It picks one of seven versions from the family's account at the moment it is sent: amount due, part paid (shows what's been applied and what's left), overdue, automatic payment, payment pending (used by card payments later), account in credit, paid in full. Paid, credit and pending versions don't ask for money or show bank details.
+- **PDF** (`src/lib/invoices/pdf.ts`, images in `pdf-assets.ts`): the kit's one-page layout, still written by Earlydesk itself with no new package. For FamilyBoost it carries what Inland Revenue lists for provider invoices: centre name, service address, ECE licence number, GST number (if registered), the caregiver's full name, each child's full name, date issued, the start and end of the period, an invoice number, and "Total net fees for this period" after WINZ and discounts. It also shows payments and credits applied and what's left.
+- **Fee breakdown per child** (new invoices only): hours booked, free 20 Hours ECE hours, charged hours and rate, sibling and other discounts, printed under the child's name. Saved with the invoice line when the invoice is made (`invoice_line_items.fee_detail`, 0101). Invoices made before 0101 have none and print as they always did: nothing old is recalculated. If a fee is changed by hand the breakdown is dropped from the PDF, so it can't disagree with the amount.
+- **Payment page** (`/pay/<link>`, `src/app/pay/[token]/page.tsx`): opened from "Copy details online" in the email, no login. Shows the invoice number, billing week, what's left to pay right now and four Copy buttons (account name, account number, reference, amount), each confirming "Copied". No child or family names. The link is signed and can't be guessed or changed to another invoice; it stops working after 120 days, and all links can be cancelled by setting a new `PAY_LINK_SECRET` in Vercel. Paid, cancelled and not-yet-issued invoices show a plain message and no bank details. Opening the page changes nothing.
+- **Settings → Invoices & payments** (`billing_settings`, 0101): centre name, service address, ECE licence number, GST, contact email and phone, bank account name and number, and a card payments switch that does nothing yet. Managers can see them; only an admin login can change them (checked by the page, the server and the database), because they include the bank account families pay into. Until 0101 is run the invoices use the existing bank details and leave out licence and GST numbers.
+- **"Pays by automatic payment"** on a family's account: a note only. Their invoice email says "if your automatic payment covers this, you're all sorted". It never marks anything paid.
+- Replies to invoice emails go to the contact email in Settings (info@beachkids.co.nz until changed).
+
+Not changed: fee calculations, invoice totals, balances, statements, the weekly schedule, Xero, payment matching, who can approve or send.
+
+### For Ethan to check or decide
+
+1. **ECE licence number and GST number: answered 13 Dec 2026.** Licence 47270, GST 117-557-081 (Ethan). They are now the defaults in `src/lib/invoices/billing-settings.ts`, so invoices carry them straight away, and Settings starts with them filled in.
+2. **Bank account: confirmed by Ethan 13 Dec 2026** (the account already in Earlydesk, name "Beach Kids Waihi"). Unchanged.
+3. **The caregiver's name** on the PDF is the family account name. Ethan confirmed accounts should carry the caregiver's full name. Read-only check of the live database, 13 Dec 2026: all 38 family accounts with an active child have a first and last name; none is a single word or a shared "family" name. Whether each matches the parent's myIR name can't be checked from here.
+4. **Quarters**: Inland Revenue says an invoice should sit inside one FamilyBoost quarter (Jan–Mar, Apr–Jun, Jul–Sep, Oct–Dec). A Monday-to-Friday week can cross a quarter end (the week of 28 Dec 2026 does, if the centre is open then). The schedule hasn't been changed; decide whether those weeks need splitting or a quarterly statement instead. **Open.**
+5. A **quarterly FamilyBoost statement** per family is not built. It would save parents uploading up to 13 weekly invoices. **Open.**
+
+### Stage 2: card payments with Stripe (designed, not built)
+
+What was found: Earlydesk only reads the Xero bank feed (nothing is written to Xero) and issues its own invoices. So card payments run from Earlydesk through Stripe's own hosted checkout page, not through Xero's "pay now" button, which would need the invoices to exist in Xero and would create them twice.
+
+How it would work:
+- The email and payment page get a "Pay by credit or debit card" button, only when card payments are switched on. Pressing it checks the balance again and opens Stripe's page for that amount. Card details never touch Earlydesk. Visa, Mastercard, Apple Pay and Google Pay come with Stripe's page.
+- Stripe tells Earlydesk (a signed message checked on arrival) when the payment has gone through. Only then is it recorded against that invoice and the family's balance, once, however many times Stripe repeats the message. The parent's "thank you" page never marks anything paid.
+- Stripe's fee is recorded beside the payment, not taken off what the family paid.
+- A confirmation email goes to the parent, and the payment shows in the family's payment history as a card payment.
+- One open checkout per invoice at a time; a paid or changed invoice can't be paid again; a refund made in Stripe is recorded back.
+- **Avoiding double counting**: Stripe pays the centre in lump sums (less fees) into the bank account, and those deposits will show in Match payments from Xero. They are not family payments. Match payments would get a "Stripe payout" option (like WINZ), suggested, never automatic.
+- Needs a new database update (0102: card payments, Stripe messages already handled) and no new package.
+
+**13 Dec 2026: Ethan is setting up the Stripe account, and decided the card fee is paid by the parent** (shown as its own line before paying; bank transfer stays free). The fee is not a childcare fee: it must stay out of "net fees" on invoices and FamilyBoost totals, and be recorded separately.
+
+What Ethan needs to do first (all in Stripe's test mode, no real money):
+1. Create a Stripe account for Beach Kids (stripe.com/nz) and leave it in test mode.
+2. In Vercel, add the test secret key as `STRIPE_SECRET_KEY` himself (never paste it into chat).
+3. After the code is pushed, add a webhook in Stripe pointing at `https://www.earlydesk.nz/api/stripe/webhook`, and put its signing secret in Vercel as `STRIPE_WEBHOOK_SECRET`.
+4. Decide: does the centre absorb the card fee, or add it for parents who choose card? Stripe's standard NZ price is 2.65% + 30c for NZ cards (about $2.29 on a $75 invoice), more for overseas cards. If it is passed on, the amount must be shown before paying and must not be more than the cost.
+5. Tell the bookkeeper: in Xero, Stripe deposits are several families' fees less Stripe's fee, so they shouldn't be coded as one family's payment.
+
+Going live later is a separate, deliberate step: Stripe verifies the business, live keys replace the test keys, and the switch in Settings is turned on.
+
+### Checked on the test copy (fictional families, fake email service)
+
+Unit tests: invoice design 48, invoicing 67, and the other 29 suites still pass. Browser tests: payment page and settings 39, invoicing 57; the full regression (37 suites) passed apart from the one known Xero check (7 of 8). Proof PDFs open cleanly on one page (one child, siblings, part paid, paid, nothing to pay, an older invoice without a breakdown). Not checked: real email apps (Gmail, Outlook, Apple Mail) with a real send; the live site; Vercel's build.
+
+Sources: Inland Revenue, FamilyBoost guidance for ECE providers (https://www.ird.govt.nz/familyboost/guidance-for-ece-and-kohanga-reo-providers); Stripe NZ pricing (https://stripe.com/nz/payments/pricing).

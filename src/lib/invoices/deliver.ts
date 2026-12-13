@@ -5,10 +5,10 @@ import "server-only";
 // invoice is never emailed twice, and the email service is given a key
 // per invoice and attempt so a repeated request is ignored on its side too.
 
-import { getInvoiceById, hasPriorInvoiceForBillPayer } from "@/lib/data/invoices";
-import { getResendClient, getInvoiceFromAddress } from "@/lib/email/resend-client";
-import { ADMIN_PHONE, BANK_ACCOUNT_NAME, BANK_ACCOUNT_NUMBER, paymentReferenceSuggestion, renderInvoiceEmail } from "@/lib/email/invoice-email";
-import { buildInvoicePdf, invoicePdfName, toBase64 } from "@/lib/invoices/pdf";
+import { getInvoiceById } from "@/lib/data/invoices";
+import { getResendClient } from "@/lib/email/resend-client";
+import { buildInvoiceDocuments } from "@/lib/invoices/document";
+import { toBase64 } from "@/lib/invoices/pdf";
 import { CLAIM_STALE_MINUTES, cannotSend } from "@/lib/invoices/workflow";
 import type { Invoice } from "@/lib/types";
 
@@ -17,26 +17,24 @@ type Client = any;
 
 export type InvoiceEmail = {
   from: string;
+  replyTo?: string;
   subject: string;
   html: string;
+  /** Plain-text alternative for mail apps that don't show HTML. */
+  text: string;
   attachments: Array<{ filename: string; content: string }>;
 };
 
-/** Exactly what the family receives: the invoice email and its PDF. */
+/** Exactly what the family receives: the designed invoice email, its plain-text version and the PDF. */
 export async function buildInvoiceEmail(invoice: Invoice, client?: Client): Promise<InvoiceEmail> {
-  const isFirstInvoice = !(await hasPriorInvoiceForBillPayer(invoice.bill_payer_id, invoice.id, client));
-  const pdf = buildInvoicePdf(invoice, {
-    accountName: BANK_ACCOUNT_NAME,
-    accountNumber: BANK_ACCOUNT_NUMBER,
-    reference: paymentReferenceSuggestion(invoice),
-    phone: ADMIN_PHONE,
-    centreName: BANK_ACCOUNT_NAME,
-  });
+  const doc = await buildInvoiceDocuments(invoice, client);
   return {
-    from: getInvoiceFromAddress(),
-    subject: `Invoice ${invoice.invoice_number} — Beach Kids`,
-    html: renderInvoiceEmail(invoice, { isFirstInvoice }),
-    attachments: [{ filename: invoicePdfName(invoice.invoice_number), content: toBase64(pdf) }],
+    from: doc.from,
+    ...(doc.replyTo ? { replyTo: doc.replyTo } : {}),
+    subject: doc.email.subject,
+    html: doc.email.html,
+    text: doc.email.text,
+    attachments: [{ filename: doc.filename, content: toBase64(doc.pdf) }],
   };
 }
 

@@ -676,6 +676,26 @@ export type FamilyWeeklyFeeChild = {
   is_estimated: boolean;
   fee_status?: "ok" | "estimate" | "needs_checking";
   fee_problems?: string[];
+  /** How the fee was worked out, kept on the invoice line for the PDF. */
+  fee_detail?: FeeLineDetail | null;
+};
+
+/** How one child's fee was worked out when their invoice line was made
+ * (hours, 20 Hours ECE, rate, discounts). Stored with the line (0101) and
+ * shown on the PDF only while it still adds up to the line's fee, so a
+ * fee edited by hand never shows a breakdown that disagrees with it.
+ * Invoices made before 0101 have none. */
+export type FeeLineDetail = {
+  v: 1;
+  basis: "hourly" | "fixed";
+  booked_hours: number;
+  ece_hours: number;
+  charged_hours: number;
+  hourly_rate: number;
+  base_fee: number;
+  sibling_discount: number;
+  other_discounts: number;
+  fee_total: number;
 };
 
 // One family's (one bill payer's) weekly fee total — this is the number
@@ -731,6 +751,7 @@ export type InvoiceLineItem = {
   winz_payment: number;
   parent_pays: number;
   is_estimated: boolean;
+  fee_detail?: FeeLineDetail | null;
 };
 
 export type Invoice = {
@@ -779,6 +800,8 @@ export type Invoice = {
   last_send_attempt_at?: string | null;
   /** 0098: the email service's id for the delivered email. */
   delivery_id?: string | null;
+  /** 0101: the family has told the centre they pay by automatic payment. */
+  bill_payer_ap?: boolean;
   /** 0100: created by a "starting balances" run — issued without being emailed. */
   transition_run_id?: string | null;
 };

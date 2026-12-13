@@ -36,5 +36,20 @@ export function invoiceLines(invoiceId: string, family: FamilyWeeklyFee) {
     winz_payment: child.winz_payment,
     parent_pays: child.parent_pays,
     is_estimated: child.is_estimated,
+    ...(child.fee_detail ? { fee_detail: child.fee_detail } : {}),
   }));
+}
+
+/** Saves invoice lines. The fee breakdown column arrives with the 0101
+ * database update; before that the lines are saved without it, exactly as
+ * they always were. */
+export async function insertInvoiceLines(supabase: any, lines: Array<Record<string, unknown>>): Promise<{ error: { message: string } | null }> {
+  if (!lines.length) return { error: null };
+  const first = await supabase.from("invoice_line_items").insert(lines);
+  if (!first.error) return { error: null };
+  const missingColumn = first.error.code === "PGRST204" || first.error.code === "42703" || /fee_detail/i.test(first.error.message ?? "");
+  if (!missingColumn || !lines.some((l) => "fee_detail" in l)) return { error: first.error };
+  const plain = lines.map(({ fee_detail: _dropped, ...rest }) => rest);
+  const second = await supabase.from("invoice_line_items").insert(plain);
+  return { error: second.error ?? null };
 }

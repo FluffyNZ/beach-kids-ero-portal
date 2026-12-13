@@ -2,7 +2,7 @@ import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getWeeklyFeesByFamily, type FeesReadClient } from "@/lib/data/fees";
 import { addDays, mondayOfDateString, nzTodayDateString } from "@/lib/utils";
-import { invoiceLines, invoiceTotals } from "@/lib/invoice-build";
+import { insertInvoiceLines, invoiceLines, invoiceTotals } from "@/lib/invoice-build";
 
 // Same billing terms as the manual draft flow (src/lib/actions/invoices.ts)
 // — kept as a separate constant here rather than importing that file's,
@@ -129,7 +129,7 @@ export async function createWeeklyDraftInvoices(weekStartDate = currentBillingWe
 
     const lineItems = invoiceLines((invoiceRow as any).id, family);
     if (lineItems.length) {
-      const { error: lineError } = await supabase.from("invoice_line_items").insert(lineItems as any);
+      const { error: lineError } = await insertInvoiceLines(supabase, lineItems);
       if (lineError) {
         result.failed.push({ billPayerName: family.bill_payer_name, error: `line items: ${lineError.message}` });
         continue;

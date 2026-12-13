@@ -6,7 +6,7 @@ import { getWeeklyFeesByFamily } from "@/lib/data/fees";
 import { getFamilyStatements } from "@/lib/data/invoices";
 import { getResendClient, getInvoiceFromAddress } from "@/lib/email/resend-client";
 import { renderStatementEmail } from "@/lib/email/invoice-email";
-import { invoiceLines, invoiceTotals } from "@/lib/invoice-build";
+import { insertInvoiceLines, invoiceLines, invoiceTotals } from "@/lib/invoice-build";
 import { managementOnly } from "@/lib/data/profiles";
 import { deliverInvoice } from "@/lib/invoices/deliver";
 import { sendInvoiceTest } from "@/lib/actions/invoice-workflow";
@@ -75,7 +75,7 @@ async function insertDraft(
 
   const lineItems = invoiceLines(invoiceRow.id, family);
   if (lineItems.length) {
-    const { error: lineError } = await supabase.from("invoice_line_items").insert(lineItems as any);
+    const { error: lineError } = await insertInvoiceLines(supabase, lineItems);
     if (lineError) {
       return { error: `The invoice was created but its line items failed to save: ${lineError.message}` };
     }
@@ -182,7 +182,7 @@ export async function recalculateDraftInvoice(invoiceId: string): Promise<{ held
   if (delError) throw new Error(`Couldn't update the invoice lines: ${delError.message}`);
   const lines = invoiceLines(invoiceId, family);
   if (lines.length) {
-    const { error: lineError } = await supabase.from("invoice_line_items").insert(lines as any);
+    const { error: lineError } = await insertInvoiceLines(supabase, lines);
     if (lineError) throw new Error(`Couldn't update the invoice lines: ${lineError.message}`);
   }
   const { error } = await (supabase.from("invoices") as any)

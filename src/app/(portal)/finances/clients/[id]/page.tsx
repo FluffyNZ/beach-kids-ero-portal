@@ -10,6 +10,7 @@ import { getFamilyAccountDetail } from "@/lib/data/finance-hub";
 import { INVOICE_STATE_LABEL, INVOICE_STATE_TONE, fmtDate, fmtWeek, invoiceBalance, invoiceState, linkedChildrenSummary, plural, splitLinkedChildren } from "@/lib/finance-format";
 import { formatCurrency } from "@/lib/utils";
 import { displayName } from "@/lib/name-format";
+import { AutomaticPaymentToggle } from "@/components/finances/automatic-payment-toggle";
 
 export const metadata = { title: "Family account" };
 
@@ -74,6 +75,10 @@ export default async function FamilyAccountPage({ params }: { params: { id: stri
             <dd className="min-w-0 break-words text-charcoal">{account.email || <span className="text-charcoal/70">Not recorded — invoices can&apos;t be emailed</span>}</dd>
             <dt className="text-charcoal/70">Phone</dt>
             <dd className="text-charcoal">{account.phone || <span className="text-charcoal/70">Not recorded</span>}</dd>
+            <dt className="text-charcoal/70">Paying</dt>
+            <dd>
+              <AutomaticPaymentToggle billPayerId={account.id} on={(account as { pays_by_automatic_payment?: boolean }).pays_by_automatic_payment === true} />
+            </dd>
             <dt className="text-charcoal/70">Address</dt>
             <dd className="text-charcoal">{account.address || <span className="text-charcoal/70">Not recorded</span>}</dd>
             {account.notes && (

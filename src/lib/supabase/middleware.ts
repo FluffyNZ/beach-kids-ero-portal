@@ -31,7 +31,9 @@ import { ROLE_COOKIE, ROLE_TTL_SECONDS, makeRoleCookie, readRoleCookie } from "@
 // "/manifest.webmanifest" is the small file a phone reads when someone adds
 // Earlydesk to their home screen (name, colours, icon). It holds nothing
 // about the centre, and the phone asks for it without a session.
-const PUBLIC_PATHS = ["/login", "/api/cron", "/staffroom", "/forgot-password", "/auth/confirm", "/reset-password", "/manifest.webmanifest"];
+// "/pay/" is a family's payment page, opened from the signed link in an
+// invoice email with nobody signed in. The page itself checks the link.
+const PUBLIC_PATHS = ["/login", "/api/cron", "/staffroom", "/forgot-password", "/auth/confirm", "/reset-password", "/manifest.webmanifest", "/pay/"];
 
 // "/" (exactly — not every path, which a prefix match on "/" would be) is
 // the public homepage. Signed-out visitors see it; signed-in staff are sent

@@ -15,6 +15,7 @@ import type {
   WeekdayHours,
   FamilyWeeklyFee,
   FamilyWeeklyFeeChild,
+  FeeLineDetail,
   FeeSettings,
   WeeklyFeesByFamily,
   WeeklyFeesSummary,
@@ -154,6 +155,7 @@ export async function getWeeklyFeesWithFamilies(weekStartDate: string, client?: 
       is_estimated: fee.is_estimated,
       fee_status: fee.fee_status,
       fee_problems: fee.fee_problems,
+      fee_detail: feeLineDetail(fee),
     };
     const held = fee.fee_status === "needs_checking";
     const estimate = fee.fee_status === "estimate";
@@ -218,4 +220,25 @@ export async function getWeeklyFeesWithFamilies(weekStartDate: string, client?: 
       unassignedChildren.reduce((sum, c) => sum + c.parent_pays, 0),
   };
   return { summary, byFamily };
+}
+
+/** The breakdown kept with an invoice line: hours, 20 Hours ECE, rate and
+ * discounts as they were when the line was made. None when the fee needs
+ * checking (there's nothing reliable to record). */
+export function feeLineDetail(fee: ChildWeeklyFee): FeeLineDetail | null {
+  const c = fee.calc;
+  if (!c || c.status === "needs_checking" || c.feeTotal === null) return null;
+  const r2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
+  return {
+    v: 1,
+    basis: c.feeType,
+    booked_hours: r2(c.countedHours),
+    ece_hours: r2(c.fundedHours),
+    charged_hours: r2(c.chargedHours),
+    hourly_rate: r2(c.hourlyRate),
+    base_fee: r2(c.baseFee),
+    sibling_discount: r2(c.siblingDiscount),
+    other_discounts: r2(c.agreementDiscount + c.waiverAmount),
+    fee_total: r2(c.feeTotal),
+  };
 }

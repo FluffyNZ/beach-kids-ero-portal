@@ -10,6 +10,9 @@ import { CentreClosureForm, CentreHoursForm, FeeDefaultsForm, MyNameForm } from 
 import { getCentreUsualHours } from "@/lib/data/staff-availability";
 import { getAccountsData } from "@/lib/data/accounts";
 import { AccountsPanel } from "@/components/settings/accounts-panel";
+import { BillingSettingsForm } from "@/components/settings/billing-settings-form";
+import { getBillingSettings } from "@/lib/invoices/billing-settings";
+import { getCurrentProfile } from "@/lib/data/profiles";
 
 export const metadata = { title: "Settings" };
 
@@ -183,7 +186,9 @@ function InvoiceJobFacts({ job }: { job: InvoiceJobStatus }) {
 }
 
 export default async function SettingsPage() {
-  const [data, centreHours, accounts] = await Promise.all([
+  const [me, billing, data, centreHours, accounts] = await Promise.all([
+    getCurrentProfile(),
+    getBillingSettings(),
     getSettingsData(),
     getCentreUsualHours().catch(() => ({ opens: null, closes: null })),
     getAccountsData().catch(() => null),
@@ -274,14 +279,11 @@ export default async function SettingsPage() {
               Review invoices <ChevronRightIcon className="h-3.5 w-3.5" />
             </Link>
           </Card>
-          <Card title="On invoices" description="Part of the site's setup — can't be changed here.">
-            <Facts
-              rows={[
-                { label: "Pay to", value: <span className="font-medium">{data.centre.paymentAccountName}</span> },
-                { label: "Account number", value: <span className="font-medium tabular-nums">{data.centre.paymentAccountNumber}</span> },
-                { label: "Invoices sent from", value: <Sender info={data.centre.invoicesFrom} /> },
-              ]}
-            />
+          <Card title="Invoices & payments" description="Shown on every invoice email, PDF and payment page.">
+            <BillingSettingsForm settings={billing} canEdit={me?.role === "admin"} />
+            <p className="mt-3 text-sm text-charcoal/80">
+              Invoices are sent from <Sender info={data.centre.invoicesFrom} />.
+            </p>
           </Card>
         </Section>
 
