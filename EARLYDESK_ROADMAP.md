@@ -560,8 +560,25 @@ It fills in references for the 38 families with a current child; a read-only che
 - No new type errors.
 - Not checked: the live site, real mail apps, Vercel's build.
 
+### Paying the whole balance by card (Ethan, 14 Dec 2026: "I want them to be able to pay in full by card as well")
+
+Built on the test copy:
+
+- **Payment page:** when a family owes more than the invoice, the page leads with the total outstanding (this invoice and earlier invoices). It offers "Pay full balance" (primary) or "Pay this invoice only", each showing its own card fee and total. The bank transfer amount is the whole balance.
+- **What "full balance" means:** worked out when they press the button, from all sent invoices less credit held, the same figure as the Family Account page.
+- **Only one card page open per family at a time,** so the same fees can't be paid twice on two pages.
+- **Stripe's page** says "Account balance".
+- **Recording the payment:** pays the unpaid sent invoices oldest first, each up to what's owed. If the balance dropped in the meantime, the rest is kept as credit and flagged.
+- **Refunds:** a full refund in Stripe puts every invoice it paid back to owed.
+- **Receipt email:** says "Account balance".
+- **Invoice email:** offers both ways to pay by card.
+- **Migration 0104** (`supabase/migrations/0104_card_full_balance.sql`) adds `card_payments.scope` and the new `record_card_payment`. Existing card payments are invoice payments. Until it is run, the page shows the total but only the invoice can be paid by card.
+- **Checked:**
+  - Postgres: 0104 test 19/19, and the original card tests 50/50 with 0104 applied.
+  - Browser: cardfull 23/23, plus cardpay, paypage, billing103, invoicing, feepayments, testemail, design, bulkdrafts, transition and winz.
+  - Unit: balref 81/81.
+
 ### Still to decide (later stages)
 
-- Card payments cover this week's invoice only. The email says earlier balances go by bank transfer. Paying the whole balance by card would change the Stripe integration, so it needs Ethan's say-so.
 - Whether invoice emails need fortnightly or monthly options (stage 3).
 - FamilyBoost for October–December needs the 1 Oct–22 Nov totals from the old system (stage 5).

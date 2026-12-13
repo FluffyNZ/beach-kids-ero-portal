@@ -431,9 +431,7 @@ function drawInvoice(inv: InvoicePdfInput, pay: PaymentInfo, sum: AccountSummary
     });
     const last = head + S.bankFirst + 2 * S.bankStep;
     const bankNote = pay.cardPayments
-      ? summary && summary.broughtForward > 0
-        ? "Card payments (this week’s invoice only) use the link in your invoice email. A card fee applies."
-        : "To pay by card, use the link in your invoice email. A card fee applies."
+      ? "To pay by card, use the link in your invoice email. A card fee applies."
       : summary && summary.broughtForward > 0
       ? "If you’ve already paid the total outstanding, thank you — there’s nothing more to do."
       : "If you’ve paid in full or your automatic payment covers this invoice, you’re all sorted.";

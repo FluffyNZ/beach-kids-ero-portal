@@ -69,6 +69,8 @@ export type NewCheckout = {
   cancelUrl: string;
   /** Seconds since 1970. Stripe needs at least 30 minutes. */
   expiresAt: number;
+  /** "account": the family's whole balance (all their sent invoices), not just this invoice. */
+  scope?: "invoice" | "account";
 };
 
 /** What Earlydesk asks Stripe's payment page to charge. Cards only: Apple Pay and Google Pay are card wallets, so they're included; bank debits and buy-now-pay-later are not. */
@@ -82,17 +84,19 @@ export function checkoutSessionFields(n: NewCheckout): Record<string, unknown> {
     allowed_payment_method_types: ["card"],
     submit_type: "pay",
     line_items: [
-      item(`Invoice ${n.invoiceNumber}`, `${n.centreName} · fees for ${n.period}`, n.amountCents),
+      n.scope === "account"
+        ? item("Account balance", `${n.centreName} · all fees owing on your account, including invoice ${n.invoiceNumber}`, n.amountCents)
+        : item(`Invoice ${n.invoiceNumber}`, `${n.centreName} · fees for ${n.period}`, n.amountCents),
       ...(n.feeCents > 0 ? [item("Card payment fee", "Charged by the card payment provider. Bank transfer has no fee.", n.feeCents)] : []),
     ],
     success_url: n.successUrl,
     cancel_url: n.cancelUrl,
     client_reference_id: n.cardPaymentId,
     expires_at: n.expiresAt,
-    metadata: { card_payment_id: n.cardPaymentId, invoice_number: n.invoiceNumber },
+    metadata: { card_payment_id: n.cardPaymentId, invoice_number: n.invoiceNumber, scope: n.scope ?? "invoice" },
     payment_intent_data: {
-      description: `${n.centreName} invoice ${n.invoiceNumber}`,
-      metadata: { card_payment_id: n.cardPaymentId, invoice_number: n.invoiceNumber },
+      description: n.scope === "account" ? `${n.centreName} account balance (from invoice ${n.invoiceNumber})` : `${n.centreName} invoice ${n.invoiceNumber}`,
+      metadata: { card_payment_id: n.cardPaymentId, invoice_number: n.invoiceNumber, scope: n.scope ?? "invoice" },
     },
   };
 }

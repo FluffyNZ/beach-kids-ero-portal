@@ -110,32 +110,55 @@ export default async function PayPage({ params, searchParams }: { params: { toke
   if (page.state === "open" && page.cardNotice === "confirming") {
     return <Message title="Thanks, we’re confirming your payment" body={`Your card payment for invoice ${page.invoiceNumber} is being confirmed. This usually takes less than a minute, and we’ll email you a confirmation. There’s no need to pay again.`} phone={page.phone} />;
   }
-  if (page.state === "paid") return <Message title="You’re all sorted" body={`Invoice ${page.invoiceNumber} for ${page.period} is paid in full. There’s nothing more to pay. Thank you!`} phone={page.phone} />;
+  if (page.state === "paid" && !page.full) return <Message title="You’re all sorted" body={`Invoice ${page.invoiceNumber} for ${page.period} is paid in full. There’s nothing more to pay. Thank you!`} phone={page.phone} />;
 
+  // When the family owes more than this invoice, the page leads with their
+  // whole account balance, and they can pay all of it or just this invoice.
+  const full = page.full;
+  const thisOpen = page.state === "open";
+  const payAmount = full ? full.amount : page.amount;
   const rows: CopyRow[] = [
     { key: "name", label: "Account name", shown: page.payee, copied: page.payee },
     { key: "account", label: "Account number", shown: page.account, copied: page.accountDigits, note: "without hyphens" },
     { key: "reference", label: "Reference", shown: page.reference, copied: page.reference },
-    { key: "amount", label: "Amount (NZD)", shown: money(page.amount), copied: page.amount.toFixed(2) },
+    { key: "amount", label: "Amount (NZD)", shown: money(payAmount), copied: payAmount.toFixed(2) },
   ];
   const due = longDate(page.dueDate);
+  const cardButton = "block min-h-[52px] w-full rounded-full px-4 text-[17px] font-bold tracking-[-0.01em] transition-colors hover:opacity-90 focus:outline-none focus-visible:ring-[3px] focus-visible:ring-[#A393CB] focus-visible:ring-offset-2";
 
   return (
-    <Shell title="Pay your invoice" meta={`${page.invoiceNumber}  ·  ${page.period}`}>
+    <Shell title={full ? "Pay your account" : "Pay your invoice"} meta={`${page.invoiceNumber}  ·  ${page.period}`}>
       <div className="relative mt-6 overflow-hidden rounded-2xl" style={{ background: C.lilacSoft }} data-pay-amount>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/email/coast-lilac.png" alt="" className="pointer-events-none absolute bottom-0 right-0 h-auto w-[42%] sm:h-full sm:w-auto sm:max-w-[54%] sm:object-cover sm:object-right-bottom" />
         <div className="relative px-5 py-5 sm:px-6">
           <p className="text-[15px] font-bold leading-5 tracking-[-0.01em] sm:text-base" style={{ color: C.lilacInk }}>
-            Left to pay
+            {full ? "Total outstanding balance" : "Left to pay"}
           </p>
           <p className="mt-1 text-[40px] font-bold leading-[48px] tracking-[-0.04em] sm:text-[46px] sm:leading-[54px]">
-            {money(page.amount)}{" "}
+            {money(payAmount)}{" "}
             <span className="text-[12px] font-bold tracking-normal" style={{ color: C.lilacInk }}>
               NZD
             </span>
           </p>
-          <p className="mt-1 text-[15px] leading-5 sm:text-base">{due ? `Due ${due}` : "Due within 7 days"}</p>
+          {full ? (
+            <p className="mt-1 max-w-[62%] text-[15px] leading-5 sm:max-w-none sm:text-base" data-full-note>
+              {thisOpen ? (
+                <>
+                  This invoice {money(page.amount)}
+                  <span className="hidden sm:inline"> · </span>
+                  <br className="sm:hidden" />
+                  {due ? `due ${due}` : "due within 7 days"}
+                  <br />
+                  Earlier invoices {money(full.otherInvoices)}
+                </>
+              ) : (
+                "This invoice is paid. This is what’s owing on your other invoices."
+              )}
+            </p>
+          ) : (
+            <p className="mt-1 text-[15px] leading-5 sm:text-base">{due ? `Due ${due}` : "Due within 7 days"}</p>
+          )}
         </div>
       </div>
 
@@ -155,38 +178,71 @@ export default async function PayPage({ params, searchParams }: { params: { toke
         </Notice>
       )}
 
-      {page.card && (
+      {(page.card || full?.card) && (
         <section className="mt-7" data-card-section>
           <h2 className="text-[20px] font-bold leading-[30px] tracking-[-0.03em]">Pay by credit or debit card</h2>
-          {page.card.test && (
+          {(page.card?.test ?? full?.card?.test ?? false) && (
             <Notice tone="lilac" data-card-test-banner>
               <strong>Test mode.</strong> Only you can see this, because you’re signed in as an admin. Families don’t see a card option yet. Use Stripe’s test card 4242 4242 4242 4242; no money moves and nothing is recorded against this invoice.
             </Notice>
           )}
-          <dl className="mt-3 text-[15px] leading-6">
-            <div className="flex justify-between gap-3 border-b py-3" style={{ borderColor: C.line }}>
-              <dt style={{ color: C.muted }}>Invoice balance</dt>
-              <dd className="font-bold tabular-nums">{money(page.amount)}</dd>
-            </div>
-            <div className="flex justify-between gap-3 border-b py-3" style={{ borderColor: C.line }}>
-              <dt style={{ color: C.muted }}>Card fee ({page.card.rate})</dt>
-              <dd className="font-bold tabular-nums" data-card-fee>{money(page.card.fee)}</dd>
-            </div>
-            <div className="flex justify-between gap-3 py-3 text-[18px] font-bold">
-              <dt>Total to pay</dt>
-              <dd className="tabular-nums" data-card-total>{money(page.card.total)}</dd>
-            </div>
-          </dl>
-          <form method="post" action={`/pay/${params.token}/card`} className="mt-2">
-            <button
-              type="submit"
-              className="block min-h-[52px] w-full rounded-full px-4 text-[17px] font-bold tracking-[-0.01em] text-white transition-colors hover:opacity-90 focus:outline-none focus-visible:ring-[3px] focus-visible:ring-[#A393CB] focus-visible:ring-offset-2"
-              style={{ background: C.charcoal }}
-              data-pay-card
-            >
-              Pay {money(page.card.total)} by card →
-            </button>
-          </form>
+          {full?.card ? (
+            <>
+              <dl className="mt-3 text-[15px] leading-6" data-card-full>
+                <div className="flex justify-between gap-3 border-b py-3" style={{ borderColor: C.line }}>
+                  <dt style={{ color: C.muted }}>Account balance</dt>
+                  <dd className="font-bold tabular-nums">{money(full.amount)}</dd>
+                </div>
+                <div className="flex justify-between gap-3 border-b py-3" style={{ borderColor: C.line }}>
+                  <dt style={{ color: C.muted }}>Card fee{page.card ? ` (${page.card.rate})` : ""}</dt>
+                  <dd className="font-bold tabular-nums" data-card-fee>{money(full.card.fee)}</dd>
+                </div>
+                <div className="flex justify-between gap-3 py-3 text-[18px] font-bold">
+                  <dt>Total to pay</dt>
+                  <dd className="tabular-nums" data-card-total>{money(full.card.total)}</dd>
+                </div>
+              </dl>
+              <form method="post" action={`/pay/${params.token}/card`} className="mt-2">
+                <input type="hidden" name="scope" value="account" />
+                <button type="submit" className={`${cardButton} text-white`} style={{ background: C.charcoal }} data-pay-card data-pay-scope="account">
+                  Pay full balance {money(full.card.total)} →
+                </button>
+              </form>
+              {thisOpen && page.card && (
+                <form method="post" action={`/pay/${params.token}/card`} className="mt-3">
+                  <input type="hidden" name="scope" value="invoice" />
+                  <button type="submit" className={`${cardButton} border-2 bg-white`} style={{ borderColor: C.charcoal, color: C.charcoal }} data-pay-card-invoice data-pay-scope="invoice">
+                    Pay this invoice only {money(page.card.total)} →
+                  </button>
+                  <p className="mt-2 text-center text-[14px] leading-5" style={{ color: C.muted }} data-card-invoice-breakdown>
+                    {money(page.amount)} + {money(page.card.fee)} card fee
+                  </p>
+                </form>
+              )}
+            </>
+          ) : page.card ? (
+            <>
+              <dl className="mt-3 text-[15px] leading-6">
+                <div className="flex justify-between gap-3 border-b py-3" style={{ borderColor: C.line }}>
+                  <dt style={{ color: C.muted }}>Invoice balance</dt>
+                  <dd className="font-bold tabular-nums">{money(page.amount)}</dd>
+                </div>
+                <div className="flex justify-between gap-3 border-b py-3" style={{ borderColor: C.line }}>
+                  <dt style={{ color: C.muted }}>Card fee ({page.card.rate})</dt>
+                  <dd className="font-bold tabular-nums" data-card-fee>{money(page.card.fee)}</dd>
+                </div>
+                <div className="flex justify-between gap-3 py-3 text-[18px] font-bold">
+                  <dt>Total to pay</dt>
+                  <dd className="tabular-nums" data-card-total>{money(page.card.total)}</dd>
+                </div>
+              </dl>
+              <form method="post" action={`/pay/${params.token}/card`} className="mt-2">
+                <button type="submit" className={`${cardButton} text-white`} style={{ background: C.charcoal }} data-pay-card>
+                  Pay {money(page.card.total)} by card →
+                </button>
+              </form>
+            </>
+          ) : null}
           <p className="mt-3 text-center text-[14.5px] leading-[22px]" style={{ color: C.muted }}>
             You’ll pay on Stripe’s secure page with Visa, Mastercard, Apple Pay or Google Pay. The card fee is charged by the card payment provider.
           </p>
@@ -202,6 +258,11 @@ export default async function PayPage({ params, searchParams }: { params: { toke
           Copy each detail into your banking app. Please use the reference shown so we can match your payment.
         </p>
         <CopyDetails rows={rows} />
+        {full && thisOpen && (
+          <p className="mt-2 text-[14px] leading-5" style={{ color: C.muted }} data-bank-invoice-only>
+            That’s your whole balance. This invoice on its own is {money(page.amount)}.
+          </p>
+        )}
       </section>
 
       <p className="mt-2 text-[15px] leading-6" style={{ color: C.muted }}>

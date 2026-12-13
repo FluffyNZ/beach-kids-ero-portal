@@ -11,7 +11,9 @@ import "server-only";
 //  • The card fee is recorded beside the payment, never credited to the family.
 //  • Test-mode payments never touch an invoice or a family's balance.
 import { createAdminClient } from "@/lib/supabase/admin";
-import { getInvoiceById } from "@/lib/data/invoices";
+import { getFamilyCredits, getInvoiceById, getInvoicesList } from "@/lib/data/invoices";
+import { accountBalances } from "@/lib/finance-ledger";
+import { nzTodayDateString } from "@/lib/utils";
 import { getPayPage, hasInvoice } from "@/lib/data/pay-page";
 import { getBillingSettings } from "@/lib/invoices/billing-settings";
 import { periodOf } from "@/lib/email/weekly-invoice-email";
@@ -31,24 +33,46 @@ export type StartCardResult =
   | { ok: false; reason: "not_available" | "nothing_to_pay" | "confirming" | "stripe" | "busy"; message: string };
 
 type Viewer = { adminId: string | null; adminEmail: string | null };
+/** What a card payment pays: the invoice behind the link, or the family's whole account balance (0104). */
+export type CardScope = "invoice" | "account";
 
-/** Opens (or reopens) Stripe's payment page for the invoice behind a payment link. */
-export async function startCardPayment(token: string, origin: string, viewer: Viewer): Promise<StartCardResult> {
+/**
+ * Opens (or reopens) Stripe's payment page from a payment link: for what's
+ * still owed on that invoice, or (`scope` "account") for the family's whole
+ * account balance — all their sent invoices, less credit held — worked out
+ * now, when they press the button.
+ */
+export async function startCardPayment(token: string, origin: string, viewer: Viewer, scope: CardScope = "invoice"): Promise<StartCardResult> {
   const config = stripeConfig();
   const page = await getPayPage(token, { viewerAdmin: Boolean(viewer.adminId) });
   if (!hasInvoice(page) || !config.ready || !config.secretKey) return { ok: false, reason: "not_available", message: "Card payments aren't available for this invoice." };
-  if (page.state !== "open" || page.amount <= 0) return { ok: false, reason: "nothing_to_pay", message: "There's nothing left to pay on this invoice." };
-  if (!page.card) return { ok: false, reason: "not_available", message: "Card payments aren't available for this invoice." };
+  let amountDollars: number;
+  let feeDollars: number;
+  if (scope === "account") {
+    if (page.state === "void" || !page.full || page.full.amount <= 0) return { ok: false, reason: "nothing_to_pay", message: "There's nothing more to pay on your account." };
+    if (!page.full.card) return { ok: false, reason: "not_available", message: "Card payments aren't available for this account." };
+    amountDollars = page.full.amount;
+    feeDollars = page.full.card.fee;
+  } else {
+    if (page.state !== "open" || page.amount <= 0) return { ok: false, reason: "nothing_to_pay", message: "There's nothing left to pay on this invoice." };
+    if (!page.card) return { ok: false, reason: "not_available", message: "Card payments aren't available for this invoice." };
+    amountDollars = page.amount;
+    feeDollars = page.card.fee;
+  }
 
   const admin = createAdminClient() as any;
   const livemode = config.mode === "live";
-  const amount = cents(page.amount);
-  const fee = cents(page.card.fee);
+  const amount = cents(amountDollars);
+  const fee = cents(feeDollars);
   const now = Date.now();
 
-  // Is a page already open for this invoice?
-  const { data: openRows } = await admin.from("card_payments").select("*").eq("invoice_id", page.invoiceId).eq("livemode", livemode).in("status", ["created", "open"]);
-  for (const row of (openRows ?? []) as any[]) {
+  // Is a page already open that this one overlaps? For this invoice: any
+  // page for it. For the whole balance: any page for this family. And an
+  // open whole-balance page overlaps everything the family owes. Only one is
+  // kept open, so the same fees can't be paid twice on two pages.
+  const { data: familyRows } = await admin.from("card_payments").select("*").eq("bill_payer_id", page.billPayerId).eq("livemode", livemode).in("status", ["created", "open"]);
+  const openRows = ((familyRows ?? []) as any[]).filter((row) => scope === "account" || row.invoice_id === page.invoiceId || row.scope === "account");
+  for (const row of openRows) {
     // Ask Stripe what state that page is really in, so a family who has just paid on it isn't sent round again.
     // Another press is opening a page right now: let it finish.
     if (row.status === "created" && !row.stripe_session_id && now - new Date(row.created_at).getTime() < 20_000) return { ok: false, reason: "busy", message: "The card payment page is already being opened. Please try again in a moment." };
@@ -58,8 +82,8 @@ export async function startCardPayment(token: string, origin: string, viewer: Vi
     if (current?.ok && current.data.status === "complete") return { ok: false, reason: "confirming", message: "A card payment for this invoice is being confirmed. Please check back in a minute." };
     const stillOpen = current?.ok === true && current.data.status === "open";
     const fresh = stillOpen && row.status === "open" && row.expires_at && new Date(row.expires_at).getTime() - now > 5 * 60_000;
-    if (fresh && isStripeUrl(row.checkout_url) && cents(Number(row.amount)) === amount && cents(Number(row.surcharge)) === fee) return { ok: true, url: row.checkout_url, reused: true };
-    // Out of date (the balance changed, or it's about to close): close it at Stripe before opening another.
+    if (fresh && isStripeUrl(row.checkout_url) && (row.scope ?? "invoice") === scope && cents(Number(row.amount)) === amount && cents(Number(row.surcharge)) === fee) return { ok: true, url: row.checkout_url, reused: true };
+    // Out of date (the balance changed, the other choice was made, or it's about to close): close it at Stripe before opening another.
     if (stillOpen) {
       const closed = await expireCheckoutSession(config.secretKey, row.stripe_session_id);
       if (!closed.ok) return { ok: false, reason: "stripe", message: TRY_AGAIN };
@@ -78,6 +102,8 @@ export async function startCardPayment(token: string, origin: string, viewer: Vi
       status: "created",
       created_by: livemode ? null : viewer.adminId,
       test_email: livemode ? null : viewer.adminEmail,
+      // Only set for a whole-balance payment, so invoice payments work the same before and after 0104.
+      ...(scope === "account" ? { scope } : {}),
     })
     .select("id")
     .single();
@@ -92,6 +118,7 @@ export async function startCardPayment(token: string, origin: string, viewer: Vi
     centreName: page.centreName,
     amountCents: amount,
     feeCents: fee,
+    scope,
     successUrl: `${origin}/pay/${token}?card=done`,
     cancelUrl: `${origin}/pay/${token}?card=cancelled`,
     expiresAt,
@@ -240,6 +267,8 @@ export async function sendCardReceipt(admin: any, cardPaymentId: string): Promis
     card: cp.card_brand && cp.card_last4 ? `${String(cp.card_brand).replace(/^./, (c: string) => c.toUpperCase())} ending ${cp.card_last4}` : null,
     leftOnInvoice: cp.livemode ? Math.max(0, invoiceBalance(invoice) ?? 0) : null,
     toCredit: Number(cp.to_credit ?? 0),
+    scope: cp.scope === "account" ? "account" : "invoice",
+    leftOnAccount: cp.scope === "account" && cp.livemode ? await accountLeft(admin, cp.bill_payer_id) : null,
     phone: settings.phone,
     test: !cp.livemode,
   });
@@ -254,6 +283,12 @@ export async function sendCardReceipt(admin: any, cardPaymentId: string): Promis
   }
   await admin.from("card_payments").update({ receipt_sent_at: new Date().toISOString() }).eq("id", cp.id).is("receipt_sent_at", null);
   return "sent";
+}
+
+/** What the family's account still owes (sent invoices less credit held). */
+async function accountLeft(admin: any, billPayerId: string): Promise<number> {
+  const [family, credits] = await Promise.all([getInvoicesList({ billPayerId }, admin), getFamilyCredits(billPayerId, admin)]);
+  return Math.max(0, accountBalances(family, nzTodayDateString(), credits).net);
 }
 
 async function receiptFailed(admin: any, cp: any): Promise<"failed"> {

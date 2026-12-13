@@ -44,6 +44,8 @@ export type InvoiceEmailInput = {
   cardPayments: boolean;
   /** The fee added when paying by card, so the email can say so up front. */
   cardFee?: number;
+  /** The card fee for paying the whole account balance (when there's an earlier balance). */
+  cardFeeFull?: number;
   /** A note to the family from the invoice, if any. */
   note?: string | null;
   /** Where the three pictures are hosted (no trailing slash). */
@@ -149,13 +151,16 @@ export function renderWeeklyInvoiceEmail(d: InvoiceEmailInput): RenderedInvoiceE
   const issued = dateNZ(d.issued, "short");
   const sum = d.summary ?? null;
   const payUrl = canPay && d.payUrl ? d.payUrl : null;
-  // The card page takes payment for this invoice only, so there's no card
-  // button when this invoice has nothing to pay, and with an earlier balance
-  // the note says the rest goes by bank transfer.
-  const card = payUrl && d.cardPayments && (!sum || sum.invoiceTotal > 0) ? `${payUrl}${payUrl.includes("?") ? "&" : "?"}pay=card` : null;
+  // With an earlier balance, the card page lets the family pay all of it or
+  // just this week's invoice.
+  const card = payUrl && d.cardPayments ? `${payUrl}${payUrl.includes("?") ? "&" : "?"}pay=card` : null;
   // The card fee is paid by the parent: say so before they choose card.
   const cardFeeNote = d.cardFee && d.cardFee > 0 ? `A ${money(d.cardFee)} card fee applies. You’ll see it and the total before you pay.` : "You’ll see the card fee and total before you pay.";
-  const cardNote = card ? (sum && sum.broughtForward > 0 ? `Paying by card covers this week’s invoice (${money(sum.invoiceTotal)}). Please pay the earlier ${money(sum.broughtForward)} by bank transfer. ${cardFeeNote}` : cardFeeNote) : "";
+  const cardNote = card
+    ? sum && sum.broughtForward > 0
+      ? `Pay the full balance (${money(sum.totalOutstanding)}${d.cardFeeFull && d.cardFeeFull > 0 ? ` + ${money(d.cardFeeFull)} card fee` : ""}) or just this week’s invoice. You’ll see the fee and total before you pay.`
+      : cardFeeNote
+    : "";
   const payee = d.payee.trim();
   const bankNo = formatAccount(d.account);
   const phone = d.phone.trim();

@@ -11,6 +11,9 @@ import { checkPayToken } from "@/lib/invoices/pay-link";
 import { paymentReferenceSuggestion } from "@/lib/email/invoice-email";
 import { formatAccount, periodOf } from "@/lib/email/weekly-invoice-email";
 import { invoiceBalance } from "@/lib/finance-format";
+import { getFamilyCredits, getInvoicesList } from "@/lib/data/invoices";
+import { accountBalances } from "@/lib/finance-ledger";
+import { nzTodayDateString } from "@/lib/utils";
 
 export type PayPageClosed = { state: "invalid" | "expired" | "unavailable"; centreName: string; phone: string };
 export type PayPageInvoice = {
@@ -35,6 +38,12 @@ export type PayPageInvoice = {
   card: { fee: number; total: number; rate: string; test: boolean } | null;
   /** A card payment that has just been made on Stripe's page and is being confirmed, or a finished test. */
   cardNotice: "confirming" | "test_paid" | null;
+  /**
+   * The family's whole account, when it owes more than this invoice: the
+   * total outstanding (all sent invoices, less credit held), and the card
+   * fee and total for paying all of it by card (when that's offered).
+   */
+  full: { amount: number; otherInvoices: number; card: { fee: number; total: number; test: boolean } | null } | null;
 };
 export type PayPage = PayPageClosed | PayPageInvoice;
 
@@ -65,7 +74,21 @@ export async function getPayPage(token: string, opts: { viewerAdmin?: boolean; r
       if (row?.status === "open" && opts.returned === "done") cardNotice = "confirming";
       else if (row?.status === "paid" && row.livemode === false && row.paid_at && Date.now() - new Date(row.paid_at).getTime() < 15 * 60_000) cardNotice = "test_paid";
     }
+    // Everything the family owes (sent invoices less credit held) — the same
+    // figure as their account page, statements and the invoice summary.
+    let full: PayPageInvoice["full"] = null;
+    if (invoice.status !== "void") {
+      const [family, credits] = await Promise.all([getInvoicesList({ billPayerId: invoice.bill_payer_id }, admin), getFamilyCredits(invoice.bill_payer_id, admin)]);
+      const net = accountBalances(family, nzTodayDateString(), credits).net;
+      if (net > balance + 0.004) {
+        // Paying the whole balance by card needs the 0104 update.
+        const fullCardReady = offer.offered && settings.cardReady && !(await admin.from("card_payments").select("scope").limit(1)).error;
+        const f = cardFee(net, offer.rate);
+        full = { amount: net, otherInvoices: Math.round((net - balance) * 100) / 100, card: fullCardReady ? { fee: f.fee, total: f.total, test: offer.test } : null };
+      }
+    }
     return {
+      full,
       state: invoice.status === "void" ? "void" : balance > 0 ? "open" : "paid",
       ...who,
       invoiceNumber: invoice.invoice_number,
