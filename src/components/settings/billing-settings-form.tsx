@@ -4,6 +4,11 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { saveBillingSettings, type BillingSettingsInput } from "@/lib/actions/billing-settings";
 import type { BillingSettings } from "@/lib/invoices/billing-settings";
+import { cardFee } from "@/lib/invoices/card-fee";
+
+/** What Settings is told about the Stripe connection. Never the keys themselves. */
+export type StripeStatus = { mode: "off" | "test" | "live"; ready: boolean; problems: string[] };
+const nzd = (n: number) => `$${n.toFixed(2)}`;
 
 function formatAccount(s: string): string {
   const n = s.replace(/\D/g, "");
@@ -13,7 +18,7 @@ function formatAccount(s: string): string {
 
 /** Centre details shown on every invoice, the bank account families pay
  * into, and the card payments switch. */
-export function BillingSettingsForm({ settings: saved, canEdit = true }: { settings: BillingSettings; canEdit?: boolean }) {
+export function BillingSettingsForm({ settings: saved, canEdit = true, stripe = { mode: "off", ready: false, problems: [] } }: { settings: BillingSettings; canEdit?: boolean; stripe?: StripeStatus }) {
   // Nothing can be changed before the 0101 update, or by a login that isn't an admin.
   const settings = { ...saved, ready: saved.ready && canEdit };
   const router = useRouter();
@@ -30,7 +35,10 @@ export function BillingSettingsForm({ settings: saved, canEdit = true }: { setti
     bankAccountName: settings.bankAccountName,
     bankAccountNumber: formatAccount(settings.bankAccountNumber),
     cardPaymentsEnabled: settings.cardPaymentsEnabled,
+    cardFeePercent: String(settings.cardFee.percent),
+    cardFeeFixed: settings.cardFee.fixed.toFixed(2),
   });
+  const example = cardFee(75, { percent: Number(v.cardFeePercent) || 0, fixed: Number(v.cardFeeFixed) || 0 });
   const set = <K extends keyof BillingSettingsInput>(k: K, value: BillingSettingsInput[K]) => {
     setMsg(null);
     setV((prev) => ({ ...prev, [k]: value }));
@@ -104,8 +112,43 @@ export function BillingSettingsForm({ settings: saved, canEdit = true }: { setti
           <span>Offer credit and debit card payments on invoices</span>
         </label>
         <p className="mt-1 text-xs text-charcoal/70" data-card-status>
-          Not available yet. Card payments stay off, whatever is ticked here, until the Stripe connection has been built, tested in test mode and approved. Families can pay by bank transfer in the meantime.
+          {!saved.cardReady
+            ? "Not available yet. The card payments database update (0102_card_payments.sql) hasn't been run in Supabase."
+            : stripe.mode === "off" || !stripe.ready
+              ? "Not connected to Stripe yet, so nobody is offered a card option."
+              : stripe.mode === "test"
+                ? "Connected to Stripe in TEST MODE. Only an admin sees the card option, on an invoice's payment page, to try it out. Test payments never change an invoice or a family's balance. Families aren't offered card payments in test mode, whatever is ticked here."
+                : v.cardPaymentsEnabled
+                  ? "LIVE. Families are offered card payments on their invoice emails and payment page."
+                  : "Connected to Stripe (live). Tick the box and save to offer card payments to families."}
         </p>
+        {saved.cardReady && stripe.problems.length > 0 && (
+          <ul className="mt-2 list-disc pl-5 text-xs text-charcoal/80" data-card-problems>
+            {stripe.problems.map((p) => (
+              <li key={p}>{p}</li>
+            ))}
+          </ul>
+        )}
+        {saved.cardReady && (
+          <div className="mt-3 border-t border-charcoal/10 pt-3" data-card-fee-settings>
+            <p className="text-sm font-medium text-charcoal">Card fee, paid by the parent</p>
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-charcoal">
+              <label htmlFor="bill-card-pct" className="sr-only">
+                Card fee percentage
+              </label>
+              <input id="bill-card-pct" inputMode="decimal" className="input w-24 tabular-nums" value={v.cardFeePercent} onChange={(e) => set("cardFeePercent", e.target.value)} disabled={!settings.ready || pending} data-billing="cardFeePercent" />
+              <span>% plus $</span>
+              <label htmlFor="bill-card-fixed" className="sr-only">
+                Fixed card fee in dollars
+              </label>
+              <input id="bill-card-fixed" inputMode="decimal" className="input w-24 tabular-nums" value={v.cardFeeFixed} onChange={(e) => set("cardFeeFixed", e.target.value)} disabled={!settings.ready || pending} data-billing="cardFeeFixed" />
+              <span>per payment</span>
+            </div>
+            <p className="mt-1 text-xs text-charcoal/70" data-card-fee-example>
+              On a $75.00 invoice the parent pays {nzd(example.fee)} on top ({nzd(example.total)} in all), shown as its own line before they pay. Bank transfer stays free. Keep this the same as Stripe&apos;s price for NZ cards so parents are never charged more than the payment costs; overseas cards cost the centre a little more.
+            </p>
+          </div>
+        )}
       </fieldset>
 
       {msg && (

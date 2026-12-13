@@ -16,6 +16,9 @@ export type BillingSettingsInput = {
   bankAccountName: string;
   bankAccountNumber: string;
   cardPaymentsEnabled: boolean;
+  /** The card fee passed on to a family who pays by card, e.g. "2.65" (%) and "0.30" ($). Saved once the 0102 update is in place. */
+  cardFeePercent?: string;
+  cardFeeFixed?: string;
 };
 
 export type SaveResult = { ok: true } | { ok: false; error: string };
@@ -46,6 +49,17 @@ export async function saveBillingSettings(input: BillingSettingsInput): Promise<
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, error: "That email address doesn't look right." };
   if (input.gstRegistered === "yes" && gst.replace(/\D/g, "").length < 8) return { ok: false, error: "Enter the GST number (8 or 9 digits), or choose that the centre isn't GST registered." };
 
+  // The card fee rate (only once the card payments update, 0102, has added its columns).
+  const cardFields: Record<string, number> = {};
+  if (current.cardReady && input.cardFeePercent !== undefined && input.cardFeeFixed !== undefined) {
+    const percent = Number(String(input.cardFeePercent).replace(/[%\s]/g, ""));
+    const fixed = Number(String(input.cardFeeFixed).replace(/[$\s]/g, ""));
+    if (!Number.isFinite(percent) || percent < 0 || percent > 10) return { ok: false, error: "The card fee percentage should be between 0 and 10." };
+    if (!Number.isFinite(fixed) || fixed < 0 || fixed > 5) return { ok: false, error: "The fixed card fee should be between $0 and $5." };
+    cardFields.card_fee_percent = Math.round(percent * 1000) / 1000;
+    cardFields.card_fee_fixed = Math.round(fixed * 100) / 100;
+  }
+
   const supabase = createClient();
   const { data: auth } = await supabase.auth.getUser();
   const { error } = await (supabase.from("billing_settings") as any).upsert(
@@ -61,6 +75,7 @@ export async function saveBillingSettings(input: BillingSettingsInput): Promise<
       bank_account_name: bankName,
       bank_account_number: digits,
       card_payments_enabled: input.cardPaymentsEnabled === true,
+      ...cardFields,
       updated_at: new Date().toISOString(),
       updated_by: auth?.user?.id ?? null,
     },

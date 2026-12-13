@@ -13,6 +13,9 @@ import { AccountsPanel } from "@/components/settings/accounts-panel";
 import { BillingSettingsForm } from "@/components/settings/billing-settings-form";
 import { getBillingSettings } from "@/lib/invoices/billing-settings";
 import { getCurrentProfile } from "@/lib/data/profiles";
+import { stripeConfig } from "@/lib/stripe/config";
+import { getCardPayments } from "@/lib/data/card-payments";
+import { CardPaymentsList } from "@/components/settings/card-payments-list";
 
 export const metadata = { title: "Settings" };
 
@@ -186,9 +189,11 @@ function InvoiceJobFacts({ job }: { job: InvoiceJobStatus }) {
 }
 
 export default async function SettingsPage() {
-  const [me, billing, data, centreHours, accounts] = await Promise.all([
+  const stripe = stripeConfig();
+  const [me, billing, cardPayments, data, centreHours, accounts] = await Promise.all([
     getCurrentProfile(),
     getBillingSettings(),
+    getCardPayments({ limit: 12 }),
     getSettingsData(),
     getCentreUsualHours().catch(() => ({ opens: null, closes: null })),
     getAccountsData().catch(() => null),
@@ -280,7 +285,8 @@ export default async function SettingsPage() {
             </Link>
           </Card>
           <Card title="Invoices & payments" description="Shown on every invoice email, PDF and payment page.">
-            <BillingSettingsForm settings={billing} canEdit={me?.role === "admin"} />
+            <BillingSettingsForm settings={billing} canEdit={me?.role === "admin"} stripe={{ mode: stripe.mode, ready: stripe.ready, problems: stripe.problems }} />
+            <CardPaymentsList rows={cardPayments} />
             <p className="mt-3 text-sm text-charcoal/80">
               Invoices are sent from <Sender info={data.centre.invoicesFrom} />.
             </p>

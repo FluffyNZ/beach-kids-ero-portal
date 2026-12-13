@@ -194,7 +194,8 @@ export async function getMatchPaymentsData(): Promise<MatchPaymentsData> {
   const receipts: FeeReceipt[] = ((receiptsRes.data ?? []) as any[]).map((r) => toReceipt(r, names));
   const invoiceById = new Map(invoices.map((i) => [i.id, i]));
   const familyName = new Map(families.map((f) => [f.id, f.name]));
-  const approvalRows = (approvalsRes.data ?? []) as any[];
+  // Card payments (0102) are recorded by Stripe's confirmation, not matched here, so they aren't part of this history.
+  const approvalRows = ((approvalsRes.data ?? []) as any[]).filter((a) => a.kind !== "card");
   const linesByApproval = new Map<string, FeeApprovalRecord["lines"]>();
   ((allocRes.data ?? []) as any[]).forEach((a) => {
     const list = linesByApproval.get(a.approval_id) ?? [];

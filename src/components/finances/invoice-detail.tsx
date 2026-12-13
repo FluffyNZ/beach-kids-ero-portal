@@ -280,7 +280,7 @@ export function InvoiceDetailBody({
             />
           )}
           {(invoice.allocations ?? []).map((a) => (
-            <HistoryItem key={a.id} when={fmtDate(a.date)} title={`Payment of ${formatCurrency(a.amount)}`} detail="Bank payment matched in Fees → Match payments" />
+            <HistoryItem key={a.id} when={fmtDate(a.date)} title={`Payment of ${formatCurrency(a.amount)}`} detail={a.method === "card" ? "Card payment through Stripe (confirmed by Stripe)" : "Bank payment matched in Fees → Match payments"} />
           ))}
           {invoice.status === "paid" && invoice.total_due - (invoice.paid_amount ?? 0) > 0.004 && (
             <HistoryItem

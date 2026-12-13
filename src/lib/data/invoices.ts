@@ -34,10 +34,18 @@ export async function getInvoicesList(filters?: { status?: InvoiceStatus; weekSt
     supabase.from("fee_payment_allocations").select("id, approval_id, invoice_id, amount, payment_date").in("invoice_id", invoiceIds).is("reversed_at", null),
   ]);
   const paymentsByInvoiceId = new Map<string, InvoicePayment[]>();
-  ((allocRes as any).error ? [] : (((allocRes as any).data ?? []) as any[])).forEach((a) => {
+  const allocRows = (allocRes as any).error ? [] : (((allocRes as any).data ?? []) as any[]);
+  // Which of those were card payments (0102)? None before that update; a failed read just leaves them unlabelled.
+  const cardApprovals = new Set<string>();
+  if (allocRows.length) {
+    const approvalIds = Array.from(new Set(allocRows.map((a) => a.approval_id)));
+    const cardRes = await (supabase.from("fee_payment_approvals") as any).select("id").eq("kind", "card").in("id", approvalIds);
+    if (!cardRes.error) ((cardRes.data ?? []) as Array<{ id: string }>).forEach((r) => cardApprovals.add(r.id));
+  }
+  allocRows.forEach((a) => {
     if (!a.invoice_id) return;
     const list = paymentsByInvoiceId.get(a.invoice_id) ?? [];
-    list.push({ id: a.id, approvalId: a.approval_id, amount: Number(a.amount), date: String(a.payment_date).slice(0, 10) });
+    list.push({ id: a.id, approvalId: a.approval_id, amount: Number(a.amount), date: String(a.payment_date).slice(0, 10), method: cardApprovals.has(a.approval_id) ? "card" : "bank" });
     paymentsByInvoiceId.set(a.invoice_id, list);
   });
 

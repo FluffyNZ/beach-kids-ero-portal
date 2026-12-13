@@ -40,6 +40,8 @@ export type InvoiceEmailInput = {
   payUrl: string | null;
   /** True only when card payments are switched on: adds the card button. */
   cardPayments: boolean;
+  /** The fee added when paying by card, so the email can say so up front. */
+  cardFee?: number;
   /** A note to the family from the invoice, if any. */
   note?: string | null;
   /** Where the three pictures are hosted (no trailing slash). */
@@ -143,6 +145,7 @@ export function renderWeeklyInvoiceEmail(d: InvoiceEmailInput): RenderedInvoiceE
   const issued = dateNZ(d.issued, "short");
   const payUrl = canPay && d.payUrl ? d.payUrl : null;
   const card = payUrl && d.cardPayments ? `${payUrl}${payUrl.includes("?") ? "&" : "?"}pay=card` : null;
+  const cardNote = card && d.cardFee && d.cardFee > 0 ? `Paying by card adds a ${money(d.cardFee)} card payment fee, shown before you pay. Bank transfer has no fee.` : "";
   const payee = d.payee.trim();
   const bankNo = formatAccount(d.account);
   const phone = d.phone.trim();
@@ -186,7 +189,7 @@ export function renderWeeklyInvoiceEmail(d: InvoiceEmailInput): RenderedInvoiceE
     detail,
     `${label}   ${amount} NZD\n${hint}`,
     family ? `Note: ${family}` : "",
-    card ? `Pay by credit or debit card\n${card}` : "",
+    card ? `Pay by credit or debit card\n${card}${cardNote ? `\n${cardNote}` : ""}` : "",
     note,
     canPay ? `Bank transfer\nAccount name   ${payee}\nAccount number   ${bankNo}\nYour reference   ${d.reference}${payUrl ? `\nOpen bank details to copy\n${payUrl}` : ""}` : "",
     `${supportIntro}${phone}. We’re happy to help.`,
@@ -228,7 +231,7 @@ ${tb("border-radius:12px;background:#fff5df;overflow:hidden;table-layout:fixed;"
 </tr></table></td></tr>
 ${detail ? row(para(esc(detail), "font-size:15px;line-height:22px;"), "padding:14px 0 0;") : ""}
 ${family ? row(para(`<strong>Note:</strong> ${esc(family).replace(/\n/g, "<br>")}`, "font-size:15px;line-height:22px;"), "padding:14px 0 0;") : ""}
-${card ? row(`${tb(`border-radius:9px;background:${teal};`, `bgcolor="${teal}"`)}<tr><td align="center" height="52" style="height:52px;line-height:52px;"><a href="${esc(card)}" class="cta" style="display:block;${font}font-size:17px;line-height:52px;color:#ffffff;font-weight:bold;text-decoration:none;border-radius:9px;">Pay by credit or debit card</a></td></tr></table>`, "padding:14px 0 0;") : ""}
+${card ? row(`${tb(`border-radius:9px;background:${teal};`, `bgcolor="${teal}"`)}<tr><td align="center" height="52" style="height:52px;line-height:52px;"><a href="${esc(card)}" class="cta" style="display:block;${font}font-size:17px;line-height:52px;color:#ffffff;font-weight:bold;text-decoration:none;border-radius:9px;">Pay by credit or debit card</a></td></tr></table>${cardNote ? para(esc(cardNote), `margin:8px 0 0;font-size:13px;line-height:19px;color:${muted};`) : ""}`, "padding:14px 0 0;") : ""}
 ${row(para(esc(note), `font-size:15px;line-height:22px;color:${muted};`), "padding:13px 0 0;")}
 ${
   canPay

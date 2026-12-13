@@ -6,6 +6,8 @@ import "server-only";
 // the details Earlydesk already used are returned and nothing can be saved.
 import { createClient } from "@/lib/supabase/server";
 import { ADMIN_PHONE, BANK_ACCOUNT_NAME, BANK_ACCOUNT_NUMBER } from "@/lib/email/invoice-email";
+import { DEFAULT_CARD_FEE, type CardFeeRate } from "@/lib/invoices/card-fee";
+import { stripeConfig, type StripeConfig } from "@/lib/stripe/config";
 
 export type BillingSettings = {
   /** False until migration 0101 has been run. */
@@ -19,8 +21,12 @@ export type BillingSettings = {
   phone: string;
   bankAccountName: string;
   bankAccountNumber: string;
-  /** The centre asked for card payments. They stay off until Stripe is connected and tested. */
+  /** The centre has switched card payments on for families. Only takes effect with live Stripe keys. */
   cardPaymentsEnabled: boolean;
+  /** False until migration 0102 (card payments) has been run. */
+  cardReady: boolean;
+  /** The card fee added for a family who pays by card. */
+  cardFee: CardFeeRate;
   updatedAt: string | null;
 };
 
@@ -41,6 +47,8 @@ export const BILLING_DEFAULTS: BillingSettings = {
   bankAccountName: BANK_ACCOUNT_NAME,
   bankAccountNumber: BANK_ACCOUNT_NUMBER,
   cardPaymentsEnabled: false,
+  cardReady: false,
+  cardFee: DEFAULT_CARD_FEE,
   updatedAt: null,
 };
 
@@ -50,7 +58,11 @@ export async function getBillingSettings(client?: Client): Promise<BillingSettin
   const supabase = client ?? createClient();
   const { data, error } = await (supabase.from("billing_settings") as any).select("*").eq("id", true).maybeSingle();
   if (error) return BILLING_DEFAULTS;
-  if (!data) return { ...BILLING_DEFAULTS, ready: true };
+  if (!data) {
+    // Nothing saved yet. Card payments are ready once the 0102 update has added their table.
+    const probe = await (supabase.from("card_payments") as any).select("id").limit(1);
+    return { ...BILLING_DEFAULTS, ready: true, cardReady: !probe.error };
+  }
   return {
     ready: true,
     centreName: text(data.centre_name) ?? BILLING_DEFAULTS.centreName,
@@ -63,13 +75,37 @@ export async function getBillingSettings(client?: Client): Promise<BillingSettin
     bankAccountName: text(data.bank_account_name) ?? BILLING_DEFAULTS.bankAccountName,
     bankAccountNumber: text(data.bank_account_number) ?? BILLING_DEFAULTS.bankAccountNumber,
     cardPaymentsEnabled: data.card_payments_enabled === true,
+    cardReady: data.card_fee_percent !== undefined && data.card_fee_percent !== null,
+    cardFee: {
+      percent: data.card_fee_percent == null ? DEFAULT_CARD_FEE.percent : Number(data.card_fee_percent),
+      fixed: data.card_fee_fixed == null ? DEFAULT_CARD_FEE.fixed : Number(data.card_fee_fixed),
+    },
     updatedAt: data.updated_at ?? null,
   };
 }
 
-/** Card payments are only ever offered once the Stripe connection has been
- * built, tested and switched on. Until then this is always false, whatever
- * the setting says, so no email or page can show a card button. */
-export function cardPaymentsLive(_settings: BillingSettings): boolean {
-  return false;
+export type CardOffer = {
+  /** Show the card option to this viewer. */
+  offered: boolean;
+  /** Stripe test keys: only an admin is offered it, and a payment never touches a balance. */
+  test: boolean;
+  rate: CardFeeRate;
+};
+
+/** Whether the card option is shown.
+ *  • Not connected, or the 0102 update not run: never.
+ *  • TEST keys: only to a signed-in admin opening a payment page (never in
+ *    an email, never to a family), so the centre can try it end to end.
+ *  • LIVE keys: to families, once the switch in Settings is on. */
+export function cardOffer(settings: BillingSettings, viewer: { admin?: boolean } = {}, config: StripeConfig = stripeConfig()): CardOffer {
+  const off = { offered: false, test: config.mode === "test", rate: settings.cardFee };
+  if (!settings.cardReady || !config.ready) return off;
+  if (config.mode === "test") return { ...off, offered: viewer.admin === true };
+  return { offered: settings.cardPaymentsEnabled, test: false, rate: settings.cardFee };
+}
+
+/** Card button in invoice emails and on the PDF: only with live keys and the switch on. A test never reaches a family. */
+export function cardPaymentsLive(settings: BillingSettings, config: StripeConfig = stripeConfig()): boolean {
+  const offer = cardOffer(settings, {}, config);
+  return offer.offered && !offer.test;
 }

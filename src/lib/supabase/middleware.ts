@@ -33,7 +33,7 @@ import { ROLE_COOKIE, ROLE_TTL_SECONDS, makeRoleCookie, readRoleCookie } from "@
 // about the centre, and the phone asks for it without a session.
 // "/pay/" is a family's payment page, opened from the signed link in an
 // invoice email with nobody signed in. The page itself checks the link.
-const PUBLIC_PATHS = ["/login", "/api/cron", "/staffroom", "/forgot-password", "/auth/confirm", "/reset-password", "/manifest.webmanifest", "/pay/"];
+const PUBLIC_PATHS = ["/login", "/api/cron", "/staffroom", "/forgot-password", "/auth/confirm", "/reset-password", "/manifest.webmanifest", "/pay/", "/api/stripe/webhook"];
 
 // "/" (exactly — not every path, which a prefix match on "/" would be) is
 // the public homepage. Signed-out visitors see it; signed-in staff are sent

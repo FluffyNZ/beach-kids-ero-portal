@@ -85,7 +85,7 @@ function paymentEvents(invoices: Invoice[], income: FinanceIncomeEntry[], credit
       payer: i.bill_payer_name,
       amount: a.amount,
       kind: "invoice" as const,
-      detail: `${i.invoice_number} · bank payment matched`,
+      detail: `${i.invoice_number} · ${a.method === "card" ? "card payment" : "bank payment matched"}`,
       href: `/finances/invoices?invoice=${i.id}`,
     }))
   );

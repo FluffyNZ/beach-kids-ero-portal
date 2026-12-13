@@ -5,7 +5,8 @@ import "server-only";
 // signed link, and only the few details needed to pay it. It never writes.
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getInvoiceById } from "@/lib/data/invoices";
-import { getBillingSettings, cardPaymentsLive } from "@/lib/invoices/billing-settings";
+import { getBillingSettings, cardOffer } from "@/lib/invoices/billing-settings";
+import { cardFee, cardFeeRateText } from "@/lib/invoices/card-fee";
 import { checkPayToken } from "@/lib/invoices/pay-link";
 import { paymentReferenceSuggestion } from "@/lib/email/invoice-email";
 import { formatAccount, periodOf } from "@/lib/email/weekly-invoice-email";
@@ -27,7 +28,13 @@ export type PayPageInvoice = {
   /** Copied as digits only. */
   accountDigits: string;
   reference: string;
-  cardPayments: boolean;
+  /** For the server only (never shown): which invoice and family this is. */
+  invoiceId: string;
+  billPayerId: string;
+  /** The card option, when this viewer is offered it: the fee added and the total charged. */
+  card: { fee: number; total: number; rate: string; test: boolean } | null;
+  /** A card payment that has just been made on Stripe's page and is being confirmed, or a finished test. */
+  cardNotice: "confirming" | "test_paid" | null;
 };
 export type PayPage = PayPageClosed | PayPageInvoice;
 
@@ -37,7 +44,7 @@ export function hasInvoice(page: PayPage): page is PayPageInvoice {
 
 const FALLBACK = { centreName: "Beach Kids Waihi", phone: "027 600 0705" };
 
-export async function getPayPage(token: string): Promise<PayPage> {
+export async function getPayPage(token: string, opts: { viewerAdmin?: boolean; returned?: string | null } = {}): Promise<PayPage> {
   const check = await checkPayToken(token);
   if (!check.ok) return { state: check.reason, ...FALLBACK };
   try {
@@ -48,6 +55,16 @@ export async function getPayPage(token: string): Promise<PayPage> {
     if (!invoice || invoice.status === "draft") return { state: "unavailable", ...who };
     const balance = invoice.status === "void" ? 0 : invoiceBalance(invoice) ?? 0;
     const account = formatAccount(settings.bankAccountNumber);
+    const offer = cardOffer(settings, { admin: opts.viewerAdmin === true });
+    const fee = cardFee(balance, offer.rate);
+    let cardNotice: PayPageInvoice["cardNotice"] = null;
+    if (settings.cardReady && (offer.offered || opts.returned === "done")) {
+      // The latest card payment for this invoice, in the mode this viewer is using.
+      const { data: last } = await admin.from("card_payments").select("status, paid_at, livemode").eq("invoice_id", invoice.id).eq("livemode", !offer.test).order("created_at", { ascending: false }).limit(1);
+      const row = (last ?? [])[0];
+      if (row?.status === "open" && opts.returned === "done") cardNotice = "confirming";
+      else if (row?.status === "paid" && row.livemode === false && row.paid_at && Date.now() - new Date(row.paid_at).getTime() < 15 * 60_000) cardNotice = "test_paid";
+    }
     return {
       state: invoice.status === "void" ? "void" : balance > 0 ? "open" : "paid",
       ...who,
@@ -59,7 +76,10 @@ export async function getPayPage(token: string): Promise<PayPage> {
       account,
       accountDigits: account.replace(/\D/g, ""),
       reference: paymentReferenceSuggestion(invoice),
-      cardPayments: cardPaymentsLive(settings),
+      invoiceId: invoice.id,
+      billPayerId: invoice.bill_payer_id,
+      card: offer.offered && balance > 0 && invoice.status !== "void" ? { fee: fee.fee, total: fee.total, rate: cardFeeRateText(offer.rate), test: offer.test } : null,
+      cardNotice,
     };
   } catch {
     return { state: "unavailable", ...FALLBACK };

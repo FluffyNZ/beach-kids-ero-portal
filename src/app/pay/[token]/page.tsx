@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { CopyDetails, type CopyRow } from "@/components/pay/copy-details";
 import { getPayPage, hasInvoice } from "@/lib/data/pay-page";
+import { getCurrentProfile } from "@/lib/data/profiles";
 import { money } from "@/lib/email/weekly-invoice-email";
 
 // A family's payment page, opened from the link in their invoice email.
@@ -57,8 +58,18 @@ function Message({ title, body, phone }: { title: string; body: string; phone: s
   );
 }
 
-export default async function PayPage({ params }: { params: { token: string } }) {
-  const page = await getPayPage(params.token);
+async function viewerIsAdmin(): Promise<boolean> {
+  try {
+    const profile = (await getCurrentProfile()) as { role?: string | null; active?: boolean | null } | null;
+    return Boolean(profile && profile.role === "admin" && profile.active !== false);
+  } catch {
+    return false;
+  }
+}
+
+export default async function PayPage({ params, searchParams }: { params: { token: string }; searchParams?: { card?: string; pay?: string } }) {
+  const returned = typeof searchParams?.card === "string" ? searchParams.card : null;
+  const page = await getPayPage(params.token, { viewerAdmin: await viewerIsAdmin(), returned });
 
   if (!hasInvoice(page)) {
     if (page.state === "invalid") return <Message title="This link isn’t right" body="Please open the link from your latest invoice email again. If it still doesn’t work, get in touch and we’ll help." phone={page.phone} />;
@@ -66,6 +77,9 @@ export default async function PayPage({ params }: { params: { token: string } })
     return <Message title="We can’t show this invoice right now" body="Please try again shortly, or use the bank details in your invoice email." phone={page.phone} />;
   }
   if (page.state === "void") return <Message title="This invoice was cancelled" body={`Invoice ${page.invoiceNumber} is no longer payable. Please don’t pay it. If we’ve sent you a replacement, use the link in that email.`} phone={page.phone} />;
+  if (page.state === "open" && page.cardNotice === "confirming") {
+    return <Message title="Thanks, we’re confirming your payment" body={`Your card payment for invoice ${page.invoiceNumber} is being confirmed. This usually takes less than a minute, and we’ll email you a confirmation. There’s no need to pay again.`} phone={page.phone} />;
+  }
   if (page.state === "paid") return <Message title="You’re all sorted" body={`Invoice ${page.invoiceNumber} for ${page.period} is paid in full. There’s nothing more to pay. Thank you!`} phone={page.phone} />;
 
   const rows: CopyRow[] = [
@@ -95,8 +109,59 @@ export default async function PayPage({ params }: { params: { token: string } })
         </div>
       </div>
 
+      {returned === "cancelled" && (
+        <p role="status" className="mt-4 rounded-xl bg-[#eef4f3] px-4 py-3 text-[15px] leading-6 text-[#153849]" data-card-cancelled>
+          No payment was taken. You can try again, or pay by bank transfer below.
+        </p>
+      )}
+      {returned === "error" && (
+        <p role="alert" className="mt-4 rounded-xl border border-[#E57357]/50 bg-[#fdf1ee] px-4 py-3 text-[15px] leading-6 text-[#153849]" data-card-error>
+          We couldn’t open the card payment page just now. Nothing was charged. Please try again in a minute, or pay by bank transfer below.
+        </p>
+      )}
+      {page.cardNotice === "test_paid" && (
+        <p role="status" className="mt-4 rounded-xl bg-[#fff5df] px-4 py-3 text-[15px] leading-6 text-[#153849]" data-card-test-paid>
+          <strong>Test payment received.</strong> Stripe confirmed it to Earlydesk. No money moved, and this invoice and the family’s balance are unchanged.
+        </p>
+      )}
+
+      {page.card && (
+        <section className="mt-6" data-card-section>
+          <h2 className="text-[22px] text-[#153849]" style={{ fontFamily: "Georgia, 'Times New Roman', serif" }}>
+            Pay by card
+          </h2>
+          {page.card.test && (
+            <p className="mt-2 rounded-xl bg-[#fff5df] px-4 py-3 text-[15px] leading-6 text-[#153849]" data-card-test-banner>
+              <strong>Test mode.</strong> Only you can see this, because you’re signed in as an admin. Families don’t see a card option yet. Use Stripe’s test card 4242 4242 4242 4242; no money moves and nothing is recorded against this invoice.
+            </p>
+          )}
+          <dl className="mt-3 text-[15px] leading-6 text-[#274553]">
+            <div className="flex justify-between border-t border-[#dce7e6] py-2">
+              <dt>Invoice balance</dt>
+              <dd className="tabular-nums">{money(page.amount)}</dd>
+            </div>
+            <div className="flex justify-between border-t border-[#dce7e6] py-2">
+              <dt>Card payment fee ({page.card.rate})</dt>
+              <dd className="tabular-nums" data-card-fee>{money(page.card.fee)}</dd>
+            </div>
+            <div className="flex justify-between border-y border-[#dce7e6] py-2 font-bold text-[#153849]">
+              <dt>Total charged to your card</dt>
+              <dd className="tabular-nums" data-card-total>{money(page.card.total)}</dd>
+            </div>
+          </dl>
+          <form method="post" action={`/pay/${params.token}/card`} className="mt-3">
+            <button type="submit" className="block min-h-[52px] w-full rounded-[9px] bg-[#006964] px-4 text-[17px] font-bold text-white hover:bg-[#00524e] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#006964] focus-visible:ring-offset-2" data-pay-card>
+              Pay {money(page.card.total)} by card
+            </button>
+          </form>
+          <p className="mt-2 text-sm leading-5 text-[#486170]">
+            You’ll pay on Stripe’s secure page with Visa, Mastercard, Apple Pay or Google Pay. The fee is charged by the card payment provider. Bank transfer has no fee.
+          </p>
+        </section>
+      )}
+
       <h2 className="mt-6 text-[22px] text-[#153849]" style={{ fontFamily: "Georgia, 'Times New Roman', serif" }}>
-        Bank transfer
+        Bank transfer{page.card ? " (no fee)" : ""}
       </h2>
       <p className="mb-2 mt-1 text-[15px] leading-6 text-[#486170]">Copy each detail into your banking app. Please use your reference so we can match your payment.</p>
       <CopyDetails rows={rows} />

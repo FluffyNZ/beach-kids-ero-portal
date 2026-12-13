@@ -9,6 +9,7 @@ import { getInvoiceFromAddress } from "@/lib/email/resend-client";
 import { renderWeeklyInvoiceEmail, type InvoiceEmailInput, type RenderedInvoiceEmail } from "@/lib/email/weekly-invoice-email";
 import { buildInvoicePdf, invoicePdfName, type PaymentInfo } from "@/lib/invoices/pdf";
 import { payUrl } from "@/lib/invoices/pay-link";
+import { cardFee } from "@/lib/invoices/card-fee";
 import { createClient } from "@/lib/supabase/server";
 import { nzTodayDateString } from "@/lib/utils";
 import type { Invoice } from "@/lib/types";
@@ -67,6 +68,7 @@ export async function emailInputFor(invoice: Invoice, settings: BillingSettings,
     phone: settings.phone,
     payUrl: extras.payUrl,
     cardPayments: cardPaymentsLive(settings),
+    cardFee: cardFee(Math.max(0, invoice.status === "paid" ? 0 : invoice.total_due - (invoice.paid_amount ?? 0)), settings.cardFee).fee,
     note: invoice.notes,
     assetBase: extras.assetBase,
   };
