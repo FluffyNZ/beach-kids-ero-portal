@@ -133,7 +133,7 @@ export default async function PayPage({ params, searchParams }: { params: { toke
         <img src="/email/coast-lilac.png" alt="" className="pointer-events-none absolute bottom-0 right-0 h-auto w-[42%] sm:h-full sm:w-auto sm:max-w-[54%] sm:object-cover sm:object-right-bottom" />
         <div className="relative px-5 py-5 sm:px-6">
           <p className="text-[15px] font-bold leading-5 tracking-[-0.01em] sm:text-base" style={{ color: C.lilacInk }}>
-            {full ? "Total outstanding balance" : "Left to pay"}
+            {full ? "Total amount owing" : "Left to pay"}
           </p>
           <p className="mt-1 text-[40px] font-bold leading-[48px] tracking-[-0.04em] sm:text-[46px] sm:leading-[54px]">
             {money(payAmount)}{" "}
@@ -150,7 +150,7 @@ export default async function PayPage({ params, searchParams }: { params: { toke
                   <br className="sm:hidden" />
                   {due ? `due ${due}` : "due within 7 days"}
                   <br />
-                  Earlier invoices {money(full.otherInvoices)}
+                  Previous outstanding fees {money(full.otherInvoices)}
                 </>
               ) : (
                 "This invoice is paid. This is what’s owing on your other invoices."
@@ -190,7 +190,7 @@ export default async function PayPage({ params, searchParams }: { params: { toke
             <>
               <dl className="mt-3 text-[15px] leading-6" data-card-full>
                 <div className="flex justify-between gap-3 border-b py-3" style={{ borderColor: C.line }}>
-                  <dt style={{ color: C.muted }}>Account balance</dt>
+                  <dt style={{ color: C.muted }}>Total amount owing</dt>
                   <dd className="font-bold tabular-nums">{money(full.amount)}</dd>
                 </div>
                 <div className="flex justify-between gap-3 border-b py-3" style={{ borderColor: C.line }}>

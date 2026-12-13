@@ -615,3 +615,17 @@ Built on the test copy, not live:
   - Unit: stage2 18/18, balref 81/81, delivery103 30/30.
   - Browser: stage2 18/18, plus billing103, feepayments, cardfull, invoicing and paypage.
   - The live database had no credit on 14 Dec 2026, so running 0105 changes nothing until credit exists.
+
+### Invoice email: total amount owing, simplified (Ethan, 14 Dec 2026)
+
+Ethan saw invoice emails showing only that week's fees.
+
+- **Where the amount came from:** before the 14 Dec update, the email's big figure came from that invoice alone (its total less payments on it, in `invoiceEmailFacts`). The account summary replaced that, but it was switched off until migration 0103 had been run. Once 0103 was run, a live preview for a family with two unpaid weeks showed the full balance correctly.
+- **The summary no longer depends on 0103:** every draft's email, PDF, preview, test send, Send now and scheduled send works out the family's balance when it is built. 0103 is only needed to save it with the invoice.
+- **Simpler summary**, as Ethan asked:
+  - Previous outstanding fees (or "Credit on your account")
+  - This week's fees
+  - Total amount owing (the big figure; "Account in credit" when negative)
+- **Nothing owing before:** no table, and the amount owing is just this week's fees.
+- **Rules unchanged:** only unpaid amounts on sent invoices, net of confirmed payments and credit. Nothing is charged twice, and the invoice's own total is unchanged.
+- **Test copy example:** $180.00 previous + $90.00 this week = $270.00.

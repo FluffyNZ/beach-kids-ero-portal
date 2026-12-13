@@ -88,12 +88,12 @@ export async function emailInputFor(invoice: Invoice, settings: BillingSettings,
  * the family's issued invoices and approved payments (the same figures as
  * the Family account page and Statements). A sent invoice shows the one it
  * was sent with; invoices sent before summaries existed have none, and keep
- * their original layout. Before 0103 is run there is none at all, so a
- * summary is never shown that couldn't be kept with the invoice.
+ * their original layout.
  */
 export async function accountSummaryFor(supabase: Client, invoice: Invoice, today: string): Promise<AccountSummary | null> {
-  if (invoice.account_summary === undefined) return null;
+  // A sent invoice shows what it was sent with (nothing, if it was sent before summaries existed).
   if (invoice.status !== "draft") return readAccountSummary(invoice.account_summary);
+  // A draft (preview, test send, Send now, scheduled send): always worked out now from the family's account.
   const [family, credits] = await Promise.all([getInvoicesList({ billPayerId: invoice.bill_payer_id }, supabase), getFamilyCredits(invoice.bill_payer_id, supabase)]);
   return computeAccountSummary(invoice, family, credits, today);
 }

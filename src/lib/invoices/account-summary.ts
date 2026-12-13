@@ -89,21 +89,26 @@ export function readAccountSummary(value: unknown): AccountSummary | null {
 
 export type SummaryRow = { key: string; label: string; amount: number; /** Shown as a deduction (−$…). */ minus?: boolean; emphasis?: "subtotal" | "total" };
 
-/** The rows, in the order families see them on the PDF, email and preview. */
+/**
+ * The account summary families see on the email and PDF:
+ *
+ *   Previous outstanding fees   $180.00   (or "Credit on your account −$40.00")
+ *   This week's fees             $90.00   (this invoice's total)
+ *   Total amount owing          $270.00   (or "Account in credit")
+ *
+ * Empty when nothing was owing (or in credit) before this invoice: then the
+ * amount owing is just this week's fees and no table is needed.
+ */
 export function accountSummaryRows(s: AccountSummary): SummaryRow[] {
-  const inCredit = s.broughtForward < 0;
+  if (round2(s.broughtForward) === 0) return [];
   return [
-    { key: "previous", label: "Previous outstanding balance", amount: s.previousBalance },
-    { key: "payments", label: "Payments received", amount: s.paymentsReceived, minus: true },
-    inCredit
-      ? { key: "forward", label: "Credit brought forward", amount: -s.broughtForward, minus: true, emphasis: "subtotal" }
-      : { key: "forward", label: "Balance brought forward", amount: s.broughtForward, emphasis: "subtotal" },
-    { key: "fees", label: "This week’s fees", amount: s.weekFees },
-    { key: "winz", label: "WINZ subsidy", amount: s.winz, minus: true },
-    { key: "invoice", label: "Current invoice total", amount: s.invoiceTotal, emphasis: "subtotal" },
+    s.broughtForward > 0
+      ? { key: "previous", label: "Previous outstanding fees", amount: s.broughtForward }
+      : { key: "credit", label: "Credit on your account", amount: -s.broughtForward, minus: true },
+    { key: "fees", label: "This week’s fees", amount: s.invoiceTotal },
     s.totalOutstanding < 0
       ? { key: "total", label: "Account in credit", amount: -s.totalOutstanding, emphasis: "total" }
-      : { key: "total", label: "Total outstanding balance", amount: s.totalOutstanding, emphasis: "total" },
+      : { key: "total", label: "Total amount owing", amount: s.totalOutstanding, emphasis: "total" },
   ];
 }
 
@@ -117,7 +122,7 @@ export function summaryMoney(amount: number, minus = false): string {
 /** The headline for the lilac panel: label, figure and a short line under it. */
 export function accountHeadline(s: AccountSummary, dueText: string): { label: string; figure: number; hint: string; nothingToPay: boolean } {
   if (s.totalOutstanding < 0) return { label: "Your account is in credit", figure: -s.totalOutstanding, hint: "Nothing to pay this week. Thank you", nothingToPay: true };
-  if (round2(s.totalOutstanding) === 0) return { label: "Total outstanding balance", figure: 0, hint: "Nothing to pay. Thank you", nothingToPay: true };
-  const earlier = s.broughtForward > 0 ? `Includes ${summaryMoney(s.broughtForward)} from earlier invoices · ` : "";
-  return { label: "Total outstanding balance", figure: s.totalOutstanding, hint: `${earlier}${dueText}`, nothingToPay: false };
+  if (round2(s.totalOutstanding) === 0) return { label: "Total amount owing", figure: 0, hint: "Nothing to pay. Thank you", nothingToPay: true };
+  const earlier = s.broughtForward > 0 ? `Includes ${summaryMoney(s.broughtForward)} of previous outstanding fees · ` : "";
+  return { label: "Total amount owing", figure: s.totalOutstanding, hint: `${earlier}${dueText}`, nothingToPay: false };
 }

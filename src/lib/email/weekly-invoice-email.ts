@@ -133,7 +133,7 @@ export function invoiceEmailFacts(d: InvoiceEmailInput): InvoiceEmailFacts {
  */
 function summaryFacts(d: InvoiceEmailInput, s: AccountSummary): InvoiceEmailFacts {
   const dueText = d.due ? dateNZ(d.due) : "within 7 days";
-  const head = accountHeadline(s, d.due ? `This invoice due ${dueText}` : "This invoice due within 7 days");
+  const head = accountHeadline(s, d.due ? `Due ${dueText}` : "Due within 7 days");
   const left = head.nothingToPay ? 0 : s.totalOutstanding;
   const mode: InvoiceEmailMode = head.nothingToPay ? (s.totalOutstanding < 0 ? "credit" : "paid") : d.paymentPending ? "pending" : d.automaticPayment ? "ap" : d.due && d.due < d.today ? "overdue" : "due";
   const canPay = !head.nothingToPay && mode !== "pending" && (mode !== "ap" || s.broughtForward > 0);
@@ -158,7 +158,7 @@ export function renderWeeklyInvoiceEmail(d: InvoiceEmailInput): RenderedInvoiceE
   const cardFeeNote = d.cardFee && d.cardFee > 0 ? `A ${money(d.cardFee)} card fee applies. You’ll see it and the total before you pay.` : "You’ll see the card fee and total before you pay.";
   const cardNote = card
     ? sum && sum.broughtForward > 0
-      ? `Pay the full balance (${money(sum.totalOutstanding)}${d.cardFeeFull && d.cardFeeFull > 0 ? ` + ${money(d.cardFeeFull)} card fee` : ""}) or just this week’s invoice. You’ll see the fee and total before you pay.`
+      ? `Pay the total amount owing (${money(sum.totalOutstanding)}${d.cardFeeFull && d.cardFeeFull > 0 ? ` + ${money(d.cardFeeFull)} card fee` : ""}) or just this week’s invoice. You’ll see the fee and total before you pay.`
       : cardFeeNote
     : "";
   const payee = d.payee.trim();
@@ -175,7 +175,9 @@ export function renderWeeklyInvoiceEmail(d: InvoiceEmailInput): RenderedInvoiceE
         : "Nothing to pay this week. Your PDF invoice is attached."
       : mode === "pending"
       ? "We’re confirming your payment. Please don’t pay again."
-      : `${amount} total outstanding, including this week’s ${money(sum.invoiceTotal)}${dueLong ? ` due ${dueLong}` : ""}.`
+      : sum.broughtForward > 0
+      ? `${amount} owing in total, including this week’s fees of ${money(sum.invoiceTotal)}.`
+      : `${amount} due ${dueLong || "within 7 days"}. ${card ? "Pay by card or bank transfer." : "Bank transfer details inside."}`
     : settled
     ? "No payment needed. Your PDF invoice is attached."
     : mode === "ap"
@@ -197,7 +199,7 @@ export function renderWeeklyInvoiceEmail(d: InvoiceEmailInput): RenderedInvoiceE
       ? "Thanks, there’s nothing to pay. Your credit will go towards your next invoice."
       : "Thanks, you’re all sorted — there’s nothing to pay."
     : sum && mode === "ap" && sum.broughtForward > 0
-    ? `If your automatic payment covers this week’s invoice, that part is sorted. There’s also ${money(sum.broughtForward)} from earlier invoices still to pay — the bank details are above.`
+    ? `If your automatic payment covers this week’s invoice, that part is sorted. There’s also ${money(sum.broughtForward)} of previous outstanding fees to pay — the bank details are above.`
     : settled
     ? "Thanks, you’re all sorted for this invoice."
     : mode === "pending"
@@ -207,7 +209,7 @@ export function renderWeeklyInvoiceEmail(d: InvoiceEmailInput): RenderedInvoiceE
     : mode === "overdue"
     ? "If you’ve already paid, thank you, and there’s no need to pay again. If you need a bit more time, just get in touch and we’ll sort out a plan."
     : sum && sum.broughtForward > 0
-    ? "If you’ve already paid the total outstanding, thank you — there’s nothing more to do."
+    ? "If you’ve already paid the total amount owing, thank you — there’s nothing more to do."
     : "If you’ve paid in full or your automatic payment covers this invoice, you’re all sorted.";
   const intro = `Your invoice for ${period} is attached.`;
   const family = d.note?.trim() ? d.note.trim() : "";
@@ -231,7 +233,7 @@ export function renderWeeklyInvoiceEmail(d: InvoiceEmailInput): RenderedInvoiceE
 
   const body = [
     greeting(name, `Your invoice for <strong>${esc(period)}</strong> is attached.`),
-    // "Includes $90.00 from earlier invoices" and "This invoice due …" on their own lines.
+    // "Includes $90.00 of previous outstanding fees" and "Due …" on their own lines.
     amountPanel({ label, figure: amount, hint: hint.split(" · ")[0], hintMore: hint.split(" · ").slice(1), assetBase: d.assetBase }),
     rows.length ? accountSummaryBlock(rows) : "",
     detail ? row(para(esc(detail), "font-size:15px;line-height:22px;"), "padding:14px 0 0;") : "",
