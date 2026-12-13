@@ -3,7 +3,8 @@ import { deliveryState } from "@/lib/invoices/workflow";
 import { bankReferenceFor } from "@/lib/billing/bank-reference-store";
 import { bankReferenceOf } from "@/lib/billing/bank-reference";
 import { billingPreferencesReady, getFamilyBillingPreferences } from "@/lib/data/billing-preferences";
-import type { FamilyBillingPreferences } from "@/lib/billing/preferences";
+import { nextExpectedPayment, type FamilyBillingPreferences } from "@/lib/billing/preferences";
+import { transactionHistory, type HistoryRow } from "@/lib/finance-history";
 import { createClient } from "@/lib/supabase/server";
 import {
   getFeeRevenueForPeriod,
@@ -587,6 +588,16 @@ export type FamilyAccountDetail = {
   statements: StatementSend[];
   /** 0103: Billing & payment settings (null = none saved yet), and whether 0103 has been run. */
   billing: { ready: boolean; prefs: FamilyBillingPreferences | null };
+  /** Each charge and payment with the running balance (payments grouped as the family made them). */
+  history: HistoryRow[];
+  /** Approved or scheduled invoices not sent yet: not owed until they are. */
+  upcoming: { count: number; total: number; nextSend: string | null };
+  /** The latest invoice issued (this family's weekly fees), if any. */
+  latestInvoice: { number: string; total: number; weekStart: string } | null;
+  /** When the next payment is expected (from Billing & payment settings), if set. */
+  nextExpectedPayment: string | null;
+  /** 0105 is in place, so credit can be carried onto invoices. */
+  creditCanApply: boolean;
   reference: { current: string | null; saved: boolean; manual: boolean; childId: string | null; previous: string[] };
 };
 
@@ -607,7 +618,20 @@ export async function getFamilyAccountDetail(id: string): Promise<FamilyAccountD
   ]);
   const bp = account as BillPayer;
   const previous = Array.from(new Set([...((history?.error ? [] : history?.data ?? []) as Array<{ reference: string }>).map((h) => h.reference), ...(bp.payment_reference ? [bp.payment_reference] : [])])).filter((r) => r && r !== current);
+  const issued = invoices.filter((i) => i.status === "sent" || i.status === "paid").sort((a, b) => (a.week_start_date < b.week_start_date ? 1 : a.week_start_date > b.week_start_date ? -1 : 0));
+  const waiting = invoices.filter((i) => i.status === "draft" && i.approved_at && !i.last_send_error);
+  const payments = paymentEvents(invoices, [], credits);
+  const creditCanApply = !(await (supabase.from("fee_payment_allocations") as any).select("applied_from").limit(1)).error;
   return {
+    history: transactionHistory(invoices, credits),
+    upcoming: {
+      count: waiting.length,
+      total: round2(waiting.reduce((n, i) => n + i.total_due, 0)),
+      nextSend: waiting.map((i) => i.scheduled_for).filter((x): x is string => Boolean(x)).sort()[0] ?? null,
+    },
+    latestInvoice: issued[0] ? { number: issued[0].invoice_number, total: issued[0].total_due, weekStart: issued[0].week_start_date } : null,
+    nextExpectedPayment: prefs ? nextExpectedPayment(prefs, today, payments[0]?.date ?? null) : null,
+    creditCanApply,
     billing: { ready, prefs },
     reference: { current, saved: Boolean(bp.bank_reference), manual: bp.bank_reference_manual === true, childId: bp.bank_reference_child_id ?? null, previous },
     today,

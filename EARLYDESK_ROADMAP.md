@@ -582,3 +582,36 @@ Built on the test copy:
 
 - Whether invoice emails need fortnightly or monthly options (stage 3).
 - FamilyBoost for October–December needs the 1 Oct–22 Nov totals from the old system (stage 5).
+
+## Stage 2: running balances, credit carried forward, family account overview (14 Dec 2026)
+
+Built on the test copy, not live:
+
+- **Credit carried onto invoices** (migration 0105, `supabase/migrations/0105_apply_family_credit.sql`).
+  - When:
+    - automatically, the moment an invoice is issued (Send now, scheduled send, or issued without email);
+    - when an admin presses "Apply credit" on the family's account.
+  - How it's applied:
+    - Credit the family holds goes on their unpaid sent invoices, oldest first.
+    - The credit entry is marked used, and new entries for the same approved payment and payment date are added against the invoices, each saying which credit it came from.
+    - Anything left over stays as credit.
+    - The balance never changes, only which invoices the money is on.
+  - Limits:
+    - Drafts are never paid, no bank line is matched or approved, and Xero is untouched.
+    - Reversing the original payment, or a Stripe refund, still takes all of it back.
+- **Family account overview:**
+  - Account balance (or in credit), overdue, upcoming, credit held, weekly fees, expected payment, next expected payment and last payment.
+  - "Upcoming" means approved or scheduled invoices, which aren't owed until sent.
+  - "Weekly fees" is the latest invoice. "Expected payment" comes from Billing & payment settings.
+  - The next expected payment is worked out from their settings; fortnightly counts on from the last payment. It is never assumed paid.
+- **Transaction history** (`src/lib/finance-history.ts`):
+  - Every charge, and each payment once with the invoices it paid and any credit kept, with the running balance.
+  - It ends on exactly the same balance as the ledger, Statements, the invoice summary and the Family Account figure (tested).
+- **Invoices and payments panels:**
+  - The Invoices panel lists the payments on each invoice. Unsent invoices show Draft, Approved, Scheduled or Failed and "Not owed until sent".
+  - The Payments panel lists each payment with where it went.
+- **Checked:**
+  - Postgres: test_0105 22/22, including two invoices issued at the same moment, reversal, manager issuing, and void blocked.
+  - Unit: stage2 18/18, balref 81/81, delivery103 30/30.
+  - Browser: stage2 18/18, plus billing103, feepayments, cardfull, invoicing and paypage.
+  - The live database had no credit on 14 Dec 2026, so running 0105 changes nothing until credit exists.

@@ -90,3 +90,23 @@ export async function setFamilyBankReference(billPayerId: string, choice: { chil
   refresh(billPayerId);
   return { ok: true, reference: update.bank_reference as string };
 }
+
+/**
+ * "Apply credit": puts credit the family holds onto their unpaid sent
+ * invoices, oldest first (0105). Admin only, like approving payments. The
+ * balance doesn't change, only which invoices the money is on. It happens
+ * by itself whenever an invoice is issued; this is for doing it now.
+ */
+export async function applyFamilyCredit(billPayerId: string): Promise<{ ok: true; applied: number } | { ok: false; error: string }> {
+  const refused = await managementOnly();
+  if (refused) return { ok: false, error: refused };
+  const supabase = createClient();
+  const { data, error } = await (supabase as any).rpc("apply_family_credit", { p_bill_payer_id: billPayerId });
+  if (error) {
+    if (/not_allowed/.test(error.message)) return { ok: false, error: "Only an admin login can apply credit (the same as approving payments)." };
+    if (error.code === "PGRST202" || /apply_family_credit/.test(error.message)) return { ok: false, error: "The credit update (0105) hasn't been run in Supabase yet. Nothing was changed." };
+    return { ok: false, error: `Couldn't apply the credit: ${error.message}` };
+  }
+  refresh(billPayerId);
+  return { ok: true, applied: Number(data?.applied ?? 0) };
+}

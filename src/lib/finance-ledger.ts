@@ -42,7 +42,7 @@ export function ledgerEntries(invoices: Invoice[], credits: FamilyCredit[] = [])
         kind: "payment",
         invoiceId: inv.id,
         invoiceNumber: inv.invoice_number,
-        description: `Payment for ${inv.invoice_number}${round2(a.amount) < round2(inv.total_due) ? " (part)" : ""} · bank payment`,
+        description: `Payment for ${inv.invoice_number}${round2(a.amount) < round2(inv.total_due) ? " (part)" : ""} · ${a.fromCredit ? "from credit" : a.method === "card" ? "card payment" : "bank payment"}`,
         amount: a.amount,
       });
     }

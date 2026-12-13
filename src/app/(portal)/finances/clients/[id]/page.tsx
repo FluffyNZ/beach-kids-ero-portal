@@ -11,7 +11,11 @@ import { INVOICE_STATE_LABEL, INVOICE_STATE_TONE, fmtDate, fmtWeek, invoiceBalan
 import { formatCurrency } from "@/lib/utils";
 import { displayName } from "@/lib/name-format";
 import { FamilyBillingSettings } from "@/components/finances/family-billing-settings";
-import { DEFAULT_PREFERENCES } from "@/lib/billing/preferences";
+import { DEFAULT_PREFERENCES, describeExpectedPayment } from "@/lib/billing/preferences";
+import { invoicePaymentLines } from "@/lib/finance-history";
+import { DELIVERY_LABEL, deliveryState } from "@/lib/invoices/workflow";
+import { ApplyCreditButton } from "@/components/finances/apply-credit-button";
+import { formatNzDateTime } from "@/lib/nz-time";
 
 export const metadata = { title: "Family account" };
 
@@ -24,7 +28,9 @@ export default async function FamilyAccountPage({ params }: { params: { id: stri
   // Current children first, then former ones — the summary counts this same list.
   const { current: enrolled, former } = splitLinkedChildren(d.children);
   const lastPayment = d.payments[0];
-  const ledger = [...d.ledger].reverse();
+  const history = [...d.history].reverse();
+  const paymentsMade = history.filter((h) => h.kind === "payment");
+  const prefs = d.billing.prefs ?? { ...DEFAULT_PREFERENCES, paymentMethod: account.pays_by_automatic_payment ? ("automatic_payment" as const) : ("bank_transfer" as const) };
 
   return (
     <FinancePage
@@ -50,17 +56,47 @@ export default async function FamilyAccountPage({ params }: { params: { id: stri
             label: balances.net < 0 ? "In credit" : "Account balance",
             value: formatCurrency(Math.abs(balances.net)),
             scope: `As of ${fmtDate(today)}`,
-            detail: `${plural(balances.unpaidCount, "unpaid invoice")}${balances.unpaidCount ? ` (${formatCurrency(balances.outstanding)})` : ""}${balances.credit > 0 ? ` · ${formatCurrency(balances.credit)} credit held` : ""}`,
+            detail: balances.unpaidCount ? `${plural(balances.unpaidCount, "unpaid invoice")} (${formatCurrency(balances.outstanding)})` : "Nothing outstanding",
           },
-          { label: "Overdue", value: formatCurrency(balances.overdue), scope: "Part of outstanding", emphasis: balances.overdue > 0 ? "action" : undefined },
+          { label: "Overdue", value: formatCurrency(balances.overdue), scope: balances.overdueCount ? `${plural(balances.overdueCount, "invoice")} past due · part of the balance` : "Nothing past due", emphasis: balances.overdue > 0 ? "action" : undefined },
+          {
+            label: "Upcoming",
+            value: formatCurrency(d.upcoming.total),
+            scope: d.upcoming.count ? `${plural(d.upcoming.count, "invoice")} approved, not sent · not owed yet` : "Nothing approved to send",
+            detail: d.upcoming.nextSend ? `Scheduled ${formatNzDateTime(d.upcoming.nextSend)}` : undefined,
+          },
+          {
+            label: "Credit held",
+            value: formatCurrency(balances.credit),
+            scope: balances.credit > 0 ? "Goes on their unpaid invoices when the next one is issued" : "No credit on the account",
+          },
+        ]}
+      />
+      <FigureStrip
+        figures={[
+          {
+            label: "Weekly fees",
+            value: d.latestInvoice ? formatCurrency(d.latestInvoice.total) : "—",
+            scope: d.latestInvoice ? `Latest invoice ${d.latestInvoice.number} · week of ${fmtWeek(d.latestInvoice.weekStart)}` : "No invoices issued yet",
+          },
+          {
+            label: "Expected payment",
+            value: prefs.expectedAmount !== null ? formatCurrency(prefs.expectedAmount) : "Not set",
+            scope: prefs.expectedAmount !== null ? describeExpectedPayment(prefs) : "Set it in Billing & payment settings",
+          },
+          {
+            label: "Next expected payment",
+            value: d.nextExpectedPayment ? fmtDate(d.nextExpectedPayment) : "—",
+            scope: d.nextExpectedPayment ? "From their payment settings · never assumed paid" : "No payment day set",
+          },
           {
             label: "Last payment",
             value: lastPayment ? formatCurrency(lastPayment.amount) : "None recorded",
             scope: lastPayment ? fmtDate(lastPayment.date) : "No payments recorded in Earlydesk",
           },
-          { label: "Invoices", value: d.invoices.length, scope: "All statuses, including drafts and void" },
         ]}
       />
+      {balances.credit > 0 && balances.unpaidCount > 0 && d.creditCanApply && <ApplyCreditButton billPayerId={account.id} credit={balances.credit} />}
 
       <div className="grid gap-4 lg:grid-cols-3">
         <Panel title="Contact" bodyClassName="px-5 pb-5">
@@ -107,39 +143,44 @@ export default async function FamilyAccountPage({ params }: { params: { id: stri
           billPayerId={account.id}
           ready={d.billing.ready}
           saved={d.billing.prefs !== null}
-          prefs={d.billing.prefs ?? { ...DEFAULT_PREFERENCES, paymentMethod: account.pays_by_automatic_payment ? "automatic_payment" : "bank_transfer" }}
+          prefs={prefs}
           reference={d.reference}
           childOptions={[...enrolled, ...former].map((c) => ({ id: c.id, name: displayName(c.full_name), current: c.status === "active" }))}
         />
       </Panel>
 
-      <Panel title="Ledger" description="Charges when invoices are issued and payments when they're recorded, newest first" bodyClassName="">
-        {ledger.length === 0 ? (
+      <Panel title="Transaction history" description="Every charge and payment with the running balance, newest first. Drafts aren't charges until they're sent." bodyClassName="">
+        {history.length === 0 ? (
           <EmptyState title="No charges or payments yet" description="Sent invoices and recorded payments appear here." />
         ) : (
-          <div className="overflow-x-auto border-t border-charcoal/10">
-            <table className="w-full min-w-[640px] text-sm">
+          <div className="overflow-x-auto border-t border-charcoal/10" data-history>
+            <table className="w-full min-w-[680px] text-sm">
               <thead>
                 <tr className="border-b border-charcoal/10 text-left text-xs font-medium text-charcoal/70">
                   <th scope="col" className="px-5 py-2.5">Date</th>
                   <th scope="col" className="px-3 py-2.5">Details</th>
-                  <th scope="col" className="px-3 py-2.5 text-right">Charge</th>
-                  <th scope="col" className="px-3 py-2.5 text-right">Payment</th>
+                  <th scope="col" className="px-3 py-2.5 text-right">Charges</th>
+                  <th scope="col" className="px-3 py-2.5 text-right">Payments</th>
                   <th scope="col" className="px-3 py-2.5 pr-5 text-right">Balance</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-charcoal/10">
-                {ledger.map((e, i) => (
-                  <tr key={`${e.invoiceId}-${e.kind}-${i}`}>
-                    <td className="whitespace-nowrap px-5 py-2.5">{fmtDate(e.date)}</td>
+                {history.map((e) => (
+                  <tr key={e.key} data-history-row={e.kind}>
+                    <td className="whitespace-nowrap px-5 py-2.5 align-top">{fmtDate(e.date)}</td>
                     <td className="px-3 py-2.5">
-                      <Link href={`/finances/invoices?invoice=${e.invoiceId}`} className="text-charcoal hover:underline">
-                        {e.description}
-                      </Link>
+                      {e.invoiceId ? (
+                        <Link href={`/finances/invoices?invoice=${e.invoiceId}`} className="font-medium text-charcoal hover:underline">
+                          {e.title}
+                        </Link>
+                      ) : (
+                        <span className="font-medium text-charcoal">{e.title}</span>
+                      )}
+                      {e.detail && <span className="block text-xs text-charcoal/70">{e.detail}</span>}
                     </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums">{e.kind === "charge" ? formatCurrency(e.amount) : ""}</td>
-                    <td className="px-3 py-2.5 text-right tabular-nums">{e.kind === "payment" ? formatCurrency(e.amount) : ""}</td>
-                    <td className="px-3 py-2.5 pr-5 text-right font-medium tabular-nums">{formatCurrency(e.balance)}</td>
+                    <td className="px-3 py-2.5 text-right align-top tabular-nums">{e.kind === "charge" ? formatCurrency(e.amount) : ""}</td>
+                    <td className="px-3 py-2.5 text-right align-top tabular-nums">{e.kind === "payment" ? formatCurrency(e.amount) : ""}</td>
+                    <td className="px-3 py-2.5 pr-5 text-right align-top font-medium tabular-nums">{e.balance < 0 ? `${formatCurrency(-e.balance)} credit` : formatCurrency(e.balance)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -165,12 +206,18 @@ export default async function FamilyAccountPage({ params }: { params: { id: stri
                         <span className="block text-xs text-charcoal/70">
                           Week of {fmtWeek(inv.week_start_date)} · due {fmtDate(inv.due_date)}
                         </span>
+                        {invoicePaymentLines(inv).map((l) => (
+                          <span key={l} className="block text-xs text-charcoal/70" data-invoice-paid-line>
+                            Paid {l}
+                          </span>
+                        ))}
                       </span>
                       <span className="text-right">
                         <span className="block text-sm tabular-nums text-charcoal">{formatCurrency(inv.total_due)}</span>
-                        <span className="block text-xs text-charcoal/70">{bal === null ? "Not owed" : `Balance ${formatCurrency(bal)}`}</span>
+                        <span className="block text-xs text-charcoal/70">{bal === null ? (inv.status === "draft" ? "Not owed until sent" : "Not owed") : `Balance ${formatCurrency(bal)}`}</span>
                       </span>
-                      <StatusPill tone={INVOICE_STATE_TONE[st]}>{INVOICE_STATE_LABEL[st]}</StatusPill>
+                      {/* Not sent yet: say where it is (draft, approved, scheduled, failed) — none of these are owed. */}
+                      <StatusPill tone={INVOICE_STATE_TONE[st]}>{inv.status === "draft" ? DELIVERY_LABEL[deliveryState(inv)] : INVOICE_STATE_LABEL[st]}</StatusPill>
                     </Link>
                   </li>
                 );
@@ -178,15 +225,17 @@ export default async function FamilyAccountPage({ params }: { params: { id: stri
             </ul>
           )}
         </Panel>
-        <Panel title="Payments" count={d.payments.length} bodyClassName="">
-          {d.payments.length === 0 ? (
-            <EmptyState title="No payments recorded" description="Payments are recorded from an unpaid invoice." />
+        <Panel title="Payments" count={paymentsMade.length} description="Each payment, and the invoices it paid" bodyClassName="">
+          {paymentsMade.length === 0 ? (
+            <EmptyState title="No payments recorded" description="Payments appear here once they're approved in Match payments or paid by card." />
           ) : (
-            <ul className="divide-y divide-charcoal/10 border-t border-charcoal/10">
-              {d.payments.map((p) => (
-                <li key={p.id} className="flex items-center justify-between gap-3 px-5 py-3">
+            <ul className="divide-y divide-charcoal/10 border-t border-charcoal/10" data-payments>
+              {paymentsMade.map((p) => (
+                <li key={p.key} className="flex items-start justify-between gap-3 px-5 py-3">
                   <span>
-                    <span className="block text-sm font-medium text-charcoal">{fmtDate(p.date)}</span>
+                    <span className="block text-sm font-medium text-charcoal">
+                      {fmtDate(p.date)} · {p.title}
+                    </span>
                     <span className="block text-xs text-charcoal/70">{p.detail}</span>
                   </span>
                   <span className="text-sm font-semibold tabular-nums">{formatCurrency(p.amount)}</span>

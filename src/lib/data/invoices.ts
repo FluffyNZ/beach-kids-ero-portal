@@ -34,7 +34,8 @@ export async function getInvoicesList(filters?: { status?: InvoiceStatus; weekSt
     supabase.from("invoice_line_items").select("*").in("invoice_id", invoiceIds),
     supabase.from("bill_payers").select("*").in("id", billPayerIds),
     // Approved payments (0088) — before that migration there are none.
-    supabase.from("fee_payment_allocations").select("id, approval_id, invoice_id, amount, payment_date").in("invoice_id", invoiceIds).is("reversed_at", null),
+    // "*" so it works before and after 0105 (which adds applied_from).
+    supabase.from("fee_payment_allocations").select("*").in("invoice_id", invoiceIds).is("reversed_at", null),
   ]);
   // Families whose invoice emails are switched off (0103) — none before that update.
   const prefsRes: any = await (supabase.from("family_billing_preferences") as any).select("bill_payer_id").in("bill_payer_id", billPayerIds).eq("invoice_emails", "none");
@@ -51,7 +52,7 @@ export async function getInvoicesList(filters?: { status?: InvoiceStatus; weekSt
   allocRows.forEach((a) => {
     if (!a.invoice_id) return;
     const list = paymentsByInvoiceId.get(a.invoice_id) ?? [];
-    list.push({ id: a.id, approvalId: a.approval_id, amount: Number(a.amount), date: String(a.payment_date).slice(0, 10), method: cardApprovals.has(a.approval_id) ? "card" : "bank" });
+    list.push({ id: a.id, approvalId: a.approval_id, amount: Number(a.amount), date: String(a.payment_date).slice(0, 10), method: cardApprovals.has(a.approval_id) ? "card" : "bank", ...(a.applied_from ? { fromCredit: true } : {}) });
     paymentsByInvoiceId.set(a.invoice_id, list);
   });
 

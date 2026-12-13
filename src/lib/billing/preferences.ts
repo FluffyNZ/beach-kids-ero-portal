@@ -137,3 +137,40 @@ function ordinal(n: number): string {
   const s = n % 100 >= 11 && n % 100 <= 13 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[n % 10] ?? "th";
   return `${n}${s}`;
 }
+
+const addDaysIso = (iso: string, n: number) => {
+  const d = new Date(`${iso}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+/** 1 = Monday … 7 = Sunday. */
+const weekdayOf = (iso: string) => ((new Date(`${iso}T12:00:00Z`).getUTCDay() + 6) % 7) + 1;
+
+/**
+ * When the family's next payment is expected (NZ date), from their Billing &
+ * payment settings — or null when no frequency is set. Fortnightly payments
+ * count on from their last payment when there is one. A day of the month
+ * past the month's end (31 in February) means the month's last day.
+ * Only an expectation: nothing is ever marked paid from it.
+ */
+export function nextExpectedPayment(p: Pick<FamilyBillingPreferences, "paymentFrequency" | "expectedWeekday" | "expectedMonthDay">, today: string, lastPayment: string | null): string | null {
+  if (!p.paymentFrequency) return null;
+  if (p.paymentFrequency === "monthly") {
+    if (!p.expectedMonthDay) return null;
+    const [y, m] = today.split("-").map(Number);
+    const on = (year: number, month: number) => {
+      const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
+      return `${year}-${String(month).padStart(2, "0")}-${String(Math.min(p.expectedMonthDay!, last)).padStart(2, "0")}`;
+    };
+    const thisMonth = on(y, m);
+    return thisMonth >= today ? thisMonth : m === 12 ? on(y + 1, 1) : on(y, m + 1);
+  }
+  if (p.paymentFrequency === "fortnightly" && lastPayment) {
+    let d = addDaysIso(lastPayment, 14);
+    while (d < today) d = addDaysIso(d, 14);
+    return d;
+  }
+  if (!p.expectedWeekday) return null;
+  const gap = (p.expectedWeekday - weekdayOf(today) + 7) % 7;
+  return addDaysIso(today, gap);
+}

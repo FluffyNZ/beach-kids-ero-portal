@@ -816,7 +816,7 @@ export type Invoice = {
 };
 
 /** Part (or all) of a bank payment, approved against an invoice. */
-export type InvoicePayment = { id: string; approvalId: string; amount: number; date: string; /** How it was paid: a matched bank payment, or a card payment through Stripe (0102). */ method?: "bank" | "card" };
+export type InvoicePayment = { id: string; approvalId: string; amount: number; date: string; /** How it was paid: a matched bank payment, or a card payment through Stripe (0102). */ method?: "bank" | "card"; /** 0105: family credit carried onto this invoice (dated when the credit was received). */ fromCredit?: boolean };
 
 /** Part of a payment left as family credit (approved explicitly). */
 export type FamilyCredit = { id: string; approvalId: string; billPayerId: string; amount: number; date: string };
