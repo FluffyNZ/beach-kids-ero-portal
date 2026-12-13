@@ -4,6 +4,10 @@ import "server-only";
 // the family types them into Stripe's own page.
 
 const API = "https://api.stripe.com/v1";
+/** The Stripe API version Earlydesk is written against. Pinned, so a change
+ * to the account's default version can't change how these calls behave.
+ * (2026-09-30.endive removed payment_method_types from Checkout.) */
+export const STRIPE_API_VERSION = "2026-11-18.endive";
 
 export type StripeError = { ok: false; status: number; code: string | null; message: string };
 export type StripeOk<T> = { ok: true; data: T };
@@ -23,6 +27,7 @@ async function call<T>(secretKey: string, method: "GET" | "POST", path: string, 
       method,
       headers: {
         Authorization: `Bearer ${secretKey}`,
+        "Stripe-Version": STRIPE_API_VERSION,
         ...(body ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
         ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
       },
@@ -66,7 +71,7 @@ export type NewCheckout = {
   expiresAt: number;
 };
 
-/** What Earlydesk asks Stripe's payment page to charge. Card only (this includes Apple Pay and Google Pay). */
+/** What Earlydesk asks Stripe's payment page to charge. Cards only: Apple Pay and Google Pay are card wallets, so they're included; bank debits and buy-now-pay-later are not. */
 export function checkoutSessionFields(n: NewCheckout): Record<string, unknown> {
   const item = (name: string, description: string | null, cents: number) => ({
     quantity: 1,
@@ -74,7 +79,7 @@ export function checkoutSessionFields(n: NewCheckout): Record<string, unknown> {
   });
   return {
     mode: "payment",
-    payment_method_types: ["card"],
+    allowed_payment_method_types: ["card"],
     submit_type: "pay",
     line_items: [
       item(`Invoice ${n.invoiceNumber}`, `${n.centreName} · fees for ${n.period}`, n.amountCents),
