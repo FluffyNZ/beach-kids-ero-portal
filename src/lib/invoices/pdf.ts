@@ -1,14 +1,14 @@
 // The weekly invoice PDF, written by hand so no extra package is needed.
-// It follows the Beach Kids invoice design: coloured top bar, logo, serif
-// headings, the sand "amount due" panel with the Waihi coast illustration,
-// the fee table and bank details. It uses the PDF viewer's built-in Times,
-// Helvetica and Courier, with te reo Māori macrons mapped into each font,
-// and three small embedded pictures. The same file goes to the family, to
-// a test address and to the preview, so a test shows exactly what the
-// family gets.
+// It follows the Earlydesk invoice design: Beach Kids logo, DM Sans (embedded,
+// with te reo Maori macrons), charcoal and lilac, the lilac "amount due"
+// panel with the coastline illustration, the fee table, bank details with a
+// "No fee" pill, and the centre's details a FamilyBoost claim needs. The same
+// file goes to the family, to a test address and to the preview, so a test
+// shows exactly what the family gets.
 
 import type { Invoice, InvoiceLineItem } from "@/lib/types";
 import { ART, EARLYDESK, LOGO } from "@/lib/invoices/pdf-assets";
+import { DM_SANS_BOLD, DM_SANS_REGULAR, type PdfFontData } from "@/lib/invoices/pdf-fonts";
 
 export type InvoicePdfInput = Pick<
   Invoice,
@@ -78,30 +78,17 @@ function pdfString(codes: number[]): string {
   return s + ")";
 }
 
-// Helvetica and Helvetica-Bold widths (per 1000) for characters 32–126.
-const W_REG = "278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584".split(",").map(Number);
-const W_BOLD = "278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,333,333,584,584,584,611,975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,667,778,722,667,611,722,667,944,667,667,611,333,278,333,584,556,333,556,611,556,611,556,333,611,611,278,278,556,278,889,611,611,611,611,389,556,333,611,556,778,556,556,500,389,280,389,584".split(",").map(Number);
-
-const W_TIMES = "250,333,408,500,500,833,778,180,333,333,500,564,250,333,250,278,500,500,500,500,500,500,500,500,500,500,278,278,564,564,564,444,921,722,667,667,722,611,556,722,722,333,389,722,611,889,722,722,556,722,667,556,611,722,722,944,722,722,611,333,278,333,469,500,333,444,500,444,500,444,333,500,500,278,278,500,278,778,500,500,500,500,333,389,278,500,500,722,500,500,444,480,200,480,541".split(",").map(Number);
-
 export type PdfFont = "regular" | "bold" | "serif" | "mono";
 
-function charWidth(code: number, font: boolean | PdfFont): number {
+/** Everything is DM Sans: headings ("serif") and account numbers ("mono") use the bold weight, as in the design. */
+const fontData = (font: boolean | PdfFont): PdfFontData => {
   const kind: PdfFont = font === true ? "bold" : font === false ? "regular" : font;
-  if (kind === "mono") return 600;
-  const bold = kind === "bold";
-  const table = kind === "serif" ? W_TIMES : bold ? W_BOLD : W_REG;
-  if (code >= 32 && code < 127) return table[code - 32];
-  const macron = MACRONS.find(([, c]) => c === code);
-  if (macron) return table[macron[0].normalize("NFD").charCodeAt(0) - 32];
-  if (code === 150) return 556;
-  if (code === 151 || code === 133) return 1000;
-  if (code >= 145 && code <= 148) return bold ? 500 : 333;
-  if (code >= 192) {
-    const base = String.fromCharCode(code).normalize("NFD").charCodeAt(0);
-    if (base >= 32 && base < 127) return table[base - 32];
-  }
-  return 556;
+  return kind === "regular" ? DM_SANS_REGULAR : DM_SANS_BOLD;
+};
+
+function charWidth(code: number, font: boolean | PdfFont): number {
+  const w = code >= 32 && code <= 255 ? fontData(font).widths[code - 32] : 0;
+  return w || fontData(font).widths[63 - 32];
 }
 
 export function textWidth(s: string, size: number, bold: boolean | PdfFont = false): number {
@@ -133,17 +120,19 @@ export function wrapText(s: string, size: number, maxWidth: number, bold: boolea
 
 const PAGE_W = 595.28;
 const PAGE_H = 841.89;
-const LEFT = 46;
-const RIGHT = 549.3;
-const NAVY = "0.082 0.220 0.286";
-const TEAL = "0 0.412 0.392";
-const MUTED = "0.282 0.380 0.439";
-const BROWN = "0.475 0.325 0.216";
-const SAND = "1 0.961 0.875";
-const PALE = "0.933 0.957 0.953";
-const RULE = "0.863 0.906 0.902";
-const BAR = ["0.898 0.451 0.341", "0.957 0.718 0.275", "0.420 0.659 0.537", "0.145 0.553 0.576"];
-const FONT_NAME: Record<PdfFont, string> = { regular: "F1", bold: "F2", serif: "F3", mono: "F4" };
+const LEFT = 42;
+const RIGHT = 553.2;
+// The Earlydesk palette (RGB 0-1).
+const rgb = (hex: string) => [1, 3, 5].map((i) => (parseInt(hex.slice(i, i + 2), 16) / 255).toFixed(3)).join(" ");
+const CHARCOAL = rgb("#292735");
+const MUTED = rgb("#625F6D");
+const LILAC_INK = rgb("#62527E");
+const LILAC_SOFT = rgb("#EEE9F5");
+const TABLE_HEAD = rgb("#F6F4F9");
+const RULE = rgb("#E8E5EB");
+const GREEN_SOFT = rgb("#E9F3EC");
+const GREEN_INK = rgb("#365A45");
+const FONT_NAME: Record<PdfFont, string> = { regular: "F1", bold: "F2", serif: "F2", mono: "F2" };
 
 const money = (n: number) => `${n < 0 ? "-" : ""}$${Math.abs(n).toLocaleString("en-NZ", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -179,7 +168,7 @@ class Page {
     const font = o.font ?? "regular";
     const spacing = o.spacing ?? 0;
     const w = o.align === "right" ? textWidth(s, size, font) + spacing * Math.max(0, encodeText(s).length - 1) : 0;
-    this.ops.push(`BT /${FONT_NAME[font]} ${size} Tf ${spacing ? `${spacing} Tc ` : "0 Tc "}${o.color ?? NAVY} rg ${(x - w).toFixed(2)} ${(PAGE_H - y).toFixed(2)} Td ${pdfString(encodeText(s))} Tj ET`);
+    this.ops.push(`BT /${FONT_NAME[font]} ${size} Tf ${spacing ? `${spacing} Tc ` : "0 Tc "}${o.color ?? CHARCOAL} rg ${(x - w).toFixed(2)} ${(PAGE_H - y).toFixed(2)} Td ${pdfString(encodeText(s))} Tj ET`);
   }
   rect(x: number, y: number, w: number, h: number, fill: string) {
     this.ops.push(`${fill} rg ${x.toFixed(2)} ${(PAGE_H - y - h).toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re f`);
@@ -205,9 +194,6 @@ class Page {
   /** A picture, optionally clipped to a rounded box. */
   image(name: string, x: number, y: number, w: number, h: number, clip?: { x: number; y: number; w: number; h: number; r: number }) {
     this.ops.push(`q ${clip ? `${this.roundPath(clip.x, clip.y, clip.w, clip.h, clip.r)} W n ` : ""}${w.toFixed(2)} 0 0 ${h.toFixed(2)} ${x.toFixed(2)} ${(PAGE_H - y - h).toFixed(2)} cm /${name} Do Q`);
-  }
-  topBar() {
-    BAR.forEach((c, i) => this.rect((PAGE_W / 4) * i, 0, PAGE_W / 4 + 0.5, 4.5, c));
   }
 }
 
@@ -257,165 +243,197 @@ function drawInvoice(inv: InvoicePdfInput, pay: PaymentInfo): string[] {
   const settled = cents(due) === 0;
   const voided = inv.status === "void";
 
-  // Spacing follows the design when everything fits on one page; with more
-  // children or a note it tightens a little so the invoice stays on one page.
-  const noteLines = inv.notes && inv.notes.trim() ? wrapText(inv.notes.trim(), 10.3, RIGHT - LEFT) : [];
-  const bankBlock = voided ? 0 : settled ? 82 : 151;
-  // The small line(s) under a child's name: how the fee was worked out.
-  const subLines = new Map(inv.line_items.map((li) => [li, feeDetailText(li) ? wrapText(feeDetailText(li), 8, RIGHT - LEFT - 24) : []] as const));
-  const extra = (li: (typeof inv.line_items)[number]) => { const n = subLines.get(li)?.length ?? 0; return n ? 9 + (n - 1) * 10 : 0; };
-  const heightWith = (rowH: number, _estH: number, totals: number, bank: number, footer: number, gaps: number) =>
-    150 + (voided ? 42 : 0) + 52 + 114 + gaps + 30 + inv.line_items.reduce((n, l) => n + rowH + extra(l), inv.line_items.length ? 0 : rowH) + totals + (noteLines.length ? 30 + noteLines.length * 14 : 0) + bank + 12 + footer;
-  const tight = heightWith(35, 44, 83, bankBlock, 112, 59) > PAGE_H;
-  const S = tight
-    ? { rowH: 27, estH: 36, totals: 72, bank: voided ? 0 : settled ? 66 : 128, footer: 98, gapPanel: 32, gapHead: 14, bankStep: 18 }
-    : { rowH: 35, estH: 44, totals: 83, bank: bankBlock, footer: 112, gapPanel: 41, gapHead: 18, bankStep: 21 };
+  // Spacing follows the design (measured in points on A4). With more
+  // children, a breakdown under each name or a note, it tightens so the
+  // invoice stays on one page; past that it carries on over the page.
+  const noteLines = inv.notes && inv.notes.trim() ? wrapText(inv.notes.trim(), 11, RIGHT - LEFT) : [];
+  const subLines = new Map(inv.line_items.map((li) => [li, feeDetailText(li) ? wrapText(feeDetailText(li), 8.6, cols().net - cols().child) : []] as const));
+  const extra = (li: (typeof inv.line_items)[number]) => { const n = subLines.get(li)?.length ?? 0; return n ? 4 + n * 11 : 0; };
+  const roomy = { row: 38.1, rowBase: 24.5, totals: 93.4, tStep: 25.2, bankHead: 35.1, bankFirst: 35.3, bankStep: 35.4, bankNote: 29.3, gapPanel: 37.8, footGap: 20.8, footer: 123.2, foot: [28.7, 49.8, 69.2, 101.1] };
+  const snug = { row: 28, rowBase: 18.5, totals: 72, tStep: 19.5, bankHead: 28, bankFirst: 30, bankStep: 26, bankNote: 22, gapPanel: 26, footGap: 16, footer: 98, foot: [25, 43, 60, 84] };
+  // From the divider above "Bank transfer" to the line under the bank details.
+  const bankH = (S: typeof roomy) => (voided ? 0 : settled ? 55 : S.bankHead + S.bankFirst + S.bankStep * 2 + S.bankNote);
+  const heightWith = (S: typeof roomy) =>
+    310.4 + (voided ? 40 : 0) + S.gapPanel + 47.7 + inv.line_items.reduce((n, l) => n + S.row + extra(l), inv.line_items.length ? 0 : S.row) + S.totals + (noteLines.length ? 34 + noteLines.length * 15 : 0) + bankH(S) + S.footGap + S.footer;
+  // Tighten only as much as this invoice needs: anywhere from the design's spacing (roomy) to the compact one (snug).
+  const need = heightWith(roomy) - PAGE_H;
+  const t = need <= 0 ? 0 : Math.min(1, need / Math.max(1, heightWith(roomy) - heightWith(snug)));
+  const S = mixLayout(roomy, snug, t);
 
-  // Header
-  p.topBar();
-  p.image("ImLogo", 37.5, 16.5, 118, 118);
-  p.text(RIGHT, 51, "Weekly invoice", 29, { font: "serif", align: "right" });
-  p.text(RIGHT, 73, inv.invoice_number, 11.4, { font: "bold", color: TEAL, align: "right" });
-  p.text(RIGHT, 94, `Issued ${longDate(inv.issued_date)}`, 10, { color: MUTED, align: "right" });
+  // Header: logo, title, invoice number and date, a divider.
+  p.image("ImLogo", 34.9, 10.8, 101.9, 101.9);
+  p.text(RIGHT, 57.2, "Weekly invoice", 23.6, { font: "bold", align: "right", spacing: -0.55 });
+  p.text(RIGHT, 79.9, `${inv.invoice_number}  ·  Issued ${shortDate(inv.issued_date)}`, 12, { color: MUTED, align: "right" });
+  p.line(LEFT, 109.5, RIGHT);
 
-  let y = 150;
+  let y = 126.2;
   if (voided) {
-    const msg = "VOID   /   This invoice has been cancelled and is not payable.";
-    p.roundRect(LEFT, y - 13, RIGHT - LEFT, 28, 6, SAND);
-    p.text((LEFT + RIGHT) / 2 + textWidth(msg, 9.4, "bold") / 2, y + 5, msg, 9.4, { font: "bold", color: BROWN, align: "right" });
-    y += 42;
+    const msg = "Cancelled  ·  This invoice is not payable";
+    p.roundRect(LEFT, y - 4, RIGHT - LEFT, 28, 14, LILAC_SOFT);
+    p.text((LEFT + RIGHT) / 2 + textWidth(msg, 11, "bold") / 2, y + 14, msg, 11, { font: "bold", color: LILAC_INK, align: "right" });
+    y += 40;
   }
 
   // Billed to / billing period
-  p.text(LEFT, y + 9, "BILLED TO", 8.6, { font: "bold", color: TEAL, spacing: 0.6 });
-  p.text(RIGHT, y + 9, "BILLING PERIOD", 8.6, { font: "bold", color: TEAL, spacing: 0.6, align: "right" });
-  p.text(LEFT, y + 30, fit(inv.bill_payer_name, 13.5, 290, "bold"), 13.5, { font: "bold" });
-  p.text(RIGHT, y + 30, billingPeriod(inv.week_start_date), 13.5, { font: "bold", align: "right" });
-  y += 52;
+  p.text(LEFT, y + 11.7, "Billed to", 11.7, { color: MUTED });
+  p.text(RIGHT, y + 11.7, "Billing period", 11.7, { color: MUTED, align: "right" });
+  p.text(LEFT, y + 33.5, fit(inv.bill_payer_name, 15.1, 300, "bold"), 15.1, { font: "bold", spacing: -0.2 });
+  p.text(RIGHT, y + 33.5, billingPeriod(inv.week_start_date), 15.1, { font: "bold", align: "right", spacing: -0.2 });
+  y += 55.2;
 
-  // Amount panel with the coast illustration
-  const panelH = 114;
-  p.roundRect(LEFT, y, RIGHT - LEFT, panelH, 9, SAND);
+  // The lilac panel with the coastline
+  const panelH = 129;
+  p.roundRect(LEFT, y, RIGHT - LEFT, panelH, 12, LILAC_SOFT);
   const artW = (panelH * ART.width) / ART.height;
-  p.image("ImArt", RIGHT - artW, y, artW, panelH, { x: LEFT, y, w: RIGHT - LEFT, h: panelH, r: 9 });
-  p.text(65, y + 25.5, settled ? "NOTHING TO PAY ON THIS INVOICE" : cents(applied) > 0 ? "LEFT TO PAY ON THIS INVOICE" : "AMOUNT DUE ON THIS INVOICE", 9, { font: "bold", color: BROWN, spacing: 0.7 });
-  p.text(64, y + 69, money(due), 34, { font: "bold" });
-  p.text(65, y + 93.5, settled ? "Paid in full — thank you" : inv.due_date ? `Due ${longDate(inv.due_date)}` : "Due within 7 days", 11.4);
+  p.image("ImArt", RIGHT - artW, y, artW, panelH, { x: LEFT, y, w: RIGHT - LEFT, h: panelH, r: 12 });
+  const label = voided ? "Not payable" : settled ? "Balance remaining" : cents(applied) > 0 ? "Left to pay" : "Amount due";
+  p.text(63.1, y + 31.3, label, 13.4, { font: "bold", color: LILAC_INK, spacing: -0.15 });
+  const figure = money(voided ? 0 : due);
+  const figSize = textWidth(figure, 41.2, "bold") > 240 ? 32 : 41.2;
+  p.text(61.4, y + 79.3, figure, figSize, { font: "bold", spacing: -1.3 });
+  p.text(61.4 + textWidth(figure, figSize, "bold") - 1.3 * (figure.length - 1) + 8, y + 77.5, "NZD", 10.9, { font: "bold", color: LILAC_INK });
+  p.text(63.1, y + 106.1, voided ? "This invoice was cancelled" : settled ? "Paid in full. Thank you" : inv.due_date ? `Due ${longDate(inv.due_date)}` : "Due within 7 days", 13.4);
   y += panelH + S.gapPanel;
 
   // Fee table
-  const cols = { child: 56, room: 192, fee: 376.3, winz: 460.3, net: 539.3 };
+  const c = cols();
   const tableHead = () => {
-    p.roundRect(LEFT, y, RIGHT - LEFT, 30, 5, PALE);
-    p.text(cols.child, y + 18.5, "Child", 10, { font: "bold", color: MUTED });
-    p.text(cols.room, y + 18.5, "Room", 10, { font: "bold", color: MUTED });
-    p.text(cols.fee, y + 18.5, "Fees", 10, { font: "bold", color: MUTED, align: "right" });
-    p.text(cols.winz, y + 18.5, "WINZ", 10, { font: "bold", color: MUTED, align: "right" });
-    p.text(cols.net, y + 18.5, "Net fees", 10, { font: "bold", color: MUTED, align: "right" });
+    p.roundRect(LEFT, y, RIGHT - LEFT, 30, 6, TABLE_HEAD);
+    p.text(c.child, y + 20, "Child", 10.9, { font: "bold", color: LILAC_INK });
+    p.text(c.room, y + 20, "Room", 10.9, { font: "bold", color: LILAC_INK });
+    p.text(c.fee, y + 20, "Fees", 10.9, { font: "bold", color: LILAC_INK, align: "right" });
+    p.text(c.winz, y + 20, "WINZ", 10.9, { font: "bold", color: LILAC_INK, align: "right" });
+    p.text(c.net, y + 20, "Net fees", 10.9, { font: "bold", color: LILAC_INK, align: "right" });
     y += 30;
   };
   const continued = () => {
     p = new Page();
     pages.push(p);
-    p.topBar();
-    p.text(LEFT, 40, `${pay.centreName} · Invoice ${inv.invoice_number} (continued)`, 10, { color: MUTED });
-    y = 60;
+    p.text(LEFT, 44, `${pay.centreName}  ·  Invoice ${inv.invoice_number} (continued)`, 11, { color: MUTED });
+    p.line(LEFT, 58, RIGHT);
+    y = 78;
   };
-  p.text(LEFT, y, "This week’s fees", 19, { font: "serif" });
-  p.text(RIGHT, y - 2, "All amounts in NZD", 10, { color: MUTED, align: "right" });
-  y += S.gapHead;
+  p.text(LEFT, y, "This week’s fees", 17.7, { font: "bold", spacing: -0.35 });
+  p.text(RIGHT, y, "All amounts in NZD", 11.7, { color: MUTED, align: "right" });
+  y += 17.7;
   tableHead();
-  const base = S.rowH * 0.6;
   for (const li of inv.line_items) {
-    const rowH = S.rowH + extra(li);
+    const rowH = S.row + extra(li);
     if (y + rowH > PAGE_H - 70) {
       continued();
       tableHead();
     }
-    p.text(cols.child, y + base, fit(li.child_name, 10.8, cols.room - cols.child - 10), 10.8);
-    (subLines.get(li) ?? []).forEach((t, i) => p.text(cols.child, y + base + 12 + i * 10, t, 8, { color: MUTED }));
-    p.text(cols.room, y + base, fit(li.room_name ?? "—", 10.8, 110), 10.8);
-    p.text(cols.fee, y + base, money(li.fee_total), 10.8, { align: "right" });
-    p.text(cols.winz, y + base, li.winz_payment > 0 ? `-${money(li.winz_payment)}` : money(0), 10.8, { align: "right" });
-    p.text(cols.net, y + base, money(li.parent_pays), 10.8, { align: "right" });
+    p.text(c.child, y + S.rowBase, fit(li.child_name, 12.6, c.room - c.child - 10), 12.6);
+    (subLines.get(li) ?? []).forEach((t, i) => p.text(c.child, y + S.rowBase + 13 + i * 11, t, 8.6, { color: MUTED }));
+    p.text(c.room, y + S.rowBase, fit(li.room_name ?? "—", 12.6, 120), 12.6);
+    p.text(c.fee, y + S.rowBase, money(li.fee_total), 12.6, { align: "right" });
+    p.text(c.winz, y + S.rowBase, li.winz_payment > 0 ? `-${money(li.winz_payment)}` : money(0), 12.6, { align: "right" });
+    p.text(c.net, y + S.rowBase, money(li.parent_pays), 12.6, { align: "right" });
     y += rowH;
     p.line(LEFT, y, RIGHT);
   }
   if (inv.line_items.length === 0) {
-    p.text(cols.child, y + base, "No charges this week.", 10.8, { color: MUTED });
-    y += S.rowH;
+    p.text(c.child, y + S.rowBase, "No charges this week.", 12.6, { color: MUTED });
+    y += S.row;
     p.line(LEFT, y, RIGHT);
   }
 
   // Totals
   if (y + S.totals > PAGE_H - 40) continued();
-  const tStep = (S.totals - 16) / 3;
-  p.text(cols.child, y + tStep - 0.8, "Total net fees for this period", 10.8, { font: "bold" });
-  p.text(cols.net, y + tStep - 0.8, money(net), 10.8, { font: "bold", align: "right" });
-  p.text(cols.child, y + tStep * 2 - 0.2, "Payments and credits applied", 10.8);
-  p.text(cols.net, y + tStep * 2 - 0.2, cents(applied) > 0 ? `-${money(applied)}` : money(0), 10.8, { align: "right" });
-  p.text(cols.child, y + tStep * 3 + 0.5, "Amount due on this invoice", 13, { font: "bold", color: TEAL });
-  p.text(cols.net, y + tStep * 3 + 0.5, money(due), 13, { font: "bold", color: TEAL, align: "right" });
+  p.text(c.child, y + S.tStep - 1, "Net fees for this period", 12.6, { font: "bold" });
+  p.text(c.net, y + S.tStep - 1, money(net), 12.6, { font: "bold", align: "right" });
+  p.text(c.child, y + S.tStep * 2 - 0.8, "Payments and credits applied", 12.6);
+  p.text(c.net, y + S.tStep * 2 - 0.8, cents(applied) > 0 ? `-${money(applied)}` : money(0), 12.6, { align: "right" });
+  p.text(c.child, y + S.tStep * 3 - 0.9, voided ? "Not payable" : "Amount due", 14.3, { font: "bold", color: LILAC_INK });
+  p.text(c.net, y + S.tStep * 3 - 0.9, money(voided ? 0 : due), 14.3, { font: "bold", color: LILAC_INK, align: "right" });
   y += S.totals;
   p.line(LEFT, y, RIGHT);
 
   // A note to the family, if there is one
   if (noteLines.length) {
-    if (y + 30 + noteLines.length * 14 > PAGE_H - 40) continued();
-    p.text(LEFT, y + 22, "NOTE", 8.6, { font: "bold", color: TEAL, spacing: 0.6 });
-    y += 24;
+    if (y + 34 + noteLines.length * 15 > PAGE_H - 40) continued();
+    p.text(LEFT, y + 24, "Note", 11, { font: "bold", color: LILAC_INK });
+    y += 26;
     for (const l of noteLines) {
-      y += 14;
-      p.text(LEFT, y, l, 10.3);
+      y += 15;
+      p.text(LEFT, y, l, 11);
     }
-    y += 6;
+    y += 8;
   }
 
   // How to pay
-  if (y + S.bank + 8 + S.footer > PAGE_H && y + S.bank > PAGE_H - 30) continued();
+  if (y + bankH(S) + S.footGap + S.footer > PAGE_H + 0.5 && y + bankH(S) > PAGE_H - 30) continued();
   if (!settled && !voided) {
-    const head = tight ? 30 : 35;
-    p.text(LEFT, y + head, "Bank transfer", 19, { font: "serif" });
-    const rows: Array<[string, string, PdfFont, number]> = [
-      ["Account name", pay.accountName, "bold", 10.8],
-      ["Account number", formatBankAccount(pay.accountNumber), "mono", 11],
-      ["Your reference", pay.reference || inv.invoice_number, "mono", 11],
+    const head = y + S.bankHead;
+    p.text(LEFT, head, "Bank transfer", 16.8, { font: "bold", spacing: -0.35 });
+    const pillX = LEFT + textWidth("Bank transfer", 16.8, "bold") - 0.35 * 12 + 12;
+    p.roundRect(pillX, head - 14.3, 50.5, 18.5, 9.25, GREEN_SOFT);
+    p.text(pillX + 9.2, head - 1.4, "No fee", 10.5, { font: "bold", color: GREEN_INK });
+    const rows: Array<[string, string]> = [
+      ["Account name", pay.accountName],
+      ["Account number", formatBankAccount(pay.accountNumber)],
+      ["Family reference", pay.reference || inv.invoice_number],
     ];
-    rows.forEach(([k, v, font, size], i) => {
-      p.text(LEFT, y + head + 25.5 + i * S.bankStep, k, 10.5, { color: MUTED });
-      p.text(183, y + head + 25.5 + i * S.bankStep, fit(v, size, RIGHT - 183, font), size, { font });
+    rows.forEach(([k, v], i) => {
+      const b = head + S.bankFirst + i * S.bankStep;
+      p.text(LEFT, b, k, 12.6, { color: MUTED });
+      p.text(RIGHT, b, fit(v, 13.4, RIGHT - LEFT - 140, "bold"), 13.4, { font: "bold", align: "right" });
+      if (i < rows.length - 1) p.line(LEFT, b + 11.5, RIGHT);
     });
-    p.text(LEFT, y + head + 25.5 + 2 * S.bankStep + (tight ? 20 : 25), pay.cardPayments ? "For card payments, use the button in your invoice email. If you’ve paid in full, you’re all sorted." : "If you’ve already paid in full, or your automatic payment covers this, you’re all sorted.", 10.3, { color: MUTED });
-    y += S.bank;
+    const last = head + S.bankFirst + 2 * S.bankStep;
+    p.text(LEFT, last + S.bankNote, pay.cardPayments ? "To pay by card, use the link in your invoice email. A card fee applies." : "If you’ve paid in full or your automatic payment covers this invoice, you’re all sorted.", 11.7, { color: MUTED });
+    y = last + S.bankNote;
   } else if (settled && !voided) {
-    p.text(LEFT, y + (tight ? 30 : 35), "Thank you", 19, { font: "serif" });
-    p.text(LEFT, y + (tight ? 52 : 58), "This invoice is paid in full. There’s nothing more to pay.", 10.5, { color: MUTED });
-    y += S.bank;
+    p.text(LEFT, y + 34, "Thank you", 16.8, { font: "bold", spacing: -0.35 });
+    p.text(LEFT, y + 55, "This invoice is paid in full. There’s nothing more to pay.", 11.7, { color: MUTED });
+    y += 55;
   }
 
   // Centre details (the provider details a FamilyBoost claim needs)
-  let f = Math.max(y + (tight ? 6 : 12), PAGE_H - S.footer - (tight ? 8 : 22));
-  if (f + S.footer > PAGE_H) {
+  let f = Math.max(y + S.footGap, PAGE_H - S.footer);
+  if (f + S.footer > PAGE_H + 0.5) {
     continued();
     f = 90;
   }
-  const fs = tight ? 0.86 : 1;
   p.line(LEFT, f, RIGHT);
-  p.text(LEFT, f + 27.5 * fs, pay.centreName, 12, { font: "bold" });
-  if (pay.address) p.text(LEFT, f + 47.5 * fs, fit(pay.address, 10.3, 300), 10.3);
-  const numbers = [pay.licenceNumber ? `ECE licence ${pay.licenceNumber}` : null, pay.gstNumber ? `GST no. ${pay.gstNumber}` : null].filter(Boolean).join("     ");
-  if (numbers) p.text(LEFT, f + (pay.address ? 68.5 : 47.5) * fs, numbers, 10, { color: NAVY });
-  p.text(RIGHT, f + 27.5 * fs, "Questions about your invoice?", 10.3, { font: "bold", align: "right" });
-  if (pay.email) p.text(RIGHT, f + 47.5 * fs, pay.email, 10.3, { color: TEAL, align: "right" });
-  p.text(RIGHT, f + (pay.email ? 68.5 : 47.5) * fs, pay.phone, 10.3, { color: TEAL, align: "right" });
-  const small = wrapText(`Fees are shown after 20 Hours ECE and any discounts. WINZ is the Work and Income childcare subsidy.${pay.gstNumber ? " Amounts include GST." : ""}`, 8.2, RIGHT - LEFT - 80);
-  small.forEach((l, i) => p.text(LEFT, f + S.footer - 8 - (small.length - 1 - i) * 10.5, l, 8.2, { color: MUTED }));
-  p.image("ImApp", RIGHT - 62, f + S.footer - 20, 62, (62 * EARLYDESK.height) / EARLYDESK.width);
+  const [r1, r2, r3, r4] = S.foot;
+  p.text(LEFT, f + r1, pay.centreName, 13.4, { font: "bold" });
+  if (pay.email) p.text(RIGHT, f + r1, pay.email, 12.6, { font: "bold", color: LILAC_INK, align: "right" });
+  if (pay.address) p.text(LEFT, f + r2, fit(pay.address, 11.7, 300), 11.7, { color: MUTED });
+  p.text(RIGHT, f + (pay.email ? r2 : r1), pay.phone, 11.7, { color: MUTED, align: "right" });
+  const numbers = [pay.licenceNumber ? `ECE licence ${pay.licenceNumber}` : null, pay.gstNumber ? `GST no. ${pay.gstNumber}` : null].filter(Boolean).join("  ·  ");
+  if (numbers) p.text(LEFT, f + (pay.address ? r3 : r2), numbers, 11.4, { color: MUTED });
+  // A small Earlydesk mark, opposite the licence and GST numbers.
+  const markW = 54;
+  p.image("ImApp", RIGHT - markW, f + r3 - 9.5, markW, (markW * EARLYDESK.height) / EARLYDESK.width);
+  p.text(LEFT, f + r4, fit(`Fees are shown after 20 Hours ECE and any discounts. WINZ is the Work and Income childcare subsidy.${pay.gstNumber ? " Amounts include GST." : ""}`, 8.6, RIGHT - LEFT, "regular"), 8.6, { color: LILAC_INK });
 
   pages.forEach((pg, i) => {
-    if (pages.length > 1) pg.text(PAGE_W / 2 + 20, PAGE_H - 14, `Page ${i + 1} of ${pages.length}`, 8, { color: MUTED, align: "right" });
+    if (pages.length > 1) pg.text(PAGE_W / 2 + 22, PAGE_H - 14, `Page ${i + 1} of ${pages.length}`, 8.6, { color: MUTED, align: "right" });
   });
   return pages.map((pg) => pg.ops.join("\n"));
+}
+
+/** A spacing in between two others: t = 0 gives `a`, t = 1 gives `b`. */
+function mixLayout<T extends Record<string, number | number[]>>(a: T, b: T, t: number): T {
+  const out: Record<string, number | number[]> = {};
+  for (const k of Object.keys(a)) {
+    const x = a[k];
+    const y = b[k];
+    out[k] = Array.isArray(x) ? x.map((v, i) => v + ((y as number[])[i] - v) * t) : x + ((y as number) - x) * t;
+  }
+  return out as T;
+}
+
+/** Table columns: where each starts (left-aligned) or ends (right-aligned). */
+function cols() {
+  return { child: 51.3, room: 193.4, fee: 375, winz: 456.5, net: 544.8 };
+}
+
+/** "12 Dec 2026" */
+function shortDate(iso: string | null | undefined): string {
+  const l = longDate(iso);
+  return l ? l.replace(/ ([A-Z][a-z]+) /, (_, m: string) => ` ${m.slice(0, 3)} `) : "";
 }
 
 const decoded = new Map<string, string>();
@@ -442,21 +460,32 @@ export function buildInvoicePdf(inv: InvoicePdfInput, pay: PaymentInfo): Uint8Ar
   const contents = drawInvoice(inv, pay);
   const objects: string[] = [];
   const add = (body: string) => objects.push(body);
-  // 1 catalog, 2 pages, 3-6 fonts, 7 info, then per page: page + content, then the three pictures last.
+  // 1 catalog, 2 pages, 3-4 fonts, 5-6 font descriptors, 7 info, then per
+  // page: page + content, then the two font files and three pictures last
+  // (so the readable text comes first in the file).
   add("<< /Type /Catalog /Pages 2 0 R >>");
   const first = 8;
   const pageIds = contents.map((_, i) => first + i * 2);
-  const imageIds = [0, 1, 2].map((i) => first + contents.length * 2 + i);
+  const fileIds = [0, 1].map((i) => first + contents.length * 2 + i);
+  const imageIds = [0, 1, 2].map((i) => first + contents.length * 2 + 2 + i);
   add(`<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${contents.length} >>`);
   const enc = `<< /Type /Encoding /BaseEncoding /WinAnsiEncoding /Differences [${DIFFERENCES}] >>`;
-  for (const base of ["Helvetica", "Helvetica-Bold", "Times-Roman", "Courier-Bold"]) add(`<< /Type /Font /Subtype /Type1 /BaseFont /${base} /Encoding ${enc} >>`);
+  const fonts: Array<[PdfFontData, string]> = [[DM_SANS_REGULAR, "EDSUBA"], [DM_SANS_BOLD, "EDSUBB"]];
+  fonts.forEach(([font, tag], i) => add(`<< /Type /Font /Subtype /TrueType /BaseFont /${tag}+${font.name} /FirstChar 32 /LastChar 255 /Widths [${font.widths.join(" ")}] /FontDescriptor ${5 + i} 0 R /Encoding ${enc} >>`));
+  fonts.forEach(([font, tag], i) =>
+    add(`<< /Type /FontDescriptor /FontName /${tag}+${font.name} /Flags 32 /FontBBox [${font.bbox.join(" ")}] /ItalicAngle 0 /Ascent ${font.ascent} /Descent ${font.descent} /CapHeight ${font.capHeight} /StemV ${i ? 140 : 80} /FontFile2 ${fileIds[i]} 0 R >>`)
+  );
   add(`<< /Title ${pdfString(encodeText(`Invoice ${inv.invoice_number}`))} /Author ${pdfString(encodeText(pay.centreName))} /Producer (Earlydesk) >>`);
   contents.forEach((c, i) => {
     add(
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R >> /XObject << /ImLogo ${imageIds[0]} 0 R /ImArt ${imageIds[1]} 0 R /ImApp ${imageIds[2]} 0 R >> >> /Contents ${pageIds[i] + 1} 0 R >>`
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /XObject << /ImLogo ${imageIds[0]} 0 R /ImArt ${imageIds[1]} 0 R /ImApp ${imageIds[2]} 0 R >> >> /Contents ${pageIds[i] + 1} 0 R >>`
     );
     add(`<< /Length ${c.length} >>\nstream\n${c}\nendstream`);
   });
+  for (const [font] of fonts) {
+    const data = fromBase64(font.deflatedBase64);
+    add(`<< /Length ${data.length} /Length1 ${font.length1} /Filter /FlateDecode >>\nstream\n${data}\nendstream`);
+  }
   for (const img of [LOGO, ART, EARLYDESK]) {
     const data = fromBase64(img.jpegBase64);
     add(`<< /Type /XObject /Subtype /Image /Width ${img.width} /Height ${img.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${data.length} >>\nstream\n${data}\nendstream`);

@@ -3,6 +3,7 @@ import type { BillPayer, FamilyStatement, Invoice } from "@/lib/types";
 import type { StatementSummary } from "@/lib/finance-ledger";
 import { invoiceBalance, fmtDate, fmtRange } from "@/lib/finance-format";
 import { formatCurrency, formatShortDate } from "@/lib/utils";
+import { amountPanel, bankDetails, closing, dataTable, greeting, keyValueRows, renderEmailDocument, row, small } from "@/lib/email/brand";
 
 // Plain, email-client-safe inline styles — no external stylesheet, since
 // most email clients strip <style> blocks or ignore them unpredictably.
@@ -165,108 +166,72 @@ export function renderInvoiceEmail(invoice: Invoice, opts: { isFirstInvoice: boo
   `;
 }
 
+/** "02-0466-0345377-000" for any spacing of a NZ bank account. */
+function bankAccountShown(s: string): string {
+  const n = s.replace(/\D/g, "");
+  return n.length >= 15 && n.length <= 16 ? [n.slice(0, 2), n.slice(2, 6), n.slice(6, 13), n.slice(13)].join("-") : s;
+}
+
 /** The email body sent for a statement — every invoice this family has
  * outstanding (sent but not yet marked paid), added up into one running
- * total. Doesn't include anything still in draft, paid, or voided. */
+ * total. Doesn't include anything still in draft, paid, or voided.
+ * In the Earlydesk design (shared pieces in ./brand). */
 export function renderStatementEmail(statement: FamilyStatement): string {
-  const rows = statement.outstandingInvoices
-    .map(
-      (inv) => `
-      <tr>
-        <td style="${TD}">${escapeHtml(inv.invoice_number)}</td>
-        <td style="${TD}">${formatShortDate(inv.week_start_date)}</td>
-        <td style="${TD} text-align: right;">${formatCurrency(invoiceBalance(inv) ?? inv.total_due)}</td>
-      </tr>`
-    )
-    .join("");
-
-  return `
-    <div style="${WRAP}">
-      <p style="${HEADING}">Beach Kids</p>
-      <p style="${MUTED}">Statement of account</p>
-
-      <p>Hi ${escapeHtml(statement.bill_payer_name)},</p>
-      <p>Here's a summary of what's currently outstanding on your account.</p>
-
-      <table style="${TABLE}">
-        <thead>
-          <tr>
-            <th style="${TH}">Invoice</th>
-            <th style="${TH}">Week</th>
-            <th style="${TH} text-align: right;">Amount</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${rows}
-          <tr>
-            <td style="${TD} ${TOTAL_ROW}" colspan="2">Total currently owing</td>
-            <td style="${TD} ${TOTAL_ROW} text-align: right;">${formatCurrency(statement.totalOwing)}</td>
-          </tr>
-        </tbody>
-      </table>
-
-      <p>If you've already paid any of the above, it may not have been reconciled yet — let us know and we'll check.</p>
-
-      <p>Thanks,<br/>Beach Kids</p>
-    </div>
-  `;
+  const reference = statement.outstandingInvoices[0] ? paymentReferenceSuggestion(statement.outstandingInvoices[0]) : "";
+  const owing = statement.totalOwing;
+  const body = [
+    greeting(firstName(statement.bill_payer_name), "Here’s a summary of what’s currently outstanding on your account."),
+    amountPanel({ label: owing > 0 ? "Total owing" : "Balance", figure: formatCurrency(owing), hint: owing > 0 ? "Across the invoices below" : "Nothing to pay. Thank you" }),
+    statement.outstandingInvoices.length
+      ? row(
+          dataTable(
+            ["Invoice", "Week", "Amount"],
+            statement.outstandingInvoices.map((inv) => [inv.invoice_number, formatShortDate(inv.week_start_date), formatCurrency(invoiceBalance(inv) ?? inv.total_due)]),
+            { alignRight: [2], total: ["Total currently owing", "", formatCurrency(owing)] }
+          ),
+          "padding:20px 0 0;"
+        )
+      : "",
+    owing > 0 ? bankDetails({ payee: BANK_ACCOUNT_NAME, account: bankAccountShown(BANK_ACCOUNT_NUMBER), reference: reference || "Your child’s first name" }) : "",
+    closing({ linesHtml: ["If you’ve already paid any of these, it may not have been matched yet. Let us know and we’ll check."], phone: ADMIN_PHONE, signoff: "The Beach Kids Waihi team" }),
+  ].join("\n");
+  return renderEmailDocument({ subject: "Statement of account — Beach Kids Waihi", preheader: owing > 0 ? `${formatCurrency(owing)} currently owing.` : "Nothing currently owing.", title: "Statement", meta: ["Statement of account"], body });
 }
 
 /** A statement for a chosen period: opening balance, the charges and
- * payments dated in the period, and the closing balance. */
+ * payments dated in the period, and the closing balance. In the Earlydesk
+ * design (shared pieces in ./brand). */
 export function renderPeriodStatementEmail(account: Pick<BillPayer, "full_name"> & { payment_reference?: string | null }, statement: StatementSummary): string {
-  const rows = statement.entries
-    .map(
-      (e) => `
-      <tr>
-        <td style="${TD}">${fmtDate(e.date)}</td>
-        <td style="${TD}">${escapeHtml(e.description)}</td>
-        <td style="${TD} text-align: right;">${e.kind === "charge" ? formatCurrency(e.amount) : ""}</td>
-        <td style="${TD} text-align: right;">${e.kind === "payment" ? formatCurrency(e.amount) : ""}</td>
-      </tr>`
-    )
-    .join("");
-
-  return `
-    <div style="${WRAP}">
-      <p style="${HEADING}">Beach Kids Waihi</p>
-      <p style="${MUTED}">Statement of account · ${fmtRange(statement.from, statement.to)}</p>
-
-      <p>Kia ora ${escapeHtml(firstName(account.full_name))},</p>
-      <p>Here's your statement for ${fmtRange(statement.from, statement.to)}.</p>
-
-      <table style="${TABLE}">
-        <tbody>
-          <tr><td style="${TD}">Opening balance at ${fmtDate(statement.from)}</td><td style="${TD} text-align: right;">${formatCurrency(statement.openingBalance)}</td></tr>
-          <tr><td style="${TD}">Charges</td><td style="${TD} text-align: right;">${formatCurrency(statement.totalCharges)}</td></tr>
-          <tr><td style="${TD}">Payments</td><td style="${TD} text-align: right;">−${formatCurrency(statement.totalPayments)}</td></tr>
-          <tr><td style="${TD} ${TOTAL_ROW}">Closing balance at ${fmtDate(statement.to)}</td><td style="${TD} ${TOTAL_ROW} text-align: right;">${formatCurrency(statement.closingBalance)}</td></tr>
-        </tbody>
-      </table>
-
-      ${
-        statement.entries.length
-          ? `<table style="${TABLE}">
-        <thead>
-          <tr>
-            <th style="${TH}">Date</th>
-            <th style="${TH}">Details</th>
-            <th style="${TH} text-align: right;">Charge</th>
-            <th style="${TH} text-align: right;">Payment</th>
-          </tr>
-        </thead>
-        <tbody>${rows}</tbody>
-      </table>`
-          : `<p style="${SECTION}">No charges or payments in this period.</p>`
-      }
-
-      <p style="${SECTION}">
-        Pay to ${escapeHtml(BANK_ACCOUNT_NAME)}, ${escapeHtml(BANK_ACCOUNT_NUMBER)}, ${account.payment_reference ? `using reference ${escapeHtml(account.payment_reference)}` : "using your child's first name as the reference"}.
-        If you've paid recently it may not show yet — let us know and we'll check.
-      </p>
-      <p style="${SECTION}">Questions? Call/text Administration ${escapeHtml(ADMIN_PHONE)}, or reply to this email.</p>
-
-      <p>Ngā mihi nui,<br/>${escapeHtml(BANK_ACCOUNT_NAME)}</p>
-    </div>
-  `;
+  const range = fmtRange(statement.from, statement.to);
+  const closingBal = statement.closingBalance;
+  const body = [
+    greeting(firstName(account.full_name), `Here’s your statement for <strong>${escapeHtml(range)}</strong>.`),
+    amountPanel({ label: closingBal > 0 ? "Balance owing" : closingBal < 0 ? "In credit" : "Balance", figure: formatCurrency(Math.abs(closingBal)), hint: `At ${fmtDate(statement.to)}` }),
+    row(
+      keyValueRows([
+        { key: `Opening balance at ${fmtDate(statement.from)}`, value: formatCurrency(statement.openingBalance), strong: false },
+        { key: "Charges", value: formatCurrency(statement.totalCharges), strong: false },
+        { key: "Payments", value: `−${formatCurrency(statement.totalPayments)}`, strong: false },
+        { key: `Closing balance at ${fmtDate(statement.to)}`, value: formatCurrency(closingBal) },
+      ]),
+      "padding:16px 0 0;"
+    ),
+    statement.entries.length
+      ? row(
+          dataTable(
+            ["Date", "Details", "Charge", "Payment"],
+            statement.entries.map((e) => [fmtDate(e.date), e.description, e.kind === "charge" ? formatCurrency(e.amount) : "", e.kind === "payment" ? formatCurrency(e.amount) : ""]),
+            { alignRight: [2, 3] }
+          ),
+          "padding:22px 0 0;"
+        )
+      : row(small("No charges or payments in this period."), "padding:16px 0 0;"),
+    closingBal > 0
+      ? bankDetails({ payee: BANK_ACCOUNT_NAME, account: bankAccountShown(BANK_ACCOUNT_NUMBER), reference: account.payment_reference || "Your child’s first name" })
+      : account.payment_reference
+      ? row(small(`Your family reference is <strong>${escapeHtml(account.payment_reference)}</strong>.`), "padding:16px 0 0;")
+      : "",
+    closing({ linesHtml: ["If you’ve paid recently it may not show yet. Let us know and we’ll check."], phone: ADMIN_PHONE, signoff: "The Beach Kids Waihi team" }),
+  ].join("\n");
+  return renderEmailDocument({ subject: `Statement ${range} — Beach Kids Waihi`, preheader: `Your statement for ${range}.`, title: "Statement", meta: [range], body });
 }

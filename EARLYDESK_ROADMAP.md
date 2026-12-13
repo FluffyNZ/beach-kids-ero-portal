@@ -487,3 +487,19 @@ Card payments: the real database functions tested on a local Postgres 16 with th
 Unit tests: invoice design 48, invoicing 67, and the other 29 suites still pass. Browser tests: payment page and settings 39, invoicing 57; the full regression (37 suites) passed apart from the one known Xero check (7 of 8). Proof PDFs open cleanly on one page (one child, siblings, part paid, paid, nothing to pay, an older invoice without a breakdown). Not checked: real email apps (Gmail, Outlook, Apple Mail) with a real send; the live site; Vercel's build.
 
 Sources: Inland Revenue, FamilyBoost guidance for ECE providers (https://www.ird.govt.nz/familyboost/guidance-for-ece-and-kohanga-reo-providers); Stripe NZ pricing (https://stripe.com/nz/payments/pricing).
+
+## Earlydesk visual redesign of family communications (13 Dec 2026)
+
+Ethan's brief: restyle the invoice emails, PDF and payment page to his new Earlydesk design (`Earlydesk-Invoice-Design.pdf` and `Earlydesk-Font-Preview.html`), which supersedes the Beach Kids kit design. Visual only: no change to calculations, Stripe, card fees, GST, Xero, migrations, WINZ, ECE hours, allocations or balances. Nothing deployed or sent until he approves. (The brief mentioned a ZIP with a CLAUDE.md; none was attached with this request, so the PDF and HTML were used.)
+
+Design tokens: DM Sans 400/700; charcoal `#292735`; lilac `#A393CB` (focus rings, button borders); light lilac `#EEE9F5` (panels); lilac text `#62527E` (labels and links on white, readable at small sizes); background `#FAF9F6`; secondary text `#625F6D`; dividers `#E8E5EB`; table header `#F6F4F9`; "No fee" green `#E9F3EC` / `#365A45`.
+
+What was built (test copy only, nothing deployed):
+- **Shared email components** (`src/lib/email/brand.ts`): document shell with logo header and "Sent with Earlydesk" footer, greeting, lilac amount panel with the coastline, bank details with the green "No fee" pill and "Copy bank details" link, rounded charcoal button, key/value rows, data table, notice, friendly close. New emails (overdue reminders, FamilyBoost quarterly statements, credit notes) should be built from these.
+- **Restyled with them:** the weekly invoice email (all seven versions: due, part paid, overdue, automatic payment, payment pending, in credit, paid), the card "Payment received" email, and both statement emails. Wording follows the design: "Your invoice for … is attached", "Family reference", "Copy bank details", "Need a hand? Just reply or text us". Card fee disclosure under the card button: "A $2.34 card fee applies. You’ll see it and the total before you pay." (the design's line plus the amount).
+- **PDF** (`src/lib/invoices/pdf.ts`): the design's page 2, measured in points. DM Sans is embedded (subset with macrons, about 22 KB, `pdf-fonts.ts`); the lilac coastline is in `pdf-assets.ts`. Spacing tightens smoothly only as much as an invoice needs to stay on one page. Kept: the fee breakdown under each child, estimates, notes, void, part-paid and paid states, continuation pages, and the FamilyBoost provider details (licence, GST).
+- **Payment page** (`/pay/…`): same look, lilac Copy buttons ("Account number copied without hyphens."), the card section with fee and total before paying, charcoal rounded button.
+- **Fonts**: `public/email/dm-sans-400.woff` and `dm-sans-700.woff` (SIL Open Font License, `public/email/DM-Sans-OFL.txt`), loaded by emails and the payment page. `src/middleware.ts` now serves `.woff`/`.woff2` without a login, like images.
+- **Email clients:** Apple Mail and iOS load DM Sans. Gmail ignores web fonts and shows the system sans-serif with the same layout. Outlook for Windows is told to use Arial and never sees the web font. Not yet checked in real Gmail, Outlook or Apple Mail with a real send.
+
+Old pictures (`waihi.png`) stay in `public/email` so emails already sent still show them.
