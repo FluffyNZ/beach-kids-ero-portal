@@ -112,6 +112,11 @@ export function cannotSend(inv: WorkflowFields, now: Date = new Date()): string 
   return null;
 }
 
+/** Issuing without an email needs the same as sending, except an email address. */
+export function cannotIssue(inv: WorkflowFields, now: Date = new Date()): string | null {
+  return cannotSend({ ...inv, bill_payer_emails_off: true }, now);
+}
+
 /** Scheduling (or rescheduling) needs the same as sending. */
 export const cannotSchedule = cannotSend;
 

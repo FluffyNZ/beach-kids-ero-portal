@@ -13,6 +13,7 @@ import {
   returnInvoicesToDraft,
   scheduleInvoices,
   sendInvoicesNow,
+  issueInvoicesWithoutEmail,
   type BulkInvoiceResult,
 } from "@/lib/actions/invoice-workflow";
 import {
@@ -20,6 +21,7 @@ import {
   cannotApprove,
   cannotReturnToDraft,
   cannotSchedule,
+  cannotIssue,
   cannotSend,
   cannotUnschedule,
   deliveryState,
@@ -129,11 +131,12 @@ export function ScheduleFields({ date, time, onChange, idPrefix }: { date: strin
   );
 }
 
-type Action = "approve" | "approveSchedule" | "send" | "schedule" | "unschedule" | "draft";
+type Action = "approve" | "approveSchedule" | "send" | "issue" | "schedule" | "unschedule" | "draft";
 const ACTION_LABEL: Record<Action, string> = {
   approve: "Approve",
   approveSchedule: "Approve & schedule…",
   send: "Send now…",
+  issue: "Issue without emailing…",
   schedule: "Schedule…",
   unschedule: "Cancel schedule",
   draft: "Return to draft",
@@ -145,6 +148,7 @@ export function eligible(invoices: Invoice[], now: Date): Record<Action, Invoice
     approve: invoices.filter((i) => !cannotApprove(i, now)),
     approveSchedule: invoices.filter((i) => !cannotApprove(i, now) || !cannotSchedule(i, now)),
     send: invoices.filter((i) => !cannotSend(i, now)),
+    issue: invoices.filter((i) => !cannotIssue(i, now)),
     schedule: invoices.filter((i) => !cannotSchedule(i, now)),
     unschedule: invoices.filter((i) => !cannotUnschedule(i, now)),
     draft: invoices.filter((i) => !cannotReturnToDraft(i, now)),
@@ -185,6 +189,8 @@ export function BulkInvoiceBar({
           ? await approveAndScheduleInvoices(ids, when.date, when.time)
           : action === "send"
           ? await sendInvoicesNow(ids)
+          : action === "issue"
+          ? await issueInvoicesWithoutEmail(ids)
           : action === "schedule"
           ? await scheduleInvoices(ids, when.date, when.time)
           : action === "unschedule"
@@ -202,7 +208,7 @@ export function BulkInvoiceBar({
     }
   }
 
-  const buttons: Action[] = ["approve", "approveSchedule", "send", "schedule", "unschedule", "draft"];
+  const buttons: Action[] = ["approve", "approveSchedule", "send", "issue", "schedule", "unschedule", "draft"];
   const shown = buttons.filter((a) => can[a].length > 0);
   const sendList = can.send;
 
@@ -245,6 +251,30 @@ export function BulkInvoiceBar({
             </button>
             <button type="button" className="btn-primary" data-confirm-schedule onClick={() => go(mode)} disabled={saving}>
               {saving ? "Saving…" : mode === "approveSchedule" ? `Approve & schedule ${can.approveSchedule.length}` : `Schedule ${can.schedule.length}`}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {mode === "issue" && (
+        <div className="flex flex-col gap-3 rounded-xl border border-charcoal/10 bg-white p-3" data-confirm-issue-panel>
+          <p className="text-sm font-medium text-charcoal">
+            Issue {can.issue.length} {can.issue.length === 1 ? "invoice" : "invoices"} ({formatCurrency(can.issue.reduce((s, i) => s + i.total_due, 0))}) without emailing {can.issue.length === 1 ? "it" : "them"}?
+          </p>
+          <ul className="max-h-40 overflow-y-auto text-sm text-charcoal/80">
+            {can.issue.map((i) => (
+              <li key={i.id}>
+                {i.invoice_number} · {i.bill_payer_name} · {formatCurrency(i.total_due)}
+              </li>
+            ))}
+          </ul>
+          <p className="text-xs text-charcoal/70">They count as owed from now and appear on the family&apos;s account and statements. Nothing is emailed. Any credit the family holds is put towards them.</p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <button type="button" className="btn-secondary" onClick={() => setMode(null)} disabled={saving}>
+              Cancel
+            </button>
+            <button type="button" className="btn-primary" data-confirm-issue onClick={() => go("issue")} disabled={saving}>
+              {saving ? "Issuing…" : `Issue ${can.issue.length} without emailing`}
             </button>
           </div>
         </div>

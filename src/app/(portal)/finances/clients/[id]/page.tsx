@@ -49,6 +49,20 @@ export default async function FamilyAccountPage({ params }: { params: { id: stri
         ← All family accounts
       </Link>
 
+      {d.flags.length > 0 && (
+        <section className="rounded-2xl border border-status-action/40 bg-status-actionBg px-5 py-4" aria-label="Needs checking" data-family-flags>
+          <h2 className="text-sm font-semibold text-charcoal">Needs checking</h2>
+          <ul className="mt-2 flex flex-col gap-2">
+            {d.flags.map((f) => (
+              <li key={f.kind} className="text-sm text-charcoal" data-family-flag={f.kind}>
+                <span className="font-medium">{f.title}.</span> {f.detail}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-xs text-charcoal/70">Only approved payments count, so nothing is assumed paid. Nothing has been changed or sent.</p>
+        </section>
+      )}
+
       <FigureStrip
         figures={[
           {

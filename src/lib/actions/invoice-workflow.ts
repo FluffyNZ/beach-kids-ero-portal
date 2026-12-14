@@ -251,6 +251,27 @@ export async function sendInvoicesNow(ids: string[]): Promise<BulkInvoiceResult>
   return finish("sent", r);
 }
 
+/**
+ * Issue approved invoices without emailing them: from now they're owed
+ * (on the family's account, statements and balance), with the account
+ * summary saved, but nothing is sent to the family. For families who
+ * don't want weekly invoice emails, e.g. those paying by automatic payment.
+ */
+export async function issueInvoicesWithoutEmail(ids: string[]): Promise<BulkInvoiceResult> {
+  const p = await prepare(ids);
+  if ("error" in p) return fail(p.error);
+  const r = { done: [] as InvoiceOutcome[], skipped: [] as InvoiceOutcome[], failed: [] as InvoiceOutcome[], queued: [] as InvoiceOutcome[] };
+  for (const inv of p.invoices) {
+    const d = await deliverInvoice(p.supabase, inv.id, { retryFailed: true, noEmail: true });
+    if (d.outcome === "skipped") r.skipped.push({ id: d.id, number: d.number, reason: d.reason });
+    else if (d.outcome === "sent") r.done.push({ id: d.id, number: d.number });
+    else r.failed.push({ id: d.id, number: d.number, reason: d.reason });
+  }
+  revalidatePath("/finances/statements");
+  revalidatePath("/finances/clients");
+  return finish("issued without an email", r);
+}
+
 /** The addresses a test can go to (yours first). */
 export async function listInvoiceTestAddresses(): Promise<string[]> {
   const refused = await managementOnly();

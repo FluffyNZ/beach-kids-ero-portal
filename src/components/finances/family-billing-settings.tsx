@@ -76,6 +76,19 @@ export function FamilyBillingSettings({
             {!reference.saved && reference.current && <span className="block text-xs text-charcoal/70">Saved automatically with the next invoice or statement.</span>}
             {reference.previous.length > 0 && <span className="block text-xs text-charcoal/70">Also recognised in Match payments: {reference.previous.join(", ")}</span>}
           </dd>
+          {prefs.paymentMethod === "automatic_payment" && (
+            <>
+              <dt className="text-charcoal/70">Weekly charges</dt>
+              <dd className="text-charcoal" data-auto-post={prefs.autoPost ? "on" : "off"}>
+                {prefs.autoPost ? "Posted automatically when unchanged" : "Approved by you each week"}
+                {prefs.autoPost && (
+                  <span className="block text-xs text-charcoal/70">
+                    Each Tuesday, when this week&apos;s fees match their last invoice. A fee change waits for you.{prefs.autoPostAuthorisedAt ? ` Set ${new Date(prefs.autoPostAuthorisedAt).toLocaleDateString("en-NZ", { day: "numeric", month: "short", year: "numeric", timeZone: "Pacific/Auckland" })}.` : ""}
+                  </span>
+                )}
+              </dd>
+            </>
+          )}
           <dt className="text-charcoal/70">Invoice emails</dt>
           <dd className="text-charcoal" data-invoice-emails={prefs.invoiceEmails}>
             {INVOICE_EMAILS_LABEL[prefs.invoiceEmails]}
@@ -124,6 +137,7 @@ function SettingsForm({ billPayerId, prefs, onDone }: { billPayerId: string; pre
   const [statements, setStatements] = useState<string>(prefs.statementFrequency);
   const [boost, setBoost] = useState(prefs.familyBoostStatements);
   const [reminders, setReminders] = useState(prefs.overdueReminders);
+  const [autoPost, setAutoPost] = useState(prefs.autoPost);
 
   return (
     <form
@@ -133,7 +147,7 @@ function SettingsForm({ billPayerId, prefs, onDone }: { billPayerId: string; pre
         e.preventDefault();
         setError(null);
         start(async () => {
-          const r = await saveFamilyBillingSettings(billPayerId, { paymentMethod: method, expectedAmount: amount, paymentFrequency: freq, expectedDay: day, invoiceEmails: emails, statementFrequency: statements, familyBoostStatements: boost, overdueReminders: reminders });
+          const r = await saveFamilyBillingSettings(billPayerId, { paymentMethod: method, expectedAmount: amount, paymentFrequency: freq, expectedDay: day, invoiceEmails: emails, statementFrequency: statements, familyBoostStatements: boost, overdueReminders: reminders, autoPost: method === "automatic_payment" && autoPost });
           if (!r.ok) setError(r.error);
           else {
             onDone();
@@ -203,6 +217,17 @@ function SettingsForm({ billPayerId, prefs, onDone }: { billPayerId: string; pre
           </select>
         </div>
       </div>
+      {method === "automatic_payment" && (
+        <label className="flex items-start gap-2 text-charcoal" data-auto-post-field>
+          <input type="checkbox" className="mt-0.5 h-4 w-4 rounded border-charcoal/30 accent-lilac-600" checked={autoPost} onChange={(e) => setAutoPost(e.target.checked)} />
+          <span>
+            Post their weekly charge automatically
+            <span className="block text-xs text-charcoal/70">
+              Each Tuesday, after the week is drafted, their invoice is approved and issued if it isn&apos;t flagged and the fees are exactly the same as their last invoice (emailed only if invoice emails are on). If the fees change, it waits for you. A payment is never assumed: it&apos;s owed until their payment is matched and approved.
+            </span>
+          </span>
+        </label>
+      )}
       <label className="flex items-start gap-2 text-charcoal">
         <input type="checkbox" className="mt-0.5 h-4 w-4 rounded border-charcoal/30 accent-lilac-600" checked={boost} onChange={(e) => setBoost(e.target.checked)} />
         <span>Quarterly FamilyBoost statements</span>

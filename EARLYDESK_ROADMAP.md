@@ -629,3 +629,29 @@ Ethan saw invoice emails showing only that week's fees.
 - **Nothing owing before:** no table, and the amount owing is just this week's fees.
 - **Rules unchanged:** only unpaid amounts on sent invoices, net of confirmed payments and credit. Nothing is charged twice, and the invoice's own total is unchanged.
 - **Test copy example:** $180.00 previous + $90.00 this week = $270.00.
+
+## Stage 3: issuing without email, automatic weekly posting, payment flags (14 Dec 2026)
+
+Built on the test copy, not live. Needs migration 0106 for automatic posting; everything else works without it.
+
+- **Issue without emailing** (Invoices: bulk bar and invoice detail):
+  - Only for approved invoices. It asks first, then issues the invoice: owed from now, on the family's account and statements, no email.
+  - Same path as Send now otherwise: the account summary is saved, credit the family holds is applied (0105), and a second press does nothing.
+  - The invoice's history says it was issued without an email.
+- **Automatic weekly posting** (migration 0106, `supabase/migrations/0106_automatic_payment_posting.sql`):
+  - Off for every family. Turned on per family in Billing & payment settings ("Post their weekly charge automatically"), and only for automatic-payment families. Who turned it on, and when, is kept.
+  - After the Tuesday job drafts the week, a ticked family's draft for that week is approved and issued only if it isn't flagged, there's something to charge, and the total is exactly the same as their last issued invoice. Emailed only if their invoice emails are on and they have an address.
+  - Anything else waits as a draft for you, with the reason (fees changed, a held fee, no earlier invoice). Older drafts are never posted. The job's result lists what was posted and what is waiting.
+  - Issued invoices are marked "Approved and posted automatically". No payment is ever assumed: it's owed until a payment is matched and approved.
+- **Needs checking** (family list, family page): worked out each time from approved payments only. Nothing is changed or sent because of them.
+  - Automatic payment not received: due (2 days' grace), nothing approved since.
+  - Less than expected since it was due.
+  - Fees and automatic payment don't match (weekly equivalent of fortnightly or monthly).
+  - Credit building up: more than a week's fees ahead.
+  - Not flagged before the family's first issued invoice, or for a payment due before the payment details were set (0106 keeps that date; before it, the last time settings were saved).
+- **AP indicators:** an AP badge on Family accounts and on Fees; Family accounts filters "Automatic payment" and "Needs checking".
+- **Fix:** a family's "Weekly fees" figure no longer shows a starting balance as their weekly fees.
+- **Checked (test copy, fictional families, test email stub):**
+  - Postgres: test_0106 10/10 (runs twice, every family off, invoices and settings untouched, foreign key and not-null). test_0103 still 33/33.
+  - Unit: stage3 55/55: the rule, issuing, posting (posted with and without email, credit applied, fee changed, held, first invoice, not ticked, bank transfer, older draft, earlier invoices untouched, nothing twice, before 0106), settings, and flags.
+  - Browser: stage3 22/22: settings, bulk and single issue, AP badge and filters, flags, Fees badge, phone.

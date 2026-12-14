@@ -9,7 +9,7 @@ import { getInvoiceById } from "@/lib/data/invoices";
 import { getResendClient } from "@/lib/email/resend-client";
 import { buildInvoiceDocuments } from "@/lib/invoices/document";
 import { toBase64 } from "@/lib/invoices/pdf";
-import { CLAIM_STALE_MINUTES, cannotSend } from "@/lib/invoices/workflow";
+import { CLAIM_STALE_MINUTES, cannotIssue, cannotSend } from "@/lib/invoices/workflow";
 import type { Invoice } from "@/lib/types";
 
 // Either the signed-in user's client or the scheduler's service client.
@@ -58,13 +58,13 @@ const clip = (s: string) => (s.length > 900 ? `${s.slice(0, 900)}…` : s);
 export async function deliverInvoice(
   client: Client,
   invoiceId: string,
-  opts: { due?: boolean; retryFailed?: boolean; now?: Date } = {}
+  opts: { due?: boolean; retryFailed?: boolean; now?: Date; /** Issue it (owed from now) without emailing it. */ noEmail?: boolean } = {}
 ): Promise<DeliveryResult> {
   const now = opts.now ?? new Date();
   const invoice = await getInvoiceById(invoiceId, client);
   if (!invoice) return { outcome: "skipped", id: invoiceId, number: "Invoice", reason: "Not found." };
   const number = invoice.invoice_number;
-  const blocked = cannotSend(invoice, now);
+  const blocked = opts.noEmail ? cannotIssue(invoice, now) : cannotSend(invoice, now);
   if (blocked) return { outcome: "skipped", id: invoiceId, number, reason: blocked };
   if (opts.due && (!invoice.scheduled_for || new Date(invoice.scheduled_for) > now)) {
     return { outcome: "skipped", id: invoiceId, number, reason: "Not due yet." };
@@ -109,7 +109,7 @@ export async function deliverInvoice(
 
   // The family's invoice emails are switched off (Billing & payment
   // settings): the invoice is issued — it's owed from now — but not emailed.
-  if (fresh.bill_payer_emails_off) {
+  if (fresh.bill_payer_emails_off || opts.noEmail) {
     const { error: issueError } = await client
       .from("invoices")
       .update({ status: "sent", sent_at: new Date().toISOString(), sent_to_email: null, send_claimed_at: null, last_send_error: null, delivery_id: null, ...summary })
@@ -119,7 +119,7 @@ export async function deliverInvoice(
       await client.from("invoices").update({ send_claimed_at: null }).eq("id", invoiceId);
       return { outcome: "skipped", id: invoiceId, number, reason: `Couldn't issue it: ${issueError.message}` };
     }
-    return { outcome: "sent", id: invoiceId, number, to: "", emailed: false, warning: "Invoice emails are off for this family, so it was issued without an email." };
+    return { outcome: "sent", id: invoiceId, number, to: "", emailed: false, warning: opts.noEmail ? "Issued without an email." : "Invoice emails are off for this family, so it was issued without an email." };
   }
 
   let accepted: string | null = null;

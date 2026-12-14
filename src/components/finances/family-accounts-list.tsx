@@ -8,7 +8,7 @@ import { formatCurrency } from "@/lib/utils";
 import { linkedChildrenSummary } from "@/lib/finance-format";
 import type { FamilyAccountRow } from "@/lib/data/finance-hub";
 
-export type FamilyFilter = "enrolled" | "balance" | "overdue" | "no_email" | "all";
+export type FamilyFilter = "enrolled" | "balance" | "overdue" | "ap" | "check" | "no_email" | "all";
 
 /** Searchable list of family accounts with their current balances. */
 export function FamilyAccountsList({ rows, initialFilter }: { rows: FamilyAccountRow[]; initialFilter: FamilyFilter }) {
@@ -19,6 +19,8 @@ export function FamilyAccountsList({ rows, initialFilter }: { rows: FamilyAccoun
     enrolled: (r) => r.children.length > 0,
     balance: (r) => r.outstanding > 0,
     overdue: (r) => r.overdue > 0,
+    ap: (r) => r.automaticPayment === true,
+    check: (r) => (r.flags ?? []).length > 0,
     no_email: (r) => r.children.length > 0 && !r.email,
     all: () => true,
   };
@@ -26,6 +28,8 @@ export function FamilyAccountsList({ rows, initialFilter }: { rows: FamilyAccoun
     { value: "enrolled", label: "With enrolled children", count: rows.filter(test.enrolled).length },
     { value: "balance", label: "With a balance", count: rows.filter(test.balance).length },
     { value: "overdue", label: "Overdue", count: rows.filter(test.overdue).length },
+    { value: "ap", label: "Automatic payment", count: rows.filter(test.ap).length },
+    { value: "check", label: "Needs checking", count: rows.filter(test.check).length },
     { value: "no_email", label: "No email", count: rows.filter(test.no_email).length },
     { value: "all", label: "All", count: rows.length },
   ];
@@ -63,6 +67,16 @@ export function FamilyAccountsList({ rows, initialFilter }: { rows: FamilyAccoun
                     <Link href={`/finances/clients/${r.id}`} className="font-medium text-lilac-700 underline-offset-4 hover:underline">
                       {r.name}
                     </Link>
+                    {r.automaticPayment && (
+                      <span className="ml-2 rounded-full bg-lilac-50 px-2 py-0.5 text-xs font-semibold text-lilac-700" title="Pays by automatic payment" data-ap-badge>
+                        AP
+                      </span>
+                    )}
+                    {(r.flags ?? []).map((f) => (
+                      <span key={f.kind} className="mt-0.5 block text-xs font-normal text-status-action" data-family-flag={f.kind}>
+                        {f.title}
+                      </span>
+                    ))}
                   </th>
                   <td className="px-3 py-2.5 text-charcoal">
                     {r.children.length > 0 ? r.children.join(", ") : <span className="text-charcoal/70">{r.formerChildren.length > 0 ? "No current children" : "No linked children"}</span>}

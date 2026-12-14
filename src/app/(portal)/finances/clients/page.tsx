@@ -9,7 +9,7 @@ export const metadata = { title: "Family accounts" };
 
 export const dynamic = "force-dynamic";
 
-const FILTERS: FamilyFilter[] = ["enrolled", "balance", "overdue", "no_email", "all"];
+const FILTERS: FamilyFilter[] = ["enrolled", "balance", "overdue", "ap", "check", "no_email", "all"];
 
 export default async function FamilyAccountsPage({ searchParams }: { searchParams: { filter?: string } }) {
   const { today, rows } = await getFamilyAccounts();

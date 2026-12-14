@@ -18,7 +18,12 @@ export type FamilyBillingPreferences = {
   statementFrequency: StatementFrequency;
   familyBoostStatements: boolean;
   overdueReminders: boolean;
+  /** 0106: post their weekly charge automatically when it's unchanged (automatic payment only). */
+  autoPost: boolean;
+  autoPostAuthorisedAt: string | null;
   updatedAt: string | null;
+  /** When the automatic payment's method, amount, frequency or day last changed (0106). */
+  scheduleSetAt?: string | null;
 };
 
 /** What a family has until someone saves their settings: today's behaviour. */
@@ -32,6 +37,8 @@ export const DEFAULT_PREFERENCES: FamilyBillingPreferences = {
   statementFrequency: "manual",
   familyBoostStatements: true,
   overdueReminders: true,
+  autoPost: false,
+  autoPostAuthorisedAt: null,
   updatedAt: null,
 };
 
@@ -58,7 +65,10 @@ export function preferencesFromRow(row: any): FamilyBillingPreferences {
     statementFrequency: row.statement_frequency ?? "manual",
     familyBoostStatements: row.familyboost_statements !== false,
     overdueReminders: row.overdue_reminders !== false,
+    autoPost: row.auto_post === true,
+    autoPostAuthorisedAt: row.auto_post_authorised_at ?? null,
     updatedAt: row.updated_at ?? null,
+    scheduleSetAt: row.payment_schedule_set_at ?? null,
   };
 }
 
@@ -71,6 +81,8 @@ export type PreferencesInput = {
   statementFrequency: string;
   familyBoostStatements: boolean;
   overdueReminders: boolean;
+  /** 0106: only sent once that update is in place. */
+  autoPost?: boolean;
 };
 
 const oneOf = <T extends string>(v: string, list: readonly T[]): T | null => ((list as readonly string[]).includes(v) ? (v as T) : null);
@@ -105,6 +117,7 @@ export function checkPreferences(input: PreferencesInput): { ok: true; row: Reco
     }
   }
   if (method === "automatic_payment" && (amount === null || !freq)) return { ok: false, error: "For an automatic payment, enter the amount and how often it comes in." };
+  if (input.autoPost && method !== "automatic_payment") return { ok: false, error: "Weekly charges can only be posted automatically for a family paying by automatic payment." };
   return {
     ok: true,
     row: {
@@ -117,6 +130,7 @@ export function checkPreferences(input: PreferencesInput): { ok: true; row: Reco
       statement_frequency: statements,
       familyboost_statements: input.familyBoostStatements === true,
       overdue_reminders: input.overdueReminders === true,
+      ...(input.autoPost !== undefined ? { auto_post: input.autoPost === true && method === "automatic_payment" } : {}),
     },
   };
 }

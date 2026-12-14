@@ -29,8 +29,38 @@ export async function saveFamilyBillingSettings(billPayerId: string, input: Pref
   if (!checked.ok) return checked;
   const supabase = createClient();
   const { data: auth } = await supabase.auth.getUser();
+  const row: Record<string, unknown> = { ...checked.row };
+  // 0106: who authorised automatic posting, and when the payment details last changed.
+  const { data: current, error: probe } = await (supabase.from("family_billing_preferences") as any)
+    .select("auto_post, auto_post_authorised_at, payment_schedule_set_at, updated_at, payment_method, expected_amount, payment_frequency, expected_weekday, expected_month_day")
+    .eq("bill_payer_id", billPayerId)
+    .maybeSingle();
+  if (probe) {
+    // Before 0106.
+    if (row.auto_post) return { ok: false, error: "Posting weekly charges automatically needs the 0106 update in Supabase first. Nothing was saved." };
+    delete row.auto_post;
+  } else {
+    if ("auto_post" in row) {
+      if (row.auto_post && !current?.auto_post) {
+        row.auto_post_authorised_at = new Date().toISOString();
+        row.auto_post_authorised_by = auth?.user?.id ?? null;
+      } else if (!row.auto_post) {
+        row.auto_post_authorised_at = null;
+        row.auto_post_authorised_by = null;
+      }
+    }
+    const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+    const scheduleChanged =
+      !current ||
+      current.payment_method !== row.payment_method ||
+      num(current.expected_amount) !== num(row.expected_amount) ||
+      (current.payment_frequency ?? null) !== (row.payment_frequency ?? null) ||
+      (current.expected_weekday ?? null) !== (row.expected_weekday ?? null) ||
+      (current.expected_month_day ?? null) !== (row.expected_month_day ?? null);
+    if (scheduleChanged || !current?.payment_schedule_set_at) row.payment_schedule_set_at = scheduleChanged ? new Date().toISOString() : current?.updated_at ?? new Date().toISOString();
+  }
   const { error } = await (supabase.from("family_billing_preferences") as any).upsert(
-    { bill_payer_id: billPayerId, ...checked.row, updated_at: new Date().toISOString(), updated_by: auth?.user?.id ?? null },
+    { bill_payer_id: billPayerId, ...row, updated_at: new Date().toISOString(), updated_by: auth?.user?.id ?? null },
     { onConflict: "bill_payer_id" }
   );
   if (error) return { ok: false, error: notReady(error) ? NOT_READY : `Couldn't save: ${error.message}` };

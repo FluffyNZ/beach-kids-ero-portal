@@ -3,7 +3,8 @@ import { deliveryState } from "@/lib/invoices/workflow";
 import { bankReferenceFor } from "@/lib/billing/bank-reference-store";
 import { bankReferenceOf } from "@/lib/billing/bank-reference";
 import { billingPreferencesReady, getFamilyBillingPreferences } from "@/lib/data/billing-preferences";
-import { nextExpectedPayment, type FamilyBillingPreferences } from "@/lib/billing/preferences";
+import { nextExpectedPayment, preferencesFromRow, type FamilyBillingPreferences } from "@/lib/billing/preferences";
+import { paymentFlags, type PaymentFlag } from "@/lib/billing/payment-flags";
 import { transactionHistory, type HistoryRow } from "@/lib/finance-history";
 import { createClient } from "@/lib/supabase/server";
 import {
@@ -394,6 +395,8 @@ export type FeeReviewRow = {
   isEstimated: boolean;
   invoice: { id: string; number: string; state: ReturnType<typeof invoiceState>; total: number } | null;
   status: FeeReviewStatus;
+  /** The family pays by automatic payment (Billing & payment settings). */
+  automaticPayment?: boolean;
 };
 
 export type FeeReviewData = {
@@ -419,6 +422,9 @@ export async function getFeeReview(weekStart: string): Promise<FeeReviewData> {
   // (calc), so that isn't sent to the browser — it was most of the page.
   const detailById = new Map(summary.children.map(({ calc: _calc, ...c }) => [c.child_id, c as ChildWeeklyFee]));
   const weekInvoices = invoices.filter((i) => i.week_start_date === weekStart && i.status !== "void");
+  // Which families pay by automatic payment (0103) — none before that update.
+  const prefRes = await (createClient().from("family_billing_preferences") as any).select("bill_payer_id, payment_method");
+  const apPayers = new Set<string>(((prefRes as any)?.error ? [] : ((prefRes as any)?.data ?? [])).filter((r: any) => r.payment_method === "automatic_payment").map((r: any) => r.bill_payer_id));
 
   const rows: FeeReviewRow[] = byFamily.families.map((f) => {
     const inv = weekInvoices.find((i) => i.bill_payer_id === f.bill_payer_id) ?? null;
@@ -435,6 +441,7 @@ export async function getFeeReview(weekStart: string): Promise<FeeReviewData> {
       parentPays: f.totalParentPays,
       isEstimated: f.isEstimated,
       invoice,
+      automaticPayment: apPayers.has(f.bill_payer_id),
       status: invoice ? (changed ? "changed" : "invoiced") : (f.heldChildren ?? []).length + (f.estimateChildren ?? []).length > 0 ? "on_hold" : f.isEstimated ? "estimated" : "ready",
     };
   });
@@ -496,18 +503,41 @@ export type FamilyAccountRow = {
   /** Family payment reference (0088). */
   reference?: string | null;
   lastPayment: string | null;
+  /** Pays by automatic payment (Billing & payment settings). */
+  automaticPayment?: boolean;
+  /** Things to check: missed or short automatic payment, fees changed, credit building. */
+  flags?: PaymentFlag[];
 };
+
+/** Inputs for the payment flags from a family's invoices and credit. */
+function flagsFor(prefs: FamilyBillingPreferences | null, inv: Invoice[], credits: FamilyCredit[], balance: number, today: string): PaymentFlag[] {
+  const issued = inv.filter((i) => i.status === "sent" || i.status === "paid").sort((a, b) => (a.week_start_date < b.week_start_date ? 1 : -1));
+  // Weekly fees: the latest weekly invoice, not a starting balance.
+  const weekly = issued.filter((i) => !i.transition_run_id);
+  const payments = transactionHistory(inv, credits).filter((h) => h.kind === "payment").map((h) => ({ date: h.date, amount: h.amount }));
+  return paymentFlags({
+    prefs,
+    payments,
+    latestInvoice: weekly[0] ? { number: weekly[0].invoice_number, total: weekly[0].total_due, issuedDate: weekly[0].issued_date } : null,
+    firstIssued: issued.length ? issued.map((i) => i.issued_date).sort()[0] : null,
+    balance,
+    today,
+  });
+}
 
 export async function getFamilyAccounts(): Promise<{ today: string; rows: FamilyAccountRow[] }> {
   const today = nzTodayDateString();
   const supabase = createClient();
-  const [{ data: payers, error }, { data: kids }, invoices, credits] = await Promise.all([
+  const [{ data: payers, error }, { data: kids }, invoices, credits, prefRes] = await Promise.all([
     supabase.from("bill_payers").select("*").order("full_name", { ascending: true }),
     supabase.from("children").select("full_name, bill_payer_id, status").not("bill_payer_id", "is", null),
     getInvoicesList(),
     getFamilyCredits(),
+    // Billing & payment settings (0103) — none before that update.
+    (supabase.from("family_billing_preferences") as any).select("*"),
   ]);
   if (error) throw new Error(`Could not load family accounts: ${error.message}`);
+  const prefsByPayer = new Map<string, FamilyBillingPreferences>(((prefRes as any)?.error ? [] : ((prefRes as any)?.data ?? [])).map((r: any) => [r.bill_payer_id, preferencesFromRow(r)]));
 
   const kidsByPayer = new Map<string, string[]>();
   const formerByPayer = new Map<string, string[]>();
@@ -540,6 +570,8 @@ export async function getFamilyAccounts(): Promise<{ today: string; rows: Family
       credit: b.credit,
       reference: bankReferenceOf(p as any),
       lastPayment: paidDates.length ? paidDates[paidDates.length - 1] : null,
+      automaticPayment: (prefsByPayer.get(p.id)?.paymentMethod ?? (p.pays_by_automatic_payment ? "automatic_payment" : "bank_transfer")) === "automatic_payment",
+      flags: flagsFor(prefsByPayer.get(p.id) ?? null, inv, credits.filter((c) => c.billPayerId === p.id), b.net, today),
     };
   });
   return { today, rows };
@@ -598,6 +630,8 @@ export type FamilyAccountDetail = {
   nextExpectedPayment: string | null;
   /** 0105 is in place, so credit can be carried onto invoices. */
   creditCanApply: boolean;
+  /** Things to check on the account (from approved payments only). */
+  flags: PaymentFlag[];
   reference: { current: string | null; saved: boolean; manual: boolean; childId: string | null; previous: string[] };
 };
 
@@ -629,9 +663,14 @@ export async function getFamilyAccountDetail(id: string): Promise<FamilyAccountD
       total: round2(waiting.reduce((n, i) => n + i.total_due, 0)),
       nextSend: waiting.map((i) => i.scheduled_for).filter((x): x is string => Boolean(x)).sort()[0] ?? null,
     },
-    latestInvoice: issued[0] ? { number: issued[0].invoice_number, total: issued[0].total_due, weekStart: issued[0].week_start_date } : null,
+    // Weekly fees: the latest weekly invoice, not a starting balance.
+    latestInvoice: (() => {
+      const w = issued.find((i) => !i.transition_run_id);
+      return w ? { number: w.invoice_number, total: w.total_due, weekStart: w.week_start_date } : null;
+    })(),
     nextExpectedPayment: prefs ? nextExpectedPayment(prefs, today, payments[0]?.date ?? null) : null,
     creditCanApply,
+    flags: flagsFor(prefs, invoices, credits, accountBalances(invoices, today, credits).net, today),
     billing: { ready, prefs },
     reference: { current, saved: Boolean(bp.bank_reference), manual: bp.bank_reference_manual === true, childId: bp.bank_reference_child_id ?? null, previous },
     today,

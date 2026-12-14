@@ -811,6 +811,8 @@ export type Invoice = {
   transition_run_id?: string | null;
   /** 0103: the account summary as it was when this invoice was sent (null for drafts and invoices sent before 0103). */
   account_summary?: unknown;
+  /** 0106: approved and issued by the weekly job's automatic payment rule. */
+  posted_automatically_at?: string | null;
   /** 0103: the family's invoice emails are switched off (sending issues the invoice without emailing it). */
   bill_payer_emails_off?: boolean;
 };

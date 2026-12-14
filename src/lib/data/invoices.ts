@@ -116,6 +116,7 @@ export async function getInvoicesList(filters?: { status?: InvoiceStatus; weekSt
       paid_amount: Math.round((paymentsByInvoiceId.get(row.id) ?? []).reduce((n, a) => n + a.amount, 0) * 100) / 100,
       bill_payer_reference: bankReferenceOf(billPayer as any),
       bill_payer_emails_off: emailsOff.has(row.bill_payer_id),
+      posted_automatically_at: (row as any).posted_automatically_at ?? null,
       // 0103 — the account summary saved when it was sent.
       // undefined (not null) when 0103 hasn't been run, so nothing tries to save one.
       account_summary: "account_summary" in (row as any) ? (row as any).account_summary ?? null : undefined,

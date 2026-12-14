@@ -460,6 +460,11 @@ export function FeeReviewTable({
                         ) : (
                           <span className="italic">{row.familyName}</span>
                         )}
+                        {row.automaticPayment && (
+                          <span data-ap-badge className="ml-2 inline-block rounded-full bg-lilac-100 px-2 py-0.5 align-middle text-[11px] font-semibold text-charcoal" title="Pays by automatic payment">
+                            AP
+                          </span>
+                        )}
                       </th>
                       <td className="px-3 py-2.5 text-charcoal">{row.children.map((c) => c.full_name).join(", ")}</td>
                       <td className="hidden whitespace-nowrap px-3 py-2.5 text-charcoal/70 md:table-cell">{fmtWeek(weekStart)}</td>

@@ -13,6 +13,7 @@ import {
   scheduleInvoices,
   sendInvoiceTest,
   sendInvoicesNow,
+  issueInvoicesWithoutEmail,
   updateDraftInvoice,
   type BulkInvoiceResult,
 } from "@/lib/actions/invoice-workflow";
@@ -22,6 +23,7 @@ import {
   cannotEdit,
   cannotReturnToDraft,
   cannotSchedule,
+  cannotIssue,
   cannotSend,
   cannotUnschedule,
   deliveryState,
@@ -46,7 +48,7 @@ import {
 import type { Invoice } from "@/lib/types";
 
 
-type Confirm = null | "send" | "pay" | "void" | "unpay" | "schedule" | "approveSchedule";
+type Confirm = null | "send" | "issue" | "pay" | "void" | "unpay" | "schedule" | "approveSchedule";
 type Result = { kind: "success" | "error"; message: string } | null;
 
 function HistoryItem({ when, title, detail }: { when: string; title: string; detail?: string }) {
@@ -267,7 +269,7 @@ export function InvoiceDetailBody({
         </h3>
         <ol className="flex flex-col gap-3 border-l border-charcoal/10 pl-0">
           <HistoryItem when={fmtDateTime(invoice.created_at)} title="Drafted" />
-          {invoice.approved_at && <HistoryItem when={fmtDateTime(invoice.approved_at)} title="Approved" />}
+          {invoice.approved_at && <HistoryItem when={fmtDateTime(invoice.approved_at)} title={invoice.posted_automatically_at ? "Approved and posted automatically" : "Approved"} detail={invoice.posted_automatically_at ? "Automatic payment family: fees unchanged from their last invoice" : undefined} />}
           {invoice.scheduled_for && invoice.status === "draft" && <HistoryItem when={formatNzDateTime(invoice.scheduled_for)} title="Scheduled to send" />}
           {invoice.last_send_error && invoice.last_send_attempt_at && (
             <HistoryItem when={fmtDateTime(invoice.last_send_attempt_at)} title="Delivery failed" detail={`attempt ${Math.max(1, invoice.send_attempts ?? 1)}`} />
@@ -505,6 +507,11 @@ export function InvoiceActions({
         button: delivery === "failed" ? "Retry now" : "Send now",
         go: () => run(async () => summarise(await sendInvoicesNow([invoice.id]), `${n} was emailed to ${invoice.bill_payer_email}.`)),
       },
+      issue: {
+        text: `Issue ${n} (${formatCurrency(invoice.total_due)}) without emailing it? It counts as owed from now and shows on ${invoice.bill_payer_name}'s account and statements. Nothing is sent to the family.`,
+        button: "Issue without emailing",
+        go: () => run(async () => summarise(await issueInvoicesWithoutEmail([invoice.id]), `${n} was issued without an email.`)),
+      },
       schedule: {
         text: `Email ${n} to ${invoice.bill_payer_email} at:`,
         button: delivery === "scheduled" ? "Reschedule" : "Schedule",
@@ -555,6 +562,7 @@ export function InvoiceActions({
   const isDraft = invoice.status === "draft";
   const canApprove = workflowReady && !cannotApprove(invoice, now);
   const canSend = workflowReady && !cannotSend(invoice, now);
+  const canIssue = workflowReady && !cannotIssue(invoice, now);
   const canSchedule = workflowReady && !cannotSchedule(invoice, now);
   const canUnschedule = workflowReady && !cannotUnschedule(invoice, now);
   const canReturn = workflowReady && !cannotReturnToDraft(invoice, now);
@@ -591,6 +599,11 @@ export function InvoiceActions({
           {canSchedule && (
             <button type="button" className="btn-secondary" data-act="schedule" disabled={saving} onClick={() => setConfirm("schedule")}>
               {delivery === "scheduled" ? "Reschedule…" : "Schedule…"}
+            </button>
+          )}
+          {canIssue && (
+            <button type="button" className="btn-secondary" data-act="issue" disabled={saving} onClick={() => setConfirm("issue")}>
+              Issue without emailing…
             </button>
           )}
           {canSend && (
