@@ -1,9 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Modal } from "@/components/ui/modal";
-import { suggestedTimes } from "@/lib/email/schedule";
-import { formatNzDateTime, nzLocalToUtc, nzParts } from "@/lib/nz-time";
+import { birthdayTooFar, suggestedTimes } from "@/lib/email/schedule";
+import { fmtDate } from "@/lib/finance-format";
+import { formatNzDateTime, nzLocalToUtc, nzParts, SCHEDULE_MAX_DAYS_AHEAD } from "@/lib/nz-time";
 import { cn } from "@/lib/utils";
 
 export type ScheduleOutcome = { success: true; label: string; at: string } | { success: false; error: string };
@@ -18,6 +19,7 @@ export function ScheduleSendDialog({
   birthday = null,
   childName = null,
   current = null,
+  findBirthday,
   onSchedule,
   onClose,
 }: {
@@ -29,15 +31,40 @@ export function ScheduleSendDialog({
   childName?: string | null;
   /** Already scheduled for (rescheduling). */
   current?: string | null;
+  /** Works out the birthday a one-person birthday email is for (from the
+   * child's or staff member's date of birth). Found: 8:00am that day is
+   * suggested and selected. */
+  findBirthday?: () => Promise<{ date: string; name: string | null } | null>;
   onSchedule: (date: string, time: string) => Promise<ScheduleOutcome>;
   onClose: (scheduled?: { label: string; at: string }) => void;
 }) {
-  const options = useMemo(() => suggestedTimes(new Date(), { birthday, childName }), [birthday, childName]);
+  const [found, setFound] = useState<{ date: string; name: string | null } | null | undefined>(findBirthday ? undefined : null);
+  useEffect(() => {
+    if (!findBirthday) return;
+    let live = true;
+    findBirthday()
+      .then((b) => live && setFound(b))
+      .catch(() => live && setFound(null));
+    return () => {
+      live = false;
+    };
+    // Once, when the dialog opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const bday = found?.date ?? birthday;
+  const bdayName = found ? found.name : childName;
+  const options = useMemo(() => suggestedTimes(new Date(), { birthday: bday, childName: bdayName }), [bday, bdayName]);
+  const tooFar = useMemo(() => birthdayTooFar(new Date(), bday), [bday]);
   const start = current ? nzParts(current) : options[0] ? { date: options[0].date, time: options[0].time } : { date: nzParts(new Date(Date.now() + 86_400_000)).date, time: "08:00" };
   const [choice, setChoice] = useState<string>(current ? "custom" : options[0]?.key ?? "custom");
   const [date, setDate] = useState(start.date);
   const [time, setTime] = useState(start.time);
   const [state, setState] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
+  // The birthday arrived after opening: select it (unless rescheduling).
+  useEffect(() => {
+    if (found && !current && options.some((o) => o.key === "birthday")) setChoice("birthday");
+  }, [found, current, options]);
+  const loading = found === undefined;
 
   const picked = choice === "custom" ? { date, time } : options.find((o) => o.key === choice) ?? { date, time };
   const at = nzLocalToUtc(picked.date, picked.time);
@@ -55,8 +82,18 @@ export function ScheduleSendDialog({
         <div className="rounded-xl bg-canvas px-4 py-3" data-schedule-summary>
           {summary}
         </div>
+        {loading ? (
+          <p className="text-charcoal/70" data-schedule-loading>
+            Working out the best times…
+          </p>
+        ) : (
         <fieldset className="flex flex-col gap-2">
           <legend className="mb-1 font-medium">When should it send?</legend>
+          {tooFar && (
+            <p className="rounded-xl bg-lilac-50 px-3 py-2 text-xs" data-schedule-birthday-far>
+              {bdayName ? `${bdayName}'s` : "The"} birthday is {fmtDate(bday!)}, more than {SCHEDULE_MAX_DAYS_AHEAD} days away. Emails can be scheduled up to {SCHEDULE_MAX_DAYS_AHEAD} days ahead, so schedule this from {fmtDate(tooFar)}, or pick a time below.
+            </p>
+          )}
           {options.map((o) => (
             <label key={o.key} className={cn("flex cursor-pointer items-center justify-between gap-3 rounded-xl border px-3 py-2", choice === o.key ? "border-charcoal bg-lilac-50" : "border-charcoal/15 hover:bg-lilac-50")} data-schedule-option={o.key}>
               <span className="flex items-center gap-2">
@@ -84,6 +121,7 @@ export function ScheduleSendDialog({
           )}
           <p className="text-xs text-charcoal/70">New Zealand time (daylight saving included). It sends within a minute of this time, even if nobody is logged in and every computer is off.</p>
         </fieldset>
+        )}
         <p className="text-xs text-charcoal/70">
           Approving schedules it exactly as you&apos;ve reviewed it. If anything changes before then (the wording, a photo or who it&apos;s to), it comes off the schedule until you approve it again.
         </p>
@@ -96,7 +134,7 @@ export function ScheduleSendDialog({
           <button type="button" className="btn-secondary" disabled={state.busy} onClick={() => onClose()}>
             Cancel
           </button>
-          <button type="button" className="btn-primary" disabled={state.busy || !at} onClick={() => void go()} data-schedule-confirm>
+          <button type="button" className="btn-primary" disabled={state.busy || !at || loading} onClick={() => void go()} data-schedule-confirm>
             {state.busy ? "Scheduling…" : at ? `Approve & schedule for ${formatNzDateTime(at)}` : "Choose a time"}
           </button>
         </div>

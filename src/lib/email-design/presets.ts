@@ -39,3 +39,37 @@ export function birthdayDesign(): Design {
     ],
   };
 }
+
+// A staff member's birthday: the same look, written to them. {{parent_name}}
+// is the recipient's first name (for staff, their own). No age and no
+// photos: staff birthdays aren't about turning an age, and photo spots are
+// for children with permission. Migration 0111 saves it as the "Staff
+// birthday (design)" template; a unit test keeps the two the same.
+export const STAFF_BIRTHDAY_TEMPLATE_KEY = "staff_birthday_design";
+export const STAFF_BIRTHDAY_TEMPLATE_LABEL = "Staff birthday (design)";
+export const STAFF_BIRTHDAY_SUBJECT = "Happy Birthday, {{parent_name}}! 💜";
+export const STAFF_BIRTHDAY_PREVIEW = "Birthday wishes from all of us at Beach Kids.";
+
+export function staffBirthdayDesign(): Design {
+  return {
+    version: 1,
+    background: EARLYDESK_BACKGROUND,
+    theme: "earlydesk",
+    blocks: [
+      { id: "sbday-logo", type: "logo", width: 120, align: "center" },
+      { id: "sbday-banner", type: "banner", art: { builtin: "birthday" }, tint: "#ece6f3", kicker: "Happy Birthday,", title: "{{parent_name}}!" },
+      { id: "sbday-greeting", type: "heading", html: "Kia ora {{parent_name}},", style: { ...EARLYDESK_HEADING } },
+      {
+        id: "sbday-message",
+        type: "text",
+        html: [
+          "<p>From all of us at Beach Kids, happy birthday!</p>",
+          "<p>Thank you for everything you bring to our team and to the tamariki and whānau every day. We’re lucky to have you as part of the Beach Kids whānau.</p>",
+          "<p>We hope you have a wonderful day celebrating with your favourite people, with plenty of laughter and cake!</p>",
+        ].join(""),
+        style: { ...EARLYDESK_TEXT },
+      },
+      { id: "sbday-signoff", type: "text", html: "<p>Ngā mihi nui,<br><strong>The Beach Kids team</strong></p>", style: { ...EARLYDESK_TEXT } },
+    ],
+  };
+}

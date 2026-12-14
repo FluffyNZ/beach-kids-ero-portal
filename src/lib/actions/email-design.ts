@@ -35,7 +35,13 @@ export type DesignRecipientInput = {
 
 export type Approval = { at: string; byName: string | null; hash: string } | null;
 
-export type DesignReminder = { kind: EmailReminderKind; date: string; childId: string };
+/** The occasion an email is for: a child's (childId) or, for birthdays, a
+ * staff member's (staffId, childId null). */
+export type DesignReminder = { kind: EmailReminderKind; date: string; childId: string | null; staffId?: string | null };
+
+/** The one recipient a reminder belongs to. */
+const reminderMatches = (r: { childId: string | null; staffId: string | null }, m: DesignReminder) =>
+  m.childId ? r.childId === m.childId : Boolean(m.staffId) && m.kind === "birthday" && !r.childId && r.staffId === m.staffId;
 const REMINDER_KINDS: EmailReminderKind[] = ["birthday", "welcome", "farewell"];
 
 export type SaveDesignResult =
@@ -147,10 +153,17 @@ export async function saveDesignDraft(input: {
   const createdAt: string = existing[0]?.created_at ?? new Date().toISOString();
   const createdBy: string | null = existing[0]?.created_by ?? me.id;
   const byEmail = new Map(existing.map((r) => [String(r.recipient_email).toLowerCase(), r]));
+  // An occasion linked when it was scheduled stays linked while the email
+  // still goes to just that person.
+  const kept: DesignReminder | null = (() => {
+    const only = existing.length === 1 && input.recipients.length === 1 ? existing[0] : null;
+    if (!only?.reminder_kind || !only.reminder_event_date) return null;
+    if (String(only.recipient_email).toLowerCase() !== input.recipients[0].email.trim().toLowerCase()) return null;
+    return { kind: only.reminder_kind, date: only.reminder_event_date, childId: only.child_id ?? null, staffId: only.child_id ? null : only.staff_id ?? null };
+  })();
+  const asked = input.reminder ?? kept;
   const reminder =
-    input.reminder && REMINDER_KINDS.includes(input.reminder.kind) && /^\d{4}-\d{2}-\d{2}$/.test(input.reminder.date) && input.recipients.length === 1 && input.recipients[0].childId === input.reminder.childId
-      ? input.reminder
-      : null;
+    asked && REMINDER_KINDS.includes(asked.kind) && /^\d{4}-\d{2}-\d{2}$/.test(asked.date) && input.recipients.length === 1 && reminderMatches(input.recipients[0], asked) ? asked : null;
   const recipientFields = (r: DesignRecipientInput) => ({
     recipient_email: r.email.trim(),
     recipient_name: r.name?.trim() || null,
@@ -158,8 +171,8 @@ export async function saveDesignDraft(input: {
     bill_payer_id: r.billPayerId,
     staff_id: r.staffId,
     family_enquiry_id: r.enquiryId,
-    reminder_kind: reminder && r.childId === reminder.childId ? reminder.kind : null,
-    reminder_event_date: reminder && r.childId === reminder.childId ? reminder.date : null,
+    reminder_kind: reminder && reminderMatches(r, reminder) ? reminder.kind : null,
+    reminder_event_date: reminder && reminderMatches(r, reminder) ? reminder.date : null,
   });
 
   // Recipients taken off.
@@ -205,7 +218,7 @@ export async function saveDesignDraft(input: {
         const { data: other } = await supabase
           .from("email_messages")
           .select("id, status")
-          .eq("child_id", reminder.childId)
+          .eq(reminder.childId ? "child_id" : "staff_id", reminder.childId ?? reminder.staffId)
           .eq("reminder_kind", reminder.kind)
           .eq("reminder_event_date", reminder.date)
           .neq("status", "failed")

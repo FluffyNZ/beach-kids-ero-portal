@@ -83,8 +83,15 @@ export async function saveDraftBatch(input: {
   const sharedAttachments: EmailAttachment[] = existing[0]?.attachments ?? [];
   const byEmail = new Map(existing.map((r: any) => [String(r.recipient_email).toLowerCase(), r]));
   const single = input.recipients.length === 1 ? input.recipients[0] : null;
+  // An occasion linked when it was scheduled (a child's or a staff member's
+  // birthday) stays linked while the email still goes to just that person.
+  const only = existing.length === 1 && single && String(existing[0].recipient_email).toLowerCase() === single.email.trim().toLowerCase() ? existing[0] : null;
+  const kept =
+    !input.reminder && only?.reminder_kind && only.reminder_event_date && (only.child_id ?? null) === single!.childId && (only.staff_id ?? null) === single!.staffId
+      ? { kind: only.reminder_kind as EmailReminderKind, date: String(only.reminder_event_date) }
+      : null;
   const reminderFor = (r: DraftRecipientInput) =>
-    input.reminder && single && r === single && r.childId === input.reminder.childId ? input.reminder : null;
+    single && r === single ? (input.reminder && r.childId === input.reminder.childId ? input.reminder : kept) : null;
 
   const fields = (r: DraftRecipientInput) => ({
     recipient_email: r.email.trim(),

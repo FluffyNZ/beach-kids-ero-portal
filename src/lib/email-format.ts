@@ -74,6 +74,7 @@ const TEMPLATE_DESCRIPTIONS: Record<string, string> = {
   settling_visits: "Arrange settling visits before a child starts.",
   starting_soon: "Remind a family their child's first day is coming up.",
   birthday_wishes: "Wish a child a happy birthday.",
+  staff_birthday_design: "Wish a staff member a happy birthday. Home offers it on their birthday.",
   turning_three: "Explain 20 Hours ECE as a child turns three.",
   room_transition: "Let a family know their child is moving rooms.",
   session_changes: "Confirm a child's booked days and hours.",

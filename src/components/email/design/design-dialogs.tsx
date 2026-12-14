@@ -14,7 +14,7 @@ import {
   type PreviewTarget,
 } from "@/lib/actions/email-design";
 import { renderDesignEmail, fillDesign, SAMPLE_VALUES } from "@/lib/email-design/render";
-import { scheduleDesignEmail } from "@/lib/actions/email-schedule";
+import { birthdayForSchedule, scheduleDesignEmail } from "@/lib/actions/email-schedule";
 import { ScheduleSendDialog } from "@/components/email/schedule-send";
 import { photosIn, type Design } from "@/lib/email-design/model";
 import { richToText, sanitizeRichHtml } from "@/lib/email-design/sanitize";
@@ -385,6 +385,7 @@ export function ReviewDialog({
         current={scheduledAt}
         birthday={birthday}
         childName={childName}
+        findBirthday={recipientCount === 1 ? () => birthdayForSchedule(leadId) : undefined}
         summary={
           <dl className="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-1">
             <dt className="text-charcoal/70">To</dt>

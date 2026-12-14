@@ -16,6 +16,10 @@ import { contentFingerprint, normalizeDesign } from "@/lib/email-design/model";
 import { designProblems, designToText, fillDesign } from "@/lib/email-design/render";
 import { checkDesignPhotos } from "@/lib/email-design/photo-check";
 import { isValidEmail } from "@/lib/email-format";
+import { birthdayFacts } from "@/lib/data/email";
+import { looksLikeBirthdayEmail, occasionName } from "@/lib/email/birthday-occasion";
+import { nzTodayDateString } from "@/lib/utils";
+import { fmtDate } from "@/lib/finance-format";
 
 export type ScheduleResult = { success: true; at: string; label: string; count: number } | { success: false; error: string };
 
@@ -37,6 +41,8 @@ async function me(): Promise<{ id: string } | null> {
   return user ? { id: user.id } : null;
 }
 
+const birthdayOn = (r: MessageRow, o: BirthdayOccasion | null) => (o && o.rowId === r.id ? o.date : r.reminderKind === "birthday" ? r.reminderDate : null);
+
 const unsent = (rows: MessageRow[]) => rows.filter((r) => r.status === "draft" || r.status === "failed");
 
 function checkRecipients(rows: MessageRow[]): string | null {
@@ -47,7 +53,76 @@ function checkRecipients(rows: MessageRow[]): string | null {
   return null;
 }
 
-async function writeSchedule(rows: Array<{ id: string; content: ScheduledContent }>, at: Date, byId: string, approval: { hash: string; keepApprovedAt?: string | null }) {
+/** The birthday a one-person birthday email is for: that child's or staff
+ * member's next birthday from their date of birth (or the birthday it's
+ * already linked to). Not a birthday email, more than one recipient, or no
+ * date of birth on file: null. */
+export type BirthdayOccasion = { date: string; name: string | null; who: "child" | "staff"; personId: string; rowId: string; linked: boolean };
+
+async function findOccasion(rows: MessageRow[], today = nzTodayDateString()): Promise<BirthdayOccasion | null> {
+  if (rows.length !== 1) return null;
+  const r = rows[0];
+  const who = r.childId ? "child" : r.staffId ? "staff" : null;
+  const personId = r.childId ?? r.staffId;
+  if (!who || !personId) return null;
+  const supabase = createClient();
+  let reminderDefault: string | null = null;
+  if (r.templateKey && !r.reminderKind) {
+    const { data, error } = await (supabase.from("email_templates") as any).select("reminder_default").eq("key", r.templateKey).maybeSingle();
+    if (!error) reminderDefault = (data as { reminder_default?: string | null } | null)?.reminder_default ?? null;
+  }
+  if (!looksLikeBirthdayEmail({ templateKey: r.templateKey, templateReminderDefault: reminderDefault, subject: r.subject, reminderKind: r.reminderKind })) return null;
+  const { data: person } = await (supabase.from(who === "child" ? "children" : "staff") as any).select("full_name, date_of_birth").eq("id", personId).maybeSingle();
+  const dob = (person as { date_of_birth?: string | null } | null)?.date_of_birth ?? null;
+  const linkedDate = r.reminderKind === "birthday" ? r.reminderDate : null;
+  const { occurrence } = birthdayFacts(dob, today, linkedDate);
+  if (!occurrence) return null;
+  return { date: occurrence, name: occasionName((person as { full_name?: string } | null)?.full_name), who, personId, rowId: r.id, linked: linkedDate === occurrence };
+}
+
+/** Another email (not failed) already linked to this birthday. */
+async function occasionTaken(o: BirthdayOccasion): Promise<string | null> {
+  if (o.linked) return null;
+  const { data } = await (createClient().from("email_messages") as any)
+    .select("id, status, sent_at")
+    .eq(o.who === "child" ? "child_id" : "staff_id", o.personId)
+    .eq("reminder_kind", "birthday")
+    .eq("reminder_event_date", o.date)
+    .neq("status", "failed")
+    .neq("id", o.rowId)
+    .limit(1);
+  const other = (data ?? [])[0] as { status: string } | undefined;
+  return other ? takenMessage(o, other.status) : null;
+}
+
+function takenMessage(o: BirthdayOccasion, status: string | null): string {
+  const whose = o.name ? `${o.name}'s` : "this";
+  return status === "sent"
+    ? `A birthday email for ${whose} birthday on ${fmtDate(o.date)} has already been sent.`
+    : `There's already a birthday email for ${whose} birthday on ${fmtDate(o.date)}. Open that one from Email (Drafts or Scheduled) instead, or discard one of them.`;
+}
+
+const occasionFields = (o: BirthdayOccasion | null, rowId: string) => (o && !o.linked && o.rowId === rowId ? { reminder_kind: "birthday", reminder_event_date: o.date } : {});
+
+/** For "Schedule send": the birthday to suggest (8:00am that day). */
+export async function birthdayForSchedule(leadId: string): Promise<{ date: string; name: string | null } | null> {
+  const refused = await managementOnly();
+  if (refused) return null;
+  try {
+    const o = await findOccasion(unsent(await getDraftBatch(leadId)));
+    return o ? { date: o.date, name: o.name } : null;
+  } catch {
+    return null;
+  }
+}
+
+async function writeSchedule(
+  rows: Array<{ id: string; content: ScheduledContent; extra?: Record<string, unknown> }>,
+  at: Date,
+  byId: string,
+  approval: { hash: string; keepApprovedAt?: string | null },
+  occasion: BirthdayOccasion | null = null,
+) {
   const supabase = createClient();
   const now = new Date().toISOString();
   for (const r of rows) {
@@ -64,10 +139,14 @@ async function writeSchedule(rows: Array<{ id: string; content: ScheduledContent
         last_send_attempt_at: null,
         status: "draft",
         error_message: null,
+        ...occasionFields(occasion, r.id),
       })
       .eq("id", r.id)
       .in("status", ["draft", "failed"]);
-    if (error) return notReady(error.message) ? NOT_READY : `Couldn't schedule it: ${error.message}`;
+    if (error) {
+      if ((error as { code?: string }).code === "23505" && occasion) return takenMessage(occasion, null);
+      return notReady(error.message) ? NOT_READY : `Couldn't schedule it: ${error.message}`;
+    }
   }
   return null;
 }
@@ -85,16 +164,19 @@ export async function scheduleQuickEmail(input: { leadId: string; expectedTotal:
   if (bad) return { success: false, error: bad };
   if (rows.length !== input.expectedTotal) return { success: false, error: "The recipients changed since this was reviewed. Review the email again first." };
   if (rows.some((r) => r.design)) return { success: false, error: "This is a design email: schedule it from the design editor." };
+  const occasion = await findOccasion(rows);
+  const taken = occasion ? await occasionTaken(occasion) : null;
+  if (taken) return { success: false, error: taken };
 
   const prepared: Array<{ id: string; content: ScheduledContent }> = [];
   for (const r of rows) {
-    const p = await personalise({ childId: r.childId, enquiryId: r.enquiryId, staffName: r.staffName, recipientName: r.recipientName, birthdayOn: r.reminderKind === "birthday" ? r.reminderDate : null }, r.subject, r.body);
+    const p = await personalise({ childId: r.childId, enquiryId: r.enquiryId, staffName: r.staffName, recipientName: r.recipientName, birthdayOn: birthdayOn(r, occasion) }, r.subject, r.body);
     if (p.missing.length) return { success: false, error: `Fill in the missing details for ${r.recipientName || r.recipientEmail} first.` };
     if (!p.subject.trim()) return { success: false, error: "Add a subject first." };
     prepared.push({ id: r.id, content: { subject: p.subject, body: p.body, design: null, preview_text: null } });
   }
   const hash = quickFingerprint({ subject: rows[0].subject, body: rows[0].body, attachments: rows[0].attachments, recipients: rows.map((r) => r.recipientEmail) });
-  const err = await writeSchedule(prepared, when.at, user.id, { hash });
+  const err = await writeSchedule(prepared, when.at, user.id, { hash }, occasion);
   if (err) return { success: false, error: err };
   revalidate();
   return { success: true, at: when.at.toISOString(), label: formatNzDateTime(when.at), count: rows.length };
@@ -124,15 +206,18 @@ export async function scheduleDesignEmail(input: { leadId: string; approvedHash:
   const photos = await checkDesignPhotos(createClient(), design, rows.map((r) => r.childId));
   if (photos.blocked.length) return { success: false, error: `${photos.blocked[0].child} doesn't have newsletter photo permission (photo ${photos.blocked[0].photo}). Replace or remove that photo.` };
   if (photos.unknown.length && !input.photosConfirmed) return { success: false, error: "Confirm you've checked permission for everyone in the photos first." };
+  const occasion = await findOccasion(rows);
+  const taken = occasion ? await occasionTaken(occasion) : null;
+  if (taken) return { success: false, error: taken };
 
   const prepared: Array<{ id: string; content: ScheduledContent }> = [];
   for (const r of rows) {
-    const values = await tokenValuesFor({ childId: r.childId, enquiryId: r.enquiryId, staffName: r.staffName, recipientName: r.recipientName, birthdayOn: r.reminderKind === "birthday" ? r.reminderDate : null });
+    const values = await tokenValuesFor({ childId: r.childId, enquiryId: r.enquiryId, staffName: r.staffName, recipientName: r.recipientName, birthdayOn: birthdayOn(r, occasion) });
     const p = fillDesign(design, r.subject, r.previewText ?? "", values);
     if (p.missing.length) return { success: false, error: `Missing ${p.missing.join(", ").replace(/_/g, " ")} for ${r.recipientName || r.recipientEmail}.` };
     prepared.push({ id: r.id, content: { subject: p.subject, body: designToText(p.design), design: p.design, preview_text: p.previewText } });
   }
-  const err = await writeSchedule(prepared, when.at, user.id, { hash: fp, keepApprovedAt: lead.approvedAt });
+  const err = await writeSchedule(prepared, when.at, user.id, { hash: fp, keepApprovedAt: lead.approvedAt }, occasion);
   if (err) return { success: false, error: err };
   revalidate();
   return { success: true, at: when.at.toISOString(), label: formatNzDateTime(when.at), count: rows.length };

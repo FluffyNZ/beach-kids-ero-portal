@@ -7,6 +7,9 @@ import { getAuthorisedTestAddresses } from "@/lib/email/test-addresses";
 import { createClient } from "@/lib/supabase/server";
 import { EMAIL_REMINDER_TEMPLATE_KEY } from "@/lib/constants";
 import { fmtDate } from "@/lib/finance-format";
+import { birthdayFacts } from "@/lib/data/email";
+import { looksLikeBirthdayEmail } from "@/lib/email/birthday-occasion";
+import { nzTodayDateString } from "@/lib/utils";
 import type { EmailReminderKind } from "@/lib/types";
 import type { MissingEntry, Recipient } from "@/components/email/recipient-picker";
 
@@ -45,6 +48,7 @@ export default async function ComposePage({
   const passOn = (key: string) => {
     const q = new URLSearchParams({ template: key });
     if (searchParams.childId) q.set("childId", searchParams.childId);
+    else if (searchParams.staffId) q.set("staffId", searchParams.staffId);
     const kind = KINDS.find((k) => k === searchParams.reminderKind);
     if (kind && searchParams.reminderDate && /^\d{4}-\d{2}-\d{2}$/.test(searchParams.reminderDate)) {
       q.set("reminderKind", kind);
@@ -156,19 +160,27 @@ export default async function ComposePage({
     }
     if (child.options.length > 1) initial.notice = `${child.name}'s family has ${child.options.length} email addresses on file. Only ${option?.email} is included — add others in Recipients if they should get this too.`;
 
-    if (reminderKind && searchParams.reminderDate) {
+    let kind = reminderKind;
+    let date = searchParams.reminderDate && /^\d{4}-\d{2}-\d{2}$/.test(searchParams.reminderDate) ? searchParams.reminderDate : null;
+    // The birthday template opened for one child: their next birthday.
+    if (!kind && template && looksLikeBirthdayEmail({ templateKey: template.key, templateReminderDefault: template.reminder_default ?? null, subject: template.subject })) {
+      const { data: kid } = await createClient().from("children").select("date_of_birth").eq("id", child.id).maybeSingle();
+      const next = birthdayFacts((kid as { date_of_birth?: string | null } | null)?.date_of_birth ?? null, nzTodayDateString(), null).occurrence;
+      if (next) [kind, date] = ["birthday", next];
+    }
+    if (kind && date) {
       const supabase = createClient();
       const { data: existing } = await supabase
         .from("email_messages")
         .select("id, status, sent_at")
         .eq("child_id", child.id)
-        .eq("reminder_kind", reminderKind)
-        .eq("reminder_event_date", searchParams.reminderDate)
+        .eq("reminder_kind", kind)
+        .eq("reminder_event_date", date)
         .neq("status", "failed")
         .maybeSingle();
       if (existing?.status === "draft") redirect(`/email/compose?draftId=${existing.id}`);
-      if (existing) initial.notice = `A ${reminderKind} email for ${child.name} was already sent${existing.sent_at ? ` on ${fmtDate(existing.sent_at.slice(0, 10))}` : ""}.`;
-      else initial.reminder = { kind: reminderKind, date: searchParams.reminderDate, childId: child.id };
+      if (existing) initial.notice = `A ${kind} email for ${child.name} was already sent${existing.sent_at ? ` on ${fmtDate(existing.sent_at.slice(0, 10))}` : ""}.`;
+      else initial.reminder = { kind, date, childId: child.id };
     }
   }
   if (searchParams.staffId) {

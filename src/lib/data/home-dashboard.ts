@@ -1,4 +1,5 @@
 import "server-only";
+import { STAFF_BIRTHDAY_TEMPLATE_KEY } from "@/lib/email-design/presets";
 import { formatNzDateTime } from "@/lib/nz-time";
 import { createClient } from "@/lib/supabase/server";
 import { getRosterRooms, getRosterWeekByStartDate } from "@/lib/data/roster";
@@ -421,6 +422,40 @@ export type ComingUp = { items: ComingUpItem[]; centreEvents: CentreEventsState 
 
 const COMING_UP_DAYS = 14;
 
+type StaffBirthdayEmail = { id: string; status: string; scheduledFor: string | null; design: boolean };
+
+/** Birthday emails to staff (linked to the birthday when prepared from
+ * Home or scheduled), keyed "staffId|date". Never fails Home: anything
+ * that can't load just shows "Prepare birthday email". */
+async function loadStaffBirthdayEmails(from: string, to: string): Promise<Map<string, StaffBirthdayEmail>> {
+  const out = new Map<string, StaffBirthdayEmail>();
+  try {
+    const supabase = createClient();
+    const query = (cols: string) =>
+      (supabase.from("email_messages") as any)
+        .select(cols)
+        .not("staff_id", "is", null)
+        .is("child_id", null)
+        .eq("reminder_kind", "birthday")
+        .gte("reminder_event_date", from)
+        .lte("reminder_event_date", to)
+        .neq("status", "failed");
+    let { data, error } = await query("id, staff_id, reminder_event_date, status, design, scheduled_for");
+    if (error) ({ data, error } = await query("id, staff_id, reminder_event_date, status, design"));
+    if (error) return out;
+    const rank = (r: any) => (r.status === "sent" ? 3 : r.scheduled_for ? 2 : 1);
+    ((data ?? []) as any[]).forEach((r) => {
+      const key = `${r.staff_id}|${r.reminder_event_date}`;
+      const had = out.get(key);
+      const row: StaffBirthdayEmail = { id: r.id, status: r.status, scheduledFor: r.status === "draft" ? r.scheduled_for ?? null : null, design: Boolean(r.design) };
+      if (!had || rank(r) > (had.status === "sent" ? 3 : had.scheduledFor ? 2 : 1)) out.set(key, row);
+    });
+  } catch {
+    // Home still shows the birthday.
+  }
+  return out;
+}
+
 export async function getComingUp(today: string): Promise<ComingUp> {
   const end = addDays(today, COMING_UP_DAYS);
   const monthKeys = Array.from(new Set([today.slice(0, 7), end.slice(0, 7)]));
@@ -442,6 +477,7 @@ export async function getComingUp(today: string): Promise<ComingUp> {
 
   const items: ComingUpItem[] = [];
   const seenDays = new Set<string>();
+  const staffBirthdayEmails = await loadStaffBirthdayEmails(today, end);
 
   // Centre events: one row each, on its first day in the window. Opening
   // it goes to that same event in the Calendar.
@@ -481,14 +517,20 @@ export async function getComingUp(today: string): Promise<ComingUp> {
         if (e.kind === "public_holiday") {
           items.push({ key: `hol-${day.date}`, date: day.date, endDate: null, kind: "public_holiday", title: e.name, detail: null, action: null });
         } else if (e.kind === "staff_birthday") {
+          const email = staffBirthdayEmails.get(`${e.staffId}|${day.date}`);
+          const open = email ? (email.design ? `/email/design?draftId=${email.id}` : `/email/compose?draftId=${email.id}`) : null;
           items.push({
             key: `sbd-${e.staffId}-${day.date}`,
             date: day.date,
             endDate: null,
             kind: "staff_birthday",
             title: `${possessiveName(e.name)} birthday`,
-            detail: null,
-            action: null,
+            detail: !email ? null : email.status === "sent" ? "Email sent" : email.scheduledFor ? `Email scheduled ${formatNzDateTime(email.scheduledFor)}` : "Email drafted",
+            action: !email
+              ? { label: "Prepare birthday email", href: `/email/design?template=${STAFF_BIRTHDAY_TEMPLATE_KEY}&staffId=${e.staffId}&reminderKind=birthday&reminderDate=${day.date}` }
+              : email.status === "sent"
+                ? null
+                : { label: email.scheduledFor ? "Open scheduled email" : "Continue email", href: open! },
           });
         }
         // Child birthdays come from the family reminders below (with their

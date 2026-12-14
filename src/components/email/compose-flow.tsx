@@ -21,7 +21,7 @@ import { fmtDateTime } from "@/lib/finance-format";
 import { cn } from "@/lib/utils";
 import type { RecipientDirectory } from "@/lib/data/email-hub";
 import { createEmailTemplate } from "@/lib/actions/email";
-import { cancelScheduledEmail, scheduleQuickEmail } from "@/lib/actions/email-schedule";
+import { birthdayForSchedule, cancelScheduledEmail, scheduleQuickEmail } from "@/lib/actions/email-schedule";
 import { ScheduleSendDialog, ScheduledBar } from "@/components/email/schedule-send";
 import type { EmailAttachment, EmailReminderKind, EmailTemplate, EmailTemplateCategory } from "@/lib/types";
 
@@ -911,6 +911,7 @@ export function ComposeFlow({
           current={scheduled?.at ?? null}
           birthday={initial.reminder?.kind === "birthday" ? initial.reminder.date : null}
           childName={initial.reminder?.kind === "birthday" ? (recipients.find((r) => r.childIds.includes(initial.reminder!.childId))?.childNames[0] ?? "").split(" ")[0] || null : null}
+          findBirthday={previews.length === 1 ? () => birthdayForSchedule(leadId) : undefined}
           summary={
             <dl className="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-1">
               <dt className="text-charcoal/70">To</dt>

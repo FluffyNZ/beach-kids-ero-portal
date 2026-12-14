@@ -8,6 +8,10 @@ import { createClient } from "@/lib/supabase/server";
 import { cloneDesign, contentFingerprint, emptyDesign, normalizeDesign } from "@/lib/email-design/model";
 import { fmtDate } from "@/lib/finance-format";
 import type { EmailReminderKind } from "@/lib/types";
+import { birthdayFacts } from "@/lib/data/email";
+import { looksLikeBirthdayEmail } from "@/lib/email/birthday-occasion";
+import { STAFF_BIRTHDAY_PREVIEW, STAFF_BIRTHDAY_SUBJECT, STAFF_BIRTHDAY_TEMPLATE_KEY, STAFF_BIRTHDAY_TEMPLATE_LABEL, staffBirthdayDesign } from "@/lib/email-design/presets";
+import { nzTodayDateString } from "@/lib/utils";
 import type { Recipient } from "@/components/email/recipient-picker";
 
 const KINDS: EmailReminderKind[] = ["birthday", "welcome", "farewell"];
@@ -32,7 +36,7 @@ function NotFound({ title, text }: { title: string; text: string }) {
 export default async function DesignEmailPage({
   searchParams,
 }: {
-  searchParams: { draftId?: string; template?: string; editTemplate?: string; childId?: string; reminderKind?: string; reminderDate?: string };
+  searchParams: { draftId?: string; template?: string; editTemplate?: string; childId?: string; staffId?: string; reminderKind?: string; reminderDate?: string };
 }) {
   const [directory, templates, testAddresses] = await Promise.all([getRecipientDirectory(), getTemplatesForCompose(), getAuthorisedTestAddresses().catch(() => [] as string[])]);
   const sender = getSenderIdentity();
@@ -88,6 +92,7 @@ export default async function DesignEmailPage({
     initial.subject = lead.subject;
     initial.previewText = lead.previewText ?? "";
     if (lead.reminderKind && lead.reminderDate && lead.childId) initial.reminder = { kind: lead.reminderKind, date: lead.reminderDate, childId: lead.childId };
+    else if (lead.reminderKind === "birthday" && lead.reminderDate && lead.staffId && batch.length === 1) initial.reminder = { kind: "birthday", date: lead.reminderDate, childId: null, staffId: lead.staffId };
     initial.scheduled = await scheduledInfo(batch);
     initial.design = normalizeDesign(lead.design);
     initial.templateKey = lead.templateKey;
@@ -113,7 +118,13 @@ export default async function DesignEmailPage({
     initial.templateLabel = t.label;
     initial.savedAt = t.updated_at;
   } else if (searchParams.template) {
-    const t = templates.find((x) => x.key === searchParams.template);
+    // The staff birthday design works before migration 0111 saves it as a
+    // template (it's built in).
+    const builtIn =
+      searchParams.template === STAFF_BIRTHDAY_TEMPLATE_KEY
+        ? { key: STAFF_BIRTHDAY_TEMPLATE_KEY, label: STAFF_BIRTHDAY_TEMPLATE_LABEL, subject: STAFF_BIRTHDAY_SUBJECT, preview_text: STAFF_BIRTHDAY_PREVIEW, design: staffBirthdayDesign() }
+        : null;
+    const t = templates.find((x) => x.key === searchParams.template) ?? (builtIn as (typeof templates)[number] | null);
     if (!t) return frame(<NotFound title="Template not found" text="It may have been removed. Choose another from Email → Templates." />);
     if (!t.design) redirect(`/email/compose?template=${encodeURIComponent(t.key)}`);
     // A fresh copy: no recipients, approval or send date carried over.
@@ -123,6 +134,13 @@ export default async function DesignEmailPage({
     initial.templateKey = t.key;
     initial.templateLabel = t.label;
   }
+
+  const isBirthdayTemplate = () =>
+    looksLikeBirthdayEmail({
+      templateKey: initial.templateKey,
+      templateReminderDefault: templates.find((x) => x.key === initial.templateKey)?.reminder_default ?? null,
+      subject: initial.subject,
+    });
 
   // From a reminder or a child's page: that child's family, and the
   // occasion it's for (so the age is the one at that birthday).
@@ -139,8 +157,15 @@ export default async function DesignEmailPage({
     } else {
       notes.push(`${child.name} has no family email on file. Add one on their record, or choose who it's to in Recipients.`);
     }
-    const kind = KINDS.find((k) => k === searchParams.reminderKind);
-    const date = searchParams.reminderDate && /^\d{4}-\d{2}-\d{2}$/.test(searchParams.reminderDate) ? searchParams.reminderDate : null;
+    let kind = KINDS.find((k) => k === searchParams.reminderKind);
+    let date = searchParams.reminderDate && /^\d{4}-\d{2}-\d{2}$/.test(searchParams.reminderDate) ? searchParams.reminderDate : null;
+    // A birthday template opened for one child (from their page or Email →
+    // Templates): it's for their next birthday.
+    if (!kind && isBirthdayTemplate()) {
+      const { data: kid } = await createClient().from("children").select("date_of_birth").eq("id", child.id).maybeSingle();
+      const next = birthdayFacts((kid as { date_of_birth?: string | null } | null)?.date_of_birth ?? null, nzTodayDateString(), null).occurrence;
+      if (next) [kind, date] = ["birthday", next];
+    }
     if (kind && date) {
       const { data: existing } = await createClient()
         .from("email_messages")
@@ -155,6 +180,41 @@ export default async function DesignEmailPage({
       else initial.reminder = { kind, date, childId: child.id };
     }
     if (initial.templateLabel) notes.unshift(`Started from the "${initial.templateLabel}" template for ${child.name}. This is a new draft: changing it won't change the template.`);
+    initial.notice = notes.join(" ") || null;
+  }
+
+  // A staff member (Home → a staff birthday → Prepare birthday email).
+  if (!searchParams.draftId && !searchParams.editTemplate && !searchParams.childId && searchParams.staffId) {
+    const person = directory.staff.find((x) => x.id === searchParams.staffId);
+    if (!person) return frame(<NotFound title="Staff member not found" text="The link may be out of date." />);
+    const notes: string[] = [];
+    if (person.email) {
+      initial.recipients = [
+        { key: person.email.toLowerCase(), email: person.email, name: person.name, relationship: "Staff", childIds: [], childNames: [], billPayerId: null, staffId: person.id, enquiryId: null },
+      ];
+    } else {
+      notes.push(`${person.name} has no email on file. Add one on their staff record, or enter an address in Recipients.`);
+    }
+    let date = searchParams.reminderKind === "birthday" && searchParams.reminderDate && /^\d{4}-\d{2}-\d{2}$/.test(searchParams.reminderDate) ? searchParams.reminderDate : null;
+    if (!date && isBirthdayTemplate()) {
+      const { data: row } = await createClient().from("staff").select("date_of_birth").eq("id", person.id).maybeSingle();
+      date = birthdayFacts((row as { date_of_birth?: string | null } | null)?.date_of_birth ?? null, nzTodayDateString(), null).occurrence;
+    }
+    if (date) {
+      const { data: existing } = await createClient()
+        .from("email_messages")
+        .select("id, status, sent_at, design")
+        .eq("staff_id", person.id)
+        .eq("reminder_kind", "birthday")
+        .eq("reminder_event_date", date)
+        .neq("status", "failed")
+        .limit(1)
+        .maybeSingle();
+      if (existing?.status === "draft") redirect(existing.design ? `/email/design?draftId=${existing.id}` : `/email/compose?draftId=${existing.id}`);
+      if (existing) notes.push(`A birthday email for ${person.name} was already sent${existing.sent_at ? ` on ${fmtDate(String(existing.sent_at).slice(0, 10))}` : ""}.`);
+      else initial.reminder = { kind: "birthday", date, childId: null, staffId: person.id };
+    }
+    if (initial.templateLabel) notes.unshift(`Started from the "${initial.templateLabel}" template for ${person.name}. This is a new draft: changing it won't change the template.`);
     initial.notice = notes.join(" ") || null;
   }
 

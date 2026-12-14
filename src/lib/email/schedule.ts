@@ -2,7 +2,7 @@
 // fingerprint of a quick email at approval. Pure and client-safe; New
 // Zealand time throughout (daylight saving handled by lib/nz-time).
 
-import { formatNzDateTime, nzLocalToUtc, nzParts } from "@/lib/nz-time";
+import { formatNzDateTime, nzLocalToUtc, nzParts, SCHEDULE_MAX_DAYS_AHEAD } from "@/lib/nz-time";
 
 export type SuggestedTime = { key: string; label: string; date: string; time: string; at: string };
 
@@ -21,6 +21,7 @@ export function suggestedTimes(now: Date, opts: { birthday?: string | null; chil
   const add = (key: string, label: string, date: string, time: string) => {
     const at = nzLocalToUtc(date, time);
     if (!at || at.getTime() < now.getTime() + 5 * 60_000) return;
+    if (at.getTime() > now.getTime() + SCHEDULE_MAX_DAYS_AHEAD * 86_400_000) return;
     if (out.some((o) => o.at === at.toISOString())) return;
     out.push({ key, label, date, time, at: at.toISOString() });
   };
@@ -33,6 +34,14 @@ export function suggestedTimes(now: Date, opts: { birthday?: string | null; chil
   const toMonday = (8 - weekday(today)) % 7 || 7;
   if (toMonday !== 1) add("monday_morning", "Monday morning", addDays(today, toMonday), "08:00");
   return out;
+}
+
+/** A birthday too far ahead to schedule yet: the first day it can be. */
+export function birthdayTooFar(now: Date, birthday: string | null | undefined): string | null {
+  if (!birthday || !/^\d{4}-\d{2}-\d{2}$/.test(birthday)) return null;
+  const at = nzLocalToUtc(birthday, "08:00");
+  if (!at || at.getTime() <= now.getTime() + SCHEDULE_MAX_DAYS_AHEAD * 86_400_000) return null;
+  return addDays(birthday, -SCHEDULE_MAX_DAYS_AHEAD + 1);
 }
 
 export const describeTime = (at: string | Date) => formatNzDateTime(at);
