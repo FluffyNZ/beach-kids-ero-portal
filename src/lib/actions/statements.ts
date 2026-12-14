@@ -23,6 +23,8 @@ export async function sendPeriodStatement(input: {
   to: string;
   expectedRecipient: string;
   expectedClosing: number;
+  /** Bulk sends: don't send the same period to this family again within this many minutes. */
+  noRepeatMinutes?: number;
 }): Promise<SendStatementResult> {
   if (!DATE.test(input.from) || !DATE.test(input.to) || input.from > input.to) {
     return { success: false, error: "Choose a valid statement period." };
@@ -44,6 +46,18 @@ export async function sendPeriodStatement(input: {
     data: { user },
   } = await supabase.auth.getUser();
   const subject = `Statement ${fmtRange(input.from, input.to)} — Beach Kids`;
+  if (input.noRepeatMinutes) {
+    const since = new Date(Date.now() - input.noRepeatMinutes * 60_000).toISOString();
+    const { data: recent } = await (supabase.from("email_messages") as any)
+      .select("id")
+      .eq("template_key", STATEMENT_TEMPLATE_KEY)
+      .eq("bill_payer_id", input.billPayerId)
+      .eq("subject", subject)
+      .in("status", ["sent", "sending"])
+      .gte("created_at", since)
+      .limit(1);
+    if (recent?.length) return { success: false, error: "This statement was already sent to them in the last hour." };
+  }
   // The family's bank reference: given to them now if they don't have one yet, so it stays the same from here on.
   const reference = await bankReferenceFor(supabase, input.billPayerId, { save: true }).catch(() => data.reference);
   const html = renderPeriodStatementEmail({ ...data.account, bank_reference: reference }, data.statement);

@@ -656,3 +656,20 @@ Built on the test copy, not live. Needs migration 0106 for automatic posting; ev
   - Unit: stage3 55/55: the rule, issuing, posting (posted with and without email, credit applied, fee changed, held, first invoice, not ticked, bank transfer, older draft, earlier invoices untouched, nothing twice, before 0106), settings, and flags.
   - Browser: stage3 22/22: settings, bulk and single issue, AP badge and filters, flags, Fees badge, phone.
 - **Older issued invoices (Ethan, 14 Dec 2026):** an invoice issued before summaries were saved with invoices (everything issued up to 14 Dec) now shows the family's balance today when it is previewed, test-sent or re-sent: what's still unpaid on it, the rest as "Previous outstanding fees", and the total amount owing. These are the same figures as the payment page. If nothing else is owed or in credit, it shows as before (overdue, part paid or paid). Invoices issued with a saved summary still show exactly that. Nothing is saved and no amount changes. Checked: stage3 unit 61/61 (including a part-paid and a void invoice), paypage 40/40, billing103, testemail, design, stage2, stage3, invoicing, cardfull.
+
+## Stage 4: Family accounts filters, bulk statements and overdue reminders (14 Dec 2026)
+
+Built on the test copy, not live. No migration needed.
+
+- **Filters on Family accounts:** With enrolled children, Up to date, Outstanding, Overdue, In credit, Automatic payment, Missed payment, Underpaid, Needs checking, No email, All. Balances are the same figures as everywhere else (unpaid sent invoices less credit; drafts never count).
+- **Tick families** (one at a time, or "tick all shown" for the current filter), then:
+  - **Send statements…** for a period (the same periods as Statements; last month by default).
+  - **Send overdue reminders…** (new email, below).
+- **Before anything is sent** it lists who will be emailed (address and amount) and who is left out and why:
+  - statements: statements off in their settings, or no email;
+  - reminders: nothing overdue, reminders off in their settings, no email, or already reminded in the last 7 days.
+  You can send yourself a test of the first family's email (to your own or another authorised test address, marked [Test], never logged against the family).
+- **Sending:** one family at a time. Each email is checked again just before it goes (address, amount, settings) and logged in Email history against the family. Failures are listed with a Retry. A reminder can't go to the same family twice in 7 days; a bulk statement for the same period can't go twice within an hour. Nothing is sent automatically, and no invoice, payment or balance changes.
+- **The overdue reminder email** (same design as the invoice email): "Payment reminder", the overdue amount, each overdue invoice with what's still owed, the total amount owing if more isn't due yet, bank details with their reference, the card button when card payments are live (the payment page lets them pay the whole balance), and a friendly close: ignore it if you've just paid, get in touch if you need more time. Automatic-payment families are asked to check their automatic payment.
+- **Checked (test copy, fictional families, fake email service):** unit stage4 26/26 (rules, email, who's left out, test send not logged, send, no repeat, amount changed, reminders off, email service failure and retry, bulk statements, before 0103, kaiako refused); browser stage4 18/18; finance suites unchanged (stage2, stage3, billing103, feepayments, testemail, invoicing, cardpay, paypage).
+- **Holiday dates (Ethan, 14 Dec 2026):** closed 28 Dec; 8:30–2:30 on 29–30 Dec; closed 31 Dec and 1 Jan. Already in the Calendar exactly like this (plus 4 Jan closed and 5–8 Jan 8:30–2:30), so expected fees already use them.
