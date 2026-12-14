@@ -4,6 +4,8 @@ import { getStaffDirectoryExtras } from "@/lib/data/staff-directory";
 import { getDeadlineAlert } from "@/lib/evidence-deadline";
 import { PageHeader } from "@/components/ui/page-header";
 import { NewStaffButton } from "@/components/staff/new-staff-button";
+import Link from "next/link";
+import { getCurrentProfile } from "@/lib/data/profiles";
 import { StaffDirectory, type DirectoryStaff } from "@/components/staff/staff-directory";
 import { STAFF_CONTRACT_TYPE_LABEL } from "@/lib/constants";
 import { alertWords, documentStatus, missingRequiredDocuments, qualificationLabel } from "@/lib/staff-format";
@@ -20,7 +22,7 @@ export default async function StaffPage({
   // Everyone (active and former) is loaded once and filtered in the
   // browser, so the filters and summary counts always agree. Filters are
   // mirrored into the URL so a filtered view can be bookmarked.
-  const [staff, rooms] = await Promise.all([getStaffList(), getRosterRooms()]);
+  const [staff, rooms, me] = await Promise.all([getStaffList(), getRosterRooms(), getCurrentProfile()]);
   const extras = await getStaffDirectoryExtras(staff.map((s) => s.id));
 
   const directory: DirectoryStaff[] = staff.map((s) => {
@@ -64,7 +66,16 @@ export default async function StaffPage({
       <PageHeader
         title="Staff"
         description="The team's profiles, documents, qualifications and availability."
-        actions={<NewStaffButton />}
+        actions={
+          <span className="flex flex-wrap gap-2">
+            {me?.role === "admin" && (
+              <Link href="/staff/import" className="btn-secondary" data-staff-import>
+                Import from Smartly
+              </Link>
+            )}
+            <NewStaffButton />
+          </span>
+        }
       />
       <StaffDirectory
         staffList={directory}

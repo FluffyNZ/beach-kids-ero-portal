@@ -5,6 +5,8 @@ import { WithdrawLeaveButton } from "@/components/my/withdraw-leave-button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { MY_LEAVE_STATUS, MY_LEAVE_TYPE_LABEL, leaveDatesLabel, weekdaysIn } from "@/lib/my/day";
 import { formatTime, nzTodayDateString } from "@/lib/utils";
+import { getMyLeaveBalances } from "@/lib/data/payroll";
+import { LeaveBalances } from "@/components/staff/leave-balances";
 
 export const metadata = { title: "Leave" };
 export const dynamic = "force-dynamic";
@@ -48,7 +50,7 @@ export default async function MyLeavePage() {
     );
   }
 
-  const leave = await getMyLeave();
+  const [leave, balances] = await Promise.all([getMyLeave(), getMyLeaveBalances().catch(() => ({ ready: false, current: null }))]);
 
   return (
     <div className="flex flex-col gap-5">
@@ -56,6 +58,26 @@ export default async function MyLeavePage() {
         <h1 className="text-2xl font-bold tracking-tight text-charcoal">Leave</h1>
         <p className="mt-0.5 text-sm text-charcoal/70">Ask for leave here. Your manager approves or declines it, and you&apos;ll see the answer on this page.</p>
       </div>
+
+      {balances.ready && (
+        <section aria-labelledby="my-balances-title" className="card p-4" data-my-balances>
+          <h2 id="my-balances-title" className="mb-2 text-base font-semibold text-charcoal">
+            Your leave balances
+          </h2>
+          {balances.current ? (
+            <LeaveBalances
+              compact
+              periodEnd={balances.current.periodEnd}
+              figures={balances.current.figures}
+              note={<p className="text-xs text-charcoal/70">From payroll (Smartly). Leave you&apos;ve booked since then isn&apos;t taken off here. Ask the office if something looks wrong.</p>}
+            />
+          ) : (
+            <p className="text-sm text-charcoal/70" data-my-balances-empty>
+              Your leave balances will show here once the office publishes them from payroll.
+            </p>
+          )}
+        </section>
+      )}
 
       <LeaveRequestForm today={today} />
 

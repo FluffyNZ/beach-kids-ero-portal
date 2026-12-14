@@ -42,6 +42,8 @@ import { alertWords, documentStatus, hoursBetweenTimes } from "@/lib/staff-forma
 import { formatNzDate } from "@/lib/child-format";
 import { formatDate, mondayOfDateString, nzTodayDateString, teachingCouncilSearchUrl } from "@/lib/utils";
 import { STAFF_TAB_TITLES, tabTitle } from "@/lib/page-titles";
+import { StaffLeavePanel } from "@/components/staff/staff-leave-panel";
+import { getStaffLeaveView } from "@/lib/data/payroll";
 
 // The browser tab names the section shown, never the staff member.
 export async function generateMetadata({ searchParams }: { searchParams: { tab?: string; week?: string } }) {
@@ -50,7 +52,7 @@ export async function generateMetadata({ searchParams }: { searchParams: { tab?:
 
 export const dynamic = "force-dynamic";
 
-const TAB_KEYS = ["overview", "employment", "roster", "qualifications", "documents", "growth", "notes"];
+const TAB_KEYS = ["overview", "employment", "leave", "roster", "qualifications", "documents", "growth", "notes"];
 
 export default async function StaffDetailPage({
   params,
@@ -76,6 +78,8 @@ export default async function StaffDetailPage({
 
   const accessLevel = staff.accessLevel;
   const firstName = staff.full_name.trim().split(/\s+/)[0];
+  // Smartly leave balances (0113): authorised (admin) logins only, like pay.
+  const leaveView = accessLevel === "full" ? await getStaffLeaveView(staff.id).catch(() => null) : null;
 
   // Required vs other documents — the existing rules, split between the
   // Qualifications tab (qualification/registration, first aid) and the
@@ -296,6 +300,7 @@ export default async function StaffDetailPage({
   const tabs = [
     { key: "overview", label: "Overview", content: overview },
     { key: "employment", label: "Employment", content: employment },
+    ...(leaveView ? [{ key: "leave", label: "Leave", content: <StaffLeavePanel view={leaveView} firstName={firstName} /> }] : []),
     {
       key: "roster",
       label: "Roster history",
@@ -310,7 +315,7 @@ export default async function StaffDetailPage({
   ];
 
   return (
-    <RecordShell initialTab={searchParams.tab ?? (searchParams.week ? "roster" : "overview")} tabKeys={TAB_KEYS} tabTitles={STAFF_TAB_TITLES}>
+    <RecordShell initialTab={searchParams.tab ?? (searchParams.week ? "roster" : "overview")} tabKeys={TAB_KEYS.filter((k) => k !== "leave" || leaveView)} tabTitles={STAFF_TAB_TITLES}>
       <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
         <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-sm text-charcoal/70">
           <Link href="/staff" className="rounded hover:text-charcoal hover:underline">

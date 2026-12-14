@@ -179,6 +179,10 @@ export async function deleteStaffMember(staffId: string): Promise<DeleteStaffRes
       .eq("id", staffId);
 
     if (error) {
+      // 0113: payroll links and leave balances are kept, so a profile with them can't be deleted.
+      if ((error as { code?: string }).code === "23503" && /payroll|leave_balances/i.test(error.message)) {
+        return { success: false, error: "This profile has Smartly payroll records (a payroll code or leave balances), so it can't be deleted. Mark them as former staff instead." };
+      }
       return { success: false, error: `Could not delete staff member: ${error.message}` };
     }
     if (!count) {

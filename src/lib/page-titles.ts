@@ -16,6 +16,7 @@ export const CHILD_TAB_TITLES: Record<string, string> = {
 export const STAFF_TAB_TITLES: Record<string, string> = {
   overview: "Staff profile",
   employment: "Staff employment",
+  leave: "Staff leave",
   roster: "Staff roster history",
   qualifications: "Staff qualifications",
   documents: "Staff documents",
