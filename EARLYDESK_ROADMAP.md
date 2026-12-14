@@ -761,5 +761,18 @@ It's based on fees charged after WINZ and discounts, not payments received. Opti
   - Browser stage5c 16/16.
   - Earlier stages unchanged.
 
-**Next:**
-- 5d: preparing each quarter automatically, and notifying Ethan.
+**Stage 5d: each quarter, by itself (built on the test copy, not live; no migration)**
+- Statements are always worked out from issued invoices, so there's nothing to build in advance. What Earlydesk does by itself is notice the quarter ending, check what's in the way, and tell Ethan. Nothing is approved or emailed without him.
+- **Home → Needs you** (`src/lib/familyboost/season.ts`, `src/lib/data/familyboost-season.ts`): from the day after a quarter ends, one line saying the next step, until every family's statement is sent:
+  1. invoices for weeks in the quarter still drafts ("issue the last invoices first", linked to Invoices);
+  2. October–December 2026 only: fees before Earlydesk not worked out or still at Estimate;
+  3. "ready to check and approve" (how many families of how many);
+  4. approved statements not sent yet.
+  - Medium, then urgent once the quarter ended over a month ago. The next quarter's end takes over.
+  - In the last 14 days of October–December 2026, a quiet heads-up if the fees before Earlydesk aren't confirmed.
+  - "FamilyBoost statements" is only listed as checked around a quarter's end. A few small counts, so Home stays quick.
+- **Fees → FamilyBoost:** "October–December 2026 statements: step by step" above the table, ticking off each step.
+- **Checked (test copy, fictional families):** unit stage5d 29/29 (dates, steps, the line on Home); browser stage5d 15/15 with the clock at 20 Nov, 20 Dec and 6 Jan; home 87/87; stage5a–5c, invoicing and fee payments unchanged.
+
+**Birthday design email (live, with migration 0109)**
+- Earlydesk look for new design emails; Banner (artwork per template, live text) and Three photos sections; Age turning field (age at that birthday; left out if unknown); "Happy birthday (design)" template; Use for birthday reminders; Edit design for templates; preview and test as a recipient. Templates keep no photos of children.

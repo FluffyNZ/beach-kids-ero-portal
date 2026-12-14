@@ -1,6 +1,9 @@
 import { FinancePage, FigureStrip } from "@/components/finances/finance-page";
 import { FamilyBoostHistory } from "@/components/finances/familyboost-history";
 import { FamilyBoostStatements, type StatementRow } from "@/components/finances/familyboost-statements";
+import { FamilyBoostSteps } from "@/components/finances/familyboost-steps";
+import { getSeasonCounts } from "@/lib/data/familyboost-season";
+import { quarterName, seasonSteps } from "@/lib/familyboost/season";
 import { getHistoricalReview } from "@/lib/data/familyboost-historical";
 import { FIRST_QUARTER, getFamilyBoostQuarter, quarterOptions } from "@/lib/data/familyboost";
 import { isManagementLogin } from "@/lib/data/profiles";
@@ -21,6 +24,8 @@ export default async function FamilyBoostPage({ searchParams }: { searchParams: 
   const chosen = options.find((o) => o.key === searchParams.quarter)?.key ?? lastEnded ?? options[options.length - 1]?.key ?? FIRST_QUARTER;
   const [data, review, canEdit] = await Promise.all([getFamilyBoostQuarter(chosen), chosen === FIRST_QUARTER ? getHistoricalReview() : Promise.resolve(null), isManagementLogin()]);
   if (!data) return null;
+  const counts = await getSeasonCounts(data.quarter).catch(() => null);
+  const steps = counts ? seasonSteps(data.quarter, counts, data.ended) : null;
   const rows: StatementRow[] = data.rows.map((r) => {
     const f = r.current ?? r.stored!.snapshot.statement;
     return {
@@ -58,6 +63,7 @@ export default async function FamilyBoostPage({ searchParams }: { searchParams: 
         Worked out from fees actually charged (issued invoices{data.quarter.key === FIRST_QUARTER ? " and confirmed weeks before Earlydesk" : ""}), after WINZ and discounts. Payments, earlier balances, card fees and donations are never included.
         {data.totals.optedOut ? ` ${data.totals.optedOut} famil${data.totals.optedOut === 1 ? "y has" : "ies have"} FamilyBoost statements turned off in their settings.` : ""}
       </p>
+      {steps && <FamilyBoostSteps title={`${quarterName(data.quarter)} statements: step by step`} steps={steps} />}
       <FamilyBoostStatements quarterKey={data.quarter.key} quarters={options.map((o) => ({ key: o.key, label: o.label }))} rows={rows} ended={data.ended} endLabel={fmtDate(data.quarter.end)} storedReady={data.storedReady} />
 
       {data.quarter.key === FIRST_QUARTER && (

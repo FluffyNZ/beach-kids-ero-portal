@@ -1,5 +1,7 @@
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
+import { seasonNotice, seasonOn } from "@/lib/familyboost/season";
+import { getSeasonCounts } from "@/lib/data/familyboost-season";
 import { getRosterRooms } from "@/lib/data/roster";
 import type { RosterShift } from "@/lib/types";
 import { getWeekdayRoomRoll, WEEKDAYS } from "@/lib/data/roster-ratios";
@@ -84,6 +86,7 @@ export const NEEDS_YOU_AREAS = [
   "staff documents",
   "evidence documents",
   "fees",
+  "FamilyBoost statements",
   "family emails",
   "ERO checklist",
   "tasks",
@@ -107,6 +110,9 @@ export async function getNeedsYou(overview: TodayOverview, feeWeekP?: Promise<Fe
   const mark = (area: Area, failed: boolean, countBefore: number) => areas.push({ area, state: failed ? "failed" : items.length > countBefore ? "found" : "clear" });
 
   const nextWeek = addDays(overview.weekStart, 7);
+  // FamilyBoost (5d): only around a quarter's end, a few small counts.
+  const season = seasonOn(today);
+  const seasonCountsP = season ? getSeasonCounts(season.quarter, supabase).catch(() => null) : Promise.resolve(null);
   const [
     weeksResult,
     childrenResult,
@@ -482,6 +488,31 @@ export async function getNeedsYou(overview: TodayOverview, feeWeekP?: Promise<Fe
     mark("fees", !feeWeek.ok, before);
   }
 
+  // --- FamilyBoost statements (5d) ------------------------------------------------------------
+  // From the day after a quarter ends until every family's statement is
+  // sent: what's in the way, one step at a time. Nothing is approved or
+  // emailed by itself.
+  {
+    const before = items.length;
+    const counts = await seasonCountsP;
+    const notice = seasonNotice(season, counts);
+    if (notice) {
+      items.push({
+        id: notice.id,
+        category: "FamilyBoost",
+        title: notice.title,
+        context: notice.context,
+        when: notice.when,
+        urgency: notice.urgency,
+        actionLabel: notice.actionLabel,
+        href: notice.href,
+        sortKey: 9,
+      });
+    }
+    // Only checked around a quarter's end; otherwise not listed at all.
+    if (season) mark("FamilyBoost statements", counts === null, before);
+  }
+
   // --- Emails drafted to families and not sent ------------------------------------------------
   // A draft prepared ahead for a birthday or first day that hasn't come yet
   // is waiting, not forgotten.
@@ -624,8 +655,9 @@ export async function getNeedsYou(overview: TodayOverview, feeWeekP?: Promise<Fe
 
 /** What Needs you shows if the whole check broke: nothing was checked, so
  * nothing is called fine. */
-export function needsYouUnreadable(): NeedsYou {
-  return { items: [], clear: [], failed: [...NEEDS_YOU_AREAS] };
+export function needsYouUnreadable(today: string = nzTodayDateString()): NeedsYou {
+  // FamilyBoost is only checked around a quarter's end.
+  return { items: [], clear: [], failed: NEEDS_YOU_AREAS.filter((a) => a !== "FamilyBoost statements" || seasonOn(today) !== null) };
 }
 
 // ---------------------------------------------------------------------------
