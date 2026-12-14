@@ -102,17 +102,14 @@ export type HistoricalReview =
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-export async function getHistoricalReview(client?: Client): Promise<HistoricalReview> {
+/** Every saved week before Earlydesk, with the child's name; null before 0107. */
+export async function loadHistoricalRows(client?: Client): Promise<HistoricalRow[] | null> {
   const supabase = client ?? createClient();
   const { data, error } = await (supabase.from("familyboost_historical_fees") as any).select("*").order("week_start_date");
-  if (error) return { ready: false };
-  const [{ data: kids }, { data: payers }] = await Promise.all([
-    supabase.from("children").select("id, full_name"),
-    supabase.from("bill_payers").select("id, full_name"),
-  ]);
+  if (error) return null;
+  const { data: kids } = await supabase.from("children").select("id, full_name");
   const kidName = new Map<string, string>(((kids ?? []) as any[]).map((k) => [k.id, k.full_name]));
-  const payerName = new Map<string, string>(((payers ?? []) as any[]).map((p) => [p.id, p.full_name]));
-  const rows: HistoricalRow[] = ((data ?? []) as any[]).map((r) => ({
+  return ((data ?? []) as any[]).map((r) => ({
     id: r.id,
     childId: r.child_id,
     childName: kidName.get(r.child_id) ?? "Child",
@@ -129,6 +126,14 @@ export async function getHistoricalReview(client?: Client): Promise<HistoricalRe
     note: r.note ?? null,
     basis: r.basis ?? null,
   }));
+}
+
+export async function getHistoricalReview(client?: Client): Promise<HistoricalReview> {
+  const supabase = client ?? createClient();
+  const rows = await loadHistoricalRows(supabase);
+  if (!rows) return { ready: false };
+  const { data: payers } = await supabase.from("bill_payers").select("id, full_name");
+  const payerName = new Map<string, string>(((payers ?? []) as any[]).map((p) => [p.id, p.full_name]));
   const byFamily = new Map<string, Map<string, HistoricalRow[]>>();
   for (const r of rows) {
     const fam = byFamily.get(r.billPayerId) ?? new Map<string, HistoricalRow[]>();

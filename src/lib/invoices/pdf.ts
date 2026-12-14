@@ -119,22 +119,23 @@ export function wrapText(s: string, size: number, maxWidth: number, bold: boolea
 // taken from the approved design.
 // ---------------------------------------------------------------------------
 
-const PAGE_W = 595.28;
-const PAGE_H = 841.89;
-const LEFT = 42;
-const RIGHT = 553.2;
+export const PAGE_W = 595.28;
+export const PAGE_H = 841.89;
+export const LEFT = 42;
+export const RIGHT = 553.2;
 // The Earlydesk palette (RGB 0-1).
 const rgb = (hex: string) => [1, 3, 5].map((i) => (parseInt(hex.slice(i, i + 2), 16) / 255).toFixed(3)).join(" ");
-const CHARCOAL = rgb("#292735");
-const MUTED = rgb("#625F6D");
-const LILAC_INK = rgb("#62527E");
-const LILAC_SOFT = rgb("#EEE9F5");
-const TABLE_HEAD = rgb("#F6F4F9");
-const RULE = rgb("#E8E5EB");
-const GREEN_SOFT = rgb("#E9F3EC");
-const GREEN_INK = rgb("#365A45");
+export const CHARCOAL = rgb("#292735");
+export const MUTED = rgb("#625F6D");
+export const LILAC_INK = rgb("#62527E");
+export const LILAC_SOFT = rgb("#EEE9F5");
+export const TABLE_HEAD = rgb("#F6F4F9");
+export const RULE = rgb("#E8E5EB");
+export const GREEN_SOFT = rgb("#E9F3EC");
+export const GREEN_INK = rgb("#365A45");
 const FONT_NAME: Record<PdfFont, string> = { regular: "F1", bold: "F2", serif: "F2", mono: "F2" };
 
+export const pdfMoney = (n: number) => money(n);
 const money = (n: number) => `${n < 0 ? "-" : ""}$${Math.abs(n).toLocaleString("en-NZ", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 /** "19 December 2026" for a YYYY-MM-DD date. */
@@ -162,7 +163,7 @@ export function formatBankAccount(s: string): string {
 
 type TextOpts = { font?: PdfFont; color?: string; align?: "left" | "right"; spacing?: number };
 
-class Page {
+export class Page {
   ops: string[] = [];
   /** Text with its baseline at `y` (from the top of the page). */
   text(x: number, y: number, s: string, size: number, o: TextOpts = {}) {
@@ -226,7 +227,7 @@ export function feeDetailText(li: Pick<InvoiceLineItem, "fee_total" | "is_estima
   return parts.join("  ·  ");
 }
 
-function fit(s: string, size: number, maxWidth: number, font: PdfFont = "regular"): string {
+export function fit(s: string, size: number, maxWidth: number, font: PdfFont = "regular"): string {
   if (textWidth(s, size, font) <= maxWidth) return s;
   let t = s;
   while (t.length > 1 && textWidth(`${t}…`, size, font) > maxWidth) t = t.slice(0, -1);
@@ -480,7 +481,7 @@ function cols() {
 }
 
 /** "12 Dec 2026" */
-function shortDate(iso: string | null | undefined): string {
+export function shortDate(iso: string | null | undefined): string {
   const l = longDate(iso);
   return l ? l.replace(/ ([A-Z][a-z]+) /, (_, m: string) => ` ${m.slice(0, 3)} `) : "";
 }
@@ -506,7 +507,11 @@ function fromBase64(b64: string): string {
 
 /** The invoice as PDF bytes. */
 export function buildInvoicePdf(inv: InvoicePdfInput, pay: PaymentInfo, summary: AccountSummary | null = null): Uint8Array {
-  const contents = drawInvoice(inv, pay, summary);
+  return assemblePdf(drawInvoice(inv, pay, summary), `Invoice ${inv.invoice_number}`, pay.centreName);
+}
+
+/** Pages drawn with `Page` (their content streams) as a PDF file, with DM Sans and the Beach Kids pictures. */
+export function assemblePdf(contents: string[], title: string, author: string): Uint8Array {
   const objects: string[] = [];
   const add = (body: string) => objects.push(body);
   // 1 catalog, 2 pages, 3-4 fonts, 5-6 font descriptors, 7 info, then per
@@ -524,7 +529,7 @@ export function buildInvoicePdf(inv: InvoicePdfInput, pay: PaymentInfo, summary:
   fonts.forEach(([font, tag], i) =>
     add(`<< /Type /FontDescriptor /FontName /${tag}+${font.name} /Flags 32 /FontBBox [${font.bbox.join(" ")}] /ItalicAngle 0 /Ascent ${font.ascent} /Descent ${font.descent} /CapHeight ${font.capHeight} /StemV ${i ? 140 : 80} /FontFile2 ${fileIds[i]} 0 R >>`)
   );
-  add(`<< /Title ${pdfString(encodeText(`Invoice ${inv.invoice_number}`))} /Author ${pdfString(encodeText(pay.centreName))} /Producer (Earlydesk) >>`);
+  add(`<< /Title ${pdfString(encodeText(title))} /Author ${pdfString(encodeText(author))} /Producer (Earlydesk) >>`);
   contents.forEach((c, i) => {
     add(
       `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /XObject << /ImLogo ${imageIds[0]} 0 R /ImArt ${imageIds[1]} 0 R /ImApp ${imageIds[2]} 0 R >> >> /Contents ${pageIds[i] + 1} 0 R >>`

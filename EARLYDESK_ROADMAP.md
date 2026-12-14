@@ -708,7 +708,36 @@ It's based on fees charged after WINZ and discounts, not payments received. Opti
   - Tick children and "Confirm as charged" in bulk.
 - **Checked (test copy, fictional children):** Postgres test_0107 21/21; unit stage5a 34/34; browser stage5a 14/14; related finance suites unchanged. Also fixed: the sidebar now highlights Fees (not Finance) on FamilyBoost and Starting balances.
 
+**Stage 5b: the statements (built on the test copy, not live; no migration)**
+- **What a statement counts** (`src/lib/familyboost/statement.ts`):
+  - Issued Earlydesk invoices (sent or paid), line by line per child: fees before discounts and WINZ, the discounts and WINZ taken off, and what the family was charged.
+  - Confirmed weeks before Earlydesk.
+  - Never payments, earlier balances, credit, card fees or donations. Drafts and estimates never count.
+  - A week crossing a quarter end counts only the days the centre was open in the quarter. The week of 28 Dec 2026 counts in full, because the centre is closed on 1 Jan.
+  - Families with FamilyBoost statements turned off in their settings are left out, and counted.
+- **Checks** ("To sort out" blocks sending; "Check" is worth a look):
+  - To sort out: invoices for the quarter not issued yet; weeks before Earlydesk not confirmed; a child charged twice for a week; charges before a child's start date or after they left; an invoice whose lines don't add up; WINZ more than the fee; missing caregiver name; missing centre address, licence or GST number.
+  - Check: no email address; WINZ on file but missing for some weeks; a week split across quarters.
+- **The PDF** (`src/lib/familyboost/pdf.ts`) is in the invoice design and follows IR1078:
+  - "FamilyBoost Quarterly Statement"; the caregiver and the service (address, licence, GST); statement number, issue date, period and family reference.
+  - The total in the lilac panel.
+  - Per child: Childcare fees, Childcare subsidies and discounts (WINZ and discounts shown separately when both apply), and Sub-total.
+  - "Total net fee payable for period".
+  - It stays a draft ("Given when approved") until stage 5c gives it a number.
+  - The invoice PDF code is shared, and invoice PDFs are byte-for-byte unchanged.
+- **The email** (`src/lib/email/familyboost-email.ts`): Ethan's subject and wording, the eligible fees, a "Visit myIR" button, and the PDF attached.
+- **Fees → FamilyBoost dashboard:**
+  - Quarter selector, and cards for eligible families, total eligible fees, ready to send, needs review and statements sent.
+  - Table of families: children, total fees, subsidies and discounts, net fees and status, with what to sort out.
+  - Search, filters and ticks; "Preview PDF" and "Download" per family; "Send test email to myself" for the ticked families (to an authorised test address only, marked [Test], never recorded against the family).
+  - "Fees before Earlydesk" sits underneath for October–December 2026.
+- **Checked (test copy, fictional families):** unit stage5b 32/32, covering:
+  - two children with WINZ and a sibling discount; automatic payment paid in full; money owing; in credit; unconfirmed weeks; a draft not issued; no email; before start date and charged twice; fully funded; statements turned off;
+  - centre details missing; sums that don't add up;
+  - the PDF and email contents; the test send; before 0107.
+
+  Browser stage5b 13/13; stage5a 14/14; invoice suites unchanged.
+
 **Next:**
-- 5b: the statement calculation (confirmed historical weeks plus Earlydesk invoice lines, with no week counted twice; previous balances, payments and card fees excluded), the PDF and email, and the FamilyBoost dashboard with checks.
 - 5c: approval, scheduling, sending (only after the quarter ends), ZIP download, history and corrected versions on the family page.
 - 5d: preparing each quarter automatically, and notifying Ethan.

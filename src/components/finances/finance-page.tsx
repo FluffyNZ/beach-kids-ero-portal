@@ -42,7 +42,7 @@ export function FigureStrip({ figures, className }: { figures: Figure[]; classNa
     <dl
       className={cn(
         "grid grid-cols-1 divide-y divide-charcoal/10 rounded-2xl border border-charcoal/10 bg-white sm:grid-cols-2 sm:divide-y-0 lg:divide-x",
-        figures.length >= 4 ? "lg:grid-cols-4" : figures.length === 3 ? "lg:grid-cols-3" : "lg:grid-cols-2",
+        figures.length >= 5 ? "lg:grid-cols-5" : figures.length === 4 ? "lg:grid-cols-4" : figures.length === 3 ? "lg:grid-cols-3" : "lg:grid-cols-2",
         className
       )}
     >

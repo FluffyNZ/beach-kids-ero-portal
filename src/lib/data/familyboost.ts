@@ -1,0 +1,118 @@
+import "server-only";
+// Loads everything a quarter's FamilyBoost statements need and works them
+// out (src/lib/familyboost/statement.ts). Reads only.
+import { createClient } from "@/lib/supabase/server";
+import { getInvoicesList } from "@/lib/data/invoices";
+import { getCentreDays } from "@/lib/data/centre-days";
+import { getBillingSettings } from "@/lib/invoices/billing-settings";
+import { bankReferenceOf } from "@/lib/billing/bank-reference";
+import { loadHistoricalRows } from "@/lib/data/familyboost-historical";
+import { quarterByKey, quarterOf, type Quarter } from "@/lib/familyboost/quarters";
+import { buildFamilyStatement, type CentreDetails, type FamilyStatement, type StatementChild } from "@/lib/familyboost/statement";
+import { nzTodayDateString, addDays } from "@/lib/utils";
+import type { HistoricalRow } from "@/lib/familyboost/historical";
+
+type Client = ReturnType<typeof createClient>;
+
+/** The first quarter Earlydesk prepares statements for. */
+export const FIRST_QUARTER = "2026-Q4";
+
+/** Quarters to choose from: October–December 2026 up to the current one. */
+export function quarterOptions(today: string): Quarter[] {
+  const out: Quarter[] = [];
+  let q = quarterByKey(FIRST_QUARTER)!;
+  const current = quarterOf(today).key;
+  for (let i = 0; i < 40; i++) {
+    out.push(q);
+    if (q.key === current) break;
+    q = quarterOf(addDays(q.end, 1));
+  }
+  return out.reverse();
+}
+
+export type FamilyBoostQuarter = {
+  quarter: Quarter;
+  today: string;
+  ended: boolean;
+  centre: CentreDetails;
+  families: FamilyStatement[];
+  /** 0107 not run yet: weeks before Earlydesk can't be included. */
+  historicalReady: boolean;
+  totals: { eligible: number; net: number; ready: number; review: number; sent: number; optedOut: number };
+};
+
+export async function getFamilyBoostQuarter(quarterKey: string, opts: { billPayerId?: string; client?: Client } = {}): Promise<FamilyBoostQuarter | null> {
+  const quarter = quarterByKey(quarterKey);
+  if (!quarter) return null;
+  const supabase = opts.client ?? createClient();
+  const today = nzTodayDateString();
+  const [settings, { data: payers }, { data: kids }, { data: winz }, invoices, historical, prefRes] = await Promise.all([
+    getBillingSettings(supabase),
+    opts.billPayerId ? supabase.from("bill_payers").select("*").eq("id", opts.billPayerId) : supabase.from("bill_payers").select("*"),
+    supabase.from("children").select("id, full_name, start_date, leaving_date, status, bill_payer_id"),
+    supabase.from("child_winz_subsidies").select("child_id, weekly_payment"),
+    getInvoicesList(opts.billPayerId ? { billPayerId: opts.billPayerId } : undefined, supabase),
+    loadHistoricalRows(supabase),
+    (supabase.from("family_billing_preferences") as any).select("bill_payer_id, familyboost_statements"),
+  ]);
+  const centre: CentreDetails = { name: settings.centreName, address: settings.address, licenceNumber: settings.licenceNumber, gstRegistered: settings.gstRegistered, gstNumber: settings.gstNumber, email: settings.email, phone: settings.phone };
+  const children = new Map<string, StatementChild>(
+    ((kids ?? []) as any[]).map((k) => [k.id, { id: k.id, fullName: k.full_name, startDate: k.start_date ?? null, leavingDate: k.leaving_date ?? null, status: k.status, hasWinz: ((winz ?? []) as any[]).some((w) => w.child_id === k.id && Number(w.weekly_payment) > 0) }])
+  );
+  const optedOut = new Set<string>(((prefRes as any)?.error ? [] : ((prefRes as any)?.data ?? [])).filter((r: any) => r.familyboost_statements === false).map((r: any) => r.bill_payer_id));
+
+  // Weeks that cross into or out of the quarter: which weekdays the centre was open.
+  const touching = invoices.filter((i) => addDays(i.week_start_date, 4) >= quarter.start && i.week_start_date <= quarter.end);
+  const crossing = Array.from(new Set(touching.map((i) => i.week_start_date).filter((w) => w < quarter.start || addDays(w, 4) > quarter.end)));
+  const openDaysByWeek = new Map<string, string[]>();
+  for (const w of crossing) {
+    const { days } = await getCentreDays(w, addDays(w, 4), supabase as any);
+    openDaysByWeek.set(w, [0, 1, 2, 3, 4].map((i) => addDays(w, i)).filter((d) => days[d]?.state !== "closed"));
+  }
+
+  const byPayerInv = new Map<string, typeof invoices>();
+  for (const i of touching.filter((x) => x.status !== "void")) byPayerInv.set(i.bill_payer_id, [...(byPayerInv.get(i.bill_payer_id) ?? []), i]);
+  const byPayerHist = new Map<string, HistoricalRow[]>();
+  for (const h of historical ?? []) if (h.periodEnd >= quarter.start && h.periodStart <= quarter.end) byPayerHist.set(h.billPayerId, [...(byPayerHist.get(h.billPayerId) ?? []), h]);
+
+  const withCharges = ((payers ?? []) as any[]).filter((p) => byPayerInv.has(p.id) || byPayerHist.has(p.id));
+  const families = withCharges
+    .filter((p) => !optedOut.has(p.id))
+    .map((p) =>
+      buildFamilyStatement({
+        quarter,
+        payer: { id: p.id, full_name: p.full_name, email: p.email, address: p.address, reference: bankReferenceOf(p) },
+        children,
+        invoices: byPayerInv.get(p.id) ?? [],
+        historical: byPayerHist.get(p.id) ?? [],
+        centre,
+        openDaysByWeek,
+      })
+    )
+    .sort((a, b) => a.caregiver.name.localeCompare(b.caregiver.name));
+
+  const eligible = families.filter((f) => f.net > 0);
+  return {
+    quarter,
+    today,
+    ended: today > quarter.end,
+    centre,
+    families,
+    historicalReady: historical !== null,
+    totals: {
+      eligible: eligible.length,
+      net: Math.round(eligible.reduce((n, f) => n + f.net, 0) * 100) / 100,
+      ready: families.filter((f) => f.status === "ready").length,
+      review: families.filter((f) => f.status === "review").length,
+      sent: 0,
+      optedOut: withCharges.filter((p) => optedOut.has(p.id)).length,
+    },
+  };
+}
+
+export async function getFamilyStatement(quarterKey: string, billPayerId: string, client?: Client): Promise<{ statement: FamilyStatement; data: FamilyBoostQuarter } | null> {
+  const data = await getFamilyBoostQuarter(quarterKey, { billPayerId, client });
+  const statement = data?.families.find((f) => f.billPayerId === billPayerId);
+  return data && statement ? { statement, data } : null;
+}
+

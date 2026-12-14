@@ -127,7 +127,7 @@ export function FamilyBoostHistory({ families, canEdit }: { families: Historical
             </button>
           )}
         </div>
-        <FilterChips label="Show" options={options} value={filter} onChange={setFilter} />
+        <FilterChips label="Show children" options={options} value={filter} onChange={setFilter} />
         {notice && (
           <div role={notice.ok ? "status" : "alert"} className={notice.ok ? "rounded-xl bg-status-readyBg px-3 py-2 text-sm text-charcoal" : "rounded-xl border border-status-action/40 bg-status-actionBg px-3 py-2 text-sm text-charcoal"} data-hist-notice>
             {notice.text}
