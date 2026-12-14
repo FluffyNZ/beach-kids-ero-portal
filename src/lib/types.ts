@@ -1373,6 +1373,8 @@ export type EmailTemplate = {
   /** A design email's sections (migration 0094); null for a plain template. */
   design?: unknown | null;
   preview_text?: string | null;
+  /** This design template opens from that reminder (migration 0109). */
+  reminder_default?: EmailReminderKind | null;
 };
 
 export type FamilyContact = {

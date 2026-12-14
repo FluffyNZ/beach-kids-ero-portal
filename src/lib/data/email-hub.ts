@@ -329,6 +329,9 @@ export type PersonaliseTarget = {
   enquiryId: string | null;
   staffName?: string | null;
   recipientName: string | null;
+  /** The birthday this email is for (a birthday reminder's date). The age
+   * is worked out at that birthday, not from today. */
+  birthdayOn?: string | null;
 };
 
 function firstName(full: string | null | undefined) {
@@ -339,7 +342,7 @@ function firstName(full: string | null | undefined) {
  * can't be filled is listed in `missing` and left marked in the text. */
 /** The {{field}} values for one recipient (child, enquiry or staff member). */
 export async function tokenValuesFor(target: PersonaliseTarget): Promise<Record<string, string | null>> {
-  if (target.childId) return getTemplateTokenValues(target.childId, target.recipientName);
+  if (target.childId) return getTemplateTokenValues(target.childId, target.recipientName, { birthdayOn: target.birthdayOn ?? null });
   if (target.enquiryId) return getEnquiryTemplateTokenValues(target.enquiryId);
   return { parent_name: firstName(target.staffName ?? target.recipientName) };
 }

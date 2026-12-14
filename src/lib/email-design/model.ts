@@ -10,6 +10,9 @@ export type Align = "left" | "center" | "right";
 
 export const FONTS = [
   { key: "arial", label: "Arial", stack: "Arial, Helvetica, sans-serif" },
+  // Earlydesk's own font (as on invoices). Email apps that can't load it
+  // use the phone's or computer's own sans-serif, then Segoe UI and Arial.
+  { key: "dm_sans", label: "DM Sans", stack: "'DM Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" },
   { key: "arial_black", label: "Arial Black", stack: "'Arial Black', Arial, Helvetica, sans-serif" },
   { key: "verdana", label: "Verdana", stack: "Verdana, Geneva, sans-serif" },
   { key: "trebuchet", label: "Trebuchet", stack: "'Trebuchet MS', Arial, sans-serif" },
@@ -30,6 +33,8 @@ export const HEADING_SIZES = [
 
 /** Beach Kids colours (from the logo) plus readable neutrals. */
 export const COLOURS = [
+  { value: "#292735", label: "Charcoal" },
+  { value: "#62527e", label: "Lilac" },
   { value: "#111111", label: "Black" },
   { value: "#4a5866", label: "Slate" },
   { value: "#a61e22", label: "Beach Kids red" },
@@ -51,6 +56,28 @@ export const LOGO_WIDTHS = [
   { value: 200, label: "Medium" },
   { value: 260, label: "Large" },
 ] as const;
+/** The Earlydesk look uses the small square logo from invoices. */
+export const EARLYDESK_LOGO_WIDTHS = [
+  { value: 96, label: "Small" },
+  { value: 120, label: "Medium" },
+  { value: 150, label: "Large" },
+] as const;
+
+/** Banner background colours: shown behind the artwork, on their own when
+ * there's no artwork, and whenever an email app blocks images. */
+export const BANNER_TINTS = [
+  { value: "#ece6f3", label: "Lilac" },
+  { value: "#f4eee4", label: "Sand" },
+  { value: "#e2eff0", label: "Sea" },
+  { value: "#f7e7e3", label: "Blush" },
+] as const;
+
+/** Artwork that ships with Earlydesk (public/email/…), so a template can
+ * use it without uploading anything. */
+export const BUILTIN_ART = {
+  birthday: { file: "banner-birthday.jpg", label: "Birthday balloons and cake", width: 1092, height: 320 },
+} as const;
+export type BuiltinArtKey = keyof typeof BUILTIN_ART;
 
 export type TextStyle = { font: FontKey; size: number; color: string; align: Align };
 
@@ -71,26 +98,43 @@ export type Photo = {
   people: PhotoPeople;
 };
 
+/** A banner's background artwork: built in, or uploaded for this template.
+ * It never contains words: the kicker and title are live text on top. */
+export type BannerArt = { builtin: BuiltinArtKey } | { builtin: null; src: string; path: string | null; width: number | null; height: number | null };
+
 export type Block =
   | { id: string; type: "logo"; width: number; align: Align }
+  | { id: string; type: "banner"; art: BannerArt | null; tint: string; kicker: string; title: string }
   | { id: string; type: "heading"; html: string; style: TextStyle }
   | { id: string; type: "text"; html: string; style: TextStyle }
   | { id: string; type: "photo"; photo: Photo }
   | { id: string; type: "photos2"; left: Photo; right: Photo }
+  /** One large photo with two stacked beside it. Empty spots are left out
+   * of the email; with no photos at all the section isn't shown. */
+  | { id: string; type: "photos3"; main: Photo; top: Photo; bottom: Photo }
   | { id: string; type: "button"; label: string; url: string; color: string; align: Align }
   | { id: string; type: "divider"; color: string }
   | { id: string; type: "spacer"; height: number };
 
 export type BlockType = Block["type"];
 
-export type Design = { version: 1; background: string; blocks: Block[] };
+/** "earlydesk": the invoice look (DM Sans, charcoal and lilac, a rounded
+ * white card on warm white, "Sent with Earlydesk" underneath). Designs
+ * saved before it existed have no theme and keep their original look. */
+export type Theme = "earlydesk";
+export type Design = { version: 1; background: string; theme?: Theme; blocks: Block[] };
+
+export const EARLYDESK_BACKGROUND = "#faf9f6";
+export const isEarlydesk = (d: Pick<Design, "theme">) => d.theme === "earlydesk";
 
 /** The sections someone can add from "+ Add section". */
 export const ADDABLE: Array<{ type: BlockType; label: string; hint: string }> = [
+  { type: "banner", label: "Banner", hint: "Artwork with a big title on it" },
   { type: "heading", label: "Heading", hint: "A title for a section" },
   { type: "text", label: "Paragraph", hint: "Text, with bullet points or numbered lists" },
   { type: "photo", label: "Photo", hint: "One photo, full width" },
   { type: "photos2", label: "Two photos", hint: "Side by side (stacked on phones)" },
+  { type: "photos3", label: "Three photos", hint: "One large, two stacked beside it" },
   { type: "button", label: "Button or link", hint: "A button that opens a web page" },
   { type: "divider", label: "Divider", hint: "A thin line between sections" },
   { type: "spacer", label: "Spacer", hint: "Extra space" },
@@ -99,10 +143,12 @@ export const ADDABLE: Array<{ type: BlockType; label: string; hint: string }> = 
 
 export const BLOCK_LABEL: Record<BlockType, string> = {
   logo: "Logo",
+  banner: "Banner",
   heading: "Heading",
   text: "Paragraph",
   photo: "Photo",
   photos2: "Two photos",
+  photos3: "Three photos",
   button: "Button",
   divider: "Divider",
   spacer: "Spacer",
@@ -118,27 +164,35 @@ export function newId(): string {
 export const HEADING_STYLE: TextStyle = { font: "arial_black", size: 30, color: "#111111", align: "center" };
 export const TEXT_STYLE: TextStyle = { font: "arial", size: 16, color: "#4a5866", align: "left" };
 
+export const EARLYDESK_HEADING: TextStyle = { font: "dm_sans", size: 18, color: "#292735", align: "left" };
+export const EARLYDESK_TEXT: TextStyle = { font: "dm_sans", size: 16, color: "#292735", align: "left" };
+
 export function emptyPhoto(): Photo {
   return { src: null, path: null, alt: "", caption: "", width: null, height: null, people: { status: "unknown" } };
 }
 
-export function newBlock(type: BlockType): Block {
+export function newBlock(type: BlockType, theme?: Theme): Block {
   const id = newId();
+  const ed = theme === "earlydesk";
   switch (type) {
     case "logo":
-      return { id, type, width: 200, align: "center" };
+      return { id, type, width: ed ? 120 : 200, align: "center" };
+    case "banner":
+      return { id, type, art: null, tint: BANNER_TINTS[0].value, kicker: "A short line above", title: "A big title" };
     case "heading":
-      return { id, type, html: "New heading", style: { ...HEADING_STYLE, size: 24 } };
+      return { id, type, html: "New heading", style: ed ? { ...EARLYDESK_HEADING } : { ...HEADING_STYLE, size: 24 } };
     case "text":
-      return { id, type, html: "<p>Write something here.</p>", style: { ...TEXT_STYLE } };
+      return { id, type, html: "<p>Write something here.</p>", style: ed ? { ...EARLYDESK_TEXT } : { ...TEXT_STYLE } };
     case "photo":
       return { id, type, photo: emptyPhoto() };
     case "photos2":
       return { id, type, left: emptyPhoto(), right: emptyPhoto() };
+    case "photos3":
+      return { id, type, main: emptyPhoto(), top: emptyPhoto(), bottom: emptyPhoto() };
     case "button":
-      return { id, type, label: "Find out more", url: "https://", color: "#a61e22", align: "center" };
+      return { id, type, label: "Find out more", url: "https://", color: ed ? "#292735" : "#a61e22", align: "center" };
     case "divider":
-      return { id, type, color: "#dddddd" };
+      return { id, type, color: ed ? "#e8e5eb" : "#dddddd" };
     case "spacer":
       return { id, type, height: 32 };
   }
@@ -152,8 +206,21 @@ export function cloneDesign(d: Design): Design {
   return { ...d, blocks: d.blocks.map(cloneBlock) };
 }
 
+/** A blank email in the Earlydesk look: logo, a banner with no artwork, a
+ * greeting and a paragraph. */
 export function emptyDesign(): Design {
-  return { version: 1, background: "#ffffff", blocks: [newBlock("logo"), { ...newBlock("heading"), html: "Kia ora whānau" } as Block, newBlock("text")] };
+  const t: Theme = "earlydesk";
+  return {
+    version: 1,
+    background: EARLYDESK_BACKGROUND,
+    theme: t,
+    blocks: [
+      newBlock("logo", t),
+      { ...(newBlock("banner", t) as Extract<Block, { type: "banner" }>), kicker: "", title: "Kia ora whānau" },
+      { ...newBlock("heading", t), html: "Kia ora {{parent_name}}," } as Block,
+      newBlock("text", t),
+    ],
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -208,8 +275,22 @@ function normStyle(s: any, fallback: TextStyle, sizes: readonly number[]): TextS
 
 const MAX_BLOCKS = 80;
 
+function normArt(a: any): BannerArt | null {
+  if (a && typeof a === "object" && typeof a.builtin === "string" && Object.prototype.hasOwnProperty.call(BUILTIN_ART, a.builtin)) return { builtin: a.builtin as BuiltinArtKey };
+  const src = typeof a?.src === "string" && isAllowedImageSrc(a.src, allowLocalImages()) ? a.src : null;
+  if (!src) return null;
+  return {
+    builtin: null,
+    src,
+    path: typeof a.path === "string" ? a.path.slice(0, 300) : null,
+    width: typeof a.width === "number" && a.width > 0 ? Math.round(a.width) : null,
+    height: typeof a.height === "number" && a.height > 0 ? Math.round(a.height) : null,
+  };
+}
+
 export function normalizeDesign(raw: unknown): Design {
   const d = raw as any;
+  const earlydesk = d?.theme === "earlydesk";
   const blocks: Block[] = [];
   const seen = new Set<string>();
   for (const b of Array.isArray(d?.blocks) ? d.blocks.slice(0, MAX_BLOCKS) : []) {
@@ -218,7 +299,17 @@ export function normalizeDesign(raw: unknown): Design {
     seen.add(id);
     switch (b?.type) {
       case "logo":
-        blocks.push({ id, type: "logo", width: num(b.width, LOGO_WIDTHS.map((w) => w.value), 200), align: pick(b.align, ALIGNS, "center") });
+        blocks.push({ id, type: "logo", width: num(b.width, [...LOGO_WIDTHS, ...EARLYDESK_LOGO_WIDTHS].map((w) => w.value), earlydesk ? 120 : 200), align: pick(b.align, ALIGNS, "center") });
+        break;
+      case "banner":
+        blocks.push({
+          id,
+          type: "banner",
+          art: normArt(b.art),
+          tint: pick(typeof b.tint === "string" ? b.tint.toLowerCase() : b.tint, BANNER_TINTS.map((t) => t.value), BANNER_TINTS[0].value),
+          kicker: str(b.kicker, 300),
+          title: str(b.title, 300),
+        });
         break;
       case "heading":
         blocks.push({ id, type: "heading", html: str(b.html, 2000), style: normStyle(b.style, HEADING_STYLE, HEADING_SIZES.map((s) => s.value)) });
@@ -231,6 +322,9 @@ export function normalizeDesign(raw: unknown): Design {
         break;
       case "photos2":
         blocks.push({ id, type: "photos2", left: normPhoto(b.left), right: normPhoto(b.right) });
+        break;
+      case "photos3":
+        blocks.push({ id, type: "photos3", main: normPhoto(b.main), top: normPhoto(b.top), bottom: normPhoto(b.bottom) });
         break;
       case "button":
         blocks.push({ id, type: "button", label: str(b.label, 80) || "Find out more", url: str(b.url, 500), color: colour(b.color, "#a61e22"), align: pick(b.align, ALIGNS, "center") });
@@ -245,20 +339,67 @@ export function normalizeDesign(raw: unknown): Design {
         break;
     }
   }
+  // Classic designs come back exactly as before (no theme key), so drafts
+  // approved before themes existed keep their approval.
+  if (earlydesk) return { version: 1, background: colour(d?.background, EARLYDESK_BACKGROUND), theme: "earlydesk", blocks };
   return { version: 1, background: colour(d?.background, "#ffffff"), blocks };
 }
 
 /** Every photo in a design, with where it is. */
-export function photosIn(design: Design): Array<{ blockId: string; side: "main" | "left" | "right"; photo: Photo; index: number }> {
-  const out: Array<{ blockId: string; side: "main" | "left" | "right"; photo: Photo; index: number }> = [];
+export type PhotoSlot = "main" | "left" | "right" | "top" | "bottom";
+
+export function photosIn(design: Design): Array<{ blockId: string; side: PhotoSlot; photo: Photo; index: number }> {
+  const out: Array<{ blockId: string; side: PhotoSlot; photo: Photo; index: number }> = [];
   for (const b of design.blocks) {
     if (b.type === "photo") out.push({ blockId: b.id, side: "main", photo: b.photo, index: out.length + 1 });
     if (b.type === "photos2") {
       out.push({ blockId: b.id, side: "left", photo: b.left, index: out.length + 1 });
       out.push({ blockId: b.id, side: "right", photo: b.right, index: out.length + 1 });
     }
+    if (b.type === "photos3") {
+      out.push({ blockId: b.id, side: "main", photo: b.main, index: out.length + 1 });
+      out.push({ blockId: b.id, side: "top", photo: b.top, index: out.length + 1 });
+      out.push({ blockId: b.id, side: "bottom", photo: b.bottom, index: out.length + 1 });
+    }
   }
   return out;
+}
+
+/** The photo in a section's spot (or null if the section has no such spot). */
+export function photoAt(b: Block, side: PhotoSlot): Photo | null {
+  if (b.type === "photo") return side === "main" ? b.photo : null;
+  if (b.type === "photos2") return side === "left" || side === "right" ? b[side] : null;
+  if (b.type === "photos3") return side === "main" || side === "top" || side === "bottom" ? b[side] : null;
+  return null;
+}
+
+/** The section with the photo in `side` replaced. */
+export function withPhoto(b: Block, side: PhotoSlot, photo: Photo): Block {
+  if (b.type === "photo" && side === "main") return { ...b, photo };
+  if (b.type === "photos2" && (side === "left" || side === "right")) return { ...b, [side]: photo };
+  if (b.type === "photos3" && (side === "main" || side === "top" || side === "bottom")) return { ...b, [side]: photo };
+  return b;
+}
+
+/** Every photo emptied (keeping the spots). Used when the child changes,
+ * so one child's photos never stay in another family's email. */
+export function clearPhotos(design: Design): Design {
+  return { ...design, blocks: design.blocks.map((b) => photosIn({ ...design, blocks: [b] }).reduce((acc, p) => withPhoto(acc, p.side, emptyPhoto()), b)) };
+}
+
+/** For a template: photos of children (or not yet checked) are taken out,
+ * leaving empty spots to fill in each email. Photos marked as showing no
+ * children (a sign, the playground) stay. */
+export function templateSafe(design: Design): { design: Design; removed: number } {
+  let removed = 0;
+  const blocks = design.blocks.map((b) =>
+    photosIn({ ...design, blocks: [b] }).reduce((acc, p) => {
+      if (!p.photo.src || p.photo.people.status === "none") return acc;
+      removed++;
+      return withPhoto(acc, p.side, emptyPhoto());
+    }, b)
+  );
+  return { design: { ...design, blocks }, removed };
 }
 
 /** Simple, stable fingerprint (not security) of what was approved. */

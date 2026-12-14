@@ -11,9 +11,9 @@ import { getResendClient } from "@/lib/email/resend-client";
 import { buildFamilyEmail } from "@/lib/email/family-email";
 import { getAuthorisedTestAddresses } from "@/lib/email/test-addresses";
 import { explainTestSendError, normaliseAddress } from "@/lib/email/test-email";
-import { contentFingerprint, normalizeDesign, photosIn, type Design } from "@/lib/email-design/model";
+import { contentFingerprint, normalizeDesign, photosIn, templateSafe, type Design } from "@/lib/email-design/model";
 import { designProblems, designToText, fillDesign, SAMPLE_VALUES } from "@/lib/email-design/render";
-import type { EmailTemplateCategory } from "@/lib/types";
+import type { EmailReminderKind, EmailTemplateCategory } from "@/lib/types";
 import { managementOnly } from "@/lib/data/profiles";
 
 // Design emails: saving, photos, approval, tests and sending. They're
@@ -34,6 +34,9 @@ export type DesignRecipientInput = {
 };
 
 export type Approval = { at: string; byName: string | null; hash: string } | null;
+
+export type DesignReminder = { kind: EmailReminderKind; date: string; childId: string };
+const REMINDER_KINDS: EmailReminderKind[] = ["birthday", "welcome", "farewell"];
 
 export type SaveDesignResult =
   | { success: true; rows: Array<{ id: string; email: string }>; savedAt: string; approval: Approval }
@@ -107,6 +110,9 @@ export async function saveDesignDraft(input: {
   previewText: string;
   design: unknown;
   templateKey: string | null;
+  /** A birthday (welcome, farewell) reminder this email is for. Kept only
+   * while the email goes to that one child's family (one recipient). */
+  reminder?: DesignReminder | null;
 }): Promise<SaveDesignResult> {
   if (input.recipients.length === 0) return { success: false, error: "Choose who it's to before it can be saved." };
   if (input.recipients.length > 400) return { success: false, error: "That's more than 400 recipients. Split it into smaller emails." };
@@ -141,6 +147,10 @@ export async function saveDesignDraft(input: {
   const createdAt: string = existing[0]?.created_at ?? new Date().toISOString();
   const createdBy: string | null = existing[0]?.created_by ?? me.id;
   const byEmail = new Map(existing.map((r) => [String(r.recipient_email).toLowerCase(), r]));
+  const reminder =
+    input.reminder && REMINDER_KINDS.includes(input.reminder.kind) && /^\d{4}-\d{2}-\d{2}$/.test(input.reminder.date) && input.recipients.length === 1 && input.recipients[0].childId === input.reminder.childId
+      ? input.reminder
+      : null;
   const recipientFields = (r: DesignRecipientInput) => ({
     recipient_email: r.email.trim(),
     recipient_name: r.name?.trim() || null,
@@ -148,6 +158,8 @@ export async function saveDesignDraft(input: {
     bill_payer_id: r.billPayerId,
     staff_id: r.staffId,
     family_enquiry_id: r.enquiryId,
+    reminder_kind: reminder && r.childId === reminder.childId ? reminder.kind : null,
+    reminder_event_date: reminder && r.childId === reminder.childId ? reminder.date : null,
   });
 
   // Recipients taken off.
@@ -168,7 +180,15 @@ export async function saveDesignDraft(input: {
     const row = byEmail.get(r.email.trim().toLowerCase());
     if (!row) continue;
     const f = recipientFields(r);
-    if (f.recipient_name !== row.recipient_name || f.child_id !== row.child_id || f.bill_payer_id !== row.bill_payer_id || f.staff_id !== row.staff_id || f.family_enquiry_id !== row.family_enquiry_id) {
+    if (
+      f.recipient_name !== row.recipient_name ||
+      f.child_id !== row.child_id ||
+      f.bill_payer_id !== row.bill_payer_id ||
+      f.staff_id !== row.staff_id ||
+      f.family_enquiry_id !== row.family_enquiry_id ||
+      f.reminder_kind !== (row.reminder_kind ?? null) ||
+      f.reminder_event_date !== (row.reminder_event_date ?? null)
+    ) {
       const { error } = await (supabase.from("email_messages") as any).update(f).eq("id", row.id).in("status", ["draft", "failed"]);
       if (error) return { success: false, error: `Couldn't save a recipient: ${error.message}` };
     }
@@ -180,7 +200,20 @@ export async function saveDesignDraft(input: {
     const { data, error } = await (supabase.from("email_messages") as any)
       .insert(toInsert.map((r) => ({ ...recipientFields(r), ...shared, status: "draft", attachments: [], created_at: createdAt, created_by: createdBy })))
       .select("id, recipient_email");
-    if (error) return { success: false, error: friendly(`Couldn't save the draft: ${error.message}`) };
+    if (error) {
+      if (error.code === "23505" && reminder) {
+        const { data: other } = await supabase
+          .from("email_messages")
+          .select("id, status")
+          .eq("child_id", reminder.childId)
+          .eq("reminder_kind", reminder.kind)
+          .eq("reminder_event_date", reminder.date)
+          .neq("status", "failed")
+          .maybeSingle();
+        return { success: false, error: other?.status === "sent" ? "This email has already been sent for this occasion." : "There's already a draft for this occasion. Open it from Email history." };
+      }
+      return { success: false, error: friendly(`Couldn't save the draft: ${error.message}`) };
+    }
     inserted = data ?? [];
   }
 
@@ -265,10 +298,13 @@ export async function searchChildrenForPhoto(query: string): Promise<Array<{ id:
 
 type PhotoCheck = { unknown: number[]; blocked: Array<{ photo: number; child: string }> };
 
-async function checkPhotos(design: Design): Promise<PhotoCheck> {
+/** Photos of children need newsletter photo permission, except a child's
+ * photos going only to that child's own family (a birthday email). */
+async function checkPhotos(design: Design, recipientChildIds: Array<string | null> = []): Promise<PhotoCheck> {
+  const own = recipientChildIds.length > 0 && recipientChildIds.every((id) => id && id === recipientChildIds[0]) ? recipientChildIds[0] : null;
   const photos = photosIn(design).filter((p) => p.photo.src);
   const unknown = photos.filter((p) => p.photo.people.status === "unknown").map((p) => p.index);
-  const tagged = photos.flatMap((p) => (p.photo.people.status === "tagged" ? p.photo.people.childIds.map((id) => ({ photo: p.index, id })) : []));
+  const tagged = photos.flatMap((p) => (p.photo.people.status === "tagged" ? p.photo.people.childIds.filter((id) => id !== own).map((id) => ({ photo: p.index, id })) : []));
   const perms = await photoPermissions(tagged.map((t) => t.id));
   const blocked = tagged.filter((t) => !perms.find((p) => p.id === t.id)?.newsletter).map((t) => ({ photo: t.photo, child: perms.find((p) => p.id === t.id)?.name ?? "A child" }));
   return { unknown, blocked };
@@ -283,7 +319,7 @@ export type DesignTestResult = { success: true; to: string } | { success: false;
 /** Sends the design as it is on screen to ONE authorised test address,
  * with sample names for the personalisation fields. Nothing is saved: the
  * draft, its recipients, approval and status stay exactly as they were. */
-export async function sendDesignTest(input: { to: string; subject: string; previewText: string; design: unknown }): Promise<DesignTestResult> {
+export async function sendDesignTest(input: { to: string; subject: string; previewText: string; design: unknown; as?: PreviewTarget | null }): Promise<DesignTestResult> {
   const refused = await managementOnly();
   if (refused) return { success: false, error: refused };
   const me = await userAndName();
@@ -293,7 +329,10 @@ export async function sendDesignTest(input: { to: string; subject: string; previ
   if (!allowed.includes(to)) return { success: false, error: `${input.to || "That address"} isn't an authorised test address. Choose one from the list.` };
   if (!input.subject.trim()) return { success: false, error: "Add a subject before sending a test." };
 
-  const filled = fillDesign(normalizeDesign(input.design), input.subject, input.previewText, SAMPLE_VALUES);
+  // Sample names, or (when chosen) one recipient's own details: either
+  // way it only goes to the authorised test address.
+  const values = input.as ? await valuesFor(input.as) : SAMPLE_VALUES;
+  const filled = fillDesign(normalizeDesign(input.design), input.subject, input.previewText, values);
   let message;
   try {
     message = await buildFamilyEmail({
@@ -318,6 +357,74 @@ export async function sendDesignTest(input: { to: string; subject: string; previ
 }
 
 // ---------------------------------------------------------------------------
+// Preview as one recipient
+// ---------------------------------------------------------------------------
+
+export type PreviewTarget = { childId: string | null; enquiryId: string | null; staffName: string | null; recipientName: string | null; birthdayOn: string | null };
+
+async function valuesFor(t: PreviewTarget): Promise<Record<string, string | null>> {
+  return tokenValuesFor({ childId: t.childId, enquiryId: t.enquiryId, staffName: t.staffName, recipientName: t.recipientName, birthdayOn: t.birthdayOn });
+}
+
+/** The details one recipient's copy is filled in with, for Preview. Read
+ * only: nothing is saved or sent. */
+export async function designPreviewValues(target: PreviewTarget): Promise<{ success: true; values: Record<string, string | null> } | { success: false; error: string }> {
+  const refused = await managementOnly();
+  if (refused) return { success: false, error: refused };
+  return { success: true, values: await valuesFor(target) };
+}
+
+// ---------------------------------------------------------------------------
+// A child's own photos (for that child's birthday email)
+// ---------------------------------------------------------------------------
+
+const CHILD_PHOTOS_BUCKET = process.env.NEXT_PUBLIC_CHILD_PHOTOS_BUCKET || "child-photos";
+const STORY_MEDIA_BUCKET = process.env.NEXT_PUBLIC_LEARNING_STORY_MEDIA_BUCKET || "learning-story-media";
+
+export type ChildPhotoChoice = { id: string; source: "profile" | "story"; label: string; url: string; date: string | null };
+
+/** Photos on ONE child's record: their profile photo and photos in their
+ * learning stories. Loaded only when asked for, for the child the email is
+ * about, as short-lived private links. Choosing one copies it into the
+ * email (cropped) like any upload. */
+export async function childPhotoChoices(childId: string): Promise<{ success: true; childName: string; photos: ChildPhotoChoice[] } | { success: false; error: string }> {
+  const refused = await managementOnly();
+  if (refused) return { success: false, error: refused };
+  if (!/^[0-9a-f-]{36}$/i.test(childId)) return { success: false, error: "That child couldn't be found." };
+  const supabase = createClient();
+  const { data: child } = await supabase.from("children").select("id, full_name, preferred_name, photo_storage_path").eq("id", childId).maybeSingle();
+  if (!child) return { success: false, error: "That child couldn't be found." };
+  const name = ((child as any).preferred_name || (child as any).full_name || "").trim().split(/\s+/)[0] || "This child";
+  const photos: ChildPhotoChoice[] = [];
+  if ((child as any).photo_storage_path) {
+    const { data } = await supabase.storage.from(CHILD_PHOTOS_BUCKET).createSignedUrl((child as any).photo_storage_path, 60 * 30);
+    if (data?.signedUrl) photos.push({ id: "profile", source: "profile", label: "Profile photo", url: data.signedUrl, date: null });
+  }
+  const { data: links } = await supabase.from("learning_story_children").select("story_id").eq("child_id", childId);
+  const storyIds = Array.from(new Set(((links ?? []) as any[]).map((l) => l.story_id))).slice(0, 200);
+  if (storyIds.length) {
+    const [{ data: stories }, { data: media }] = await Promise.all([
+      supabase.from("learning_stories").select("id, title, story_date").in("id", storyIds),
+      supabase.from("learning_story_media").select("id, story_id, storage_path, kind, mime_type, caption").in("story_id", storyIds).eq("kind", "image"),
+    ]);
+    const storyBy = new Map(((stories ?? []) as any[]).map((st) => [st.id, st]));
+    const list = ((media ?? []) as any[])
+      .filter((m) => !m.mime_type || /^image\/(jpeg|png|webp|gif)$/i.test(m.mime_type))
+      .sort((a, b) => String(storyBy.get(b.story_id)?.story_date ?? "").localeCompare(String(storyBy.get(a.story_id)?.story_date ?? "")))
+      .slice(0, 60);
+    if (list.length) {
+      const { data: signed } = await supabase.storage.from(STORY_MEDIA_BUCKET).createSignedUrls(list.map((m) => m.storage_path), 60 * 30);
+      list.forEach((m, i) => {
+        const url = (signed ?? [])[i]?.signedUrl;
+        const st = storyBy.get(m.story_id);
+        if (url) photos.push({ id: m.id, source: "story", label: m.caption || st?.title || "Learning story photo", url, date: st?.story_date ?? null });
+      });
+    }
+  }
+  return { success: true, childName: name, photos };
+}
+
+// ---------------------------------------------------------------------------
 // Review, approval and sending
 // ---------------------------------------------------------------------------
 
@@ -330,7 +437,7 @@ export type DesignReview = {
 };
 
 async function personalised(row: MessageRow, design: Design, subject: string, previewText: string) {
-  const values = await tokenValuesFor({ childId: row.childId, enquiryId: row.enquiryId, staffName: row.staffName, recipientName: row.recipientName });
+  const values = await tokenValuesFor({ childId: row.childId, enquiryId: row.enquiryId, staffName: row.staffName, recipientName: row.recipientName, birthdayOn: row.reminderKind === "birthday" ? row.reminderDate : null });
   return fillDesign(design, subject, previewText, values);
 }
 
@@ -352,7 +459,7 @@ export async function reviewDesignDraft(leadId: string): Promise<{ success: true
     review: {
       recipients,
       problems: designProblems(design),
-      photos: await checkPhotos(design),
+      photos: await checkPhotos(design, rows.map((r) => r.childId)),
       approval: approved ? { at: lead.approvedAt!, byName: await profileName(lead.approvedBy), hash: lead.approvedHash! } : null,
       fingerprint: fp,
     },
@@ -406,7 +513,7 @@ export async function sendDesignDraft(input: { leadId: string; ids: string[]; ap
   const design = normalizeDesign(unsent[0].design);
   const problems = designProblems(design);
   if (problems.length) return { success: false, error: problems[0] };
-  const photos = await checkPhotos(design);
+  const photos = await checkPhotos(design, unsent.map((r) => r.child_id ?? null));
   if (photos.blocked.length) {
     return { success: false, error: `${photos.blocked[0].child} doesn't have newsletter photo permission (photo ${photos.blocked[0].photo}). Replace or remove that photo.` };
   }
@@ -462,13 +569,14 @@ export async function saveDesignAsTemplate(input: {
   subject: string;
   previewText: string;
   design: unknown;
-}): Promise<{ success: true; key: string } | { success: false; error: string }> {
+}): Promise<{ success: true; key: string; photosRemoved: number } | { success: false; error: string }> {
   const me = await userAndName();
   if (!me) return { success: false, error: "Please sign in again." };
   const label = input.label.trim().slice(0, 80);
   if (!label) return { success: false, error: "Give the template a name." };
   if (!CATEGORIES.includes(input.category)) return { success: false, error: "Choose a group for the template." };
-  const design = normalizeDesign(input.design);
+  // Templates keep the layout and empty photo spots, never a child's photos.
+  const { design, removed } = templateSafe(normalizeDesign(input.design));
   if (design.blocks.length === 0) return { success: false, error: "The design is empty." };
   const supabase = createClient();
   const { data: existing } = await supabase.from("email_templates").select("label, sort_order, is_active");
@@ -493,5 +601,54 @@ export async function saveDesignAsTemplate(input: {
   if (error) return { success: false, error: friendly(`Couldn't save the template: ${error.message}`) };
   revalidatePath("/email/templates");
   revalidatePath("/email");
-  return { success: true, key };
+  return { success: true, key, photosRemoved: removed };
+}
+
+/** Saves changes to a design template itself (Email → Templates → Edit
+ * design): its subject, preview text, sections and banner artwork. Only
+ * that template changes. Drafts already started from it are separate
+ * copies and stay as they are. */
+export async function updateDesignTemplate(input: { key: string; subject: string; previewText: string; design: unknown }): Promise<{ success: true; savedAt: string; photosRemoved: number } | { success: false; error: string }> {
+  const refused = await managementOnly();
+  if (refused) return { success: false, error: refused };
+  const me = await userAndName();
+  if (!me) return { success: false, error: "Please sign in again." };
+  const supabase = createClient();
+  const { data: t } = await supabase.from("email_templates").select("key, design, is_active").eq("key", input.key).maybeSingle();
+  if (!t || !(t as any).is_active) return { success: false, error: "This template couldn't be found. It may have been removed." };
+  if (!(t as any).design) return { success: false, error: "Only design templates can be changed here." };
+  const { design, removed } = templateSafe(normalizeDesign(input.design));
+  if (design.blocks.length === 0) return { success: false, error: "The design is empty." };
+  const subject = input.subject.trim().slice(0, 250);
+  if (!subject) return { success: false, error: "Add a subject." };
+  const savedAt = new Date().toISOString();
+  const { error } = await (supabase.from("email_templates") as any)
+    .update({ subject, preview_text: input.previewText.slice(0, 200), design, body: designToText(design) || subject, updated_by: me.id, updated_at: savedAt })
+    .eq("key", input.key);
+  if (error) return { success: false, error: `Couldn't save the template: ${error.message}` };
+  revalidatePath("/email/templates");
+  return { success: true, savedAt, photosRemoved: removed };
+}
+
+/** Makes a design template the one birthday (welcome, farewell)
+ * reminders open, or stops it being. One per kind: choosing a new one
+ * replaces the old. Needs migration 0109. */
+export async function setReminderDefault(key: string, kind: EmailReminderKind, on: boolean): Promise<{ success: true } | { success: false; error: string }> {
+  const refused = await managementOnly();
+  if (refused) return { success: false, error: refused };
+  if (!REMINDER_KINDS.includes(kind)) return { success: false, error: "Unknown reminder." };
+  const supabase = createClient();
+  const { data: t } = await supabase.from("email_templates").select("key, design, is_active").eq("key", key).maybeSingle();
+  if (!t || !(t as any).is_active || !(t as any).design) return { success: false, error: "Only an active design template can be used for reminders." };
+  const missing = (m: string) => /reminder_default/.test(m);
+  const { error: clearError } = await (supabase.from("email_templates") as any).update({ reminder_default: null }).eq("reminder_default", kind);
+  if (clearError) return { success: false, error: missing(clearError.message) ? "This needs the latest database update (migration 0109) to be run in Supabase first." : clearError.message };
+  if (on) {
+    const { error } = await (supabase.from("email_templates") as any).update({ reminder_default: kind }).eq("key", key);
+    if (error) return { success: false, error: error.message };
+  }
+  revalidatePath("/email/templates");
+  revalidatePath("/email");
+  revalidatePath("/dashboard");
+  return { success: true };
 }

@@ -6,7 +6,11 @@ import { getDraftBatch, getRecipientDirectory, getSenderIdentity, getTemplatesFo
 import { getAuthorisedTestAddresses } from "@/lib/email/test-addresses";
 import { createClient } from "@/lib/supabase/server";
 import { cloneDesign, contentFingerprint, emptyDesign, normalizeDesign } from "@/lib/email-design/model";
+import { fmtDate } from "@/lib/finance-format";
+import type { EmailReminderKind } from "@/lib/types";
 import type { Recipient } from "@/components/email/recipient-picker";
+
+const KINDS: EmailReminderKind[] = ["birthday", "welcome", "farewell"];
 
 export const metadata = { title: "Design email" };
 export const dynamic = "force-dynamic";
@@ -25,11 +29,19 @@ function NotFound({ title, text }: { title: string; text: string }) {
   );
 }
 
-export default async function DesignEmailPage({ searchParams }: { searchParams: { draftId?: string; template?: string } }) {
+export default async function DesignEmailPage({
+  searchParams,
+}: {
+  searchParams: { draftId?: string; template?: string; editTemplate?: string; childId?: string; reminderKind?: string; reminderDate?: string };
+}) {
   const [directory, templates, testAddresses] = await Promise.all([getRecipientDirectory(), getTemplatesForCompose(), getAuthorisedTestAddresses().catch(() => [] as string[])]);
   const sender = getSenderIdentity();
+  const editing = Boolean(searchParams.editTemplate && !searchParams.draftId);
   const frame = (content: React.ReactNode) => (
-    <EmailPage title="Design email" description="Build the email on the page: click any part to change it, and add sections where you want them.">
+    <EmailPage
+      title={editing ? "Edit design template" : "Design email"}
+      description={editing ? "Change the template itself: its wording, sections and banner artwork. Emails already started from it stay as they are." : "Build the email on the page: click any part to change it, and add sections where you want them."}
+    >
       {content}
     </EmailPage>
   );
@@ -45,6 +57,9 @@ export default async function DesignEmailPage({ searchParams }: { searchParams: 
     savedAt: null,
     approval: null,
     failedNote: null,
+    reminder: null,
+    mode: "draft",
+    notice: null,
   };
 
   if (searchParams.draftId) {
@@ -72,6 +87,7 @@ export default async function DesignEmailPage({ searchParams }: { searchParams: 
     });
     initial.subject = lead.subject;
     initial.previewText = lead.previewText ?? "";
+    if (lead.reminderKind && lead.reminderDate && lead.childId) initial.reminder = { kind: lead.reminderKind, date: lead.reminderDate, childId: lead.childId };
     initial.design = normalizeDesign(lead.design);
     initial.templateKey = lead.templateKey;
     initial.templateLabel = lead.templateLabel;
@@ -83,6 +99,18 @@ export default async function DesignEmailPage({ searchParams }: { searchParams: 
     }
     const failed = batch.filter((r) => r.status === "failed");
     if (failed.length) initial.failedNote = `${failed.length === 1 ? "1 email" : `${failed.length} emails`} in this draft didn't send last time: ${failed[0].error ?? "no reason recorded"}.`;
+  } else if (searchParams.editTemplate) {
+    // Editing a design template itself: no recipients, nothing is sent.
+    const t = templates.find((x) => x.key === searchParams.editTemplate);
+    if (!t) return frame(<NotFound title="Template not found" text="It may have been removed. Choose another from Email → Templates." />);
+    if (!t.design) redirect("/email/templates");
+    initial.mode = "template";
+    initial.design = normalizeDesign(t.design);
+    initial.subject = t.subject;
+    initial.previewText = t.preview_text ?? "";
+    initial.templateKey = t.key;
+    initial.templateLabel = t.label;
+    initial.savedAt = t.updated_at;
   } else if (searchParams.template) {
     const t = templates.find((x) => x.key === searchParams.template);
     if (!t) return frame(<NotFound title="Template not found" text="It may have been removed. Choose another from Email → Templates." />);
@@ -93,6 +121,40 @@ export default async function DesignEmailPage({ searchParams }: { searchParams: 
     initial.previewText = t.preview_text ?? "";
     initial.templateKey = t.key;
     initial.templateLabel = t.label;
+  }
+
+  // From a reminder or a child's page: that child's family, and the
+  // occasion it's for (so the age is the one at that birthday).
+  if (!searchParams.draftId && !searchParams.editTemplate && searchParams.childId) {
+    const child = directory.children.find((c) => c.id === searchParams.childId);
+    if (!child) return frame(<NotFound title="Child not found" text="The link may be out of date." />);
+    const option = child.options.find((o) => o.isDefault);
+    const notes: string[] = [];
+    if (option) {
+      initial.recipients = [
+        { key: option.email.toLowerCase(), email: option.email, name: option.name, relationship: option.relationship, childIds: [child.id], childNames: [child.name], billPayerId: child.billPayerId, staffId: null, enquiryId: null },
+      ];
+      if (child.options.length > 1) notes.push(`${child.name}'s family has ${child.options.length} email addresses on file. Only ${option.email} is included. Add others in Recipients if they should get this too.`);
+    } else {
+      notes.push(`${child.name} has no family email on file. Add one on their record, or choose who it's to in Recipients.`);
+    }
+    const kind = KINDS.find((k) => k === searchParams.reminderKind);
+    const date = searchParams.reminderDate && /^\d{4}-\d{2}-\d{2}$/.test(searchParams.reminderDate) ? searchParams.reminderDate : null;
+    if (kind && date) {
+      const { data: existing } = await createClient()
+        .from("email_messages")
+        .select("id, status, sent_at, design")
+        .eq("child_id", child.id)
+        .eq("reminder_kind", kind)
+        .eq("reminder_event_date", date)
+        .neq("status", "failed")
+        .maybeSingle();
+      if (existing?.status === "draft") redirect(existing.design ? `/email/design?draftId=${existing.id}` : `/email/compose?draftId=${existing.id}`);
+      if (existing) notes.push(`A ${kind} email for ${child.name} was already sent${existing.sent_at ? ` on ${fmtDate(String(existing.sent_at).slice(0, 10))}` : ""}.`);
+      else initial.reminder = { kind, date, childId: child.id };
+    }
+    if (initial.templateLabel) notes.unshift(`Started from the "${initial.templateLabel}" template for ${child.name}. This is a new draft: changing it won't change the template.`);
+    initial.notice = notes.join(" ") || null;
   }
 
   return frame(<DesignFlow directory={directory} sender={sender} testAddresses={testAddresses} initial={initial} />);

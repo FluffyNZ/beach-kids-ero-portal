@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { Drawer } from "@/components/ui/drawer";
 import { EmptyState } from "@/components/ui/empty-state";
 import { createEmailTemplate, removeEmailTemplate, updateEmailTemplate } from "@/lib/actions/email";
+import { setReminderDefault } from "@/lib/actions/email-design";
 import { TEMPLATE_GROUPS, TOKEN_INFO, splitTokens, templateDescription, tokenLabel, tokensIn } from "@/lib/email-format";
 import { fmtDateTime } from "@/lib/finance-format";
 import type { EmailTemplate, EmailTemplateCategory } from "@/lib/types";
@@ -26,6 +27,43 @@ function DesignTemplatePreview({ template }: { template: EmailTemplate }) {
       </p>
       <iframe title={`${template.label} preview`} srcDoc={html} className="h-[60vh] w-full rounded-xl border border-charcoal/15" data-design-template-preview />
       <p className="text-xs text-charcoal/60">Using it starts a new draft. Changing that draft never changes this template.</p>
+    </div>
+  );
+}
+
+/** "Use for birthday reminders": Home → Prepare birthday email and the
+ * Email page's birthday reminders then open this design for the child. */
+function BirthdayDefault({ template, current, onChanged }: { template: EmailTemplate; current: string | null; onChanged: (msg: string) => void }) {
+  const [state, setState] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
+  const on = template.reminder_default === "birthday";
+  async function change(next: boolean) {
+    setState({ busy: true, error: null });
+    const res = await setReminderDefault(template.key, "birthday", next);
+    if (!res.success) return setState({ busy: false, error: res.error });
+    setState({ busy: false, error: null });
+    onChanged(next ? `Birthday reminders now open "${template.label}".` : `Birthday reminders open the plain "Birthday wishes" template again.`);
+  }
+  return (
+    <div className="flex flex-col gap-2 rounded-xl border border-charcoal/10 bg-sand-50 p-3 text-sm" data-birthday-default-panel>
+      <p className="text-charcoal">
+        {on ? (
+          <>
+            <strong>Used for birthday reminders.</strong> Prepare birthday email opens this design with the child and their birthday filled in.
+          </>
+        ) : (
+          <>Birthday reminders currently open {current ? <>&quot;{current}&quot;</> : "the plain Birthday wishes template"}.</>
+        )}
+      </p>
+      <div>
+        <button type="button" className="btn-secondary px-3 py-1.5" disabled={state.busy} onClick={() => void change(!on)} data-toggle-birthday-default>
+          {state.busy ? "Saving…" : on ? "Stop using for birthday reminders" : "Use for birthday reminders"}
+        </button>
+      </div>
+      {state.error && (
+        <p role="alert" className="rounded-lg bg-status-actionBg px-3 py-2 text-xs text-charcoal">
+          {state.error}
+        </p>
+      )}
     </div>
   );
 }
@@ -258,6 +296,7 @@ export function TemplateLibrary({ templates, childId }: { templates: EmailTempla
                       {t.label}
                       {Boolean(t.design) && <span className="rounded-md bg-sand-200 px-1.5 py-0.5 text-[11px] font-medium text-charcoal">Design</span>}
                       {isCustomTemplate(t.key) && <span className="rounded-md bg-lilac-100 px-1.5 py-0.5 text-[11px] font-medium text-lilac-700">Your template</span>}
+                      {t.reminder_default === "birthday" && <span className="rounded-md bg-status-readyBg px-1.5 py-0.5 text-[11px] font-medium text-status-ready" data-birthday-default>Birthday reminders</span>}
                     </h3>
                     <p className="text-sm text-charcoal/70">{t.design ? t.preview_text || "A designed email with photos and sections." : templateDescription(t.key, t.body)}</p>
                     {fields.length > 0 && (
@@ -310,6 +349,11 @@ export function TemplateLibrary({ templates, childId }: { templates: EmailTempla
                     Edit template
                   </button>
                 )}
+                {Boolean(open.design) && (
+                  <Link href={`/email/design?editTemplate=${encodeURIComponent(open.key)}`} className="btn-secondary" data-edit-design-template>
+                    Edit design
+                  </Link>
+                )}
                 {isCustomTemplate(open.key) &&
                   (removing && !removing.error ? (
                     <span className="flex items-center gap-2 text-sm text-charcoal">
@@ -336,7 +380,17 @@ export function TemplateLibrary({ templates, childId }: { templates: EmailTempla
       >
         {open &&
           (open.design ? (
-            <DesignTemplatePreview template={open} />
+            <div className="flex flex-col gap-4">
+              <BirthdayDefault
+                template={open}
+                current={templates.find((t) => t.reminder_default === "birthday")?.label ?? null}
+                onChanged={(msg) => {
+                  setNotice(msg);
+                  router.refresh();
+                }}
+              />
+              <DesignTemplatePreview template={open} />
+            </div>
           ) : editing ? (
             <TemplateEditor key={open.key} template={open} onDone={() => setEditing(false)} />
           ) : (

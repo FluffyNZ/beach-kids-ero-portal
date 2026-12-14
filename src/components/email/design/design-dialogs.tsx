@@ -11,9 +11,11 @@ import {
   sendDesignTest,
   type Approval,
   type DesignReview,
+  type PreviewTarget,
 } from "@/lib/actions/email-design";
 import { renderDesignEmail, fillDesign, SAMPLE_VALUES } from "@/lib/email-design/render";
-import type { Design } from "@/lib/email-design/model";
+import { photosIn, type Design } from "@/lib/email-design/model";
+import { richToText, sanitizeRichHtml } from "@/lib/email-design/sanitize";
 import { TEMPLATE_GROUPS, tokenLabel } from "@/lib/email-format";
 import type { EmailTemplateCategory } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -23,17 +25,59 @@ const fmtTime = (iso: string) =>
 
 /** The finished email with sample names — the same HTML the test and the
  * real email use. */
-export function useSampleHtml(design: Design, subject: string, previewText: string, logoUrl: string) {
+export function useSampleHtml(design: Design, subject: string, previewText: string, logoUrl: string, values: Record<string, string | null> | null = null) {
   return useMemo(() => {
-    const f = fillDesign(design, subject, previewText, SAMPLE_VALUES);
+    const f = fillDesign(design, subject, previewText, values ?? SAMPLE_VALUES);
     return renderDesignEmail(f.design, { subject: f.subject, previewText: f.previewText, logoUrl });
-  }, [design, subject, previewText, logoUrl]);
+  }, [design, subject, previewText, logoUrl, values]);
 }
 
-export function PreviewDialog({ design, subject, previewText, logoUrl, senderName, onClose }: { design: Design; subject: string; previewText: string; logoUrl: string; senderName: string; onClose: () => void }) {
+type Choice = { key: string; label: string };
+
+/** "Show it filled in for: Sample names / a recipient". */
+function AsPicker({ choices, as, onAs }: { choices: Choice[]; as: string; onAs: (k: string) => void }) {
+  if (choices.length <= 1) return null;
+  return (
+    <label className="flex items-center gap-1.5 text-xs text-charcoal/70">
+      Filled in for
+      <select className="h-8 max-w-[14rem] rounded-md border border-charcoal/15 bg-white px-1.5 text-xs text-charcoal" value={as} onChange={(e) => onAs(e.target.value)} data-preview-as>
+        {choices.map((c) => (
+          <option key={c.key} value={c.key}>
+            {c.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+export function PreviewDialog({
+  design,
+  subject,
+  previewText,
+  logoUrl,
+  senderName,
+  onClose,
+  choices = [],
+  as = "sample",
+  onAs = () => undefined,
+  values = null,
+}: {
+  design: Design;
+  subject: string;
+  previewText: string;
+  logoUrl: string;
+  senderName: string;
+  onClose: () => void;
+  choices?: Choice[];
+  as?: string;
+  onAs?: (k: string) => void;
+  values?: Record<string, string | null> | null;
+}) {
   const [device, setDevice] = useState<"desktop" | "phone">("desktop");
-  const html = useSampleHtml(design, subject, previewText, logoUrl);
-  const filled = fillDesign(design, subject, previewText, SAMPLE_VALUES);
+  const loading = as !== "sample" && !values;
+  const html = useSampleHtml(design, subject, previewText, logoUrl, values);
+  const filled = fillDesign(design, subject, previewText, values ?? SAMPLE_VALUES);
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-charcoal/60 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Preview" data-preview>
       <div className="flex flex-wrap items-center justify-between gap-2 bg-white px-4 py-2.5 shadow">
@@ -44,7 +88,13 @@ export function PreviewDialog({ design, subject, previewText, logoUrl, senderNam
             </button>
           ))}
         </div>
-        <span className="hidden text-xs text-charcoal/60 sm:inline">Sample names are shown in place of each family&apos;s details.</span>
+        {choices.length > 1 ? (
+          <AsPicker choices={choices} as={as} onAs={onAs} />
+        ) : (
+          <span className="hidden text-xs text-charcoal/60 sm:inline">Sample names are shown in place of each family&apos;s details.</span>
+        )}
+        {loading && <span className="text-xs text-charcoal/60">Loading their details…</span>}
+        {!loading && filled.missing.length > 0 && <span className="text-xs text-status-attention" data-preview-missing>Not on file: {filled.missing.map(tokenLabel).join(", ").toLowerCase()}</span>}
         <button type="button" className="btn-secondary px-3 py-1.5" onClick={onClose} data-close-preview>
           Close preview
         </button>
@@ -65,7 +115,29 @@ export function PreviewDialog({ design, subject, previewText, logoUrl, senderNam
   );
 }
 
-export function TestDialog({ addresses, design, subject, previewText, recipientCount, onClose }: { addresses: string[]; design: Design; subject: string; previewText: string; recipientCount: number; onClose: () => void }) {
+export function TestDialog({
+  addresses,
+  design,
+  subject,
+  previewText,
+  recipientCount,
+  onClose,
+  choices = [],
+  as = "sample",
+  onAs = () => undefined,
+  target = null,
+}: {
+  addresses: string[];
+  design: Design;
+  subject: string;
+  previewText: string;
+  recipientCount: number;
+  onClose: () => void;
+  choices?: Choice[];
+  as?: string;
+  onAs?: (k: string) => void;
+  target?: PreviewTarget | null;
+}) {
   const [to, setTo] = useState(addresses[0] ?? "");
   const [state, setState] = useState<{ busy: boolean; error: string | null; sent: string | null }>({ busy: false, error: null, sent: null });
   const busy = useRef(false);
@@ -73,7 +145,7 @@ export function TestDialog({ addresses, design, subject, previewText, recipientC
     if (busy.current) return;
     busy.current = true;
     setState({ busy: true, error: null, sent: null });
-    const res = await sendDesignTest({ to, subject, previewText, design });
+    const res = await sendDesignTest({ to, subject, previewText, design, as: target });
     busy.current = false;
     setState(res.success ? { busy: false, error: null, sent: res.to } : { busy: false, error: res.error, sent: null });
   }
@@ -91,8 +163,10 @@ export function TestDialog({ addresses, design, subject, previewText, recipientC
         </label>
         <p className="rounded-xl bg-lilac-50 px-3 py-2" data-test-destination>
           This test goes <strong>only to {to || "…"}</strong>.{" "}
-          {recipientCount > 0 ? `The ${recipientCount === 1 ? "1 recipient" : `${recipientCount} recipients`} on this draft won't get anything.` : ""} It uses sample names (Sample Parent, Sample Child, Sample Room), has &quot;[Test]&quot; in front of the subject, and doesn&apos;t save, approve or send the real email.
+          {recipientCount > 0 ? `The ${recipientCount === 1 ? "1 recipient" : `${recipientCount} recipients`} on this draft won't get anything.` : ""}{" "}
+          {target ? `It's filled in as ${choices.find((c) => c.key === as)?.label ?? "the recipient"} would see it` : "It uses sample names (Sample Parent, Sample Child, Sample Room)"}, has &quot;[Test]&quot; in front of the subject, and doesn&apos;t save, approve or send the real email.
         </p>
+        <AsPicker choices={choices} as={as} onAs={onAs} />
         {addresses.length > 0 && <p className="text-xs text-charcoal/60">Tests can go to Earlydesk account emails and approved test addresses only.</p>}
         {state.error && (
           <p role="alert" className="rounded-xl border border-status-action/40 bg-status-actionBg px-3 py-2">
@@ -117,14 +191,48 @@ export function TestDialog({ addresses, design, subject, previewText, recipientC
   );
 }
 
-export function TemplateDialog({ design, subject, previewText, onClose, onSaved }: { design: Design; subject: string; previewText: string; onClose: () => void; onSaved: (name: string) => void }) {
+export function TemplateDialog({
+  design,
+  subject,
+  previewText,
+  onClose,
+  onSaved,
+  childName = null,
+}: {
+  design: Design;
+  subject: string;
+  previewText: string;
+  onClose: () => void;
+  onSaved: (name: string) => void;
+  /** The child this draft is about: their name shouldn't be typed into a template. */
+  childName?: string | null;
+}) {
+  const photoCount = photosIn(design).filter((p) => p.photo.src && p.photo.people.status !== "none").length;
+  const words = useMemo(
+    () =>
+      [subject, previewText, ...design.blocks.flatMap((b) => (b.type === "heading" || b.type === "text" ? [b.html] : b.type === "banner" ? [b.kicker, b.title] : b.type === "button" ? [b.label] : []))]
+        .map((h) => richToText(sanitizeRichHtml(h)))
+        .join(" "),
+    [design, subject, previewText]
+  );
+  const namedChild = childName && childName.length > 1 && new RegExp(`(^|[^\\p{L}])${childName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\p{L}])`, "iu").test(words) ? childName : null;
   const [name, setName] = useState(subject.trim());
   const [group, setGroup] = useState<EmailTemplateCategory>("everyday");
   const [state, setState] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
   return (
     <Modal open onClose={() => (state.busy ? undefined : onClose())} title="Save as template">
       <div className="flex flex-col gap-4 text-sm text-charcoal" data-template-dialog>
-        <p>Saves this design (subject, preview text, sections and photos) as a new template. Recipients and approval aren&apos;t saved, and later changes to this draft won&apos;t change the template.</p>
+        <p>Saves this design (subject, preview text, sections and banner artwork) as a new template. Recipients and approval aren&apos;t saved, and later changes to this draft won&apos;t change the template.</p>
+        {photoCount > 0 && (
+          <p className="rounded-xl bg-lilac-50 px-3 py-2" data-template-photos-note>
+            Photos of children aren&apos;t kept in templates: {photoCount === 1 ? "that spot is" : `those ${photoCount} spots are`} left empty, ready for each email.
+          </p>
+        )}
+        {namedChild && (
+          <p role="alert" className="rounded-xl border border-status-attention/40 bg-status-attentionBg px-3 py-2" data-template-name-warning>
+            This mentions {namedChild} by name. A template is used for every family: change it to the Child&apos;s first name field (+ Field) before saving, or it will say {namedChild} to everyone.
+          </p>
+        )}
         <label className="flex flex-col gap-1.5">
           <span className="font-medium">Template name</span>
           <input className="input" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} id="design-template-name" />

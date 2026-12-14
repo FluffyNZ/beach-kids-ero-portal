@@ -37,17 +37,31 @@ async function toJpeg(img: HTMLImageElement, sx: number, sy: number, sw: number,
   return { blob, width, height };
 }
 
-/** Resizes, uploads and returns the new photo details. GIFs go up as they are. */
-export async function uploadPhotoFile(file: Blob, name = "photo"): Promise<Pick<Photo, "src" | "path" | "width" | "height">> {
+/** The middle of an image at width/height `aspect` (the whole image when null). */
+export function centreCrop(w: number, h: number, aspect: number | null): { sx: number; sy: number; sw: number; sh: number } {
+  if (!aspect || !(w > 0 && h > 0)) return { sx: 0, sy: 0, sw: w, sh: h };
+  if (w / h > aspect) {
+    const sw = Math.round(h * aspect);
+    return { sx: Math.round((w - sw) / 2), sy: 0, sw, sh: h };
+  }
+  const sh = Math.round(w / aspect);
+  return { sx: 0, sy: Math.round((h - sh) / 2), sw: w, sh };
+}
+
+/** Resizes, uploads and returns the new photo details. GIFs go up as they
+ * are. With `aspect` (width/height) the middle is cropped to that shape,
+ * e.g. 3:4 for "Three photos"; Reposition changes which part shows. */
+export async function uploadPhotoFile(file: Blob, name = "photo", aspect: number | null = null): Promise<Pick<Photo, "src" | "path" | "width" | "height">> {
   if (!/^image\//.test(file.type)) throw new Error("That file isn't a photo. Choose a JPEG, PNG, GIF or WebP image.");
   let blob: Blob = file;
   let width: number | null = null;
   let height: number | null = null;
-  if (file.type !== "image/gif") {
+  if (file.type !== "image/gif" || aspect) {
     const url = URL.createObjectURL(file);
     try {
       const img = await loadImage(url);
-      const out = await toJpeg(img, 0, 0, img.naturalWidth, img.naturalHeight);
+      const c = centreCrop(img.naturalWidth, img.naturalHeight, aspect);
+      const out = await toJpeg(img, c.sx, c.sy, c.sw, c.sh);
       blob = out.blob;
       width = out.width;
       height = out.height;
@@ -131,6 +145,8 @@ export function PhotoSettings({
   onPick,
   onChange,
   onCrop,
+  noCaption = false,
+  cropLabel = "Crop",
 }: {
   photo: Photo;
   label: string;
@@ -138,6 +154,8 @@ export function PhotoSettings({
   onPick: (file: File) => void;
   onChange: (next: Photo) => void;
   onCrop: () => void;
+  noCaption?: boolean;
+  cropLabel?: string;
 }) {
   const input = useRef<HTMLInputElement>(null);
   return (
@@ -147,7 +165,7 @@ export function PhotoSettings({
           {photo.src ? "Replace photo" : "Upload photo"}
         </button>
         <button type="button" className="btn-secondary px-3 py-1.5" disabled={busy || !photo.src} onClick={onCrop} data-crop-photo>
-          Crop
+          {cropLabel}
         </button>
         <input
           ref={input}
@@ -162,11 +180,13 @@ export function PhotoSettings({
           }}
         />
       </div>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="flex flex-col gap-1">
-          <span className="font-medium text-charcoal">Caption</span>
-          <input className="input" maxLength={300} value={photo.caption} onChange={(e) => onChange({ ...photo, caption: e.target.value })} placeholder="Shown under the photo (optional)" />
-        </label>
+      <div className={cn("grid gap-3", !noCaption && "sm:grid-cols-2")}>
+        {!noCaption && (
+          <label className="flex flex-col gap-1">
+            <span className="font-medium text-charcoal">Caption</span>
+            <input className="input" maxLength={300} value={photo.caption} onChange={(e) => onChange({ ...photo, caption: e.target.value })} placeholder="Shown under the photo (optional)" />
+          </label>
+        )}
         <label className="flex flex-col gap-1">
           <span className="font-medium text-charcoal">Image description</span>
           <input className="input" maxLength={300} value={photo.alt} onChange={(e) => onChange({ ...photo, alt: e.target.value })} placeholder="For screen readers, e.g. Tamariki planting seedlings" />
@@ -304,7 +324,7 @@ const ASPECTS = [
 
 /** Crop by choosing a shape, zooming and dragging the photo into place. The
  * crop is saved as a new photo; the original file is left untouched. */
-export function CropDialog({ src, onClose, onCropped }: { src: string; onClose: () => void; onCropped: (p: Pick<Photo, "src" | "path" | "width" | "height">) => void }) {
+export function CropDialog({ src, onClose, onCropped, fixedAspect = null }: { src: string; onClose: () => void; onCropped: (p: Pick<Photo, "src" | "path" | "width" | "height">) => void; /** Width/height the crop must keep (Three photos). */ fixedAspect?: number | null }) {
   const [img, setImg] = useState<HTMLImageElement | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [aspectKey, setAspectKey] = useState<(typeof ASPECTS)[number]["key"]>("landscape");
@@ -313,13 +333,13 @@ export function CropDialog({ src, onClose, onCropped }: { src: string; onClose: 
   const [offset, setOffset] = useState<{ x: number; y: number } | null>(null);
   const [saving, setSaving] = useState(false);
   const drag = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
-  const [W] = useState(() => (typeof window === "undefined" ? 480 : Math.max(240, Math.min(480, window.innerWidth - 72))));
+  const [W] = useState(() => Math.min(fixedAspect && fixedAspect < 1 ? 340 : 480, typeof window === "undefined" ? 480 : Math.max(240, window.innerWidth - 72)));
 
   useEffect(() => {
     loadImage(src).then(setImg, (e) => setError(e.message));
   }, [src]);
 
-  const aspect = img ? (aspectKey === "original" ? img.naturalWidth / img.naturalHeight : ((ASPECTS.find((a) => a.key === aspectKey) as { value?: number } | undefined)?.value ?? 1.5)) : 1.5;
+  const aspect = fixedAspect ?? (img ? (aspectKey === "original" ? img.naturalWidth / img.naturalHeight : ((ASPECTS.find((a) => a.key === aspectKey) as { value?: number } | undefined)?.value ?? 1.5)) : 1.5);
   const H = Math.round(W / (aspect as number));
   const base = img ? Math.max(W / img.naturalWidth, H / img.naturalHeight) : 1;
   const s = base * zoom;
@@ -346,9 +366,9 @@ export function CropDialog({ src, onClose, onCropped }: { src: string; onClose: 
   }
 
   return (
-    <Modal open onClose={() => (saving ? undefined : onClose())} title="Crop photo" size="lg">
+    <Modal open onClose={() => (saving ? undefined : onClose())} title={fixedAspect ? "Reposition photo" : "Crop photo"} size="lg">
       <div className="flex flex-col gap-4 text-sm" data-crop-dialog>
-        <div className="flex flex-wrap gap-1.5">
+        <div className={cn("flex flex-wrap gap-1.5", fixedAspect ? "hidden" : "")}>
           {ASPECTS.map((a) => (
             <button
               key={a.key}

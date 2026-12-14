@@ -37,7 +37,26 @@ export default async function ComposePage({
 }) {
   const [directory, allTemplates, testAddresses] = await Promise.all([getRecipientDirectory(), getTemplatesForCompose(), getAuthorisedTestAddresses().catch(() => [] as string[])]);
   // Design templates open in the design editor; quick emails use the rest.
-  if (searchParams.template && allTemplates.some((t) => t.key === searchParams.template && t.design)) redirect(`/email/design?template=${encodeURIComponent(searchParams.template)}`);
+  // A reminder (Prepare birthday email) opens the design chosen for that
+  // reminder in Email → Templates, if there is one; otherwise the plain
+  // template as before. The child and the date go with it.
+  const passOn = (key: string) => {
+    const q = new URLSearchParams({ template: key });
+    if (searchParams.childId) q.set("childId", searchParams.childId);
+    const kind = KINDS.find((k) => k === searchParams.reminderKind);
+    if (kind && searchParams.reminderDate && /^\d{4}-\d{2}-\d{2}$/.test(searchParams.reminderDate)) {
+      q.set("reminderKind", kind);
+      q.set("reminderDate", searchParams.reminderDate);
+    }
+    return `/email/design?${q.toString()}`;
+  };
+  if (!searchParams.draftId) {
+    const kind = KINDS.find((k) => k === searchParams.reminderKind);
+    const asked = searchParams.template ?? (kind ? EMAIL_REMINDER_TEMPLATE_KEY[kind] : null);
+    const preferred = kind && asked === EMAIL_REMINDER_TEMPLATE_KEY[kind] ? allTemplates.find((t) => t.design && t.reminder_default === kind) : undefined;
+    if (preferred) redirect(passOn(preferred.key));
+  }
+  if (searchParams.template && allTemplates.some((t) => t.key === searchParams.template && t.design)) redirect(passOn(searchParams.template));
   const templates = allTemplates.filter((t) => !t.design);
   const sender = getSenderIdentity();
   const frame = (content: React.ReactNode) => (

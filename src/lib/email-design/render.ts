@@ -7,8 +7,16 @@
 // themselves on a narrow screen (and the phone rule below makes each one
 // full width where the app supports it).
 
-import { FONTS, photosIn, type Block, type Design, type Photo, type TextStyle } from "@/lib/email-design/model";
+import { FONTS, isEarlydesk, photosIn, type Block, type Design, type Photo, type TextStyle } from "@/lib/email-design/model";
 import { escapeHtml, richToText, safeHref, sanitizeRichHtml } from "@/lib/email-design/sanitize";
+import { bannerRow, renderEarlydeskEmail, trioRow } from "@/lib/email-design/render-earlydesk";
+
+/** Where the email's built-in images and fonts are (…/email), worked out
+ * from the logo address the caller already passes. */
+export function assetBaseFrom(logoUrl: string): string {
+  const m = logoUrl.match(/^(https?:\/\/[^/]+)/i);
+  return `${m ? m[1] : "https://www.earlydesk.nz"}/email`;
+}
 
 const fontStack = (key: string) => FONTS.find((f) => f.key === key)?.stack ?? FONTS[0].stack;
 const LINK = "#0b4f6c";
@@ -40,7 +48,12 @@ function photoCell(p: Photo, width: number): string {
 
 function blockRow(b: Block, logoUrl: string): string {
   const row = (inner: string, pad: string, extra = "") => `<tr><td class="bk-pad" style="padding:${pad};${extra}">${inner}</td></tr>`;
+  const nested = (rows: string) => (rows ? row(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${rows}</table>`, `0 ${PAD_X}px`) : "");
   switch (b.type) {
+    case "banner":
+      return nested(bannerRow(b, assetBaseFrom(logoUrl)));
+    case "photos3":
+      return nested(trioRow(b.main, b.top, b.bottom));
     case "logo":
       return row(
         `<img src="${escapeHtml(logoUrl)}" width="${b.width}" alt="Beach Kids Waihi" style="display:inline-block;width:${b.width}px;max-width:100%;height:auto;border:0;">`,
@@ -89,6 +102,7 @@ function blockRow(b: Block, logoUrl: string): string {
 
 /** The complete HTML email. */
 export function renderDesignEmail(design: Design, opts: { subject: string; previewText: string; logoUrl: string }): string {
+  if (isEarlydesk(design)) return renderEarlydeskEmail(design, { subject: opts.subject, previewText: opts.previewText, assetBase: assetBaseFrom(opts.logoUrl) });
   const bg = design.background;
   const preheader = opts.previewText.trim()
     ? `<div style="display:none;font-size:1px;color:${bg};line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all;">${escapeHtml(opts.previewText.trim())}${"&#847;&zwnj;&nbsp;".repeat(40)}</div>`
@@ -108,6 +122,12 @@ img{border:0;line-height:100%;}
   .bk-col{display:block !important;width:100% !important;max-width:100% !important;}
   .bk-col img{width:100% !important;max-width:100% !important;}
   .bk-pad{padding-left:18px !important;padding-right:18px !important;}
+  .ed-bn-txt{padding:20px 0 20px 18px !important;width:62% !important;}.ed-bn-sp{width:38% !important;}.ed-bn-cell{height:auto !important;}
+  .ed-kick{font-size:16px !important;line-height:21px !important;}.ed-t1{font-size:32px !important;line-height:36px !important;}.ed-t2{font-size:28px !important;line-height:32px !important;}.ed-t3{font-size:24px !important;line-height:28px !important;}.ed-t4{font-size:21px !important;line-height:25px !important;}
+}
+@media screen and (max-width:480px){
+  .ed-col,.ed-p3m,.ed-p3s{display:block !important;width:100% !important;}.ed-col,.ed-p3m{padding:0 0 8px 0 !important;}
+  .ed-p3a,.ed-p3b{display:inline-block !important;width:50% !important;box-sizing:border-box;vertical-align:top;}.ed-p3a{padding:0 4px 0 0 !important;}.ed-p3b{padding:0 0 0 4px !important;}
 }
 </style>
 </head>
@@ -129,12 +149,16 @@ ${design.blocks.map((b) => blockRow(b, opts.logoUrl)).join("\n")}
  * Email history). */
 export function designToText(design: Design): string {
   const parts: string[] = [];
+  // Headings in capitals, leaving any {{field}} as it is.
+  const upper = (t: string) => t.split(/(\{\{\w+\}\})/g).map((x) => (/^\{\{\w+\}\}$/.test(x) ? x : x.toUpperCase())).join("");
   const photo = (p: Photo) => (p.src ? `[Photo${p.alt ? `: ${p.alt}` : ""}]${p.caption ? `\n${p.caption}` : ""}` : "");
   for (const b of design.blocks) {
-    if (b.type === "heading") parts.push(richToText(sanitizeRichHtml(b.html, { inlineOnly: true })).toUpperCase());
+    if (b.type === "banner") parts.push([b.kicker, b.title].map((h) => richToText(sanitizeRichHtml(h, { inlineOnly: true }))).filter((t) => t.trim()).map(upper).join("\n"));
+    else if (b.type === "heading") parts.push(upper(richToText(sanitizeRichHtml(b.html, { inlineOnly: true }))));
     else if (b.type === "text") parts.push(richToText(sanitizeRichHtml(b.html)));
     else if (b.type === "photo") parts.push(photo(b.photo));
     else if (b.type === "photos2") parts.push([photo(b.left), photo(b.right)].filter(Boolean).join("\n"));
+    else if (b.type === "photos3") parts.push([photo(b.main), photo(b.top), photo(b.bottom)].filter(Boolean).join("\n"));
     else if (b.type === "button") parts.push(`${b.label}: ${safeHref(b.url) ?? ""}`.trim());
     else if (b.type === "divider") parts.push("----------");
   }
@@ -170,6 +194,8 @@ export function designTokens(design: Design, ...texts: string[]): string[] {
   texts.forEach(scan);
   for (const b of design.blocks) {
     if (b.type === "heading" || b.type === "text") scan(b.html);
+    if (b.type === "banner") scan(`${b.kicker} ${b.title}`);
+    if (b.type === "photos3") scan([b.main, b.top, b.bottom].map((p) => `${p.caption} ${p.alt}`).join(" "));
     if (b.type === "button") scan(b.label);
     if (b.type === "photo") scan(`${b.photo.caption} ${b.photo.alt}`);
     if (b.type === "photos2") scan(`${b.left.caption} ${b.left.alt} ${b.right.caption} ${b.right.alt}`);
@@ -177,16 +203,33 @@ export function designTokens(design: Design, ...texts: string[]): string[] {
   return Array.from(seen);
 }
 
+/** Fields left out (with the space beside them) when they aren't known,
+ * rather than holding up the email: "Happy Birthday, Mia!" instead of
+ * "Happy 4th Birthday, Mia!" for a child with no date of birth. */
+export const OPTIONAL_TOKENS = new Set(["turning_age"]);
+const GONE = "\u0000";
+
 /** Fills {{tokens}}; a missing value becomes [[token — fill in]] and is listed. */
 export function fillText(text: string, values: Record<string, string | null | undefined>, missing: Set<string>, html = false): string {
-  return text.replace(TOKEN, (_m, token: string) => {
+  let dropped = false;
+  const out = text.replace(TOKEN, (_m, token: string) => {
     const v = values[token];
     if (v === null || v === undefined || v === "") {
+      if (OPTIONAL_TOKENS.has(token)) {
+        dropped = true;
+        return GONE;
+      }
       missing.add(token);
       return `[[${token} — fill in]]`;
     }
     return html ? escapeHtml(v) : v;
   });
+  if (!dropped) return out;
+  const sp = "(?: |&nbsp;|\u00a0)";
+  return out
+    .replace(new RegExp(`${sp}\u0000${sp}`, "g"), " ")
+    .replace(new RegExp(`\u0000${sp}|${sp}\u0000`, "g"), "")
+    .replace(/\u0000/g, "");
 }
 
 export function fillDesign(
@@ -208,6 +251,10 @@ export function fillDesign(
         return { ...b, photo: photo(b.photo) };
       case "photos2":
         return { ...b, left: photo(b.left), right: photo(b.right) };
+      case "photos3":
+        return { ...b, main: photo(b.main), top: photo(b.top), bottom: photo(b.bottom) };
+      case "banner":
+        return { ...b, kicker: fillText(b.kicker, values, missing, true), title: fillText(b.title, values, missing, true) };
       default:
         return b;
     }
@@ -223,10 +270,12 @@ export function fillDesign(
 /** Things that stop a real send (Preview and tests still work). */
 export function designProblems(design: Design): string[] {
   const problems: string[] = [];
-  const empty = photosIn(design).filter((p) => !p.photo.src).length;
+  // Empty spots in "Three photos" are simply left out of the email.
+  const trio = new Set(design.blocks.filter((b) => b.type === "photos3").map((b) => b.id));
+  const empty = photosIn(design).filter((p) => !p.photo.src && !trio.has(p.blockId)).length;
   if (empty) problems.push(`${empty === 1 ? "1 photo still needs" : `${empty} photos still need`} adding. Add ${empty === 1 ? "it" : "them"}, or delete the empty section.`);
   const badButtons = design.blocks.filter((b) => b.type === "button" && !safeHref(b.url));
   if (badButtons.length) problems.push(`${badButtons.length === 1 ? "A button needs" : `${badButtons.length} buttons need`} a web address starting with https://.`);
-  if (!design.blocks.some((b) => b.type !== "logo" && b.type !== "spacer" && b.type !== "divider")) problems.push("The email has no content yet.");
+  if (!design.blocks.some((b) => b.type !== "logo" && b.type !== "spacer" && b.type !== "divider" && !(b.type === "photos3" && !b.main.src && !b.top.src && !b.bottom.src))) problems.push("The email has no content yet.");
   return problems;
 }

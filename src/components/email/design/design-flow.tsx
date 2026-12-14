@@ -8,8 +8,9 @@ import { RecipientPicker, type MissingEntry, type Recipient } from "@/components
 import { DesignCanvas, type PhotoSide } from "@/components/email/design/design-canvas";
 import { CropDialog, uploadPhotoFile } from "@/components/email/design/design-photo";
 import { PreviewDialog, ReviewDialog, SentPanel, TemplateDialog, TestDialog } from "@/components/email/design/design-dialogs";
-import { saveDesignDraft, type Approval } from "@/lib/actions/email-design";
-import { contentFingerprint, normalizeDesign, type Block, type Design, type Photo } from "@/lib/email-design/model";
+import { ChildPhotoDialog } from "@/components/email/design/child-photos";
+import { designPreviewValues, saveDesignDraft, updateDesignTemplate, type Approval, type DesignReminder, type PreviewTarget } from "@/lib/actions/email-design";
+import { clearPhotos, contentFingerprint, normalizeDesign, photoAt, photosIn, withPhoto, type Block, type Design, type Photo } from "@/lib/email-design/model";
 import type { RecipientDirectory } from "@/lib/data/email-hub";
 import { cn } from "@/lib/utils";
 
@@ -24,7 +25,14 @@ export type DesignInitial = {
   savedAt: string | null;
   approval: Approval;
   failedNote: string | null;
+  /** The birthday (welcome, farewell) reminder this email is for. */
+  reminder?: DesignReminder | null;
+  /** "template": editing a design template itself (no recipients, no sending). */
+  mode?: "draft" | "template";
+  notice?: string | null;
 };
+
+const TRIO_ASPECT = 3 / 4;
 
 type SaveState = "idle" | "dirty" | "saving" | "saved" | "error" | "needs_recipients";
 
@@ -54,7 +62,7 @@ export function DesignFlow({
   const editSnapshot = useRef<Design | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [rows, setRows] = useState<Array<{ id: string; email: string }>>(() => initial.batchIds.map((id, i) => ({ id, email: initial.recipients[i]?.email ?? "" })));
-  const [save, setSave] = useState<SaveState>(initial.batchIds.length ? "saved" : initial.recipients.length ? "dirty" : "needs_recipients");
+  const [save, setSave] = useState<SaveState>(initial.mode === "template" || initial.batchIds.length ? "saved" : initial.recipients.length ? "dirty" : "needs_recipients");
   const [savedAt, setSavedAt] = useState<string | null>(initial.savedAt);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [approval, setApproval] = useState<Approval>(initial.approval);
@@ -62,9 +70,22 @@ export function DesignFlow({
   const [approvalLost, setApprovalLost] = useState(false);
   const [uploading, setUploading] = useState<Set<string>>(new Set());
   const [photoError, setPhotoError] = useState<string | null>(null);
-  const [crop, setCrop] = useState<{ blockId: string; side: PhotoSide; src: string } | null>(null);
+  const templateMode = initial.mode === "template";
+  const [crop, setCrop] = useState<{ blockId: string; side: PhotoSide; src: string; aspect: number | null } | null>(null);
+  const [childPick, setChildPick] = useState<{ blockId: string; side: PhotoSide } | null>(null);
   const [panel, setPanel] = useState<null | "to" | "preview" | "test" | "template" | "review">(null);
-  const [notice, setNotice] = useState<string | null>(initial.templateLabel && !initial.batchIds.length ? `Started from the "${initial.templateLabel}" template. This is a new draft: changing it won't change the template.` : null);
+  const [notice, setNotice] = useState<string | null>(
+    initial.notice ??
+      (templateMode
+        ? `Editing the "${initial.templateLabel}" template. Changes are saved to this template only. Emails already started from it don't change.`
+        : initial.templateLabel && !initial.batchIds.length
+          ? `Started from the "${initial.templateLabel}" template. This is a new draft: changing it won't change the template.`
+          : null)
+  );
+  const [reminder] = useState<DesignReminder | null>(initial.reminder ?? null);
+  // Preview and Send test: sample names, or one recipient's own details.
+  const [previewAs, setPreviewAs] = useState<string>("sample");
+  const [previewValues, setPreviewValues] = useState<Record<string, string | null> | null>(null);
   const [result, setResult] = useState<{ sent: number; failed: Array<{ email: string; error: string }> } | null>(null);
   const [logoUrl, setLogoUrl] = useState(LOGO_PATH);
   useEffect(() => setLogoUrl(`${window.location.origin}${LOGO_PATH}`), []);
@@ -86,6 +107,7 @@ export function DesignFlow({
       setDesignState(next);
       setSave((s) => (s === "needs_recipients" ? s : "dirty"));
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [design]
   );
   const undo = () => {
@@ -136,6 +158,27 @@ export function DesignFlow({
       return;
     }
     const cur = latest.current;
+    if (templateMode && initial.templateKey) {
+      saving.current = true;
+      setSave("saving");
+      setSaveError(null);
+      const t = await updateDesignTemplate({ key: initial.templateKey, subject: cur.subject, previewText: cur.previewText, design: cur.design });
+      saving.current = false;
+      if (!t.success) {
+        setSave("error");
+        setSaveError(t.error);
+        return;
+      }
+      setSavedAt(t.savedAt);
+      if (t.photosRemoved) setNotice("Photos of children aren't kept in templates: those spots are left empty for each email.");
+      const changed = latest.current.design !== cur.design || latest.current.subject !== cur.subject || latest.current.previewText !== cur.previewText;
+      setSave(changed ? "dirty" : "saved");
+      if (again.current || changed) {
+        again.current = false;
+        void saveNow();
+      }
+      return;
+    }
     if (cur.recipients.length === 0) {
       setSave("needs_recipients");
       return;
@@ -150,6 +193,7 @@ export function DesignFlow({
       previewText: cur.previewText,
       design: cur.design,
       templateKey: initial.templateKey,
+      reminder,
     });
     saving.current = false;
     if (!res.success) {
@@ -171,7 +215,7 @@ export function DesignFlow({
       again.current = false;
       void saveNow();
     }
-  }, [initial.templateKey]);
+  }, [initial.templateKey, templateMode, reminder]);
 
   useEffect(() => {
     if (save !== "dirty") return;
@@ -190,7 +234,7 @@ export function DesignFlow({
     return () => window.removeEventListener("beforeunload", onBefore);
   }, [save, past.length, result]);
 
-  const touch = () => setSave(latest.current.recipients.length === 0 ? "needs_recipients" : "dirty");
+  const touch = () => setSave(!templateMode && latest.current.recipients.length === 0 ? "needs_recipients" : "dirty");
 
   // ---- Photos ----
   const beforePhoto = useRef<Design | null>(null);
@@ -202,9 +246,8 @@ export function DesignFlow({
         ...d,
         blocks: d.blocks.map((b): Block => {
           if (b.id !== blockId) return b;
-          if (b.type === "photo" && side === "main") return { ...b, photo: fn(b.photo) };
-          if (b.type === "photos2" && side !== "main") return { ...b, [side]: fn(b[side]) };
-          return b;
+          const cur = photoAt(b, side);
+          return cur ? withPhoto(b, side, fn(cur)) : b;
         }),
       };
     });
@@ -212,14 +255,12 @@ export function DesignFlow({
     setFuture([]);
     touch();
   };
-  const onPickPhoto = async (blockId: string, side: PhotoSide, file: File) => {
-    const key = `${blockId}:${side}`;
+  const aspectFor = (blockId: string) => (latest.current.design.blocks.find((b) => b.id === blockId)?.type === "photos3" ? TRIO_ASPECT : null);
+  const withUpload = async (key: string, work: () => Promise<void>) => {
     setPhotoError(null);
     setUploading((u) => new Set(u).add(key));
     try {
-      const up = await uploadPhotoFile(file);
-      // A new photo: who's in it hasn't been checked yet.
-      patchPhoto(blockId, side, (p) => ({ ...p, ...up, people: { status: "unknown" } }));
+      await work();
     } catch (e) {
       setPhotoError(e instanceof Error ? e.message : "The photo didn't upload.");
     } finally {
@@ -230,13 +271,68 @@ export function DesignFlow({
       });
     }
   };
+  const onPickPhoto = (blockId: string, side: PhotoSide, file: Blob, people: Photo["people"] = { status: "unknown" }) =>
+    withUpload(`${blockId}:${side}`, async () => {
+      const up = await uploadPhotoFile(file, "photo", aspectFor(blockId));
+      // A new photo: who's in it hasn't been checked yet (unless we know).
+      patchPhoto(blockId, side, (p) => ({ ...p, ...up, people }));
+    });
+  const onBannerArt = (blockId: string, file: File) =>
+    withUpload(`${blockId}:art`, async () => {
+      const up = await uploadPhotoFile(file, "banner");
+      if (!up.src) throw new Error("The artwork didn't upload.");
+      const art = { builtin: null, src: up.src, path: up.path, width: up.width, height: up.height };
+      setDesign({ ...latest.current.design, blocks: latest.current.design.blocks.map((b) => (b.id === blockId && b.type === "banner" ? { ...b, art } : b)) }, true);
+    });
   const photoOf = (blockId: string, side: PhotoSide): Photo | null => {
     const b = design.blocks.find((x) => x.id === blockId);
-    if (!b) return null;
-    if (b.type === "photo") return b.photo;
-    if (b.type === "photos2" && side !== "main") return b[side];
-    return null;
+    return b ? photoAt(b, side) : null;
   };
+
+  // ---- The child this email is about ----
+  const childIds = Array.from(new Set(recipients.flatMap((r) => r.childIds)));
+  const onlyChild = childIds.length === 1 && recipients.every((r) => r.childIds.length === 1) ? childIds[0] : null;
+  const childName = onlyChild ? (recipients.find((r) => r.childIds[0] === onlyChild)?.childNames[0] ?? "").trim().split(/\s+/)[0] || "This child" : null;
+  const photoChild = !templateMode && onlyChild && childName ? { id: onlyChild, name: childName } : null;
+  // Changing the child takes the previous child's photos out, so they can
+  // never go to another family.
+  const childKey = childIds.slice().sort().join(",");
+  const lastChildKey = useRef(childKey);
+  useEffect(() => {
+    if (lastChildKey.current === childKey) return;
+    const had = lastChildKey.current;
+    lastChildKey.current = childKey;
+    if (!had) return;
+    if (photosIn(latest.current.design).some((p) => p.photo.src)) {
+      setDesign(clearPhotos(latest.current.design), true);
+      setNotice("The child changed, so the photos were taken out. Add photos for this child.");
+    }
+    setPreviewAs("sample");
+    setPreviewValues(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [childKey]);
+
+  // ---- Preview as one recipient ----
+  const targetFor = (key: string): PreviewTarget | null => {
+    const r = recipients.find((x) => x.key === key);
+    if (!r) return null;
+    const child = r.childIds.length === 1 ? r.childIds[0] : null;
+    return { childId: child, enquiryId: r.enquiryId, staffName: r.staffId ? r.name : null, recipientName: r.name, birthdayOn: reminder?.kind === "birthday" && reminder.childId === child ? reminder.date : null };
+  };
+  useEffect(() => {
+    let live = true;
+    const t = previewAs === "sample" ? null : targetFor(previewAs);
+    if (!t) {
+      setPreviewValues(null);
+      return;
+    }
+    designPreviewValues(t).then((res) => live && setPreviewValues(res.success ? res.values : null));
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewAs]);
+  const previewChoices = [{ key: "sample", label: "Sample names" }, ...recipients.slice(0, 20).map((r) => ({ key: r.key, label: r.childNames.length === 1 ? `${r.name} (${r.childNames[0]})` : r.name }))];
 
   if (result) return <SentPanel result={result} />;
 
@@ -263,6 +359,7 @@ export function DesignFlow({
 
       {/* To, subject and preview text */}
       <section className="flex flex-col gap-3 rounded-2xl border border-charcoal/10 bg-white p-4" aria-label="Email details">
+        {!templateMode && (
         <div className="flex flex-wrap items-center gap-2">
           <span className="w-24 shrink-0 text-sm font-medium text-charcoal">To</span>
           <span className="min-w-0 flex-1 truncate text-sm text-charcoal" data-to-summary>
@@ -272,6 +369,7 @@ export function DesignFlow({
             {recipients.length ? "Change recipients" : "Choose recipients"}
           </button>
         </div>
+        )}
         <label className="flex flex-wrap items-center gap-2">
           <span className="w-24 shrink-0 text-sm font-medium text-charcoal">Subject</span>
           <input
@@ -335,8 +433,13 @@ export function DesignFlow({
             Send test
           </button>
           <button type="button" className="btn-secondary px-3 py-1.5 text-sm" onClick={() => setPanel("template")} data-open-template>
-            Save as template
+            {templateMode ? "Save a copy as a new template" : "Save as template"}
           </button>
+          {templateMode ? (
+            <Link href="/email/templates" className="btn-primary px-3 py-1.5 text-sm" data-done-template>
+              Done
+            </Link>
+          ) : (
           <button
             type="button"
             className="btn-primary px-3 py-1.5 text-sm"
@@ -350,6 +453,7 @@ export function DesignFlow({
           >
             {approvedNow ? "Send…" : "Review & send"}
           </button>
+          )}
         </span>
         {saveError && <p className="w-full text-xs text-status-action">{saveError}</p>}
         {(approvalLost || (approval && !approvedNow)) && <p className="w-full text-xs text-status-attention" data-approval-cleared>Changed since it was approved. It needs approving again before it can be sent.</p>}
@@ -376,8 +480,11 @@ export function DesignFlow({
             onPickPhoto={(id, side, f) => void onPickPhoto(id, side, f)}
             onCrop={(id, side) => {
               const p = photoOf(id, side);
-              if (p?.src) setCrop({ blockId: id, side, src: p.src });
+              if (p?.src) setCrop({ blockId: id, side, src: p.src, aspect: aspectFor(id) });
             }}
+            onBannerArt={(id, f) => void onBannerArt(id, f)}
+            photoChild={photoChild}
+            onChildPhoto={(id, side) => setChildPick({ blockId: id, side })}
           />
         </div>
       </div>
@@ -410,10 +517,37 @@ export function DesignFlow({
         )}
       </Drawer>
 
-      {panel === "preview" && <PreviewDialog design={normalized} subject={subject} previewText={previewText} logoUrl={logoUrl} senderName={sender.from.replace(/<.*>/, "").trim() || "Beach Kids"} onClose={() => setPanel(null)} />}
-      {panel === "test" && <TestDialog addresses={testAddresses} design={normalized} subject={subject} previewText={previewText} recipientCount={recipients.length} onClose={() => setPanel(null)} />}
+      {panel === "preview" && (
+        <PreviewDialog
+          design={normalized}
+          subject={subject}
+          previewText={previewText}
+          logoUrl={logoUrl}
+          senderName={sender.from.replace(/<.*>/, "").trim() || "Beach Kids"}
+          onClose={() => setPanel(null)}
+          choices={previewChoices}
+          as={previewAs}
+          onAs={setPreviewAs}
+          values={previewAs === "sample" ? null : previewValues}
+        />
+      )}
+      {panel === "test" && (
+        <TestDialog
+          addresses={testAddresses}
+          design={normalized}
+          subject={subject}
+          previewText={previewText}
+          recipientCount={recipients.length}
+          onClose={() => setPanel(null)}
+          choices={previewChoices}
+          as={previewAs}
+          onAs={setPreviewAs}
+          target={previewAs === "sample" ? null : targetFor(previewAs)}
+        />
+      )}
       {panel === "template" && (
         <TemplateDialog
+          childName={photoChild?.name ?? null}
           design={normalized}
           subject={subject}
           previewText={previewText}
@@ -445,8 +579,20 @@ export function DesignFlow({
           }}
         />
       )}
+      {childPick && photoChild && (
+        <ChildPhotoDialog
+          child={photoChild}
+          onClose={() => setChildPick(null)}
+          onChosen={async (blob, people) => {
+            const pick = childPick;
+            setChildPick(null);
+            await onPickPhoto(pick.blockId, pick.side, blob, people);
+          }}
+        />
+      )}
       {crop && (
         <CropDialog
+          fixedAspect={crop.aspect}
           src={crop.src}
           onClose={() => setCrop(null)}
           onCropped={(up) => {

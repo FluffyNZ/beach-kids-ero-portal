@@ -5,7 +5,10 @@ import { PhotoSettings, PhotoView } from "@/components/email/design/design-photo
 import { RichText, type RichTextHandle } from "@/components/email/design/rich-text";
 import {
   ADDABLE,
+  BANNER_TINTS,
   BLOCK_LABEL,
+  BUILTIN_ART,
+  EARLYDESK_LOGO_WIDTHS,
   BUTTON_COLOURS,
   COLOURS,
   FONTS,
@@ -14,27 +17,36 @@ import {
   SPACER_HEIGHTS,
   TEXT_SIZES,
   cloneBlock,
+  isEarlydesk,
   newBlock,
   type Align,
   type Block,
   type BlockType,
   type Design,
   type Photo,
+  type PhotoSlot,
   type TextStyle,
 } from "@/lib/email-design/model";
+import { bannerTitleSize, visibleLength } from "@/lib/email-design/render-earlydesk";
 import { safeHref } from "@/lib/email-design/sanitize";
 import { cn } from "@/lib/utils";
 
 const FIELDS = [
   { token: "parent_name", label: "Parent's first name" },
   { token: "child_name", label: "Child's first name" },
+  { token: "turning_age", label: "Age turning (e.g. 4th)" },
   { token: "room_name", label: "Child's room" },
 ];
 
-const fontStack = (key: string) => FONTS.find((f) => f.key === key)?.stack ?? FONTS[0].stack;
-const PAD = "px-5 sm:px-8";
+/** Built-in artwork in the editor (the email uses the full web address). */
+const builtinSrc = (key: keyof typeof BUILTIN_ART) => `/email/${BUILTIN_ART[key].file}`;
+const artSrc = (b: Extract<Block, { type: "banner" }>) => (b.art ? (b.art.builtin ? builtinSrc(b.art.builtin) : b.art.src) : null);
 
-export type PhotoSide = "main" | "left" | "right";
+const fontStack = (key: string) => FONTS.find((f) => f.key === key)?.stack ?? FONTS[0].stack;
+const CLASSIC_PAD = "px-5 sm:px-8";
+
+export type PhotoSide = PhotoSlot;
+const SLOT_LABEL: Record<PhotoSlot, string> = { main: "Large photo", left: "Left photo", right: "Right photo", top: "Top right", bottom: "Bottom right" };
 
 type Props = {
   design: Design;
@@ -48,6 +60,12 @@ type Props = {
   uploading: Set<string>;
   onPickPhoto: (blockId: string, side: PhotoSide, file: File) => void;
   onCrop: (blockId: string, side: PhotoSide) => void;
+  /** Upload banner artwork for this design (null = remove it). */
+  onBannerArt: (blockId: string, file: File) => void;
+  /** The child this email is about (one child's family), whose own photos
+   * can be chosen. Null when the email isn't about one child. */
+  photoChild: { id: string; name: string } | null;
+  onChildPhoto: (blockId: string, side: PhotoSide) => void;
 };
 
 /** The email as it will look, with everything clickable. */
@@ -57,8 +75,9 @@ export function DesignCanvas(props: Props) {
   const set = (blocksNext: Block[], record = true) => onChange({ ...design, blocks: blocksNext }, record);
   const update = (id: string, patch: (b: Block) => Block, record = true) => set(blocks.map((b) => (b.id === id ? patch(b) : b)), record);
 
+  const ed = isEarlydesk(design);
   const insertAt = (index: number, type: BlockType) => {
-    const b = newBlock(type);
+    const b = newBlock(type, design.theme);
     set([...blocks.slice(0, index), b, ...blocks.slice(index)]);
     onSelect(b.id);
   };
@@ -81,8 +100,8 @@ export function DesignCanvas(props: Props) {
     onSelect(null);
   };
 
-  return (
-    <div className="mx-auto w-full max-w-[600px] bg-white shadow-card ring-1 ring-charcoal/10" data-design-canvas style={{ background: design.background }}>
+  const content = (
+    <>
       <AddSection index={0} onAdd={insertAt} first />
       {blocks.map((b, i) => (
         <div key={b.id}>
@@ -100,6 +119,24 @@ export function DesignCanvas(props: Props) {
           <AddSection index={i + 1} onAdd={insertAt} last={i === blocks.length - 1} />
         </div>
       ))}
+    </>
+  );
+  if (ed) {
+    // The Earlydesk look: a rounded white card on warm white, as families see it.
+    return (
+      <div className="mx-auto w-full max-w-[640px]" data-design-canvas data-theme="earlydesk" style={{ fontFamily: fontStack("dm_sans") }}>
+        <div className="rounded-[22px] border border-[#e8e5eb] bg-white px-3 pb-4 pt-1 sm:px-[30px]">{content}</div>
+        <p className="py-3 text-center text-[13px] text-[#625f6d]">
+          Sent with{" "}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/email/earlydesk.png" alt="Earlydesk" width={89} className="inline-block align-middle" />
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div className="mx-auto w-full max-w-[600px] bg-white shadow-card ring-1 ring-charcoal/10" data-design-canvas style={{ background: design.background }}>
+      {content}
     </div>
   );
 }
@@ -160,7 +197,12 @@ type FrameProps = Props & {
 function BlockFrame(p: FrameProps) {
   const { block, selected } = p;
   const rich = useRef<RichTextHandle>(null);
+  const kickerRef = useRef<RichTextHandle>(null);
+  const titleRef = useRef<RichTextHandle>(null);
+  const [bannerField, setBannerField] = useState<"kicker" | "title">("title");
   const [side, setSide] = useState<"left" | "right">("left");
+  const [slot, setSlot] = useState<"main" | "top" | "bottom">("main");
+  const activeRich = block.type === "banner" ? (bannerField === "kicker" ? kickerRef : titleRef) : rich;
   return (
     <section
       className={cn("relative", selected ? "outline outline-2 outline-offset-0 outline-lilac-600" : "hover:outline hover:outline-1 hover:outline-lilac-300")}
@@ -169,8 +211,8 @@ function BlockFrame(p: FrameProps) {
       data-block-id={block.id}
       aria-label={`${BLOCK_LABEL[block.type]} section`}
     >
-      {selected && <Toolbar {...p} rich={rich} side={side} setSide={setSide} />}
-      <BlockBody {...p} rich={rich} onPickSide={setSide} />
+      {selected && <Toolbar {...p} rich={activeRich} side={side} setSide={setSide} />}
+      <BlockBody {...p} rich={rich} kickerRef={kickerRef} titleRef={titleRef} onBannerField={setBannerField} onPickSide={setSide} onPickSlot={setSlot} />
       {selected && block.type === "photo" && (
         <div className="border-t border-lilac-200 bg-lilac-50/60 p-3">
           <PhotoSettings
@@ -203,32 +245,211 @@ function BlockFrame(p: FrameProps) {
           />
         </div>
       )}
+      {selected && block.type === "photos3" && <TrioSettings {...p} block={block} slot={slot} setSlot={setSlot} />}
+      {selected && block.type === "banner" && <BannerSettings {...p} block={block} />}
     </section>
   );
 }
 
-function BlockBody(p: FrameProps & { rich: React.RefObject<RichTextHandle>; onPickSide: (s: "left" | "right") => void }) {
+/** Three photos: which spot, where it comes from, and moving it around. */
+function TrioSettings(p: FrameProps & { block: Extract<Block, { type: "photos3" }>; slot: "main" | "top" | "bottom"; setSlot: (s: "main" | "top" | "bottom") => void }) {
+  const { block, slot } = p;
+  const photo = block[slot];
+  const slots = ["main", "top", "bottom"] as const;
+  const swap = (to: "main" | "top" | "bottom") =>
+    p.update((b) => {
+      const t = b as Extract<Block, { type: "photos3" }>;
+      return { ...t, [slot]: t[to], [to]: t[slot] };
+    });
+  return (
+    <div className="border-t border-lilac-200 bg-lilac-50/60 p-3" data-trio-settings>
+      <div className="mb-3 flex flex-wrap gap-1" role="tablist" aria-label="Which photo">
+        {slots.map((s) => (
+          <button key={s} type="button" role="tab" aria-selected={slot === s} className={cn("rounded-full px-3 py-1 text-xs font-medium", slot === s ? "bg-charcoal text-white" : "bg-white text-charcoal ring-1 ring-charcoal/15")} onClick={() => p.setSlot(s)} data-photo-slot={s}>
+            {SLOT_LABEL[s]}
+            {block[s].src ? "" : " (empty)"}
+          </button>
+        ))}
+      </div>
+      <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+        {p.photoChild && (
+          <button type="button" className="btn-secondary px-3 py-1.5" onClick={() => p.onChildPhoto(block.id, slot)} data-child-photos>
+            Choose from {p.photoChild.name}&apos;s photos
+          </button>
+        )}
+        {photo.src && (
+          <>
+            <button type="button" className="btn-ghost px-3 py-1.5 text-status-action" onClick={() => p.update((b) => ({ ...(b as Extract<Block, { type: "photos3" }>), [slot]: { ...photo, src: null, path: null, width: null, height: null, people: { status: "unknown" } } }))} data-remove-photo>
+              Remove photo
+            </button>
+          </>
+        )}
+        <label className="flex items-center gap-1.5 text-xs text-charcoal/70">
+          Swap with
+          <select aria-label="Swap this photo with another spot" className="h-8 rounded-md border border-charcoal/15 bg-white px-1.5 text-xs" value="" onChange={(e) => e.target.value && swap(e.target.value as "main" | "top" | "bottom")} data-swap-photo>
+            <option value="">…</option>
+            {slots
+              .filter((s) => s !== slot)
+              .map((s) => (
+                <option key={s} value={s}>
+                  {SLOT_LABEL[s]}
+                </option>
+              ))}
+          </select>
+        </label>
+      </div>
+      <PhotoSettings
+        key={slot}
+        photo={photo}
+        label={SLOT_LABEL[slot].toLowerCase()}
+        busy={p.uploading.has(`${block.id}:${slot}`)}
+        onPick={(f) => p.onPickPhoto(block.id, slot, f)}
+        onCrop={() => p.onCrop(block.id, slot)}
+        onChange={(next) => p.update((b) => ({ ...(b as Extract<Block, { type: "photos3" }>), [slot]: next }))}
+        noCaption
+        cropLabel="Reposition"
+      />
+      <p className="mt-2 text-xs text-charcoal/60">Photos are cropped to the same shape so the three line up. Empty spots are left out of the email, and with no photos the section isn&apos;t shown. On phones the large photo goes first.</p>
+    </div>
+  );
+}
+
+/** Banner artwork and background colour. */
+function BannerSettings(p: FrameProps & { block: Extract<Block, { type: "banner" }> }) {
   const { block } = p;
+  const input = useRef<HTMLInputElement>(null);
+  const busy = p.uploading.has(`${block.id}:art`);
+  const set = (patch: Partial<Extract<Block, { type: "banner" }>>) => p.update((b) => ({ ...(b as Extract<Block, { type: "banner" }>), ...patch }));
+  return (
+    <div className="flex flex-col gap-3 border-t border-lilac-200 bg-lilac-50/60 p-3 text-sm" data-banner-settings>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-medium text-charcoal">Artwork</span>
+        <button type="button" className={cn("btn-secondary px-3 py-1.5", block.art?.builtin === "birthday" && "ring-2 ring-charcoal")} onClick={() => set({ art: { builtin: "birthday" } })} data-art-birthday>
+          Birthday balloons
+        </button>
+        <button type="button" className="btn-secondary px-3 py-1.5" disabled={busy} onClick={() => input.current?.click()} data-art-upload>
+          {busy ? "Uploading…" : block.art && !block.art.builtin ? "Replace artwork" : "Upload artwork"}
+        </button>
+        <button type="button" className="btn-ghost px-3 py-1.5" disabled={!block.art} onClick={() => set({ art: null })} data-art-remove>
+          Remove artwork
+        </button>
+        <input
+          ref={input}
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          className="sr-only"
+          aria-label="Upload banner artwork"
+          data-art-input
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = "";
+            if (f) p.onBannerArt(block.id, f);
+          }}
+        />
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Banner background colour">
+        <span className="mr-1 text-xs text-charcoal/60">Background colour</span>
+        {BANNER_TINTS.map((t) => (
+          <button key={t.value} type="button" title={t.label} aria-label={t.label} aria-pressed={block.tint === t.value} onClick={() => set({ tint: t.value })} className={cn("h-6 w-6 rounded-full ring-1 ring-charcoal/20", block.tint === t.value && "ring-2 ring-charcoal")} style={{ background: t.value }} data-banner-tint={t.label} />
+        ))}
+      </div>
+      <p className="text-xs text-charcoal/60">Use artwork with no words in it, with the right-hand side decorated and the left side plain: about 1100 × 320 pixels. The words are typed on top, so they can be changed here and stay readable if an email app hides pictures (the background colour shows instead). Artwork belongs to this design only.</p>
+    </div>
+  );
+}
+
+function BlockBody(
+  p: FrameProps & {
+    rich: React.RefObject<RichTextHandle>;
+    kickerRef: React.RefObject<RichTextHandle>;
+    titleRef: React.RefObject<RichTextHandle>;
+    onBannerField: (f: "kicker" | "title") => void;
+    onPickSide: (s: "left" | "right") => void;
+    onPickSlot: (s: "main" | "top" | "bottom") => void;
+  }
+) {
+  const { block } = p;
+  const ed = isEarlydesk(p.design);
+  const PAD = ed ? "px-0" : CLASSIC_PAD;
   switch (block.type) {
     case "logo":
       return (
-        <div className={cn(PAD, "pb-3 pt-6")} style={{ textAlign: block.align }}>
+        <div className={cn(PAD, ed ? "pb-1 pt-4" : "pb-3 pt-6")} style={{ textAlign: block.align }}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={p.logoSrc} alt="Beach Kids Waihi" style={{ width: block.width, maxWidth: "100%", display: "inline-block" }} />
+          <img src={ed ? "/email/beach-kids.png" : p.logoSrc} alt="Beach Kids Waihi" style={{ width: block.width, maxWidth: "100%", display: "inline-block" }} />
+        </div>
+      );
+    case "banner": {
+      const src = artSrc(block);
+      // Sized on the words as typed here (a {{field}} is longer than most
+      // names); Preview shows the real size for a family.
+      const size = bannerTitleSize(visibleLength(block.title));
+      const focus = (f: "kicker" | "title") => () => {
+        p.onSelect(block.id);
+        p.onBannerField(f);
+        p.onBeginTextEdit();
+      };
+      return (
+        <div className={cn(ed ? "py-2.5" : `${CLASSIC_PAD} py-2.5`)}>
+          <div
+            className="flex min-h-[120px] items-center overflow-hidden rounded-2xl sm:min-h-[160px]"
+            style={{ backgroundColor: block.tint, backgroundImage: src ? `url("${src}")` : undefined, backgroundSize: "cover", backgroundPosition: "right center", backgroundRepeat: "no-repeat" }}
+            data-banner-art={src ?? "none"}
+          >
+            <div className={cn("flex flex-col gap-1 py-5 pl-4 sm:py-6 sm:pl-7", src ? "w-[62%] sm:w-[58%]" : "w-full pr-4 sm:pr-7")}>
+              <RichText
+                ref={p.kickerRef}
+                html={block.kicker}
+                inline
+                label="Banner line above the title"
+                className="font-bold [&:empty]:before:text-charcoal/40 [&:empty]:before:content-['Line_above_(optional)']"
+                style={{ fontFamily: fontStack("dm_sans"), fontSize: 19, lineHeight: 1.3, color: "#62527e" }}
+                onFocus={focus("kicker")}
+                onChange={(html) => p.update((b) => ({ ...(b as Extract<Block, { type: "banner" }>), kicker: html }), false)}
+              />
+              <RichText
+                ref={p.titleRef}
+                html={block.title}
+                inline
+                label="Banner title"
+                className="font-bold [overflow-wrap:anywhere]"
+                style={{ fontFamily: fontStack("dm_sans"), fontSize: Math.round(size.desktop * 0.85), lineHeight: 1.1, letterSpacing: "-1px", color: "#292735" }}
+                onFocus={focus("title")}
+                onChange={(html) => p.update((b) => ({ ...(b as Extract<Block, { type: "banner" }>), title: html }), false)}
+              />
+            </div>
+          </div>
+        </div>
+      );
+    }
+    case "photos3":
+      return (
+        <div className={cn("flex flex-col gap-2 py-3 sm:flex-row", !ed && CLASSIC_PAD)} data-trio>
+          {(["main", "top", "bottom"] as const).every((s) => !block[s].src) && <span className="sr-only">No photos yet: this section isn&apos;t shown in the email until one is added.</span>}
+          <div className="w-full overflow-hidden rounded-xl sm:w-[66%] sm:self-stretch" onClick={() => p.onPickSlot("main")} data-trio-slot="main">
+            <TrioPhoto {...p} slot="main" />
+          </div>
+          <div className="flex w-full flex-row gap-2 sm:w-[34%] sm:flex-col">
+            {(["top", "bottom"] as const).map((s) => (
+              <div key={s} className="w-1/2 overflow-hidden rounded-xl sm:w-full" onClick={() => p.onPickSlot(s)} data-trio-slot={s}>
+                <TrioPhoto {...p} slot={s} />
+              </div>
+            ))}
+          </div>
         </div>
       );
     case "heading":
     case "text": {
       const s = block.style;
       return (
-        <div className={cn(PAD, block.type === "heading" ? "pb-2.5 pt-5" : "py-1.5")}>
+        <div className={cn(PAD, block.type === "heading" ? (ed ? "pb-1.5 pt-5" : "pb-2.5 pt-5") : "py-1.5")}>
           <RichText
             ref={p.rich}
             html={block.html}
             inline={block.type === "heading"}
             label={block.type === "heading" ? "Heading text" : "Paragraph text"}
-            className={block.type === "heading" ? "font-bold" : "[&_a]:text-[#0b4f6c] [&_a]:underline [&_li]:mb-1.5 [&_ol]:mb-3 [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:mb-3 [&_ul]:mb-3 [&_ul]:list-disc [&_ul]:pl-6"}
-            style={{ fontFamily: fontStack(s.font), fontSize: s.size, color: s.color, textAlign: s.align, lineHeight: block.type === "heading" ? 1.2 : 1.6 }}
+            className={block.type === "heading" ? "font-bold" : cn(ed ? "[&_a]:font-bold [&_a]:text-[#62527e]" : "[&_a]:text-[#0b4f6c]", "[&_a]:underline [&_li]:mb-1.5 [&_ol]:mb-3 [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:mb-3 [&_ul]:mb-3 [&_ul]:list-disc [&_ul]:pl-6")}
+            style={{ fontFamily: fontStack(s.font), fontSize: s.size, color: s.color, textAlign: s.align, lineHeight: block.type === "heading" ? (ed ? 1.35 : 1.2) : ed ? 1.5 : 1.6 }}
             onFocus={() => {
               p.onSelect(block.id);
               p.onBeginTextEdit();
@@ -272,6 +493,40 @@ function BlockBody(p: FrameProps & { rich: React.RefObject<RichTextHandle>; onPi
     case "spacer":
       return <div style={{ height: block.height }} className="bg-[repeating-linear-gradient(45deg,transparent,transparent_6px,rgba(41,39,53,0.03)_6px,rgba(41,39,53,0.03)_12px)]" />;
   }
+}
+
+/** One spot in "Three photos": the photo, or ways to add one. */
+function TrioPhoto(p: FrameProps & { slot: "main" | "top" | "bottom" }) {
+  const b = p.block as Extract<Block, { type: "photos3" }>;
+  const photo = b[p.slot];
+  const busy = p.uploading.has(`${b.id}:${p.slot}`);
+  const main = p.slot === "main";
+  if (photo.src)
+    return (
+      <figure className={cn("relative m-0", main && "sm:h-full")}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={photo.src} alt={photo.alt || SLOT_LABEL[p.slot]} className={cn("block aspect-[3/4] w-full object-cover", main && "sm:aspect-auto sm:h-full")} />
+        {busy && <div className="absolute inset-0 flex items-center justify-center bg-white/70 text-sm font-medium text-charcoal">Uploading…</div>}
+      </figure>
+    );
+  return (
+    <div className="relative">
+      <PhotoView photo={photo} label={SLOT_LABEL[p.slot].toLowerCase()} busy={busy} onPick={(f) => p.onPickPhoto(b.id, p.slot, f)} ratio={4 / 3} />
+      {p.photoChild && (
+        <button
+          type="button"
+          className="absolute inset-x-2 bottom-2 rounded-lg bg-white/90 px-2 py-1 text-xs font-medium text-lilac-700 ring-1 ring-lilac-200 hover:bg-white"
+          onClick={(e) => {
+            e.stopPropagation();
+            p.onChildPhoto(b.id, p.slot);
+          }}
+          data-child-photos-slot={p.slot}
+        >
+          {p.photoChild.name}&apos;s photos
+        </button>
+      )}
+    </div>
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -370,9 +625,28 @@ function Toolbar(p: FrameProps & { rich: React.RefObject<RichTextHandle>; side: 
             ))}
           </span>
         )}
+        {block.type === "banner" && (
+          <select
+            aria-label="Insert a personalisation field in the banner"
+            className="h-8 rounded-md border border-charcoal/15 bg-white px-1.5 text-xs"
+            value=""
+            onMouseDown={() => p.rich.current?.saveSelection()}
+            onChange={(e) => {
+              if (e.target.value) p.rich.current?.insertText(`{{${e.target.value}}}`);
+            }}
+            data-banner-field
+          >
+            <option value="">+ Field</option>
+            {FIELDS.map((f) => (
+              <option key={f.token} value={f.token}>
+                {f.label}
+              </option>
+            ))}
+          </select>
+        )}
         {block.type === "logo" && (
           <select aria-label="Logo size" className="h-8 rounded-md border border-charcoal/15 bg-white px-1.5 text-xs" value={block.width} onChange={(e) => p.update((b) => ({ ...(b as any), width: Number(e.target.value) }))}>
-            {LOGO_WIDTHS.map((w) => (
+            {(isEarlydesk(p.design) ? EARLYDESK_LOGO_WIDTHS : LOGO_WIDTHS).map((w) => (
               <option key={w.value} value={w.value}>
                 {w.label}
               </option>

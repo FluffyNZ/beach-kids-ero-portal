@@ -51,6 +51,7 @@ function mapTemplate(row: EmailTemplateRow): EmailTemplate {
     updated_at: row.updated_at,
     design: (row as any).design ?? null,
     preview_text: (row as any).preview_text ?? null,
+    reminder_default: (["birthday", "welcome", "farewell"] as const).find((k) => k === (row as any).reminder_default) ?? null,
   };
 }
 
@@ -187,17 +188,14 @@ function firstName(fullName: string): string {
  * available stand-in. */
 export async function getTemplateTokenValues(
   childId: string,
-  recipientName: string | null
+  recipientName: string | null,
+  opts: { birthdayOn?: string | null } = {}
 ): Promise<Record<string, string | null>> {
   const child = await getChildById(childId);
   if (!child) return {};
 
   const today = nzTodayDateString();
-  const birthdayOccurrence = child.date_of_birth ? nextOccurrence(today, child.date_of_birth.slice(5, 10)) : null;
-  const turningAge =
-    birthdayOccurrence && child.date_of_birth
-      ? Number(birthdayOccurrence.slice(0, 4)) - Number(child.date_of_birth.slice(0, 4))
-      : null;
+  const { occurrence: birthdayOccurrence, turningAge } = birthdayFacts(child.date_of_birth, today, opts.birthdayOn ?? null);
 
   let bookedSessions: string | null = null;
   if (child.enrolled_schedule) {
@@ -416,6 +414,19 @@ export async function findPotentialDuplicateFamilies(input: {
 // ---------------------------------------------------------------------------
 // Upcoming reminders — birthdays, starts, leaves
 // ---------------------------------------------------------------------------
+
+/** The birthday an email is about and the age the child turns on it. With
+ * `birthdayOn` (a birthday reminder's date) that's the birthday; otherwise
+ * the next one from today. A date that isn't this child's birthday (the
+ * date of birth changed since) falls back to the next one. Unknown date of
+ * birth: both null. */
+export function birthdayFacts(dateOfBirth: string | null, today: string, birthdayOn: string | null): { occurrence: string | null; turningAge: number | null } {
+  if (!dateOfBirth || !/^\d{4}-\d{2}-\d{2}/.test(dateOfBirth)) return { occurrence: null, turningAge: null };
+  const monthDay = dateOfBirth.slice(5, 10);
+  const occurrence = birthdayOn && /^\d{4}-\d{2}-\d{2}$/.test(birthdayOn) && birthdayOn.slice(5, 10) === monthDay ? birthdayOn : nextOccurrence(today, monthDay);
+  const age = Number(occurrence.slice(0, 4)) - Number(dateOfBirth.slice(0, 4));
+  return { occurrence, turningAge: age > 0 ? age : null };
+}
 
 /** The next date on/after `fromDate` that has the same month/day as
  * `monthDay` (a "MM-DD" string) — this year's occurrence if it hasn't
