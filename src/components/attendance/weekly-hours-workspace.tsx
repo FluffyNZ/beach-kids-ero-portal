@@ -288,6 +288,26 @@ export function WeeklyHoursWorkspace({
   const unconfirmedCount = rows.length - confirmedCount;
   const missingInfo = rows.filter((r) => !r.confirmed && (!r.booked || r.tbc)).length;
   const allReviewableShown = visible.filter((r) => !r.confirmed);
+  // "Tick all": every child shown whose booking can be confirmed as it is.
+  // Children with no booking, days to be confirmed (TBC) or times to check
+  // are left for you to look at one by one.
+  const tickable = allReviewableShown.filter((r) => r.booked && !r.tbc && (r.timesToCheck ?? []).length === 0);
+  const tickedCount = tickable.filter((r) => willSave(r)).length;
+  const allTicked = tickable.length > 0 && tickedCount === tickable.length;
+  function toggleAll(checked: boolean) {
+    setResult(null);
+    if (checked) save.markDirty();
+    setDrafts((prev) => {
+      const next = { ...prev };
+      for (const r of tickable) {
+        const base = next[r.childId] ?? { hours: rowValues(r), confirmAsShown: false };
+        if (checked) next[r.childId] = { ...base, confirmAsShown: true };
+        else if (!DAYS.some((dd) => base.hours[dd.key] !== fmtHours(r.booked?.[dd.key] ?? 0))) delete next[r.childId];
+        else next[r.childId] = { ...base, confirmAsShown: false };
+      }
+      return next;
+    });
+  }
 
   const dayTotals = DAYS.map((dd) => visible.reduce((s, r) => s + (Number(shownValue(r, dd.key)) || 0), 0));
   const visibleIncludesEstimates = visible.some((r) => !r.confirmed && !drafts[r.childId]);
@@ -385,7 +405,7 @@ export function WeeklyHoursWorkspace({
         {weekState === "ready" ? (
           <p className="text-charcoal/80">
             {unconfirmedCount > 0
-              ? "Unconfirmed rows show booked hours. Edit the hours that differ, or tick Confirm where the booking was right."
+              ? "Unconfirmed rows show booked hours. Edit the hours that differ, then tick All under Confirm (or tick children one by one)."
               : "Every child's hours are confirmed for this week."}
           </p>
         ) : weekState === "in_progress" ? (
@@ -470,6 +490,22 @@ export function WeeklyHoursWorkspace({
                 {editable && (
                   <th scope="col" className="sticky top-0 z-20 border-b border-charcoal/10 bg-canvas px-3 py-2.5 text-center text-xs font-semibold uppercase tracking-wide text-charcoal/70">
                     Confirm
+                    {tickable.length > 0 && (
+                      <label className="mt-1 flex items-center justify-center gap-1.5 font-normal normal-case tracking-normal text-charcoal" title={tickable.length < allReviewableShown.length ? `Children with no booking, TBC days or times to check (${allReviewableShown.length - tickable.length}) aren't ticked: check those one by one.` : undefined}>
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4 accent-charcoal"
+                          checked={allTicked}
+                          ref={(el) => {
+                            if (el) el.indeterminate = tickedCount > 0 && !allTicked;
+                          }}
+                          onChange={(e) => toggleAll(e.target.checked)}
+                          aria-label={`Tick all ${tickable.length} children shown to confirm their hours as booked`}
+                          data-tick-all
+                        />
+                        <span aria-hidden="true">All</span>
+                      </label>
+                    )}
                   </th>
                 )}
                 {showFees && (
@@ -662,8 +698,9 @@ export function WeeklyHoursWorkspace({
 
       {editable && allReviewableShown.length > 0 && dirtyCount === 0 && (
         <p className="text-sm text-charcoal/70">
-          Tip: tick <span className="font-medium text-charcoal">Confirm</span> for children whose booking was right, and type the real hours
-          for anyone who was absent, left early or came on an extra day. Use 0 for a day they didn&apos;t attend.
+          Tip: type the real hours for anyone who was absent, left early or came on an extra day (0 for a day they didn&apos;t attend), then tick{" "}
+          <span className="font-medium text-charcoal">All</span> under Confirm to confirm everyone else as booked.
+          {tickable.length < allReviewableShown.length && ` ${allReviewableShown.length - tickable.length} with no booking, TBC days or times to check need ticking one by one.`}
         </p>
       )}
 
