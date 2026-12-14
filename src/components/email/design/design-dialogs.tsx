@@ -14,6 +14,8 @@ import {
   type PreviewTarget,
 } from "@/lib/actions/email-design";
 import { renderDesignEmail, fillDesign, SAMPLE_VALUES } from "@/lib/email-design/render";
+import { scheduleDesignEmail } from "@/lib/actions/email-schedule";
+import { ScheduleSendDialog } from "@/components/email/schedule-send";
 import { photosIn, type Design } from "@/lib/email-design/model";
 import { richToText, sanitizeRichHtml } from "@/lib/email-design/sanitize";
 import { TEMPLATE_GROUPS, tokenLabel } from "@/lib/email-format";
@@ -126,6 +128,7 @@ export function TestDialog({
   as = "sample",
   onAs = () => undefined,
   target = null,
+  onTested,
 }: {
   addresses: string[];
   design: Design;
@@ -137,6 +140,7 @@ export function TestDialog({
   as?: string;
   onAs?: (k: string) => void;
   target?: PreviewTarget | null;
+  onTested?: (to: string) => void;
 }) {
   const [to, setTo] = useState(addresses[0] ?? "");
   const [state, setState] = useState<{ busy: boolean; error: string | null; sent: string | null }>({ busy: false, error: null, sent: null });
@@ -148,6 +152,7 @@ export function TestDialog({
     const res = await sendDesignTest({ to, subject, previewText, design, as: target });
     busy.current = false;
     setState(res.success ? { busy: false, error: null, sent: res.to } : { busy: false, error: res.error, sent: null });
+    if (res.success) onTested?.(res.to);
   }
   return (
     <Modal open onClose={() => (state.busy ? undefined : onClose())} title="Send test">
@@ -287,6 +292,12 @@ export function ReviewDialog({
   onApproved,
   onClose,
   onSent,
+  subject = "",
+  birthday = null,
+  childName = null,
+  scheduledAt = null,
+  testedTo = null,
+  onScheduled,
 }: {
   leadId: string;
   fingerprint: string;
@@ -296,7 +307,15 @@ export function ReviewDialog({
   onApproved: (a: NonNullable<Approval>) => void;
   onClose: () => void;
   onSent: (result: { sent: number; failed: Array<{ email: string; error: string }> }) => void;
+  subject?: string;
+  /** A birthday reminder's date: 8:00am that day is suggested first. */
+  birthday?: string | null;
+  childName?: string | null;
+  scheduledAt?: string | null;
+  testedTo?: string | null;
+  onScheduled?: (s: { at: string; label: string }) => void;
 }) {
+  const [scheduling, setScheduling] = useState(false);
   const [review, setReview] = useState<DesignReview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmPhotos, setConfirmPhotos] = useState(false);
@@ -359,6 +378,39 @@ export function ReviewDialog({
     if (sent > 0 || failed.length) onSent({ sent, failed });
   }
 
+  if (scheduling && approval) {
+    return (
+      <ScheduleSendDialog
+        title={scheduledAt ? "Change when it sends" : "Schedule send"}
+        current={scheduledAt}
+        birthday={birthday}
+        childName={childName}
+        summary={
+          <dl className="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-1">
+            <dt className="text-charcoal/70">To</dt>
+            <dd>{review?.recipients.length === 1 ? `${review.recipients[0].name ?? ""} <${review.recipients[0].email}>` : `${recipientCount} recipients, each their own copy`}</dd>
+            <dt className="text-charcoal/70">Subject</dt>
+            <dd className="font-medium">{review?.recipients[0]?.subject || subject || "(no subject)"}</dd>
+            <dt className="text-charcoal/70">Approved</dt>
+            <dd>
+              By {approval.byName ?? "you"}, {fmtTime(approval.at)}
+            </dd>
+            <dt className="text-charcoal/70">Tested</dt>
+            <dd>{testedTo ? `Yes, to ${testedTo}` : "Not in this session: use Send test first if you'd like to check it"}</dd>
+          </dl>
+        }
+        onSchedule={async (date, time) => {
+          const res = await scheduleDesignEmail({ leadId, approvedHash: approval.hash, photosConfirmed: confirmPhotos, date, time });
+          return res.success ? { success: true, label: res.label, at: res.at } : res;
+        }}
+        onClose={(done) => {
+          setScheduling(false);
+          if (done) onScheduled?.(done);
+        }}
+      />
+    );
+  }
+
   return (
     <Modal open onClose={() => (busy ? undefined : onClose())} title="Review and send" size="lg">
       <div className="flex flex-col gap-4 text-sm text-charcoal" data-review-dialog>
@@ -415,8 +467,13 @@ export function ReviewDialog({
           <button type="button" className="btn-secondary" disabled={busy !== null} onClick={onClose}>
             Back to editing
           </button>
+          {onScheduled && (
+            <button type="button" className="btn-secondary" disabled={!canSend || busy !== null} onClick={() => setScheduling(true)} data-open-schedule>
+              {scheduledAt ? "Change time…" : "Schedule send…"}
+            </button>
+          )}
           <button type="button" className="btn-primary" disabled={!canSend || busy !== null} onClick={() => void send()} data-send-real>
-            {busy === "send" ? "Sending…" : `Send to ${recipientCount === 1 ? "1 recipient" : `${recipientCount} recipients`}`}
+            {busy === "send" ? "Sending…" : `Send now to ${recipientCount === 1 ? "1 recipient" : `${recipientCount} recipients`}`}
           </button>
         </div>
       </div>

@@ -5,8 +5,9 @@ import { Panel } from "@/components/ui/panel";
 import { StatusPill } from "@/components/ui/status-pill";
 import { getEmailOverview } from "@/lib/data/email-hub";
 import { EMAIL_REMINDER_TEMPLATE_KEY } from "@/lib/constants";
-import { MESSAGE_STATUS } from "@/lib/email-format";
+import { messageStatus } from "@/lib/email-format";
 import { fmtDate, fmtDateTime } from "@/lib/finance-format";
+import { formatNzDateTime } from "@/lib/nz-time";
 
 export const metadata = { title: "Email" };
 
@@ -29,7 +30,7 @@ export default async function EmailOverviewPage({ searchParams }: { searchParams
           <ul className="divide-y divide-charcoal/10 border-t border-charcoal/10">
             {o.reminders.map((r) => {
               const href =
-                r.alreadyHandled === "draft" && r.draftEmailId
+                (r.alreadyHandled === "draft" || r.alreadyHandled === "scheduled") && r.draftEmailId
                   ? `/email/compose?draftId=${r.draftEmailId}`
                   : `/email/compose?template=${EMAIL_REMINDER_TEMPLATE_KEY[r.kind]}&childId=${r.childId}&reminderKind=${r.kind}&reminderDate=${r.date}`;
               return (
@@ -46,6 +47,13 @@ export default async function EmailOverviewPage({ searchParams }: { searchParams
                   </span>
                   {r.alreadyHandled === "sent" ? (
                     <StatusPill tone="ready">Email sent</StatusPill>
+                  ) : r.alreadyHandled === "scheduled" ? (
+                    <span className="flex flex-wrap items-center gap-2" data-reminder-scheduled>
+                      <StatusPill tone="ready">Scheduled{r.scheduledFor ? ` · ${formatNzDateTime(r.scheduledFor)}` : ""}</StatusPill>
+                      <Link href={href} className="text-sm font-medium text-lilac-700 underline-offset-4 hover:underline">
+                        Open
+                      </Link>
+                    </span>
                   ) : (
                     <Link href={href} className="btn-secondary px-3 py-1.5">
                       {r.alreadyHandled === "draft" ? "Continue draft" : `Write ${KIND_LABEL[r.kind].toLowerCase()} email`}
@@ -69,7 +77,7 @@ export default async function EmailOverviewPage({ searchParams }: { searchParams
                   <Link href={`/email/compose?draftId=${d.leadId}`} className="block px-5 py-3 hover:bg-lilac-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-charcoal">
                     <span className="flex items-center justify-between gap-2">
                       <span className="truncate text-sm font-medium text-charcoal">{d.subject || "(no subject)"}</span>
-                      {d.failed && <StatusPill tone="action">Not sent</StatusPill>}
+                      {d.failed ? <StatusPill tone="action">Not sent</StatusPill> : d.scheduledFor ? <StatusPill tone="ready">Scheduled · {formatNzDateTime(d.scheduledFor)}</StatusPill> : null}
                     </span>
                     <span className="block truncate text-xs text-charcoal/70">
                       To {d.count === 1 ? d.recipients[0] : `${d.count} recipients`} · saved {fmtDateTime(d.updatedAt)}
@@ -117,7 +125,7 @@ export default async function EmailOverviewPage({ searchParams }: { searchParams
                   <Link href={`/email/history?open=${m.id}`} className="block px-5 py-3 hover:bg-lilac-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-charcoal">
                     <span className="flex items-center justify-between gap-2">
                       <span className="truncate text-sm font-medium text-charcoal">{m.subject}</span>
-                      <StatusPill tone={MESSAGE_STATUS[m.status].tone}>{MESSAGE_STATUS[m.status].label}</StatusPill>
+                      <StatusPill tone={messageStatus(m).tone}>{messageStatus(m).label}</StatusPill>
                     </span>
                     <span className="block truncate text-xs text-charcoal/70">
                       {m.recipientName ?? m.recipientEmail} · {fmtDateTime(m.sentAt ?? m.createdAt)}

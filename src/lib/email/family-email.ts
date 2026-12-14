@@ -28,8 +28,9 @@ export async function buildFamilyEmail(content: {
   /** A design email's sections: then the HTML is the design layout. */
   design?: unknown | null;
   previewText?: string | null;
-}): Promise<FamilyEmailPayload> {
-  const attachments = await loadAttachments(content.attachments ?? []);
+}, client?: ReturnType<typeof createClient>): Promise<FamilyEmailPayload> {
+  // The scheduler passes its own (service) client: nobody is logged in then.
+  const attachments = await loadAttachments(content.attachments ?? [], client);
   const html = content.design
     ? renderDesignEmail(normalizeDesign(content.design), { subject: content.subject, previewText: content.previewText ?? "", logoUrl: emailLogoUrl() })
     : renderPlainTextEmailBody(content.body);
@@ -42,9 +43,9 @@ export async function buildFamilyEmail(content: {
   };
 }
 
-async function loadAttachments(attachments: EmailAttachment[]): Promise<Array<{ filename: string; content: Buffer }>> {
+async function loadAttachments(attachments: EmailAttachment[], client?: ReturnType<typeof createClient>): Promise<Array<{ filename: string; content: Buffer }>> {
   if (attachments.length === 0) return [];
-  const supabase = createClient();
+  const supabase = client ?? createClient();
   const loaded: Array<{ filename: string; content: Buffer }> = [];
   for (const a of attachments) {
     const { data, error } = await supabase.storage.from(ATTACHMENTS_BUCKET).download(a.storage_path);

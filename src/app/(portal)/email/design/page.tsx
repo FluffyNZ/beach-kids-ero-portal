@@ -2,7 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { EmailPage } from "@/components/email/email-page";
 import { DesignFlow, type DesignInitial } from "@/components/email/design/design-flow";
-import { getDraftBatch, getRecipientDirectory, getSenderIdentity, getTemplatesForCompose } from "@/lib/data/email-hub";
+import { getDraftBatch, getRecipientDirectory, getSenderIdentity, getTemplatesForCompose, scheduledInfo } from "@/lib/data/email-hub";
 import { getAuthorisedTestAddresses } from "@/lib/email/test-addresses";
 import { createClient } from "@/lib/supabase/server";
 import { cloneDesign, contentFingerprint, emptyDesign, normalizeDesign } from "@/lib/email-design/model";
@@ -88,6 +88,7 @@ export default async function DesignEmailPage({
     initial.subject = lead.subject;
     initial.previewText = lead.previewText ?? "";
     if (lead.reminderKind && lead.reminderDate && lead.childId) initial.reminder = { kind: lead.reminderKind, date: lead.reminderDate, childId: lead.childId };
+    initial.scheduled = await scheduledInfo(batch);
     initial.design = normalizeDesign(lead.design);
     initial.templateKey = lead.templateKey;
     initial.templateLabel = lead.templateLabel;

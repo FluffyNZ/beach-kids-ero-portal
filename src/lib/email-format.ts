@@ -1,3 +1,4 @@
+import { formatNzDateTime } from "@/lib/nz-time";
 import type { EmailMessageStatus, EmailTemplateCategory } from "@/lib/types";
 import type { PillTone } from "@/components/ui/status-pill";
 
@@ -104,6 +105,13 @@ export const MESSAGE_STATUS: Record<EmailMessageStatus, { label: string; tone: P
   sent: { label: "Sent", tone: "ready", detail: "Accepted by the sending service — delivery isn't confirmed" },
   failed: { label: "Not sent", tone: "action", detail: "The sending service rejected it or it couldn't be sent" },
 };
+
+/** The status to show for an email, including a scheduled send (0110). */
+export function messageStatus(m: { status: EmailMessageStatus; scheduledFor?: string | null }): { label: string; tone: PillTone; detail: string } {
+  if (m.scheduledFor && m.status === "draft") return { label: "Scheduled", tone: "ready", detail: `Sends ${formatNzDateTime(m.scheduledFor)}, New Zealand time` };
+  if (m.scheduledFor && m.status === "failed") return { label: "Scheduled send failed", tone: "action", detail: `Wasn't sent at ${formatNzDateTime(m.scheduledFor)}. Open it to see why, then send or schedule it again.` };
+  return MESSAGE_STATUS[m.status];
+}
 
 export function fileSize(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;

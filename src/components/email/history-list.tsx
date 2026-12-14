@@ -8,7 +8,7 @@ import { Modal } from "@/components/ui/modal";
 import { deleteSelectedDrafts, sendSelectedDrafts } from "@/lib/actions/email-compose";
 import { StatusPill } from "@/components/ui/status-pill";
 import { EmptyState } from "@/components/ui/empty-state";
-import { MESSAGE_STATUS, fileSize } from "@/lib/email-format";
+import { messageStatus, fileSize } from "@/lib/email-format";
 import { fmtDateTime } from "@/lib/finance-format";
 import type { MessageRow } from "@/lib/data/email-hub";
 
@@ -22,7 +22,7 @@ function setUrlParam(key: string, value: string | null) {
 }
 
 export function MessageDetail({ m }: { m: MessageRow }) {
-  const s = MESSAGE_STATUS[m.status];
+  const s = messageStatus(m);
   const links = [
     m.childId && m.childName ? { href: `/children/${m.childId}`, label: m.childName, kind: "Child" } : null,
     m.billPayerId && m.familyName ? { href: `/finances/clients/${m.billPayerId}`, label: m.familyName, kind: "Family account" } : null,
@@ -329,7 +329,7 @@ export function HistoryList({ messages, filters, initialOpen }: { messages: Mess
                     </td>
                     <td className="whitespace-nowrap px-3 py-2.5 text-charcoal">{fmtDateTime(m.sentAt ?? m.createdAt)}</td>
                     <td className="px-3 py-2.5 pr-5">
-                      <StatusPill tone={MESSAGE_STATUS[m.status].tone}>{MESSAGE_STATUS[m.status].label}</StatusPill>
+                      <StatusPill tone={messageStatus(m).tone}>{messageStatus(m).label}</StatusPill>
                     </td>
                   </tr>
                 ))}

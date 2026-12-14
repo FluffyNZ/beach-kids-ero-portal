@@ -339,8 +339,8 @@ export function emailMessageStatusTone(status: EmailMessageStatus): StatusTone {
 /** Tone for a reminder's handled-state chip on the Email page's two "coming
  * up" panels — `null` (nothing drafted yet) is the one that should actually
  * catch the eye, since it's the one still needing action. */
-export function emailReminderTone(alreadyHandled: "draft" | "sent" | null): StatusTone {
-  if (alreadyHandled === "sent") return "ready";
+export function emailReminderTone(alreadyHandled: "draft" | "scheduled" | "sent" | null): StatusTone {
+  if (alreadyHandled === "sent" || alreadyHandled === "scheduled") return "ready";
   if (alreadyHandled === "draft") return "neutral";
   return "attention";
 }

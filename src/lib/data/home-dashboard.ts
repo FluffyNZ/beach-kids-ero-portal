@@ -1,4 +1,5 @@
 import "server-only";
+import { formatNzDateTime } from "@/lib/nz-time";
 import { createClient } from "@/lib/supabase/server";
 import { getRosterRooms, getRosterWeekByStartDate } from "@/lib/data/roster";
 import { getWeekdayRoomRoll, minStaffRequired, RATIO_SNAPSHOT_TIMES } from "@/lib/data/roster-ratios";
@@ -498,10 +499,10 @@ export async function getComingUp(today: string): Promise<ComingUp> {
 
   reminders.forEach((r) => {
     const composeHref =
-      r.alreadyHandled === "draft" && r.draftEmailId
+      (r.alreadyHandled === "draft" || r.alreadyHandled === "scheduled") && r.draftEmailId
         ? `/email/compose?draftId=${r.draftEmailId}`
         : `/email/compose?template=${EMAIL_REMINDER_TEMPLATE_KEY[r.kind]}&childId=${r.childId}&reminderKind=${r.kind}&reminderDate=${r.date}`;
-    const emailState = r.alreadyHandled === "sent" ? "Email sent" : r.alreadyHandled === "draft" ? "Email drafted" : null;
+    const emailState = r.alreadyHandled === "sent" ? "Email sent" : r.alreadyHandled === "scheduled" ? (r.scheduledFor ? `Email scheduled ${formatNzDateTime(r.scheduledFor)}` : "Email scheduled") : r.alreadyHandled === "draft" ? "Email drafted" : null;
     const detailParts = [
       r.kind === "birthday" && r.turningAge !== null ? `Turning ${r.turningAge}` : null,
       r.roomName,
@@ -519,7 +520,9 @@ export async function getComingUp(today: string): Promise<ComingUp> {
           ? null
           : {
               label:
-                r.alreadyHandled === "draft"
+                r.alreadyHandled === "scheduled"
+                  ? "Open scheduled email"
+                  : r.alreadyHandled === "draft"
                   ? "Continue email"
                   : r.kind === "birthday"
                     ? "Prepare birthday email"

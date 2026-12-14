@@ -21,6 +21,8 @@ import { fmtDateTime } from "@/lib/finance-format";
 import { cn } from "@/lib/utils";
 import type { RecipientDirectory } from "@/lib/data/email-hub";
 import { createEmailTemplate } from "@/lib/actions/email";
+import { cancelScheduledEmail, scheduleQuickEmail } from "@/lib/actions/email-schedule";
+import { ScheduleSendDialog, ScheduledBar } from "@/components/email/schedule-send";
 import type { EmailAttachment, EmailReminderKind, EmailTemplate, EmailTemplateCategory } from "@/lib/types";
 
 export type ComposeInitial = {
@@ -35,6 +37,8 @@ export type ComposeInitial = {
   failedNote: string | null;
   savedAt: string | null;
   notice: string | null;
+  /** Already scheduled to send (0110). */
+  scheduled?: { at: string; byName: string | null } | null;
 };
 
 type Step = 1 | 2 | 3;
@@ -182,6 +186,47 @@ export function ComposeFlow({
 
   const leadId = rows[0]?.id ?? null;
 
+  // ---- Scheduled send (0110) ----
+  const [scheduled, setScheduled] = useState<{ at: string; byName: string | null } | null>(initial.scheduled ?? null);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [scheduleBusy, setScheduleBusy] = useState(false);
+  // Changing a scheduled email: until it's saved, the approved version is
+  // still what will send. Saving the change takes it off the schedule (the
+  // database does the same), so it needs approving again.
+  const [scheduleChanged, setScheduleChanged] = useState(false);
+  const firstChange = useRef(true);
+  useEffect(() => {
+    if (firstChange.current) {
+      firstChange.current = false;
+      return;
+    }
+    if (scheduled) setScheduleChanged(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subject, body, recipients]);
+  // Attachments are saved straight away, so that takes it off at once.
+  const firstAttach = useRef(true);
+  useEffect(() => {
+    if (firstAttach.current) {
+      firstAttach.current = false;
+      return;
+    }
+    if (scheduled) {
+      setScheduled(null);
+      setNote("You changed the attachments, so it's no longer scheduled. Review it and schedule it again when it's ready.");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [attachments]);
+  async function cancelSchedule() {
+    if (!leadId) return;
+    setScheduleBusy(true);
+    const res = await cancelScheduledEmail(leadId);
+    setScheduleBusy(false);
+    if (!res.success) return setReviewError(res.error);
+    setScheduled(null);
+    setNote("Schedule cancelled. The email is kept as a draft.");
+    router.refresh();
+  }
+
   /** Saves the whole draft. Returns the saved rows, or null on failure. */
   const saveNow = useCallback(async (): Promise<Array<{ id: string; email: string }> | null> => {
     if (busy.current) return null;
@@ -221,8 +266,13 @@ export function ComposeFlow({
     setSavedAt(res.savedAt);
     setSave("saved");
     if (!rows.length && ordered[0]) rememberDraft(ordered[0].id);
+    if (scheduleChanged) {
+      setScheduled(null);
+      setScheduleChanged(false);
+      setNote("You changed this email, so it's no longer scheduled. Review it and schedule it again when it's ready.");
+    }
     return ordered;
-  }, [recipients, rows, subject, body, templateKey, initial.reminder, router]);
+  }, [recipients, rows, subject, body, templateKey, initial.reminder, router, scheduleChanged]);
 
   function applyTemplate(key: string | null) {
     const t = templates.find((x) => x.key === key) ?? null;
@@ -415,6 +465,23 @@ export function ComposeFlow({
         <StepHeader step={step} onGo={go} canGo={canGo} />
         <SaveIndicator state={save} savedAt={savedAt} error={saveError} />
       </div>
+      {scheduled && !result && (
+        <ScheduledBar
+          at={scheduled.at}
+          byName={scheduled.byName}
+          busy={scheduleBusy}
+          onChange={() => {
+            if (step !== 3) void goReview();
+            setScheduleOpen(true);
+          }}
+          onCancel={() => void cancelSchedule()}
+        />
+      )}
+      {scheduled && scheduleChanged && !result && (
+        <p className="rounded-xl border border-status-attention/40 bg-status-attentionBg px-4 py-3 text-sm text-charcoal" data-schedule-unsaved>
+          You&apos;ve changed this scheduled email. Until you save the change it will still send as approved; saving takes it off the schedule so you can approve it again.
+        </p>
+      )}
 
       {initial.failedNote && !result && (
         <p role="alert" className="rounded-xl border border-status-action/40 bg-status-actionBg px-4 py-3 text-sm text-charcoal">
@@ -812,18 +879,63 @@ export function ComposeFlow({
                 <button type="button" className="btn-secondary" disabled={Boolean(sending)} onClick={() => setStep(2)}>
                   Back to message
                 </button>
+                <span className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={Boolean(sending) || blocked.length > 0 || !sender.configured || !leadId}
+                  onClick={() => setScheduleOpen(true)}
+                  data-open-schedule
+                >
+                  {scheduled ? "Change time…" : "Schedule send…"}
+                </button>
                 <button
                   type="button"
                   className="btn-primary"
                   disabled={Boolean(sending) || blocked.length > 0 || !sender.configured}
                   onClick={() => setConfirm(true)}
+                  data-send-now
                 >
-                  {sending ? `Sending ${sending.done} of ${sending.total}…` : previews.length === 1 ? "Send email" : `Send ${previews.length} emails`}
+                  {sending ? `Sending ${sending.done} of ${sending.total}…` : previews.length === 1 ? "Send now" : `Send ${previews.length} emails now`}
                 </button>
+                </span>
               </div>
             </>
           )}
         </section>
+      )}
+
+      {scheduleOpen && leadId && previews && (
+        <ScheduleSendDialog
+          title={scheduled ? "Change when it sends" : "Schedule send"}
+          current={scheduled?.at ?? null}
+          birthday={initial.reminder?.kind === "birthday" ? initial.reminder.date : null}
+          childName={initial.reminder?.kind === "birthday" ? (recipients.find((r) => r.childIds.includes(initial.reminder!.childId))?.childNames[0] ?? "").split(" ")[0] || null : null}
+          summary={
+            <dl className="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-1">
+              <dt className="text-charcoal/70">To</dt>
+              <dd>{previews.length === 1 ? `${previews[0].name ?? ""} <${previews[0].email}>` : `${previews.length} people, each their own email`}</dd>
+              <dt className="text-charcoal/70">Subject</dt>
+              <dd className="font-medium">{previews[0]?.subject}</dd>
+              <dt className="text-charcoal/70">Attachments</dt>
+              <dd>{attachments.length ? attachments.map((a) => a.name).join(", ") : "None"}</dd>
+              <dt className="text-charcoal/70">Tested</dt>
+              <dd>{testLog.length ? `Yes, to ${testLog[0].to}` : "Not yet: Send test email first if you'd like to check it"}</dd>
+            </dl>
+          }
+          onSchedule={async (date, time) => {
+            const res = await scheduleQuickEmail({ leadId, expectedTotal: previews.length, date, time });
+            return res.success ? { success: true, label: res.label, at: res.at } : res;
+          }}
+          onClose={(done) => {
+            setScheduleOpen(false);
+            if (done) {
+              setScheduled({ at: done.at, byName: "you" });
+              setNote(`Scheduled for ${done.label}. It's in Email → Drafts until then, marked Scheduled; open it to change the time or cancel.`);
+              router.refresh();
+            }
+          }}
+        />
       )}
 
       <Modal open={testOpen} onClose={() => (testBusy ? undefined : setTestOpen(false))} title="Send test email">

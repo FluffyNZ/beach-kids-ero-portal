@@ -142,6 +142,15 @@ export async function saveDraftBatch(input: {
     (data ?? []).forEach((d: any) => saved.push({ id: d.id, email: d.recipient_email }));
   }
 
+  // Recipients added or taken off a scheduled email: the whole email comes
+  // off the schedule (0110) and needs approving again. (Wording changes
+  // are caught by the database itself.)
+  if (existing.some((r: any) => r.scheduled_for) && (toInsert.length > 0 || removeIds.length > 0)) {
+    await (supabase.from("email_messages") as any)
+      .update({ scheduled_for: null, scheduled_by: null, scheduled_content: null, approved_at: null, approved_by: null, approved_hash: null })
+      .in("id", saved.map((r) => r.id))
+      .in("status", ["draft", "failed"]);
+  }
   revalidate();
   return { success: true, rows: saved, savedAt: new Date().toISOString() };
 }

@@ -223,6 +223,14 @@ export async function saveDesignDraft(input: {
     ...inserted.map((r) => ({ id: r.id, email: r.recipient_email })),
   ];
 
+  // Recipients added or taken off a scheduled email: off the schedule (0110).
+  if (existing.some((r) => r.scheduled_for) && (inserted.length > 0 || removeIds.length > 0)) {
+    await (supabase.from("email_messages") as any)
+      .update({ scheduled_for: null, scheduled_by: null, scheduled_content: null })
+      .in("id", ids)
+      .in("status", ["draft", "failed"]);
+  }
+
   // Approval stands only if nothing approved has changed.
   const lead = existing.find((r) => keptIds.includes(r.id));
   const fp = contentFingerprint({ subject, previewText, design, recipients: input.recipients.map((r) => r.email) });
@@ -429,7 +437,7 @@ export async function childPhotoChoices(childId: string): Promise<{ success: tru
 // ---------------------------------------------------------------------------
 
 export type DesignReview = {
-  recipients: Array<{ id: string; email: string; name: string | null; missing: string[] }>;
+  recipients: Array<{ id: string; email: string; name: string | null; missing: string[]; subject: string }>;
   problems: string[];
   photos: PhotoCheck;
   approval: Approval;
@@ -449,7 +457,7 @@ export async function reviewDesignDraft(leadId: string): Promise<{ success: true
   const recipients = [];
   for (const r of rows) {
     const p = await personalised(r, design, r.subject, r.previewText ?? "");
-    recipients.push({ id: r.id, email: r.recipientEmail, name: r.recipientName, missing: p.missing });
+    recipients.push({ id: r.id, email: r.recipientEmail, name: r.recipientName, missing: p.missing, subject: p.subject });
   }
   const all = await wholeBatch(leadId);
   const fp = fingerprintOf(all);

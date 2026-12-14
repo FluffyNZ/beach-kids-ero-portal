@@ -1478,8 +1478,10 @@ export type UpcomingFamilyReminder = {
   roomName: string | null;
   turningAge: number | null; // only set for "birthday"
   isToday: boolean;
-  alreadyHandled: "draft" | "sent" | null;
-  draftEmailId: string | null; // set when alreadyHandled === "draft", to resume editing it
+  alreadyHandled: "draft" | "scheduled" | "sent" | null;
+  draftEmailId: string | null; // set when alreadyHandled is "draft" or "scheduled", to open it
+  /** When the email is scheduled to send (alreadyHandled === "scheduled"). */
+  scheduledFor?: string | null;
 };
 
 // ---------------------------------------------------------------------------

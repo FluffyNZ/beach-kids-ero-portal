@@ -2,7 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { EmailPage } from "@/components/email/email-page";
 import { ComposeFlow, type ComposeInitial } from "@/components/email/compose-flow";
-import { getDraftBatch, getRecipientDirectory, getSenderIdentity, getTemplatesForCompose } from "@/lib/data/email-hub";
+import { getDraftBatch, getRecipientDirectory, getSenderIdentity, getTemplatesForCompose, scheduledInfo } from "@/lib/data/email-hub";
 import { getAuthorisedTestAddresses } from "@/lib/email/test-addresses";
 import { createClient } from "@/lib/supabase/server";
 import { EMAIL_REMINDER_TEMPLATE_KEY } from "@/lib/constants";
@@ -17,6 +17,8 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const KINDS: EmailReminderKind[] = ["birthday", "welcome", "farewell"];
+
+
 
 function NotFound({ title, text }: { title: string; text: string }) {
   return (
@@ -108,6 +110,7 @@ export default async function ComposePage({
     initial.attachments = lead.attachments;
     initial.savedAt = batch.map((r) => r.updatedAt ?? r.createdAt).sort().reverse()[0];
     if (lead.reminderKind && lead.reminderDate && lead.childId) initial.reminder = { kind: lead.reminderKind, date: lead.reminderDate, childId: lead.childId };
+    initial.scheduled = await scheduledInfo(batch);
     const failed = batch.filter((r) => r.status === "failed");
     if (failed.length) {
       initial.failedNote = `${failed.length === 1 ? "1 email" : `${failed.length} emails`} in this draft ${failed.length === 1 ? "wasn't" : "weren't"} sent last time: ${failed[0].error ?? "no reason recorded"}. Check the details and send again.`;

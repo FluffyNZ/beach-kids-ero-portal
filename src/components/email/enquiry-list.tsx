@@ -9,7 +9,7 @@ import { FilterChips, SearchField } from "@/components/finances/finance-page";
 import { updateEnquiryReportedSource, updateFamilyEnquiryStatus } from "@/lib/actions/email";
 import { ENQUIRY_SOURCES, enquirySourceLabel } from "@/lib/enquiry-source";
 import type { EnquiryReportedSource } from "@/lib/types";
-import { MESSAGE_STATUS } from "@/lib/email-format";
+import { messageStatus } from "@/lib/email-format";
 import { fmtDate, fmtDateTime } from "@/lib/finance-format";
 import { cn } from "@/lib/utils";
 import type { EnquiryWithActivity } from "@/lib/data/email-hub";
@@ -237,7 +237,7 @@ export function EnquiryList({ enquiries, initialOpen, sourceSupported = false }:
                                 </Link>
                                 <span className="flex items-center gap-2 text-xs text-charcoal/70">
                                   {fmtDateTime(m.sentAt ?? m.createdAt)}
-                                  <StatusPill tone={MESSAGE_STATUS[m.status].tone}>{MESSAGE_STATUS[m.status].label}</StatusPill>
+                                  <StatusPill tone={messageStatus(m).tone}>{messageStatus(m).label}</StatusPill>
                                 </span>
                               </li>
                             ))}

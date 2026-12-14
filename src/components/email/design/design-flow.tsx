@@ -9,6 +9,8 @@ import { DesignCanvas, type PhotoSide } from "@/components/email/design/design-c
 import { CropDialog, uploadPhotoFile } from "@/components/email/design/design-photo";
 import { PreviewDialog, ReviewDialog, SentPanel, TemplateDialog, TestDialog } from "@/components/email/design/design-dialogs";
 import { ChildPhotoDialog } from "@/components/email/design/child-photos";
+import { ScheduledBar } from "@/components/email/schedule-send";
+import { cancelScheduledEmail } from "@/lib/actions/email-schedule";
 import { designPreviewValues, saveDesignDraft, updateDesignTemplate, type Approval, type DesignReminder, type PreviewTarget } from "@/lib/actions/email-design";
 import { clearPhotos, contentFingerprint, normalizeDesign, photoAt, photosIn, withPhoto, type Block, type Design, type Photo } from "@/lib/email-design/model";
 import type { RecipientDirectory } from "@/lib/data/email-hub";
@@ -30,6 +32,8 @@ export type DesignInitial = {
   /** "template": editing a design template itself (no recipients, no sending). */
   mode?: "draft" | "template";
   notice?: string | null;
+  /** Already scheduled to send (0110). */
+  scheduled?: { at: string; byName: string | null } | null;
 };
 
 const TRIO_ASPECT = 3 / 4;
@@ -86,6 +90,10 @@ export function DesignFlow({
   // Preview and Send test: sample names, or one recipient's own details.
   const [previewAs, setPreviewAs] = useState<string>("sample");
   const [previewValues, setPreviewValues] = useState<Record<string, string | null> | null>(null);
+  // Scheduled send (0110). Any change takes it off the schedule.
+  const [scheduled, setScheduled] = useState<{ at: string; byName: string | null } | null>(initial.scheduled ?? null);
+  const [testedTo, setTestedTo] = useState<string | null>(null);
+  const [scheduleBusy, setScheduleBusy] = useState(false);
   const [result, setResult] = useState<{ sent: number; failed: Array<{ email: string; error: string }> } | null>(null);
   const [logoUrl, setLogoUrl] = useState(LOGO_PATH);
   useEffect(() => setLogoUrl(`${window.location.origin}${LOGO_PATH}`), []);
@@ -334,6 +342,16 @@ export function DesignFlow({
   }, [previewAs]);
   const previewChoices = [{ key: "sample", label: "Sample names" }, ...recipients.slice(0, 20).map((r) => ({ key: r.key, label: r.childNames.length === 1 ? `${r.name} (${r.childNames[0]})` : r.name }))];
 
+  // A change (wording, design, photos, recipients) takes it off the
+  // schedule; the database does the same when it's saved.
+  useEffect(() => {
+    if (scheduled && save === "dirty") {
+      setScheduled(null);
+      setNotice("You changed this email, so it's no longer scheduled. Approve it again and schedule it when it's ready.");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [save]);
+
   if (result) return <SentPanel result={result} />;
 
   const statusText =
@@ -355,6 +373,27 @@ export function DesignFlow({
         <p role="status" className="rounded-xl border border-status-ready/30 bg-status-readyBg px-4 py-3 text-sm text-charcoal" data-design-notice>
           {notice}
         </p>
+      )}
+
+      {scheduled && !templateMode && (
+        <ScheduledBar
+          at={scheduled.at}
+          byName={scheduled.byName}
+          busy={scheduleBusy}
+          onChange={() => {
+            if (save === "dirty") void saveNow();
+            setPanel("review");
+          }}
+          onCancel={async () => {
+            if (!leadId) return;
+            setScheduleBusy(true);
+            const res = await cancelScheduledEmail(leadId);
+            setScheduleBusy(false);
+            if (!res.success) return setNotice(res.error);
+            setScheduled(null);
+            setNotice("Schedule cancelled. The email is kept as a draft, still approved.");
+          }}
+        />
       )}
 
       {/* To, subject and preview text */}
@@ -543,6 +582,7 @@ export function DesignFlow({
           as={previewAs}
           onAs={setPreviewAs}
           target={previewAs === "sample" ? null : targetFor(previewAs)}
+          onTested={setTestedTo}
         />
       )}
       {panel === "template" && (
@@ -571,6 +611,17 @@ export function DesignFlow({
             setApprovalLost(false);
           }}
           onClose={() => setPanel(null)}
+          subject={subject}
+          birthday={reminder?.kind === "birthday" ? reminder.date : null}
+          childName={reminder?.kind === "birthday" ? photoChild?.name ?? null : null}
+          scheduledAt={scheduled?.at ?? null}
+          testedTo={testedTo}
+          onScheduled={(s) => {
+            setPanel(null);
+            setScheduled({ at: s.at, byName: "you" });
+            setNotice(`Scheduled for ${s.label}. It stays in Drafts, marked Scheduled, until then. Change the time or cancel it here.`);
+            router.refresh();
+          }}
           onSent={(r) => {
             // No refresh here: the draft is now sent, so reloading this page
             // would leave the summary below.

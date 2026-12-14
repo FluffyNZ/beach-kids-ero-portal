@@ -1,3 +1,4 @@
+import { formatNzDateTime } from "@/lib/nz-time";
 import Link from "next/link";
 import type { UpcomingFamilyReminder } from "@/lib/types";
 import { StatusBadge } from "@/components/status-badge";
@@ -40,7 +41,7 @@ export function ReminderPanel({
       <div className="flex flex-col divide-y divide-charcoal/5">
         {reminders.map((r) => {
           const composeHref =
-            r.alreadyHandled === "draft" && r.draftEmailId
+            (r.alreadyHandled === "draft" || r.alreadyHandled === "scheduled") && r.draftEmailId
               ? `/email/compose?draftId=${r.draftEmailId}`
               : `/email/compose?template=${EMAIL_REMINDER_TEMPLATE_KEY[r.kind]}&childId=${r.childId}&reminderKind=${r.kind}&reminderDate=${r.date}`;
 
@@ -58,11 +59,11 @@ export function ReminderPanel({
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 <StatusBadge tone={emailReminderTone(r.alreadyHandled)}>
-                  {r.alreadyHandled === "sent" ? "Sent" : r.alreadyHandled === "draft" ? "Drafted" : "Outstanding"}
+                  {r.alreadyHandled === "sent" ? "Sent" : r.alreadyHandled === "scheduled" ? (r.scheduledFor ? `Scheduled ${formatNzDateTime(r.scheduledFor)}` : "Scheduled") : r.alreadyHandled === "draft" ? "Drafted" : "Outstanding"}
                 </StatusBadge>
                 {r.alreadyHandled !== "sent" && (
                   <Link href={composeHref} className="btn-secondary px-3 py-1.5 text-xs">
-                    {r.alreadyHandled === "draft" ? "Continue draft" : "Prepare email"}
+                    {r.alreadyHandled === "scheduled" ? "Open scheduled email" : r.alreadyHandled === "draft" ? "Continue draft" : "Prepare email"}
                   </Link>
                 )}
               </div>

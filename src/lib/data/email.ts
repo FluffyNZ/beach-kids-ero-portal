@@ -470,8 +470,9 @@ export async function getUpcomingFamilyReminders(daysAhead = 7): Promise<Upcomin
         roomName: child.room_name,
         turningAge: slot.turningAge,
         isToday: slot.date === today,
-        alreadyHandled: existing ? (existing.status === "sent" ? "sent" : "draft") : null,
+        alreadyHandled: existing ? (existing.status === "sent" ? "sent" : existing.scheduledFor ? "scheduled" : "draft") : null,
         draftEmailId: existing && existing.status === "draft" ? existing.id : null,
+        scheduledFor: existing?.scheduledFor ?? null,
       } satisfies UpcomingFamilyReminder;
     })
     .sort((a, b) => a.date.localeCompare(b.date));
@@ -502,21 +503,21 @@ function reminderSlots(children: ReminderChild[], today: string, windowEnd: stri
 }
 
 /** Reminder emails already drafted or sent, by child|kind|date. */
-async function existingReminderEmails(slots: ReminderSlot[]): Promise<Map<string, { id: string; status: EmailMessageStatus }>> {
+async function existingReminderEmails(slots: ReminderSlot[]): Promise<Map<string, { id: string; status: EmailMessageStatus; scheduledFor: string | null }>> {
   const supabase = createClient();
   const childIds = Array.from(new Set(slots.map((s) => s.childId)));
-  const { data: existingRows } = await supabase
-    .from("email_messages")
-    .select("id, child_id, reminder_kind, reminder_event_date, status")
-    .in("child_id", childIds)
-    .not("reminder_kind", "is", null)
-    .in("status", ["draft", "sent"]);
+  const query = (cols: string) =>
+    supabase.from("email_messages").select(cols).in("child_id", childIds).not("reminder_kind", "is", null).in("status", ["draft", "sent", "sending"]);
+  // scheduled_for arrives with migration 0110; before that, read without it.
+  let { data: existingRows, error } = await query("id, child_id, reminder_kind, reminder_event_date, status, scheduled_for");
+  if (error) ({ data: existingRows } = await query("id, child_id, reminder_kind, reminder_event_date, status"));
 
-  const existingBySlot = new Map<string, { id: string; status: EmailMessageStatus }>();
-  (existingRows ?? []).forEach((r) => {
+  const existingBySlot = new Map<string, { id: string; status: EmailMessageStatus; scheduledFor: string | null }>();
+  ((existingRows ?? []) as any[]).forEach((r) => {
     existingBySlot.set(`${r.child_id}|${r.reminder_kind}|${r.reminder_event_date}`, {
       id: r.id,
-      status: r.status as EmailMessageStatus,
+      status: (r.status === "sending" ? "sent" : r.status) as EmailMessageStatus,
+      scheduledFor: r.status === "draft" ? r.scheduled_for ?? null : null,
     });
   });
   return existingBySlot;

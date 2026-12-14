@@ -45,7 +45,7 @@ export function EmailRemindersCard({ reminders }: { reminders: UpcomingFamilyRem
       {shown.map((r) => {
         const Icon = KIND_ICON[r.kind];
         const composeHref =
-          r.alreadyHandled === "draft" && r.draftEmailId
+          (r.alreadyHandled === "draft" || r.alreadyHandled === "scheduled") && r.draftEmailId
             ? `/email/compose?draftId=${r.draftEmailId}`
             : `/email/compose?template=${EMAIL_REMINDER_TEMPLATE_KEY[r.kind]}&childId=${r.childId}&reminderKind=${r.kind}&reminderDate=${r.date}`;
 
@@ -69,12 +69,12 @@ export function EmailRemindersCard({ reminders }: { reminders: UpcomingFamilyRem
             <div className="flex shrink-0 items-center gap-2">
               {r.alreadyHandled !== null && (
                 <StatusBadge tone={emailReminderTone(r.alreadyHandled)}>
-                  {r.alreadyHandled === "sent" ? "Sent" : "Drafted"}
+                  {r.alreadyHandled === "sent" ? "Sent" : r.alreadyHandled === "scheduled" ? "Scheduled" : "Drafted"}
                 </StatusBadge>
               )}
               {r.alreadyHandled !== "sent" && (
                 <Link href={composeHref} className="btn-secondary px-3 py-1.5 text-xs">
-                  {r.alreadyHandled === "draft" ? "Continue" : "Email"}
+                  {r.alreadyHandled === "scheduled" ? "Open" : r.alreadyHandled === "draft" ? "Continue" : "Email"}
                 </Link>
               )}
             </div>

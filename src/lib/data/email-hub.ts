@@ -149,6 +149,10 @@ export type MessageRow = {
   approvedAt: string | null;
   approvedBy: string | null;
   approvedHash: string | null;
+  /** Scheduled send (0110): when, and who scheduled it. */
+  scheduledFor: string | null;
+  scheduledBy: string | null;
+  sendAttempts: number;
 };
 
 async function mapRows(rows: any[]): Promise<MessageRow[]> {
@@ -203,6 +207,9 @@ async function mapRows(rows: any[]): Promise<MessageRow[]> {
     approvedAt: r.approved_at ?? null,
     approvedBy: r.approved_by ?? null,
     approvedHash: r.approved_hash ?? null,
+    scheduledFor: r.scheduled_for ?? null,
+    scheduledBy: r.scheduled_by ?? null,
+    sendAttempts: Number(r.send_attempts ?? 0),
   }));
 }
 
@@ -223,6 +230,16 @@ export async function getDraftBatch(id: string): Promise<MessageRow[]> {
   const { data } = await q.order("recipient_email");
   const rows = (data ?? []).length ? data! : [lead];
   return mapRows(rows);
+}
+
+export /** When every email in the draft is scheduled (0110): the time and who scheduled it. */
+async function scheduledInfo(batch: Array<{ status: string; scheduledFor: string | null; scheduledBy: string | null }>): Promise<{ at: string; byName: string | null } | null> {
+  const unsent = batch.filter((r) => r.status === "draft");
+  if (!unsent.length || !unsent.every((r) => r.scheduledFor)) return null;
+  const at = unsent.map((r) => r.scheduledFor!).sort()[0];
+  const by = unsent[0].scheduledBy;
+  const { data } = by ? await createClient().from("profiles").select("full_name").eq("id", by).maybeSingle() : { data: null };
+  return { at, byName: (data as { full_name?: string } | null)?.full_name ?? null };
 }
 
 export type HistoryFilters = { q?: string; status?: EmailMessageStatus; kind?: "family" | "staff" | "enquiry" | "statement"; days?: number };
@@ -247,7 +264,17 @@ export async function getHistory(filters: HistoryFilters): Promise<MessageRow[]>
 // Overview
 // ---------------------------------------------------------------------------
 
-export type DraftGroup = { leadId: string; subject: string; recipients: string[]; count: number; failed: boolean; updatedAt: string; templateLabel: string | null };
+export type DraftGroup = {
+  leadId: string;
+  subject: string;
+  recipients: string[];
+  count: number;
+  failed: boolean;
+  updatedAt: string;
+  templateLabel: string | null;
+  /** When it's scheduled to send (0110), if it is. */
+  scheduledFor: string | null;
+};
 
 function groupDrafts(rows: MessageRow[]): DraftGroup[] {
   const groups = new Map<string, MessageRow[]>();
@@ -264,6 +291,7 @@ function groupDrafts(rows: MessageRow[]): DraftGroup[] {
       failed: g.some((r) => r.status === "failed"),
       updatedAt: g.map((r) => r.updatedAt ?? r.createdAt).sort().reverse()[0],
       templateLabel: g[0].templateLabel,
+      scheduledFor: g.every((r) => r.scheduledFor) ? g.map((r) => r.scheduledFor!).sort()[0] : null,
     }))
     .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
 }
