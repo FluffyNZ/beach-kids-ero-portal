@@ -1,8 +1,9 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { confirmEceAllocation } from "@/lib/actions/fee-agreements";
+import { confirmEceAllocation, eceEarlierWeeks } from "@/lib/actions/fee-agreements";
+import { formatShortDate } from "@/lib/utils";
 import { DAYS, DAY_SHORT, DAY_LABEL, fmtHours, type Day, type FeeCalc, type PerDay } from "@/lib/fees/agreement";
 
 // "20 Hours ECE to confirm": the suggested hours, day by day, with two
@@ -26,15 +27,31 @@ export function EceConfirm({ childId, weekStart, calc, canEdit, idPrefix = "ece"
   const [here, setHere] = useState<Record<Day, string>>(() => Object.fromEntries(DAYS.map((d) => [d, suggestion ? toText(suggestion.here)(d) : "0"])) as Record<Day, string>);
   const [other, setOther] = useState<Record<Day, string>>(() => Object.fromEntries(DAYS.map((d) => [d, suggestion ? toText(suggestion.other)(d) : "0"])) as Record<Day, string>);
 
+  // Earlier weeks this same confirmation could cover (not invoiced yet, same
+  // agreement and bookings), so going back week by week isn't needed.
+  const [earlier, setEarlier] = useState<{ earliest: string | null; weeks: number }>({ earliest: null, weeks: 0 });
+  const [useEarlier, setUseEarlier] = useState(true);
+  useEffect(() => {
+    if (!canEdit || !suggestion) return;
+    let live = true;
+    eceEarlierWeeks(childId, weekStart, suggestion.here, suggestion.other)
+      .then((r) => live && setEarlier(r))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [canEdit, childId, weekStart, suggestion]);
+
   const save = (hours: PerDay<number>, elsewhere: PerDay<number>, how: "matches" | "edited") => {
     setError(null);
     start(async () => {
-      const res = await confirmEceAllocation(childId, weekStart, hours, elsewhere, how);
+      const res = await confirmEceAllocation(childId, weekStart, hours, elsewhere, how, earlier.weeks > 0 && useEarlier ? "earlier" : "this_week");
       if (!res.ok) return setError(res.error);
       const drafts = res.recalculated
         ? ` ${res.recalculated === 1 ? "The flagged draft invoice was" : `${res.recalculated} flagged draft invoices were`} recalculated.`
         : "";
-      setDone(`Confirmed — used automatically every week from now.${drafts}`);
+      const fromText = res.effectiveFrom < weekStart ? ` from the week of ${formatShortDate(res.effectiveFrom)}` : "";
+      setDone(`Confirmed${fromText} — used automatically every week from then on.${drafts}`);
       setMode("view");
       router.refresh();
     });
@@ -136,6 +153,15 @@ export function EceConfirm({ childId, weekStart, calc, canEdit, idPrefix = "ece"
         <p role="alert" className="text-sm font-medium text-status-action">
           {error}
         </p>
+      )}
+
+      {canEdit && earlier.weeks > 0 && earlier.earliest && (
+        <label className="flex items-start gap-2 text-sm text-charcoal" data-ece-earlier>
+          <input type="checkbox" className="mt-0.5 h-4 w-4 accent-charcoal" checked={useEarlier} onChange={(e) => setUseEarlier(e.target.checked)} disabled={pending} />
+          <span>
+            Also use it for the {earlier.weeks === 1 ? "week" : `${earlier.weeks} weeks`} before this (from the week of {formatShortDate(earlier.earliest)}), which {earlier.weeks === 1 ? "isn't" : "aren't"} invoiced yet. Only if the same signed agreement covered {earlier.weeks === 1 ? "it" : "them"}.
+          </span>
+        </label>
       )}
 
       {canEdit ? (

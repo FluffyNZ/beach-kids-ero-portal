@@ -153,7 +153,10 @@ export async function confirmEceAllocation(
   weekStart: string,
   here: Record<string, number>,
   other: Record<string, number>,
-  how: "matches" | "edited"
+  how: "matches" | "edited",
+  /** "earlier": also the weeks before this one that aren't invoiced yet,
+   * where the same agreement and bookings applied (the person ticked it). */
+  scope: "this_week" | "earlier" = "this_week"
 ): Promise<FeeActionResult<{ effectiveFrom: string; recalculated: number; stillFlagged: number }>> {
   const profile = await getCurrentProfile();
   if (profile?.role !== "admin") return { ok: false, error: "Only an authorised admin can confirm 20 Hours ECE." };
@@ -161,7 +164,7 @@ export async function confirmEceAllocation(
   const supabase = createClient();
   const [settings, { data: child }, { data: agreementRows, error: aErr }, { data: bookingRows }] = await Promise.all([
     getFeeSettingsFrom(supabase),
-    supabase.from("children").select("id, bill_payer_id, special_weekly_override, hourly_rate").eq("id", childId).maybeSingle(),
+    supabase.from("children").select("id, bill_payer_id, special_weekly_override, hourly_rate, start_date").eq("id", childId).maybeSingle(),
     (supabase.from("child_fee_agreements") as any).select("*").eq("child_id", childId),
     (supabase.from("child_booking_versions") as any).select("*").eq("child_id", childId),
   ]);
@@ -231,6 +234,11 @@ export async function confirmEceAllocation(
     }
   }
 
+  if (scope === "earlier") {
+    const earliest = await earliestCoverableWeek({ supabase, billPayerId: c.bill_payer_id ?? null, startDate: c.start_date ?? null, weekStart, agreements, bookings, fits: (w) => agreementProblems(build(w), inEffect(bookings, w), settings).length === 0 });
+    if (earliest && earliest < from) from = earliest;
+  }
+
   const draft = build(from);
   const problems = agreementProblems(draft, inEffect(bookings, from), settings);
   if (problems.length) return { ok: false, error: problems.join(" ") };
@@ -260,4 +268,87 @@ export async function confirmEceAllocation(
   }
   refresh(childId);
   return { ok: true, effectiveFrom: from, recalculated, stillFlagged };
+}
+
+
+const ECE_BACKFILL_FLOOR = "2026-09-28";
+
+/** How far back one 20 Hours ECE confirmation can go: week by week before
+ * `weekStart`, while the family has no invoice for that week (issued or
+ * draft), the same fee agreement was in force, the child had started (and not before
+ * the week of 1 October 2026), and the hours still fit that week's
+ * bookings. At most 26 weeks. Null if none. */
+async function earliestCoverableWeek(o: {
+  supabase: ReturnType<typeof createClient>;
+  billPayerId: string | null;
+  startDate: string | null;
+  weekStart: string;
+  agreements: FeeAgreement[];
+  bookings: ReturnType<typeof bookingFromRow>[];
+  fits: (week: string) => boolean;
+}): Promise<string | null> {
+  const back = (w: string, n: number) => {
+    const d = new Date(`${w}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() - 7 * n);
+    return d.toISOString().slice(0, 10);
+  };
+  const oldest = back(o.weekStart, 26);
+  const invoiced = new Set<string>();
+  if (o.billPayerId) {
+    const { data } = await (o.supabase.from("invoices") as any)
+      .select("week_start_date, status")
+      .eq("bill_payer_id", o.billPayerId)
+      .gte("week_start_date", oldest)
+      .lt("week_start_date", o.weekStart);
+    ((data ?? []) as any[]).filter((i) => i.status !== "void").forEach((i) => invoiced.add(String(i.week_start_date).slice(0, 10)));
+  }
+  // Never before the week of 1 October 2026, when Beach Kids' records in
+  // Earlydesk begin (the start of the October FamilyBoost quarter).
+  const startWeek = [o.startDate ? mondayOfDateString(o.startDate) : null, ECE_BACKFILL_FLOOR].filter(Boolean).sort().reverse()[0] as string;
+  const atShown = inEffect(o.agreements, o.weekStart);
+  let earliest: string | null = null;
+  for (let n = 1; n <= 26; n++) {
+    const w = back(o.weekStart, n);
+    if (w < startWeek) break;
+    if (invoiced.has(w)) break;
+    if (inEffect(o.agreements, w)?.id !== atShown?.id) break;
+    if (!o.fits(w)) break;
+    earliest = w;
+  }
+  return earliest;
+}
+
+/** For the "20 Hours ECE to confirm" box: how many earlier weeks the same
+ * confirmation could also cover (nothing is saved). */
+export async function eceEarlierWeeks(childId: string, weekStart: string, here: Record<string, number>, other: Record<string, number>): Promise<{ earliest: string | null; weeks: number }> {
+  const none = { earliest: null, weeks: 0 };
+  const profile = await getCurrentProfile();
+  if (profile?.role !== "admin" || !isMonday(weekStart)) return none;
+  const supabase = createClient();
+  const [settings, { data: child }, { data: agreementRows }, { data: bookingRows }] = await Promise.all([
+    getFeeSettingsFrom(supabase),
+    supabase.from("children").select("id, bill_payer_id, special_weekly_override, hourly_rate, start_date").eq("id", childId).maybeSingle(),
+    (supabase.from("child_fee_agreements") as any).select("*").eq("child_id", childId),
+    (supabase.from("child_booking_versions") as any).select("*").eq("child_id", childId),
+  ]);
+  if (!child) return none;
+  const c = child as any;
+  const agreements = ((agreementRows ?? []) as any[]).map((r) => agreementFromRow(r));
+  let bookings = ((bookingRows ?? []) as any[]).map(bookingFromRow);
+  if (bookings.length === 0) {
+    const { data: sched } = await supabase.from("child_enrolled_schedule").select("*").eq("child_id", childId).maybeSingle();
+    if (sched) bookings = [bookingFromRow({ ...sched, effective_from: null, created_at: new Date(0).toISOString() })];
+  }
+  const hours = Object.fromEntries(DAYS.map((d) => [d, Math.round(Number(here[d] ?? 0) * 100) / 100])) as Record<(typeof DAYS)[number], number>;
+  const elsewhere = Object.fromEntries(DAYS.map((d) => [d, Math.round(Number(other[d] ?? 0) * 100) / 100])) as Record<(typeof DAYS)[number], number>;
+  const build = (from: string): FeeAgreement => {
+    const current =
+      inEffect(agreements, from) ??
+      agreementFromRow({ fee_type: c.special_weekly_override !== null && c.special_weekly_override !== undefined ? "fixed" : "hourly", fixed_weekly_fee: c.special_weekly_override ?? null, hourly_rate: c.hourly_rate ?? null, ece_status: "not_verified" });
+    return { ...current, id: null, effective_from: from, created_at: new Date().toISOString(), ece_status: "confirmed_allocation", ece_reference: "(preview)", here: { ...hours }, other: { ...elsewhere }, funded_from: { mon: null, tue: null, wed: null, thu: null, fri: null }, funded_to: { mon: null, tue: null, wed: null, thu: null, fri: null } };
+  };
+  const earliest = await earliestCoverableWeek({ supabase, billPayerId: c.bill_payer_id ?? null, startDate: c.start_date ?? null, weekStart, agreements, bookings, fits: (w) => agreementProblems(build(w), inEffect(bookings, w), settings).length === 0 });
+  if (!earliest) return none;
+  const weeks = Math.round((new Date(`${weekStart}T12:00:00Z`).getTime() - new Date(`${earliest}T12:00:00Z`).getTime()) / (7 * 86_400_000));
+  return { earliest, weeks };
 }

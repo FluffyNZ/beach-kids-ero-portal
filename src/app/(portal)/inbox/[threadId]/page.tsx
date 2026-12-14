@@ -4,6 +4,9 @@ import { getInboxThread } from "@/lib/data/inbox";
 import { InboxNotice } from "@/components/inbox/inbox-notice";
 import { ThreadView } from "@/components/inbox/thread-view";
 import { gmailThreadUrl } from "@/lib/inbox/view";
+import { getAiReplySetup } from "@/lib/data/ai-writing";
+import { getCurrentProfile, isManagementLogin } from "@/lib/data/profiles";
+import { cleanKey } from "@/lib/ai/claude";
 
 export const metadata = { title: "Business Inbox email" };
 
@@ -60,10 +63,14 @@ export default async function InboxThreadPage({ params, searchParams }: { params
     );
   }
 
+  // AI Reply: only when AI writing is switched on, for manager and admin logins.
+  const [management, me] = await Promise.all([isManagementLogin(), getCurrentProfile()]);
+  const ai = await getAiReplySetup({ keyConfigured: Boolean(cleanKey(process.env.ANTHROPIC_API_KEY)), management, staffId: (me as { staff_id?: string | null } | null)?.staff_id ?? null }).catch(() => null);
+
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-4">
       {back}
-      <ThreadView thread={result.thread} justSent={searchParams?.sent === "1"} />
+      <ThreadView thread={result.thread} justSent={searchParams?.sent === "1"} ai={ai} />
     </div>
   );
 }

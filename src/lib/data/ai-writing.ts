@@ -95,3 +95,26 @@ export async function getAiUsageThisMonth(now: Date = new Date(), client?: Clien
     overCap,
   };
 }
+
+export type AiReplySetup = {
+  available: boolean;
+  /** Why it isn't available (shown to admins). */
+  reason: string | null;
+  /** Staff with a saved sign-off, to sign as. */
+  signers: Array<{ staffId: string; name: string }>;
+  /** The signed-in person's own staff record, if linked. */
+  defaultSigner: string | null;
+};
+
+/** Whether AI Reply / Write with AI can be offered to this login. */
+export async function getAiReplySetup(opts: { keyConfigured: boolean; management: boolean; staffId: string | null }): Promise<AiReplySetup> {
+  const off = (reason: string | null): AiReplySetup => ({ available: false, reason, signers: [], defaultSigner: null });
+  if (!opts.management) return off(null);
+  const settings = await getAiWritingSettings();
+  if (!settings.ready) return off("AI writing needs migration 0112.");
+  if (!settings.enabled) return off(null);
+  if (!opts.keyConfigured) return off("AI writing is on, but ANTHROPIC_API_KEY isn't set in Vercel.");
+  const sig = await getStaffSignatures();
+  const signers = sig.staff.filter((s) => s.signature).map((s) => ({ staffId: s.staffId, name: s.name }));
+  return { available: true, reason: null, signers, defaultSigner: signers.some((s) => s.staffId === opts.staffId) ? opts.staffId : null };
+}

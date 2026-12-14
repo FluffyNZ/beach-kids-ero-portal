@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { useInboxUpdate } from "@/components/inbox/inbox-live";
 import { sendInboxMessage, type SendInput } from "@/lib/actions/inbox";
 import type { ComposeDraft, SendSetup } from "@/lib/data/inbox";
+import type { AiReplySetup } from "@/lib/data/ai-writing";
+import { AiReplyBar, type AiReviewState } from "@/components/inbox/ai-reply";
 import { cn } from "@/lib/utils";
 
 const KIND_LABEL = { send: "New email", reply: "Reply", reply_all: "Reply all", forward: "Forward" } as const;
@@ -26,6 +28,7 @@ export function Composer({
   threadId,
   messageId,
   attachmentCount = 0,
+  ai = null,
   onClose,
 }: {
   kind: SendInput["kind"];
@@ -34,6 +37,8 @@ export function Composer({
   threadId?: string;
   messageId?: string;
   attachmentCount?: number;
+  /** AI Reply, when AI writing is on and this login may use it (replies only). */
+  ai?: AiReplySetup | null;
   onClose?: () => void;
 }) {
   const router = useRouter();
@@ -44,7 +49,14 @@ export function Composer({
   const [bcc, setBcc] = useState("");
   const [showCcBcc, setShowCcBcc] = useState(Boolean(draft.cc));
   const [subject, setSubject] = useState(draft.subject);
-  const [body, setBody] = useState(draft.quote ? `\n\n${draft.quote}` : "");
+  const quoteTail = draft.quote ? `\n\n${draft.quote}` : "";
+  const [body, setBody] = useState(quoteTail);
+  // An AI draft with points to check: Send waits for "I've checked these".
+  const [review, setReview] = useState<AiReviewState>(null);
+  const [checked, setChecked] = useState(false);
+  const aboveQuote = () => (quoteTail && body.endsWith(quoteTail) ? body.slice(0, body.length - quoteTail.length) : body);
+  const putDraft = (text: string) => setBody((prev) => (quoteTail && prev.endsWith(quoteTail) ? `${text.trim()}${quoteTail}` : text.trim()));
+  const aiOn = Boolean(ai?.available) && (kind === "reply" || kind === "reply_all") && Boolean(threadId && messageId);
   const [withAttachments, setWithAttachments] = useState(true);
   const [key, setKey] = useState(newKey);
   const [error, setError] = useState<string | null>(null);
@@ -181,6 +193,21 @@ export function Composer({
         <input id={`subject-${key}`} name="subject" className={field} value={subject} onChange={(e) => setSubject(e.target.value)} />
       </div>
 
+      {aiOn && ai && (
+        <AiReplyBar
+          setup={ai}
+          threadId={threadId!}
+          messageId={messageId!}
+          currentReply={aboveQuote}
+          onDraft={putDraft}
+          onReview={(r) => {
+            setReview(r);
+            setChecked(false);
+          }}
+          disabled={pending}
+        />
+      )}
+
       <textarea
         ref={box}
         name="body"
@@ -217,11 +244,18 @@ export function Composer({
         </div>
       )}
 
+      {review && (
+        <label className="flex items-start gap-2 rounded-lg bg-status-attentionBg px-3 py-2 text-sm text-charcoal" data-ai-reply-checked>
+          <input type="checkbox" className="mt-0.5 h-4 w-4" checked={checked} onChange={(e) => setChecked(e.target.checked)} />
+          <span>I&apos;ve checked the AI draft{review.flags.length ? ` and the ${review.flags.length === 1 ? "point" : `${review.flags.length} points`} it flagged` : ""}{review.questions.length ? ", and it doesn't promise anything we haven't agreed" : ""}.</span>
+        </label>
+      )}
+
       {info && <p role="status" className="rounded-lg bg-canvas px-3 py-2 text-sm text-charcoal">{info}</p>}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-charcoal/70">Sends from {fromChoice?.email ?? "the mailbox"} through Gmail — it&apos;ll be in Gmail&apos;s Sent too.</p>
-        <button type="submit" className="btn-primary" disabled={pending || uncertain} data-composer-send>
+        <button type="submit" className="btn-primary" disabled={pending || uncertain || (review !== null && !checked)} data-composer-send>
           {pending ? "Sending…" : "Send"}
         </button>
       </div>
