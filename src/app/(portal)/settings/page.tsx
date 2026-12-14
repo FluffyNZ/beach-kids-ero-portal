@@ -16,6 +16,9 @@ import { getCurrentProfile } from "@/lib/data/profiles";
 import { stripeConfig } from "@/lib/stripe/config";
 import { getCardPayments } from "@/lib/data/card-payments";
 import { CardPaymentsList } from "@/components/settings/card-payments-list";
+import { AiWritingPanel } from "@/components/settings/ai-writing-panel";
+import { getAiUsageThisMonth, getAiWritingSettings, getStaffSignatures } from "@/lib/data/ai-writing";
+import { cleanKey } from "@/lib/ai/claude";
 
 export const metadata = { title: "Settings" };
 
@@ -29,6 +32,7 @@ const SECTIONS = [
   { id: "fees", label: "Fees & billing" },
   { id: "users", label: "Users & access" },
   { id: "connections", label: "Connections" },
+  { id: "ai", label: "AI writing" },
 ];
 
 function Section({ id, title, scope, children }: { id: string; title: string; scope: string; children: React.ReactNode }) {
@@ -190,13 +194,16 @@ function InvoiceJobFacts({ job }: { job: InvoiceJobStatus }) {
 
 export default async function SettingsPage() {
   const stripe = stripeConfig();
-  const [me, billing, cardPayments, data, centreHours, accounts] = await Promise.all([
+  const [me, billing, cardPayments, data, centreHours, accounts, aiSettings, aiUsage, signatures] = await Promise.all([
     getCurrentProfile(),
     getBillingSettings(),
     getCardPayments({ limit: 12 }),
     getSettingsData(),
     getCentreUsualHours().catch(() => ({ opens: null, closes: null })),
     getAccountsData().catch(() => null),
+    getAiWritingSettings(),
+    getAiUsageThisMonth(),
+    getStaffSignatures(),
   ]);
   if (!data) redirect("/login");
 
@@ -318,6 +325,17 @@ export default async function SettingsPage() {
               </li>
             ))}
           </ul>
+        </Section>
+
+        <Section id="ai" title="AI writing" scope="Centre-wide. Drafts emails for staff to check and send; it never sends anything itself. Only an admin can change these settings.">
+          <AiWritingPanel
+            settings={aiSettings}
+            usage={aiUsage}
+            signatures={signatures}
+            canEdit={me?.role === "admin"}
+            keyConfigured={Boolean(cleanKey(process.env.ANTHROPIC_API_KEY))}
+            myStaffId={(me as { staff_id?: string | null } | null)?.staff_id ?? null}
+          />
         </Section>
       </div>
     </UnsavedGuard>

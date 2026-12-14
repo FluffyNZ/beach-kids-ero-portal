@@ -28,7 +28,17 @@ export type AiContent = { type: "text"; text: string } | { type: "image"; mediaT
 
 export type AiTool = { name: string; description: string; input_schema: Record<string, unknown> };
 
-export type AiResult = { ok: true; data: unknown } | { ok: false; error: string; notConfigured?: boolean };
+/** Tokens Anthropic counted for the request (for cost estimates). */
+export type AiUsage = { inputTokens: number; outputTokens: number };
+
+export type AiResult = { ok: true; data: unknown; usage?: AiUsage; model?: string } | { ok: false; error: string; notConfigured?: boolean; usage?: AiUsage; model?: string };
+
+function usageOf(reply: unknown): AiUsage | undefined {
+  const u = (reply as { usage?: { input_tokens?: unknown; output_tokens?: unknown } })?.usage;
+  if (!u) return undefined;
+  const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+  return { inputTokens: n(u.input_tokens), outputTokens: n(u.output_tokens) };
+}
 
 const API_URL = "https://api.anthropic.com/v1/messages";
 
@@ -79,6 +89,8 @@ export async function askClaudeWithTool(args: {
   tool: AiTool;
   maxTokens?: number;
   timeoutMs?: number;
+  /** A specific model (AI writing's setting) instead of the speed's default. */
+  model?: string;
 }): Promise<AiResult> {
   const key = cleanKey(process.env.ANTHROPIC_API_KEY);
   if (!key) {
@@ -92,7 +104,7 @@ export async function askClaudeWithTool(args: {
       signal: controller.signal,
       headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
       body: JSON.stringify({
-        model: modelFor(args.speed),
+        model: args.model ?? modelFor(args.speed),
         max_tokens: args.maxTokens ?? 2000,
         system: args.system,
         tools: [args.tool],
@@ -110,10 +122,12 @@ export async function askClaudeWithTool(args: {
       return { ok: false, error: aiErrorMessage(response.status, body) };
     }
     const reply = await response.json().catch(() => null);
-    if ((reply as { stop_reason?: string })?.stop_reason === "max_tokens") return { ok: false, error: `That was too much to ${args.feature.toLowerCase()} in one go. Try a shorter piece.` };
+    const usage = usageOf(reply);
+    const model = args.model ?? modelFor(args.speed);
+    if ((reply as { stop_reason?: string })?.stop_reason === "max_tokens") return { ok: false, usage, model, error: `That was too much to ${args.feature.toLowerCase()} in one go. Try a shorter piece.` };
     const data = readToolInput(reply, args.tool.name);
-    if (!data) return { ok: false, error: "AI help didn't give a usable answer. Try again, or do this by hand." };
-    return { ok: true, data };
+    if (!data) return { ok: false, usage, model, error: "AI help didn't give a usable answer. Try again, or do this by hand." };
+    return { ok: true, data, usage, model };
   } catch (err) {
     if ((err as { name?: string })?.name === "AbortError") return { ok: false, error: "AI help took too long to answer. Try again." };
     return { ok: false, error: "AI help couldn't be reached. Check the connection and try again." };
