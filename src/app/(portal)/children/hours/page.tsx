@@ -49,6 +49,7 @@ export default async function WeeklyHoursPage({
       tbc: booking?.tbc ?? false,
       timesToCheck: booking?.timesToCheck ?? [],
       closedOut: booking?.closedOut ?? [],
+      awayDays: booking?.awayDays ?? [],
       confirmed: c.is_estimated ? null : c.hours,
       feeTotal: c.fee_total,
       parentPays: c.parent_pays,

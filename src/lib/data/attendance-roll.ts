@@ -5,6 +5,8 @@ import { getChildrenList } from "@/lib/data/children";
 import { getRosterRooms } from "@/lib/data/roster";
 import { HOME_ROOM_NAMES } from "@/lib/data/home";
 import { WEEKDAYS, type Weekday } from "@/lib/constants";
+import { getAwayRanges } from "@/lib/data/time-away";
+import { isAwayOn } from "@/lib/time-away";
 import { hasStarted, startsByWeekEnd } from "@/lib/attending";
 import { addDays, formatShortDate } from "@/lib/utils";
 import { getDayStatuses } from "@/lib/data/day-status";
@@ -35,6 +37,8 @@ export type AttendanceRollChild = {
       closed?: boolean;
       /** Reduced hours that day and this booking is entirely outside them. */
       outsideHours?: boolean;
+      /** Planned time away (0114): booked, but the family said they'll be away. */
+      away?: boolean;
     }
   >;
   notes: string | null;
@@ -95,11 +99,12 @@ type ScheduleRow = {
 export async function getAttendanceRoll(roomId?: string, weekStart?: string): Promise<AttendanceRollRoom[]> {
   const supabase = createClient();
 
-  const [rooms, allChildren, statuses] = await Promise.all([
+  const [rooms, allChildren, statuses, awayRanges] = await Promise.all([
     getRosterRooms(),
     getChildrenList({ status: "active" }),
     // Closures, statutory holidays and reduced hours for the week (same as the Roster).
     weekStart ? getDayStatuses(weekStart, addDays(weekStart, 4)).catch(() => null) : Promise.resolve(null),
+    weekStart ? getAwayRanges(weekStart, addDays(weekStart, 4)).catch(() => []) : Promise.resolve([]),
   ]);
   const dayOf = (i: number) => (weekStart && statuses ? statuses.statuses[addDays(weekStart, i)] : undefined);
   const centreDayOf = (i: number) => (weekStart && statuses ? statuses.centreDays[addDays(weekStart, i)] : undefined);
@@ -146,7 +151,8 @@ export async function getAttendanceRoll(roomId?: string, weekStart?: string): Pr
                 const s = timeToMinutes(start);
                 const e = timeToMinutes(end);
                 const outsideHours = st?.kind === "reduced" && !toCheck && s !== null && e !== null && !bookingOverlapsOpenHours({ startMin: s, endMin: e }, centreDayOf(i));
-                return { start, end, toCheck, ...(outsideHours ? { outsideHours: true } : {}) };
+                const away = Boolean(weekStart) && awayRanges.some((r) => r.childId === c.id && isAwayOn(r, addDays(weekStart!, i)));
+                return { start, end, toCheck, ...(outsideHours ? { outsideHours: true } : {}), ...(away ? { away: true } : {}) };
               })(),
             ])
           ) as AttendanceRollChild["days"];
@@ -166,7 +172,7 @@ export async function getAttendanceRoll(roomId?: string, weekStart?: string): Pr
           // aren't confirmed, so they shouldn't be counted as booked yet.
           // Sessions with times to check aren't counted — the same rule as
           // the Roster, Attendance and fee estimates.
-          roomChildren.filter((c) => !c.tbc && !c.days[d.key].outsideHours && isBookedSession(c.days[d.key].start, c.days[d.key].end)).length,
+          roomChildren.filter((c) => !c.tbc && !c.days[d.key].outsideHours && !c.days[d.key].away && isBookedSession(c.days[d.key].start, c.days[d.key].end)).length,
         ])
       ) as Record<AttendanceWeekday, number>;
 

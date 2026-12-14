@@ -10,6 +10,7 @@ import { getCalendarMonth, getStaffLeaveForRange, loadCentreEvents, type CentreE
 import { CATEGORY_LABEL as CALENDAR_CATEGORY_LABEL, categoryOfCentreEvent } from "@/lib/calendar/categories";
 import { timeLabel } from "@/lib/calendar/dates";
 import { getUpcomingFamilyReminders } from "@/lib/data/email";
+import { getAwayRanges } from "@/lib/data/time-away";
 import { getThisWeeksHazardCheckStatus, type RoomWeekStatus } from "@/lib/data/hazard-checks";
 import { getOpenHazards } from "@/lib/data/health-safety";
 import { hazardDateLabel, hazardDateSummary, openSinceLabel, statusReviewText, statusReviewWord } from "@/lib/health-safety/hazard-labels";
@@ -396,7 +397,7 @@ export function dueWords(days: number): { when: string; urgency: AttentionUrgenc
 // Coming up
 // ---------------------------------------------------------------------------
 
-export type ComingUpKind = "centre_event" | "child_birthday" | "starting" | "leaving" | "staff_birthday" | "staff_leave" | "public_holiday" | "milestone";
+export type ComingUpKind = "centre_event" | "child_birthday" | "starting" | "leaving" | "child_away" | "staff_birthday" | "staff_leave" | "public_holiday" | "milestone";
 
 export type ComingUpItem = {
   key: string;
@@ -576,6 +577,22 @@ export async function getComingUp(today: string): Promise<ComingUp> {
     });
   });
 
+  // Planned time away (0114): one row each, on its first day in the window.
+  const childNames = new Map(((childResult.data ?? []) as Array<{ id: string; full_name: string }>).map((c) => [c.id, c.full_name]));
+  (await getAwayRanges(today, end).catch(() => [])).forEach((a) => {
+    const name = childNames.get(a.childId);
+    if (!name) return;
+    items.push({
+      key: `away-${a.id}`,
+      date: a.start < today ? today : a.start,
+      endDate: a.end !== a.start ? a.end : null,
+      kind: "child_away",
+      title: `${displayName(name)} away`,
+      detail: a.start < today ? `back after ${formatShortDate(a.end)}` : null,
+      action: { label: "Open bookings", href: `/children/${a.childId}?tab=bookings` },
+    });
+  });
+
   // Turning 2, 3 or 5: said on the child's birthday row; a row of its own
   // only if the birthday row isn't there (the reminders couldn't load).
   const milestones = childResult.error
@@ -629,6 +646,7 @@ export async function getComingUp(today: string): Promise<ComingUp> {
     staff_leave: 2,
     starting: 3,
     leaving: 4,
+    child_away: 4.5,
     child_birthday: 5,
     milestone: 5,
     staff_birthday: 6,

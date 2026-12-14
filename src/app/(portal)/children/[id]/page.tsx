@@ -40,6 +40,8 @@ import { ChevronRightIcon, EditIcon, MailIcon } from "@/components/icons";
 import { childAgeInfo, enrolmentStatus } from "@/lib/child-format";
 import { mondayOfDateString, nzTodayDateString } from "@/lib/utils";
 import { CHILD_TAB_TITLES, tabTitle } from "@/lib/page-titles";
+import { TimeAwayPanel } from "@/components/children/time-away-panel";
+import { getChildTimeAway } from "@/lib/data/time-away";
 
 // The browser tab names the section shown, never the child.
 export async function generateMetadata({ searchParams }: { searchParams: { tab?: string } }) {
@@ -64,13 +66,14 @@ export default async function ChildDetailPage({
   ]);
   if (!child) notFound();
 
-  const [accidents, invoices, emails, contacts, recordRes, nsn] = await Promise.all([
+  const [accidents, invoices, emails, contacts, recordRes, nsn, timeAway] = await Promise.all([
     getAccidentIllnessRecordsForChild(child.id),
     getInvoicesForChild(child.id),
     getEmailHistoryForChild(child.id),
     getContactsForChild(child.id, child.full_name),
     getChildRecord(child.id),
     getChildNsnView(child.id),
+    getChildTimeAway(child.id).catch(() => ({ ready: false, items: [] })),
   ]);
   const record = recordRes.ok ? recordRes.record : null;
   const recordHref = `/children/${child.id}/record`;
@@ -216,6 +219,21 @@ export default async function ChildDetailPage({
                 Fee settings — fee agreement, 20 Hours ECE and waivers
               </Link>
             </p>
+          </Panel>
+          <Panel
+            id="time-away"
+            title="Time away"
+            description="Weeks or days the family has told you they'll be away. Their bookings don't change."
+            bodyClassName="border-t border-charcoal/10 px-5 py-5"
+          >
+            <TimeAwayPanel
+              childId={child.id}
+              firstName={(record?.child.preferred_name || child.full_name).trim().split(/\s+/)[0]}
+              items={timeAway.items}
+              ready={timeAway.ready}
+              today={nzTodayDateString()}
+              canEdit={child.status === "active"}
+            />
           </Panel>
           <Panel
             id="bookings"

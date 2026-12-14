@@ -1,6 +1,8 @@
 import "server-only";
 import * as React from "react";
 import { createClient } from "@/lib/supabase/server";
+import { getAwayRanges } from "@/lib/data/time-away";
+import { awayOn } from "@/lib/time-away";
 import { getCurrentProfile } from "@/lib/data/profiles";
 import { getDayStatuses } from "@/lib/data/day-status";
 import { accessRole, type AccessRole } from "@/lib/access";
@@ -97,6 +99,8 @@ export type MyDayData = {
   /** True when today's roster hasn't been published. */
   rosterPublished: boolean;
   rooms: DayRoomRow[];
+  /** Booked today but away (planned time away, 0114): first names only. */
+  awayToday?: string[];
 };
 
 export async function getMyDay(date: string, myStaffId: string | null): Promise<MyDayData> {
@@ -109,7 +113,7 @@ export async function getMyDay(date: string, myStaffId: string | null): Promise<
   const startCol = `${weekday}_start`;
   const endCol = `${weekday}_end`;
   const weekStart = mondayOfDateString(date);
-  const [children, schedules, allergies, restrictions, dayStatuses, week] = await Promise.all([
+  const [children, schedules, allergies, restrictions, dayStatuses, week, awayRanges] = await Promise.all([
     supabase.from("children_daily").select("id, full_name, preferred_name, room_id, start_date, allergy_status, uses_own_sunblock, dietary_preferences, photo_storage_path"),
     supabase.from("child_enrolled_schedule").select(`child_id, ${startCol}, ${endCol}`),
     supabase.from("child_allergies").select("child_id, allergen"),
@@ -119,12 +123,21 @@ export async function getMyDay(date: string, myStaffId: string | null): Promise<
       .is("archived_at", null),
     getDayStatuses(date, date, supabase),
     getRosterWeek(weekStart, myStaffId, date),
+    getAwayRanges(date, date, supabase).catch(() => []),
   ]);
+  // Planned time away: booked, but not expected today.
+  const away = awayOn(awayRanges, date);
+  const scheduleRows = ((schedules.data ?? []) as Record<string, any>[]).map((r) => ({ child_id: r.child_id as string, start: r[startCol] ?? null, end: r[endCol] ?? null }));
+  const childRows = (children.data ?? []) as DayChildRow[];
+  const awayToday = childRows
+    .filter((c) => away.has(c.id) && scheduleRows.some((r) => r.child_id === c.id && r.start && r.end))
+    .map((c) => ((c as { preferred_name?: string | null }).preferred_name || c.full_name).trim().split(/\s+/)[0])
+    .sort();
 
   const day = buildMyDay({
     date,
-    children: (children.data ?? []) as DayChildRow[],
-    schedules: ((schedules.data ?? []) as Record<string, any>[]).map((r) => ({ child_id: r.child_id as string, start: r[startCol] ?? null, end: r[endCol] ?? null })),
+    children: childRows,
+    schedules: scheduleRows.map((r) => (away.has(r.child_id) ? { ...r, start: null, end: null } : r)),
     allergies: (allergies.data ?? []) as Array<{ child_id: string; allergen: string }>,
     restrictions: (restrictions.data ?? []) as RestrictionRow[],
     rooms,
@@ -149,7 +162,7 @@ export async function getMyDay(date: string, myStaffId: string | null): Promise<
   }
 
   const today = week.days.find((d) => d.date === date);
-  return { date, status: dayStatuses.statuses[date] ?? null, isWeekend: false, day, photos, myShifts: today?.mine ?? [], rosterPublished: week.published, rooms };
+  return { date, status: dayStatuses.statuses[date] ?? null, isWeekend: false, day, photos, myShifts: today?.mine ?? [], rosterPublished: week.published, rooms, awayToday };
 }
 
 // ---------------------------------------------------------------------------

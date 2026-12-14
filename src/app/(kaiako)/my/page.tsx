@@ -111,7 +111,12 @@ export default async function MyDayPage({ searchParams }: { searchParams?: { roo
                 )}
               </div>
             ))}
-            <p className="text-xs text-charcoal/70">From each child&apos;s booked sessions. Sick days and one-off changes aren&apos;t shown here.</p>
+            {(data.awayToday ?? []).length > 0 && (
+              <p className="card p-4 text-sm text-charcoal" data-my-away>
+                <span className="font-medium">Away today (planned):</span> {(data.awayToday ?? []).join(", ")}
+              </p>
+            )}
+            <p className="text-xs text-charcoal/70">From each child&apos;s booked sessions and planned time away. Sick days and one-off changes aren&apos;t shown here.</p>
           </>
         )}
       </section>

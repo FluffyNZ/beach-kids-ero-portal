@@ -18,6 +18,7 @@ const PRIORITY: Record<CalendarCategory, number> = {
   meeting: 4,
   other: 5,
   child_dates: 6,
+  child_away: 6.5,
   staff_leave: 7,
   birthday: 8,
   review: 9,

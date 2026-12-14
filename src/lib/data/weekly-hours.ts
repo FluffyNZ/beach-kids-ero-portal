@@ -7,6 +7,8 @@ import { notStartedWeek } from "@/lib/attending";
 import { centreWeek, type CentreWeek } from "@/lib/centre-days";
 import { addDays } from "@/lib/utils";
 import { sessionsToCheck, type BookingDay } from "@/lib/booking-times";
+import { getAwayRanges } from "@/lib/data/time-away";
+import { awayWeekdays } from "@/lib/time-away";
 import type { ChildEnrolledSchedule, WeekdayHours } from "@/lib/types";
 
 // Read-only extras for the Weekly Hours (Attendance) page that the fee
@@ -26,6 +28,8 @@ export type ChildBooking = {
   /** Days ("mon"…"fri") the child is booked but the centre is shut for the
    * whole session, so their booked hours that day are 0. */
   closedOut: string[];
+  /** Days ("mon"…"fri") of planned time away (0114): shown as 0 hours until confirmed. */
+  awayDays: string[];
 };
 
 export type WeeklyHoursExtras = {
@@ -41,7 +45,7 @@ export async function getWeeklyHoursExtras(weekStartDate: string): Promise<Weekl
   const children = await getChildrenList({ status: "active" });
   const ids = children.map((c) => c.id);
 
-  const [{ data: schedules }, { data: invoices }, centre] = await Promise.all([
+  const [{ data: schedules }, { data: invoices }, centre, awayRanges] = await Promise.all([
     ids.length > 0
       ? supabase
           .from("child_enrolled_schedule")
@@ -50,6 +54,7 @@ export async function getWeeklyHoursExtras(weekStartDate: string): Promise<Weekl
       : Promise.resolve({ data: [] as (ChildEnrolledSchedule & { child_id: string })[] }),
     supabase.from("invoices").select("id, status").eq("week_start_date", weekStartDate),
     getCentreDays(weekStartDate, addDays(weekStartDate, 4)),
+    getAwayRanges(weekStartDate, addDays(weekStartDate, 4)).catch(() => []),
   ]);
   const closed = centreWeek(weekStartDate, centre.days);
 
@@ -72,6 +77,7 @@ export async function getWeeklyHoursExtras(weekStartDate: string): Promise<Weekl
             return (["mon", "tue", "wed", "thu", "fri"] as const).filter((k) => raw[`${k}_hours`] > 0 && open[`${k}_hours`] === 0);
           })()
         : [],
+      awayDays: awayWeekdays(awayRanges, c.id, weekStartDate),
       tbc: s?.tbc ?? false,
       timesToCheck: sessionsToCheck(s as Parameters<typeof sessionsToCheck>[0]).map((x) => x.day),
     });

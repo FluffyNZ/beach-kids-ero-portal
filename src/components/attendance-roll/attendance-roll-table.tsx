@@ -90,6 +90,11 @@ export function AttendanceRollTable({
                     <td key={d.key} className="whitespace-nowrap px-3 py-2.5 tabular-nums text-charcoal print:px-1 print:py-3">
                       {c.days[d.key].closed ? (
                         <span className="text-charcoal/50">Closed</span>
+                      ) : c.days[d.key].away ? (
+                        <span className="inline-flex flex-col text-charcoal/60" data-roll-away>
+                          {cellLabel(c.days[d.key]) && <span className="line-through">{cellLabel(c.days[d.key])}</span>}
+                          <span className="text-[11px] font-semibold not-italic text-charcoal">Away</span>
+                        </span>
                       ) : c.tbc ? (
                         <span className="font-medium">TBC</span>
                       ) : c.days[d.key].outsideHours ? (

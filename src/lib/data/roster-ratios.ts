@@ -6,6 +6,8 @@ import { addDays } from "@/lib/utils";
 import { hasStarted } from "@/lib/attending";
 import { minAdults } from "@/lib/ratios";
 import type { CentreDay } from "@/lib/centre-days";
+import { getAwayRanges } from "@/lib/data/time-away";
+import { awayOn } from "@/lib/time-away";
 import { buildRoll, RATIO_SNAPSHOT_TIMES, timeToMinutes, type BookedChild, type RoomDayRoll } from "@/lib/expected-roll";
 
 export { RATIO_SNAPSHOT_TIMES };
@@ -48,14 +50,17 @@ export async function getWeekdayRoomRoll(weekday: Weekday, asOfDate: Date = new 
   const startCol = `${weekday}_start`;
   const endCol = `${weekday}_end`;
 
-  const [{ data: childRows }, { data: scheduleRows }, rooms] = await Promise.all([
+  const [{ data: childRows }, { data: scheduleRows }, rooms, awayRanges] = await Promise.all([
     supabase
       .from("children")
       .select("id, full_name, room_id, age_years, age_months, age_as_of, date_of_birth, start_date")
       .eq("status", "active"),
     supabase.from("child_enrolled_schedule").select(`child_id, ${startCol}, ${endCol}`),
     getRosterRooms(),
+    // Planned time away (0114): on a real date, those children aren't expected.
+    date ? getAwayRanges(date, date, supabase).catch(() => []) : Promise.resolve([]),
   ]);
+  const away = date ? awayOn(awayRanges, date) : new Set<string>();
 
   const scheduleByChild = new Map<string, ScheduleRow>();
   (scheduleRows ?? []).forEach((row: any) => {
@@ -67,6 +72,7 @@ export async function getWeekdayRoomRoll(weekday: Weekday, asOfDate: Date = new 
   for (const c of (childRows ?? []) as ChildRow[]) {
     // On a real date, a child who hasn't started yet isn't expected.
     if (date && !hasStarted((c as ChildRow & { start_date?: string | null }).start_date, date)) continue;
+    if (away.has(c.id)) continue;
     const sched = scheduleByChild.get(c.id);
     const startMin = timeToMinutes(sched?.start);
     const endMin = timeToMinutes(sched?.end);

@@ -26,6 +26,8 @@ export type HoursRow = {
   timesToCheck?: string[];
   /** Days ("mon"…"fri") booked but entirely while the centre is shut. */
   closedOut?: string[];
+  /** Days ("mon"…"fri") of planned time away: shown as 0 hours until confirmed. */
+  awayDays?: string[];
   /** Hours saved (confirmed) for this week; null = not confirmed yet. */
   confirmed: WeekdayHours | null;
   /** Fee figures from Finance's existing calculation (estimated while unconfirmed). */
@@ -129,6 +131,8 @@ export function WeeklyHoursWorkspace({
       const draft = drafts[row.childId];
       if (draft) return draft.hours[day];
       if (row.confirmed) return fmtHours(row.confirmed[day]);
+      // Planned time away: not expected, so 0 until someone confirms the week.
+      if ((row.awayDays ?? []).includes(day.slice(0, 3))) return fmtHours(0);
       return fmtHours(row.booked?.[day] ?? 0);
     },
     [drafts]
@@ -143,7 +147,8 @@ export function WeeklyHoursWorkspace({
   function willSave(row: HoursRow): boolean {
     const draft = drafts[row.childId];
     if (!draft) return false;
-    if (!row.confirmed) return draft.confirmAsShown || DAYS.some((dd) => draft.hours[dd.key] !== fmtHours(row.booked?.[dd.key] ?? 0));
+    const before = (dd: (typeof DAYS)[number]) => ((row.awayDays ?? []).includes(dd.key.slice(0, 3)) ? fmtHours(0) : fmtHours(row.booked?.[dd.key] ?? 0));
+    if (!row.confirmed) return draft.confirmAsShown || DAYS.some((dd) => draft.hours[dd.key] !== before(dd));
     return DAYS.some((dd) => Number(draft.hours[dd.key]) !== row.confirmed![dd.key] || draft.hours[dd.key].trim() === "");
   }
 
@@ -570,9 +575,12 @@ export function WeeklyHoursWorkspace({
                             centreDays[dd.key.slice(0, 3) as keyof CentreWeek]?.state === "closed" || (row.closedOut ?? []).includes(dd.key.slice(0, 3));
                           const err = errors[dd.key];
                           const n = Number(value);
+                          const plannedAway = !row.confirmed && (row.awayDays ?? []).includes(dd.key.slice(0, 3));
                           const caption =
                             !err && value !== "" && !Number.isNaN(n)
-                              ? n === 0 && bookedH > 0 && !estimatedLook
+                              ? plannedAway && n === 0 && bookedH > 0
+                                ? "away (planned)"
+                                : n === 0 && bookedH > 0 && !estimatedLook
                                 ? "absent"
                                 : n === 0 && bookedH === 0
                                   ? centreClosed

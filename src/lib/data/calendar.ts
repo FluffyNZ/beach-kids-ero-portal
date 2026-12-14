@@ -1,5 +1,7 @@
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
+import { getAwayRanges } from "@/lib/data/time-away";
+import { awayDatesLabel } from "@/lib/time-away";
 import { getProfilesMap } from "@/lib/data/profiles";
 import { addDays, addMonths, mondayOfDateString } from "@/lib/utils";
 import { getNzPublicHolidaysInRange } from "@/lib/nz-public-holidays";
@@ -388,6 +390,7 @@ function anniversariesIn(date: string, start: string, endExclusive: string): str
 
 export async function getCalendarItems(start: string, endExclusive: string, todayNz: string): Promise<CalendarItem[]> {
   const supabase = createClient();
+  const awayRanges = await getAwayRanges(start, addDays(endExclusive, -1)).catch(() => []);
   const [events, leaveRows, staffRes, childRes, policyRes, docRes, qualRes, growthRes, settingsRes, profiles] = await Promise.all([
     getCentreEvents(start, endExclusive),
     supabase.from("staff_leave").select("*").lt("start_date", endExclusive).gte("end_date", start),
@@ -564,6 +567,25 @@ export async function getCalendarItems(start: string, endExclusive: string, toda
           editable: null,
         });
       }
+    }
+    for (const a of awayRanges.filter((r) => r.childId === c.id && c.status === "active")) {
+      items.push({
+        key: `away:${a.id}`,
+        category: "child_away",
+        title: `Away: ${c.full_name}`,
+        startDate: a.start < start ? start : a.start,
+        endDate: a.end,
+        allDay: true,
+        startTime: null,
+        endTime: null,
+        location: null,
+        notes: null,
+        detail: `Away ${awayDatesLabel(a.start, a.end)}`,
+        source: "Child profile (time away)",
+        sourceHref: `/children/${c.id}?tab=bookings`,
+        sourceLinkLabel: "Open bookings",
+        editable: null,
+      });
     }
     for (const [field, label] of [["start_date", "First day"], ["leaving_date", "Last day"]] as const) {
       const d = c[field];

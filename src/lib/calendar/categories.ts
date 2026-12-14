@@ -13,6 +13,7 @@ export type CalendarCategory =
   | "staff_leave"
   | "birthday"
   | "child_dates"
+  | "child_away"
   | "review"
   | "note";
 
@@ -47,12 +48,13 @@ export const CATEGORY_LABEL: Record<CalendarCategory, string> = {
   staff_leave: "Staff leave",
   birthday: "Birthday",
   child_dates: "Starting / leaving",
+  child_away: "Child away",
   review: "Review or renewal",
   note: "Note",
 };
 
 /** Filter chips — a few categories share one chip. */
-export type FilterGroup = "events" | "notes" | "closures" | "meetings" | "holidays" | "leave" | "birthdays" | "children" | "reviews";
+export type FilterGroup = "events" | "notes" | "closures" | "meetings" | "holidays" | "leave" | "birthdays" | "children" | "away" | "reviews";
 
 export const FILTER_GROUPS: { key: FilterGroup; label: string; categories: CalendarCategory[] }[] = [
   { key: "events", label: "Centre events", categories: ["centre_event", "excursion", "other"] },
@@ -63,6 +65,7 @@ export const FILTER_GROUPS: { key: FilterGroup; label: string; categories: Calen
   { key: "leave", label: "Staff leave", categories: ["staff_leave"] },
   { key: "birthdays", label: "Birthdays", categories: ["birthday"] },
   { key: "children", label: "Starting / leaving", categories: ["child_dates"] },
+  { key: "away", label: "Children away", categories: ["child_away"] },
   { key: "reviews", label: "Reviews & renewals", categories: ["review"] },
 ];
 
@@ -84,6 +87,7 @@ export const CATEGORY_STYLE: Record<CalendarCategory, { chip: string; dot: strin
   staff_leave: { chip: "bg-teal-50 border-l-teal-600", dot: "bg-teal-600" },
   birthday: { chip: "bg-orange-50 border-l-orange-400", dot: "bg-orange-400" },
   child_dates: { chip: "bg-indigo-50 border-l-indigo-500", dot: "bg-indigo-500" },
+  child_away: { chip: "bg-cyan-50 border-l-cyan-600", dot: "bg-cyan-600" },
   review: { chip: "bg-lime-50 border-l-lime-700", dot: "bg-lime-700" },
   // Notes also carry a note icon everywhere they appear.
   note: { chip: "bg-yellow-50 border-l-yellow-500", dot: "bg-yellow-500" },
