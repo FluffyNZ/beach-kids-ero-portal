@@ -14,7 +14,7 @@ import { createClient } from "@/lib/supabase/server";
 import { nzTodayDateString } from "@/lib/utils";
 import { getFamilyCredits, getInvoicesList } from "@/lib/data/invoices";
 import { bankReferenceFor } from "@/lib/billing/bank-reference-store";
-import { computeAccountSummary, readAccountSummary, type AccountSummary } from "@/lib/invoices/account-summary";
+import { computeAccountSummary, currentAccountSummary, readAccountSummary, type AccountSummary } from "@/lib/invoices/account-summary";
 import type { Invoice } from "@/lib/types";
 
 type Client = ReturnType<typeof createClient>;
@@ -91,8 +91,17 @@ export async function emailInputFor(invoice: Invoice, settings: BillingSettings,
  * their original layout.
  */
 export async function accountSummaryFor(supabase: Client, invoice: Invoice, today: string): Promise<AccountSummary | null> {
-  // A sent invoice shows what it was sent with (nothing, if it was sent before summaries existed).
-  if (invoice.status !== "draft") return readAccountSummary(invoice.account_summary);
+  if (invoice.status === "void") return null;
+  // An issued invoice shows what it was sent with…
+  if (invoice.status !== "draft") {
+    const saved = readAccountSummary(invoice.account_summary);
+    if (saved) return saved;
+    // …or, if it was issued before summaries were saved, the account as it stands today (as the payment page shows it).
+    const [family, credits] = await Promise.all([getInvoicesList({ billPayerId: invoice.bill_payer_id }, supabase), getFamilyCredits(invoice.bill_payer_id, supabase)]);
+    const current = currentAccountSummary(invoice, family, credits, today);
+    // Nothing else owed or in credit: the email shows this invoice as before (overdue, part paid or paid).
+    return Math.abs(current.broughtForward) < 0.005 ? null : current;
+  }
   // A draft (preview, test send, Send now, scheduled send): always worked out now from the family's account.
   const [family, credits] = await Promise.all([getInvoicesList({ billPayerId: invoice.bill_payer_id }, supabase), getFamilyCredits(invoice.bill_payer_id, supabase)]);
   return computeAccountSummary(invoice, family, credits, today);

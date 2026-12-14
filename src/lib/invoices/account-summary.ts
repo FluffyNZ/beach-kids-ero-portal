@@ -16,7 +16,7 @@
 // payments count.
 
 import type { FamilyCredit, Invoice } from "@/lib/types";
-import { ledgerEntries, round2 } from "@/lib/finance-ledger";
+import { accountBalances, ledgerEntries, round2 } from "@/lib/finance-ledger";
 
 export type AccountSummary = {
   v: 1;
@@ -75,6 +75,30 @@ export function computeAccountSummary(invoice: SummaryInvoice, familyInvoices: I
     broughtForward: round2(broughtForward),
     ...week,
     totalOutstanding: round2(broughtForward + week.invoiceTotal),
+  };
+}
+
+/**
+ * For an invoice issued before summaries were saved with invoices: the
+ * family's account as it stands today, the same figures as the payment page.
+ * This invoice shows what's still unpaid on it; everything else the family
+ * owes (less any credit) is "previous outstanding fees". The invoice itself
+ * and its amount are unchanged.
+ */
+export function currentAccountSummary(invoice: SummaryInvoice & { status: string; paid_amount?: number }, familyInvoices: Invoice[], credits: FamilyCredit[], asAt: string): AccountSummary {
+  const net = round2(accountBalances(familyInvoices, asAt, credits).net);
+  const unpaid = invoice.status === "sent" ? Math.max(0, round2(invoice.total_due - (invoice.paid_amount ?? 0))) : 0;
+  const week = weekFigures(invoice);
+  return {
+    v: 1,
+    asAt,
+    previousBalance: round2(net - unpaid),
+    paymentsReceived: 0,
+    broughtForward: round2(net - unpaid),
+    weekFees: week.weekFees,
+    winz: week.winz,
+    invoiceTotal: unpaid,
+    totalOutstanding: net,
   };
 }
 
