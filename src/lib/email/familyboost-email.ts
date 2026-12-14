@@ -13,6 +13,8 @@ export type FamilyBoostEmailInput = {
   centreName: string;
   test?: boolean;
   assetBase?: string;
+  /** A corrected statement: the number of the one it replaces. */
+  replaces?: string | null;
 };
 
 export function renderFamilyBoostEmail(d: FamilyBoostEmailInput): { subject: string; preheader: string; html: string; text: string } {
@@ -22,11 +24,13 @@ export function renderFamilyBoostEmail(d: FamilyBoostEmailInput): { subject: str
   const intro = `Attached is your FamilyBoost statement for ${d.quarterLabel}.`;
   const body1 = "You can use this statement when submitting your FamilyBoost claim through myIR. We’ve included a breakdown of your eligible childcare fees for the quarter.";
   const body2 = "If you have any questions or need a hand, please feel free to get in touch.";
+  const correction = d.replaces ? `This is a corrected statement. It replaces statement ${d.replaces}, so please use this one for your claim.` : "";
 
   const text = plainText([
     `Kia ora ${name},`,
     d.test ? "TEST: sent to a test address only." : "",
     intro,
+    correction,
     `Eligible childcare fees   ${money(d.net)} NZD\n${d.quarterLabel}, after subsidies and discounts`,
     body1,
     `Visit myIR\n${MYIR_URL}`,
@@ -44,6 +48,7 @@ export function renderFamilyBoostEmail(d: FamilyBoostEmailInput): { subject: str
     body: [
       d.test ? `<tr><td style="font-size:1px;line-height:20px;height:20px;">&nbsp;</td></tr>${notice("<strong>Test.</strong> Sent to a test address only.")}` : "",
       greeting(name, esc(intro)),
+      correction ? `${notice(esc(correction))}<tr><td style="font-size:1px;line-height:16px;height:16px;">&nbsp;</td></tr>` : "",
       amountPanel({ label: "Eligible childcare fees", figure: money(d.net), hint: "After subsidies and discounts", assetBase: d.assetBase }),
       row(para(esc(body1)), "padding:18px 0 0;"),
       button(MYIR_URL, "Visit myIR"),

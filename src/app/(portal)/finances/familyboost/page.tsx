@@ -21,17 +21,25 @@ export default async function FamilyBoostPage({ searchParams }: { searchParams: 
   const chosen = options.find((o) => o.key === searchParams.quarter)?.key ?? lastEnded ?? options[options.length - 1]?.key ?? FIRST_QUARTER;
   const [data, review, canEdit] = await Promise.all([getFamilyBoostQuarter(chosen), chosen === FIRST_QUARTER ? getHistoricalReview() : Promise.resolve(null), isManagementLogin()]);
   if (!data) return null;
-  const rows: StatementRow[] = data.families.map((f) => ({
-    billPayerId: f.billPayerId,
-    family: f.caregiver.name,
-    email: f.caregiver.email,
-    children: f.children.map((c) => ({ name: c.childName, fees: c.fees, subsidies: c.subsidies, net: c.net, weeks: c.weeks })),
-    fees: f.fees,
-    subsidies: f.subsidies,
-    net: f.net,
-    status: f.status,
-    issues: f.issues.map((i) => ({ level: i.level, text: i.text })),
-  }));
+  const rows: StatementRow[] = data.rows.map((r) => {
+    const f = r.current ?? r.stored!.snapshot.statement;
+    return {
+      billPayerId: r.billPayerId,
+      family: f.caregiver.name,
+      email: f.caregiver.email,
+      children: f.children.map((c) => ({ name: c.childName, fees: c.fees, subsidies: c.subsidies, net: c.net, weeks: c.weeks })),
+      fees: f.fees,
+      subsidies: f.subsidies,
+      net: f.net,
+      status: r.current ? r.current.status : "no_fees",
+      issues: (r.current?.issues ?? []).map((i) => ({ level: i.level, text: i.text })),
+      stored: r.stored && r.stored.status !== "superseded"
+        ? { number: r.stored.number, status: r.stored.status, issued: r.stored.issuedDate, scheduledFor: r.stored.scheduledFor, sentAt: r.stored.sentAt, sentTo: r.stored.sentToEmail, lastError: r.stored.lastSendError, replaces: r.stored.snapshot.replacesNumber, net: r.stored.net }
+        : null,
+      changed: r.changed,
+      history: r.history.map((h) => ({ id: h.id, number: h.number, sentAt: h.sentAt })),
+    };
+  });
   const current = quarterOf(today).key === data.quarter.key;
 
   return (
@@ -40,9 +48,9 @@ export default async function FamilyBoostPage({ searchParams }: { searchParams: 
         figures={[
           { label: "Eligible families", value: data.totals.eligible, scope: `${data.quarter.label}` },
           { label: "Total eligible childcare fees", value: formatCurrency(data.totals.net), scope: "After subsidies and discounts" },
-          { label: "Ready to send", value: data.totals.ready, scope: data.ended ? "Nothing to sort out" : `Can be sent after ${fmtDate(data.quarter.end)}` },
+          { label: "Ready to send", value: data.totals.ready, scope: data.ended ? "Ready or approved, not sent yet" : `Can be sent after ${fmtDate(data.quarter.end)}` },
           { label: "Needs review", value: data.totals.review, scope: "Something to sort out first", emphasis: data.totals.review > 0 ? "attention" : undefined },
-          { label: "Statements sent", value: data.totals.sent, scope: "Sending comes in the next stage" },
+          { label: "Statements sent", value: data.totals.sent, scope: data.storedReady ? "Emailed to families this quarter" : "Needs the 0108 update" },
         ]}
       />
       <p className="text-sm text-charcoal/70" data-fb-intro>
@@ -50,7 +58,7 @@ export default async function FamilyBoostPage({ searchParams }: { searchParams: 
         Worked out from fees actually charged (issued invoices{data.quarter.key === FIRST_QUARTER ? " and confirmed weeks before Earlydesk" : ""}), after WINZ and discounts. Payments, earlier balances, card fees and donations are never included.
         {data.totals.optedOut ? ` ${data.totals.optedOut} famil${data.totals.optedOut === 1 ? "y has" : "ies have"} FamilyBoost statements turned off in their settings.` : ""}
       </p>
-      <FamilyBoostStatements quarterKey={data.quarter.key} quarters={options.map((o) => ({ key: o.key, label: o.label }))} rows={rows} />
+      <FamilyBoostStatements quarterKey={data.quarter.key} quarters={options.map((o) => ({ key: o.key, label: o.label }))} rows={rows} ended={data.ended} endLabel={fmtDate(data.quarter.end)} storedReady={data.storedReady} />
 
       {data.quarter.key === FIRST_QUARTER && (
         <>

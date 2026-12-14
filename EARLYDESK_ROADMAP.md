@@ -738,6 +738,28 @@ It's based on fees charged after WINZ and discounts, not payments received. Opti
 
   Browser stage5b 13/13; stage5a 14/14; invoice suites unchanged.
 
+**Stage 5c: approve, send, keep (built on the test copy, not live; needs migration 0108)**
+- **Migration 0108** (`0108_familyboost_statements.sql`) adds `familyboost_statements`. It only runs on the live database once Ethan runs it.
+  - Each approved statement has its number (FB-2026Q4-0001), issue date (always after the quarter ends), amounts and an exact copy of what it says.
+  - What it says can never change, and statements are never deleted. There's one current statement per family per quarter.
+  - A correction is a new version (FB-2026Q4-0001-2) made by `familyboost_issue_correction` in one step; the old one is kept and marked replaced.
+  - Admin and manager logins only.
+  - It also updates the every-5-minutes scheduler from 0099 so it calls Earlydesk for scheduled statements as well as invoices.
+- **Approve** (ticked families; only once the quarter has ended; only statements with nothing to sort out):
+  - Numbers each statement and keeps it exactly as it is.
+  - Approving a family whose figures have changed since (approved or sent) issues a corrected version that replaces it. Its PDF and email say which statement it replaces.
+- **Send** asks first, listing each family, address, number and amount; families without an email are left out (download theirs).
+  - Each send is claimed first and keyed with the email service, so it can't go twice.
+  - It's recorded on the statement (when, to whom) and in Email history against the family. Refusals are kept with the reason, for a retry.
+- **Schedule** (and unschedule): the 5-minute job sends at the chosen time.
+- **Download ZIP** of the ticked families' statements (approved ones as approved, the rest as drafts). The ZIP is written by Earlydesk itself, with no new package.
+- **Dashboard statuses:** Ready, Needs review, Approved, Scheduled, Failed, Changed since approved, Sent, and Sent · changed since. Earlier versions are linked. The Statements sent card counts sent ones.
+- **Family page:** "FamilyBoost statements" lists every version with its status, when and where it was sent, and a link to the PDF.
+- **Checked (test copy, fictional families):**
+  - Postgres test_0108 27/27 (plus the scheduler update run against a stand-in for pg_cron).
+  - Unit stage5c 27/27, with the clock at 11 Jan 2027: numbering, approve rules, PDF number and issue date, send with no duplicate, no email, refusal and retry, scheduling, correction after sending with the original kept, before the quarter ends, before 0108, kaiako refused.
+  - Browser stage5c 16/16.
+  - Earlier stages unchanged.
+
 **Next:**
-- 5c: approval, scheduling, sending (only after the quarter ends), ZIP download, history and corrected versions on the family page.
 - 5d: preparing each quarter automatically, and notifying Ethan.

@@ -16,13 +16,16 @@ import { invoicePaymentLines } from "@/lib/finance-history";
 import { DELIVERY_LABEL, deliveryState } from "@/lib/invoices/workflow";
 import { ApplyCreditButton } from "@/components/finances/apply-credit-button";
 import { formatNzDateTime } from "@/lib/nz-time";
+import { loadStoredStatements } from "@/lib/data/familyboost";
+import { quarterByKey } from "@/lib/familyboost/quarters";
+import { createClient } from "@/lib/supabase/server";
 
 export const metadata = { title: "Family account" };
 
 export const dynamic = "force-dynamic";
 
 export default async function FamilyAccountPage({ params }: { params: { id: string } }) {
-  const d = await getFamilyAccountDetail(params.id);
+  const [d, fbStatements] = await Promise.all([getFamilyAccountDetail(params.id), loadStoredStatements(createClient(), null, params.id)]);
   if (!d) notFound();
   const { account, balances, today } = d;
   // Current children first, then former ones — the summary counts this same list.
@@ -261,6 +264,30 @@ export default async function FamilyAccountPage({ params }: { params: { id: stri
       </div>
 
       <StatementHistory sends={d.statements} />
+
+      {fbStatements && fbStatements.length > 0 && (
+        <Panel title="FamilyBoost statements" description="Every quarterly statement approved for this family, including corrected versions" count={fbStatements.length}>
+          <ul className="divide-y divide-charcoal/10" data-family-fb>
+            {[...fbStatements].reverse().map((st) => (
+              <li key={st.id} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2.5" data-family-fb-row={st.number}>
+                <span className="text-sm text-charcoal">
+                  <span className="font-medium">{st.number}</span> · {quarterByKey(st.quarterKey)?.label ?? st.quarterKey}
+                  <span className="block text-xs text-charcoal/70">
+                    {st.status === "superseded" ? "Replaced by a corrected statement" : st.status === "sent" ? `Sent ${st.sentAt ? formatNzDateTime(st.sentAt) : ""}${st.sentToEmail ? ` to ${st.sentToEmail}` : ""}` : st.lastSendError ? `Approved · not delivered: ${st.lastSendError}` : st.scheduledFor ? `Approved · scheduled for ${formatNzDateTime(st.scheduledFor)}` : "Approved, not sent yet"}
+                    {st.snapshot.replacesNumber ? ` · replaces ${st.snapshot.replacesNumber}` : ""}
+                  </span>
+                </span>
+                <span className="flex items-baseline gap-3 text-sm">
+                  <span className="font-semibold tabular-nums">{formatCurrency(st.net)}</span>
+                  <a className="font-medium text-lilac-700 hover:underline" target="_blank" rel="noreferrer" href={`/finances/familyboost/statement?quarter=${encodeURIComponent(st.quarterKey)}&family=${encodeURIComponent(account.id)}&statement=${st.id}`}>
+                    PDF
+                  </a>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
     </FinancePage>
   );
 }

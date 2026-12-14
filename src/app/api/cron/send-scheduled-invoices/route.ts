@@ -1,6 +1,8 @@
 import { revalidatePath } from "next/cache";
 import { NextRequest, NextResponse } from "next/server";
 import { recordScheduledSendRun, sendScheduledInvoices } from "@/lib/cron/send-scheduled-invoices";
+import { sendScheduledFamilyBoost } from "@/lib/familyboost/deliver";
+import { createAdminClient } from "@/lib/supabase/admin";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -21,7 +23,10 @@ async function run(request: NextRequest) {
       revalidatePath("/finances/invoices");
       revalidatePath("/finances/statements");
     }
-    return NextResponse.json({ ok: result.failed.length === 0, ...result }, { status: 200 });
+    // Then any FamilyBoost statements scheduled to go (0108).
+    const familyboost = await sendScheduledFamilyBoost(createAdminClient()).catch((e) => ({ due: 0, sent: [] as string[], failed: [{ number: "(all)", reason: e instanceof Error ? e.message : String(e) }] }));
+    if (familyboost.due > 0) revalidatePath("/finances/familyboost");
+    return NextResponse.json({ ok: result.failed.length === 0 && familyboost.failed.length === 0, ...result, familyboost }, { status: 200 });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error";
     await recordScheduledSendRun(startedAt, null, message);

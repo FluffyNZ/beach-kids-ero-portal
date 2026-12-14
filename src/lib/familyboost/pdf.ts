@@ -12,6 +12,8 @@ export type StatementMeta = {
   number: string | null;
   /** Issue date (YYYY-MM-DD); null on a draft. */
   issued: string | null;
+  /** A corrected statement: the number of the one it replaces. */
+  replaces?: string | null;
 };
 
 const cents = (n: number) => Math.round(n * 100);
@@ -57,6 +59,7 @@ function draw(s: FamilyStatement, centre: CentreDetails, meta: StatementMeta): s
     ["Issue date", draft ? "Not issued yet" : longDate(meta.issued)],
     ["Period", period],
     ...(s.caregiver.reference ? ([["Family reference", s.caregiver.reference]] as Array<[string, string]>) : []),
+    ...(meta.replaces ? ([["Corrected statement", `Replaces ${meta.replaces}`]] as Array<[string, string]>) : []),
   ];
   p.line(LEFT, y, RIGHT);
   for (const [k, v] of facts) {

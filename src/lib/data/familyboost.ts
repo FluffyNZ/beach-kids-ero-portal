@@ -11,6 +11,7 @@ import { quarterByKey, quarterOf, type Quarter } from "@/lib/familyboost/quarter
 import { buildFamilyStatement, type CentreDetails, type FamilyStatement, type StatementChild } from "@/lib/familyboost/statement";
 import { nzTodayDateString, addDays } from "@/lib/utils";
 import type { HistoricalRow } from "@/lib/familyboost/historical";
+import { changedSince, storedFromRow, type StoredStatement } from "@/lib/familyboost/stored";
 
 type Client = ReturnType<typeof createClient>;
 
@@ -35,11 +36,38 @@ export type FamilyBoostQuarter = {
   today: string;
   ended: boolean;
   centre: CentreDetails;
+  /** Today's figures for every family charged in the quarter. */
   families: FamilyStatement[];
+  /** One row per family: today's figures, and the statement approved for them (if any). */
+  rows: FamilyBoostRow[];
   /** 0107 not run yet: weeks before Earlydesk can't be included. */
   historicalReady: boolean;
+  /** 0108 not run yet: statements can be previewed but not approved or sent. */
+  storedReady: boolean;
   totals: { eligible: number; net: number; ready: number; review: number; sent: number; optedOut: number };
 };
+
+export type FamilyBoostRow = {
+  billPayerId: string;
+  /** Today's figures (null if the family no longer has any charges this quarter). */
+  current: FamilyStatement | null;
+  /** The current approved or sent statement, if any. */
+  stored: StoredStatement | null;
+  /** Earlier versions (replaced by a correction). */
+  history: StoredStatement[];
+  /** The figures have moved on since it was approved. */
+  changed: boolean;
+};
+
+/** Approved statements for a quarter (null before 0108). */
+export async function loadStoredStatements(supabase: Client, quarterKey: string | null, billPayerId?: string): Promise<StoredStatement[] | null> {
+  let q = (supabase.from("familyboost_statements") as any).select("*");
+  if (quarterKey) q = q.eq("quarter_key", quarterKey);
+  if (billPayerId) q = q.eq("bill_payer_id", billPayerId);
+  const { data, error } = await q.order("approved_at", { ascending: true });
+  if (error) return null;
+  return ((data ?? []) as any[]).map(storedFromRow);
+}
 
 export async function getFamilyBoostQuarter(quarterKey: string, opts: { billPayerId?: string; client?: Client } = {}): Promise<FamilyBoostQuarter | null> {
   const quarter = quarterByKey(quarterKey);
@@ -55,6 +83,7 @@ export async function getFamilyBoostQuarter(quarterKey: string, opts: { billPaye
     loadHistoricalRows(supabase),
     (supabase.from("family_billing_preferences") as any).select("bill_payer_id, familyboost_statements"),
   ]);
+  const stored = await loadStoredStatements(supabase, quarter.key, opts.billPayerId);
   const centre: CentreDetails = { name: settings.centreName, address: settings.address, licenceNumber: settings.licenceNumber, gstRegistered: settings.gstRegistered, gstNumber: settings.gstNumber, email: settings.email, phone: settings.phone };
   const children = new Map<string, StatementChild>(
     ((kids ?? []) as any[]).map((k) => [k.id, { id: k.id, fullName: k.full_name, startDate: k.start_date ?? null, leavingDate: k.leaving_date ?? null, status: k.status, hasWinz: ((winz ?? []) as any[]).some((w) => w.child_id === k.id && Number(w.weekly_payment) > 0) }])
@@ -91,28 +120,41 @@ export async function getFamilyBoostQuarter(quarterKey: string, opts: { billPaye
     )
     .sort((a, b) => a.caregiver.name.localeCompare(b.caregiver.name));
 
-  const eligible = families.filter((f) => f.net > 0);
+  // Merge with approved statements: one row per family.
+  const ids = Array.from(new Set([...families.map((f) => f.billPayerId), ...(stored ?? []).map((st) => st.billPayerId)]));
+  const rows: FamilyBoostRow[] = ids.map((id) => {
+    const current = families.find((f) => f.billPayerId === id) ?? null;
+    const mine = (stored ?? []).filter((st) => st.billPayerId === id);
+    const live = mine.find((st) => st.status !== "superseded") ?? null;
+    return { billPayerId: id, current, stored: live, history: mine.filter((st) => st.status === "superseded"), changed: live ? changedSince(live, current) : false };
+  });
+  const nameOf = (r: FamilyBoostRow) => r.current?.caregiver.name ?? r.stored?.snapshot.statement.caregiver.name ?? "";
+  rows.sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
+
+  const eligible = rows.filter((r) => (r.stored ? r.stored.net : r.current?.net ?? 0) > 0);
   return {
     quarter,
     today,
     ended: today > quarter.end,
     centre,
     families,
+    rows,
     historicalReady: historical !== null,
+    storedReady: stored !== null,
     totals: {
       eligible: eligible.length,
-      net: Math.round(eligible.reduce((n, f) => n + f.net, 0) * 100) / 100,
-      ready: families.filter((f) => f.status === "ready").length,
-      review: families.filter((f) => f.status === "review").length,
-      sent: 0,
+      net: Math.round(eligible.reduce((n, r) => n + (r.stored ? r.stored.net : r.current?.net ?? 0), 0) * 100) / 100,
+      ready: rows.filter((r) => (r.stored ? r.stored.status === "approved" : r.current?.status === "ready")).length,
+      review: rows.filter((r) => !r.stored && r.current?.status === "review").length + rows.filter((r) => r.stored && r.changed).length,
+      sent: rows.filter((r) => r.stored?.status === "sent").length,
       optedOut: withCharges.filter((p) => optedOut.has(p.id)).length,
     },
   };
 }
 
-export async function getFamilyStatement(quarterKey: string, billPayerId: string, client?: Client): Promise<{ statement: FamilyStatement; data: FamilyBoostQuarter } | null> {
+export async function getFamilyStatement(quarterKey: string, billPayerId: string, client?: Client): Promise<{ statement: FamilyStatement; data: FamilyBoostQuarter; row: FamilyBoostRow } | null> {
   const data = await getFamilyBoostQuarter(quarterKey, { billPayerId, client });
-  const statement = data?.families.find((f) => f.billPayerId === billPayerId);
-  return data && statement ? { statement, data } : null;
+  const row = data?.rows.find((r) => r.billPayerId === billPayerId);
+  const statement = row?.current ?? row?.stored?.snapshot.statement ?? null;
+  return data && row && statement ? { statement, data, row } : null;
 }
-
