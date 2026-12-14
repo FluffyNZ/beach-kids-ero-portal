@@ -21,6 +21,7 @@ export const FEES_SECTIONS = [
   { label: "Family accounts", href: "/finances/clients" },
   { label: "Invoices", href: "/finances/invoices" },
   { label: "Statements", href: "/finances/statements" },
+  { label: "FamilyBoost", href: "/finances/familyboost" },
   { label: "Match payments", href: "/finances/payments" },
   { label: "Starting balances", href: "/finances/transition" },
 ] as const;

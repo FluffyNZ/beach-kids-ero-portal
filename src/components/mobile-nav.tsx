@@ -64,7 +64,7 @@ const PRIMARY_HREFS = ["/dashboard", "/checklist", "/records", "/tasks"];
 const ALSO_ACTIVE_FOR: Record<string, string[]> = {
   "/children/hours": ["/roster/attendance-roll"],
   "/records": ["/emergency-drills"],
-  "/finances/fees": ["/finances/clients", "/finances/invoices", "/finances/statements", "/finances/payments", "/fees"],
+  "/finances/fees": ["/finances/clients", "/finances/invoices", "/finances/statements", "/finances/familyboost", "/finances/payments", "/finances/transition", "/fees"],
 };
 
 // Bottom-bar labels that don't shorten well to their first word.

@@ -171,7 +171,7 @@ export const NAV_GROUPS: ShellNavGroup[] = [
         label: "Fees",
         icon: "fees",
         status: "active",
-        alsoActiveFor: ["/finances/clients", "/finances/invoices", "/finances/statements", "/finances/payments", "/fees"],
+        alsoActiveFor: ["/finances/clients", "/finances/invoices", "/finances/statements", "/finances/familyboost", "/finances/payments", "/finances/transition", "/fees"],
       },
       { href: "/finances", label: "Finance", icon: "finances", status: "active" },
       // Not in the brief's list, but a real, already-built feature that

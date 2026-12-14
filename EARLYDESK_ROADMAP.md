@@ -673,3 +673,42 @@ Built on the test copy, not live. No migration needed.
 - **The overdue reminder email** (same design as the invoice email): "Payment reminder", the overdue amount, each overdue invoice with what's still owed, the total amount owing if more isn't due yet, bank details with their reference, the card button when card payments are live (the payment page lets them pay the whole balance), and a friendly close: ignore it if you've just paid, get in touch if you need more time. Automatic-payment families are asked to check their automatic payment.
 - **Checked (test copy, fictional families, fake email service):** unit stage4 26/26 (rules, email, who's left out, test send not logged, send, no repeat, amount changed, reminders off, email service failure and retry, bulk statements, before 0103, kaiako refused); browser stage4 18/18; finance suites unchanged (stage2, stage3, billing103, feepayments, testemail, invoicing, cardpay, paypage).
 - **Holiday dates (Ethan, 14 Dec 2026):** closed 28 Dec; 8:30–2:30 on 29–30 Dec; closed 31 Dec and 1 Jan. Already in the Calendar exactly like this (plus 4 Jan closed and 5–8 Jan 8:30–2:30), so expected fees already use them.
+
+## Stage 5: FamilyBoost quarterly statements (from 14 Dec 2026)
+
+Ethan's brief (14 Dec 2026): one complete FamilyBoost statement per family for October–December 2026 from Earlydesk, although Discover was used until 22 November; then every quarter after that.
+
+**What Inland Revenue asks for** (guidance for ECE providers, and their example statement IR1078):
+- The title "FamilyBoost Quarterly Statement".
+- The service's name, address and licence number, and GST number if registered.
+- The caregiver's full name and each child's full name.
+- The issue date, a statement number, and the period (the quarter).
+- For each child: their fees, "Childcare Subsidies/Donation/Discounts" and a sub-total.
+- "Total net fee payable for period".
+
+It's based on fees charged after WINZ and discounts, not payments received. Optional charges for care (food, nappies) count; donations don't. Quarters: Jul–Sep, Oct–Dec, Jan–Mar, Apr–Jun.
+
+**Decisions (Ethan, 14 Dec 2026):**
+- 1 Oct – 22 Nov: Discover's books weren't reliable. Use each current child's current arrangements, applied back from 1 October. Only current children: no one who has left needs a statement. The Discover fees report isn't needed.
+- From 23 Nov: Earlydesk's own invoices (including the copied weeks of 23 and 30 Nov).
+- Ethan confirms the historical weeks before they can go on a statement. A family whose days, rate or WINZ changed in Oct–Nov will need correcting by hand.
+
+**Stage 5a: fees before Earlydesk (built on the test copy, not live)**
+- **Migration 0107** (`0107_familyboost_historical_fees.sql`) adds `familyboost_historical_fees`: one row per child per week, before 23 Nov only.
+  - Amounts must add up; nothing negative.
+  - A confirmed week can't be changed or deleted until it's reopened.
+  - Admin and manager logins only.
+  - No link to invoices, payments or Xero.
+- **Fees → FamilyBoost** (new tab between Statements and Match payments), "Fees before Earlydesk":
+  - "Work out estimates" works out each current child's weeks from 1 Oct to 22 Nov. It uses their current fee arrangement and booked times (the earliest on file, applied back, with nothing saved to them), their start date, closures and public holidays (Labour Day), sibling and agreed discounts, and WINZ.
+  - The week of 28 Sep counts only Thu 1 – Fri 2 Oct.
+  - Running it again adds new weeks and updates untouched estimates. Confirmed, excluded and hand-corrected weeks are never changed.
+- **Review table:** family, child, weekly fees, fees for the period, WINZ, discounts, net fees for the period, and status (Estimate, Part confirmed, Confirmed).
+  - Open a child to see each week and how it was worked out. You can "Correct" a week (with a note), mark "No fee this week", or reopen it.
+  - Tick children and "Confirm as charged" in bulk.
+- **Checked (test copy, fictional children):** Postgres test_0107 21/21; unit stage5a 34/34; browser stage5a 14/14; related finance suites unchanged. Also fixed: the sidebar now highlights Fees (not Finance) on FamilyBoost and Starting balances.
+
+**Next:**
+- 5b: the statement calculation (confirmed historical weeks plus Earlydesk invoice lines, with no week counted twice; previous balances, payments and card fees excluded), the PDF and email, and the FamilyBoost dashboard with checks.
+- 5c: approval, scheduling, sending (only after the quarter ends), ZIP download, history and corrected versions on the family page.
+- 5d: preparing each quarter automatically, and notifying Ethan.
