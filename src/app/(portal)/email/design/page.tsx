@@ -13,6 +13,8 @@ import { looksLikeBirthdayEmail } from "@/lib/email/birthday-occasion";
 import { PAY_PARITY_PROGRESS_TEMPLATE_KEY, PAY_PARITY_STEP_TEMPLATE_KEY, PAY_PARITY_TEMPLATES, STAFF_BIRTHDAY_PREVIEW, STAFF_BIRTHDAY_SUBJECT, STAFF_BIRTHDAY_TEMPLATE_KEY, STAFF_BIRTHDAY_TEMPLATE_LABEL, staffBirthdayDesign } from "@/lib/email-design/presets";
 import { getCurrentProfile } from "@/lib/data/profiles";
 import { getPayParityEmailLinks, payParityEmailContext } from "@/lib/data/pay-parity-email";
+import { getPayParityHome } from "@/lib/data/pay-parity-home";
+import { PayParityEmailList } from "@/components/staff/pay-parity-emails";
 import { isPayParityKind, type PayParityEmailKind } from "@/lib/pay-parity/email-values";
 import { nzTodayDateString } from "@/lib/utils";
 import type { Recipient } from "@/components/email/recipient-picker";
@@ -78,7 +80,16 @@ export default async function DesignEmailPage({
   }
   // A pay parity template is only used from Home or Staff → Pay parity, for one teacher.
   if (!ppKind && !searchParams.draftId && !searchParams.editTemplate && searchParams.template?.startsWith("pay_parity_")) {
-    return frame(<NotFound title="Prepare it for a teacher" text="Pay parity emails are prepared for one teacher at a time, from Home or Staff → Pay parity, so the right figures and address are used." />);
+    // Chosen from Email → Templates: pick the teacher it's for.
+    const home = await getPayParityHome();
+    if (!home.ready) return frame(<NotFound title="Not ready yet" text="Pay parity emails need the latest database updates (migrations 0121 and 0122) to be run in Supabase first." />);
+    const step = searchParams.template === PAY_PARITY_STEP_TEMPLATE_KEY;
+    return frame(
+      <div className="flex flex-col gap-3">
+        <p className="text-sm text-charcoal/70">Pay parity emails are prepared for one teacher at a time, so their own figures and address are used. Choose who it&apos;s for.</p>
+        <PayParityEmailList choices={home.choices} show={step ? "step" : "progress"} title={step ? "Step confirmation: choose a teacher" : "Progress email: choose a teacher"} />
+      </div>
+    );
   }
   if (ppKind && !searchParams.draftId) {
     const staffId = searchParams.staffId ?? "";

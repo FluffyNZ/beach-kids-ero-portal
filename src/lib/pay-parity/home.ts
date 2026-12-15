@@ -94,3 +94,51 @@ export function payParityHome(input: { teachers: PpHomeTeacher[]; links: PpLinkS
   comingUp.sort((x, y) => (x.state === "check" ? 1 : 0) - (y.state === "check" ? 1 : 0) || x.title.localeCompare(y.title));
   return { comingUp, confirmations };
 }
+
+// ---- Every teacher's pay parity emails, whenever they're wanted --------------
+
+export type PpEmailChoice = {
+  staffId: string;
+  name: string;
+  /** "Step 4 · 279.15 hours to go · about 10 weeks away" */
+  detail: string;
+  progress: { state: PpComingUpItem["state"] | "unavailable"; action: PpAction | null; note: string | null; status: string | null };
+  /** The most recent recorded step change's confirmation email, if there is one. */
+  confirmation: { toStep: number; state: PpComingUpItem["state"]; action: PpAction | null; status: string | null } | null;
+};
+
+/** Each tracked teacher's progress email and step confirmation, at any
+ * time (Home only shows them as a step gets close). The same checks as Home
+ * decide whether a progress email can be prepared. */
+export function payParityEmailChoices(input: { teachers: PpHomeTeacher[]; links: PpLinkState[]; today: string }): PpEmailChoice[] {
+  const out: PpEmailChoice[] = [];
+  for (const t of input.teachers) {
+    if (!t.tracked || !t.active) continue;
+    const p = t.progress;
+    const weeks = p?.estimate?.weeks ?? null;
+    const detail = !p
+      ? "No approved starting figure yet"
+      : p.atMax
+        ? `Step ${p.step} · top step`
+        : p.hoursReached
+          ? `Step ${p.step} · hours reached for Step ${p.step + 1}`
+          : `Step ${p.step} · ${p.remaining !== null ? `${hoursText(p.remaining)} hours to go` : "hours to go unknown"}${weeks !== null ? ` · about ${weeksText(weeks)} away` : ""}`;
+    const ready = progressReadiness(t);
+    let progress: PpEmailChoice["progress"];
+    if (!ready.ok || !p) progress = { state: "unavailable", action: null, note: ready.ok ? null : ready.reason, status: null };
+    else {
+      const link = input.links.find((l) => l.staffId === t.staffId && l.kind === "pay_parity_progress" && l.toStep === p.step + 1);
+      const a = emailAction(link, `/email/design?payParity=progress&staffId=${t.staffId}`);
+      progress = { state: a.state, action: a.primary, note: null, status: a.status };
+    }
+    const c = t.stepChanges[0];
+    let confirmation: PpEmailChoice["confirmation"] = null;
+    if (c) {
+      const link = input.links.find((l) => l.staffId === t.staffId && l.kind === "pay_parity_step" && l.toStep === c.toStep);
+      const a = emailAction(link, `/email/design?payParity=step&staffId=${t.staffId}&stepChangeId=${c.id}`);
+      confirmation = { toStep: c.toStep, state: a.state, action: a.primary, status: a.status };
+    }
+    out.push({ staffId: t.staffId, name: t.name, detail, progress, confirmation });
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name));
+}

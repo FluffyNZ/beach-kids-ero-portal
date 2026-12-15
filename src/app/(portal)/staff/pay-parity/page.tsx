@@ -3,7 +3,8 @@ import { PageHeader } from "@/components/ui/page-header";
 import { ChevronRightIcon } from "@/components/icons";
 import { PayParityDesk } from "@/components/staff/pay-parity-desk";
 import { getCurrentProfile } from "@/lib/data/profiles";
-import { getPayParityView } from "@/lib/data/pay-parity";
+import { getPayParityHome } from "@/lib/data/pay-parity-home";
+import { PayParityEmailList } from "@/components/staff/pay-parity-emails";
 
 export const metadata = { title: "Pay parity" };
 export const dynamic = "force-dynamic";
@@ -33,7 +34,8 @@ export default async function PayParityPage({ searchParams }: { searchParams?: {
       </div>
     );
   }
-  const view = await getPayParityView();
+  const home = await getPayParityHome();
+  const view = home.view!;
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-5">
       {crumbs}
@@ -43,7 +45,12 @@ export default async function PayParityPage({ searchParams }: { searchParams?: {
           Pay parity needs the latest database update (migration 0119) to be run in Supabase first.
         </p>
       ) : (
-        <PayParityDesk view={view} openId={searchParams?.open ?? null} />
+        <>
+          <PayParityDesk view={view} openId={searchParams?.open ?? null} />
+          <div id="emails">
+            <PayParityEmailList choices={home.choices} />
+          </div>
+        </>
       )}
     </div>
   );
