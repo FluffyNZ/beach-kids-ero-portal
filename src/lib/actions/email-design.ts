@@ -388,7 +388,18 @@ async function checkPhotos(design: Design, recipientChildIds: Array<string | nul
 // Test email (sample names, test address only, writes nothing)
 // ---------------------------------------------------------------------------
 
-export type DesignTestResult = { success: true; to: string } | { success: false; error: string };
+export type DesignTestResult = { success: true; to: string; figures?: "real" | "sample" } | { success: false; error: string };
+
+/** The signed-in person's own email addresses (login and profile). */
+async function ownAddresses(): Promise<string[]> {
+  const supabase = createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return [];
+  const { data } = await supabase.from("profiles").select("email").eq("id", user.id).maybeSingle();
+  return [user.email, (data as { email?: string | null } | null)?.email].map((a) => normaliseAddress(a ?? "")).filter(Boolean);
+}
 
 /** Sends the design as it is on screen to ONE authorised test address,
  * with sample names for the personalisation fields. Nothing is saved: the
@@ -405,9 +416,24 @@ export async function sendDesignTest(input: { to: string; subject: string; previ
 
   // Sample names, or (when chosen) one recipient's own details: either
   // way it only goes to the authorised test address.
-  // Pay parity: a test always uses fictional sample figures, so no one's
-  // hours or steps go to a test inbox.
-  const values = input.as && isPayParityKind(input.as.reminderKind) ? { ...SAMPLE_VALUES, ...PAY_PARITY_SAMPLE_VALUES } : input.as ? await valuesFor(input.as) : SAMPLE_VALUES;
+  // Pay parity: the teacher's real figures only when the test goes to the
+  // sender's OWN inbox and they have payroll access. Any other test address
+  // (another manager, an extra test inbox) gets fictional sample figures,
+  // so no one's hours or steps reach someone without payroll access.
+  let values: Record<string, string | null>;
+  let figures: "real" | "sample" | undefined;
+  if (input.as && isPayParityKind(input.as.reminderKind)) {
+    const own = input.as.staffId && (await ownAddresses()).includes(to) && (await payrollAdmin());
+    if (own) {
+      values = await valuesFor(input.as);
+      const key = input.as.reminderKind === "pay_parity_step" ? "new_step" : "hours_remaining";
+      if (!values[key]) return { success: false, error: "Their figures can't be worked out right now, so no test was sent. Open Preview to see why." };
+      figures = "real";
+    } else {
+      values = { ...SAMPLE_VALUES, ...PAY_PARITY_SAMPLE_VALUES };
+      figures = "sample";
+    }
+  } else values = input.as ? await valuesFor(input.as) : SAMPLE_VALUES;
   const filled = fillDesign(normalizeDesign(input.design), input.subject, input.previewText, values);
   let message;
   try {
@@ -426,7 +452,7 @@ export async function sendDesignTest(input: { to: string; subject: string; previ
     const { data, error } = await getResendClient().emails.send({ ...message, to: [to], tags: [{ name: "earlydesk_test", value: "true" }] });
     if (error) return { success: false, error: explainTestSendError(error.message ?? String(error), message.from, to) };
     if (!data?.id) return { success: false, error: `The sending service didn't confirm the test to ${to}. Nothing was sent to families. Try again in a minute.` };
-    return { success: true, to };
+    return { success: true, to, figures };
   } catch (err) {
     return { success: false, error: explainTestSendError(err instanceof Error ? err.message : String(err), message.from, to) };
   }
