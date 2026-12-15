@@ -9,6 +9,7 @@ const ROSTER_TABS = [
   { label: "Weekly roster", href: "/roster" },
   { label: "Leave & availability", href: "/roster/leave" },
   { label: "Coverage", href: "/roster/coverage" },
+  { label: "Hours & pay", href: "/roster/hours" },
 ] as const;
 
 function isActive(pathname: string, href: string): boolean {
