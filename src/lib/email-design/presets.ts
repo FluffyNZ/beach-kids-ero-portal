@@ -73,3 +73,86 @@ export function staffBirthdayDesign(): Design {
     ],
   };
 }
+
+// Pay parity (stage 4): two templates for payroll admins only, written to
+// one teacher. The figures, steps and dates are {{fields}} filled in from
+// their pay parity records each time the email is previewed, approved or
+// sent; nothing here is a real person's details. The fern artwork is
+// decorative: the heading and every number are live text. Migration 0122
+// saves these as admin-only templates; a unit test keeps the two the same.
+export const PAY_PARITY_PROGRESS_TEMPLATE_KEY = "pay_parity_progress_design";
+export const PAY_PARITY_PROGRESS_TEMPLATE_LABEL = "Pay parity progress (design)";
+export const PAY_PARITY_PROGRESS_SUBJECT = "A quick update on your pay parity hours";
+export const PAY_PARITY_PROGRESS_PREVIEW = "Where you're up to towards your next pay parity step.";
+
+export function payParityProgressDesign(): Design {
+  return {
+    version: 1,
+    background: EARLYDESK_BACKGROUND,
+    theme: "earlydesk",
+    blocks: [
+      { id: "ppp-logo", type: "logo", width: 120, align: "center" },
+      { id: "ppp-banner", type: "banner", art: { builtin: "fern" }, tint: "#ece6f3", kicker: "Pay parity update", title: "{{hours_remaining}} hours to go" },
+      { id: "ppp-greeting", type: "heading", html: "Kia ora {{preferred_name}},", style: { ...EARLYDESK_HEADING } },
+      {
+        id: "ppp-intro",
+        type: "text",
+        html: "<p>Just a quick update on your pay parity hours. You’re getting close to <strong>Step {{next_step}}</strong>, so I thought you’d like to know where you’re up to.</p>",
+        style: { ...EARLYDESK_TEXT },
+      },
+      { id: "ppp-progress", type: "progress", title: "Step {{current_step}} to Step {{next_step}}", value: "{{qualifying_hours}} of {{required_hours}} hours", percent: "{{progress_percent}}", note: "Hours recorded to {{as_at_date}}" },
+      // Left out of the email when there isn't a reliable estimate.
+      { id: "ppp-estimate", type: "text", html: "<p>Based on your recent hours, that’s about {{estimated_weeks}} away.</p>", style: { ...EARLYDESK_TEXT } },
+      { id: "ppp-review", type: "text", html: "<p>I’ll check everything and confirm the date with you once your review is complete.</p>", style: { ...EARLYDESK_TEXT } },
+      { id: "ppp-thanks", type: "text", html: "<p>Thanks for all your mahi here at {{centre_name}}, {{preferred_name}}. Sing out if you’d like to go through the hours together.</p>", style: { ...EARLYDESK_TEXT } },
+      { id: "ppp-signoff", type: "text", html: "<p>Ngā mihi nui,<br><strong>{{sender_name}}</strong><br>{{sender_role}} | {{centre_name}}</p>", style: { ...EARLYDESK_TEXT } },
+    ],
+  };
+}
+
+export const PAY_PARITY_STEP_TEMPLATE_KEY = "pay_parity_step_design";
+export const PAY_PARITY_STEP_TEMPLATE_LABEL = "Pay parity step confirmed (design)";
+export const PAY_PARITY_STEP_SUBJECT = "Your pay parity step confirmation";
+export const PAY_PARITY_STEP_PREVIEW = "Confirming your move to Step {{new_step}}.";
+
+export function payParityStepDesign(): Design {
+  return {
+    version: 1,
+    background: EARLYDESK_BACKGROUND,
+    theme: "earlydesk",
+    blocks: [
+      { id: "pps-logo", type: "logo", width: 120, align: "center" },
+      { id: "pps-banner", type: "banner", art: { builtin: "fern" }, tint: "#ece6f3", kicker: "Pay parity update", title: "Step {{new_step}} confirmed" },
+      { id: "pps-greeting", type: "heading", html: "Kia ora {{preferred_name}},", style: { ...EARLYDESK_HEADING } },
+      {
+        id: "pps-intro",
+        type: "text",
+        html: "<p>I’m pleased to confirm you’ve moved from <strong>Step {{old_step}} to Step {{new_step}}</strong> on the pay parity scale, effective {{effective_date}}.</p>",
+        style: { ...EARLYDESK_TEXT },
+      },
+      {
+        id: "pps-steps",
+        type: "progress",
+        title: "",
+        value: "",
+        percent: "",
+        note: "",
+        rows: [
+          { label: "Previous step", value: "Step {{old_step}}" },
+          { label: "New step", value: "Step {{new_step}}" },
+          { label: "Effective from", value: "{{effective_date}}" },
+        ],
+      },
+      { id: "pps-letter", type: "text", html: "<p>I’ve attached your letter confirming the change. Give me a shout if you’d like to go through it together.</p>", style: { ...EARLYDESK_TEXT } },
+      { id: "pps-thanks", type: "text", html: "<p>Thanks for all the care you put into your work with our tamariki, {{preferred_name}}. We’re lucky to have you on the team.</p>", style: { ...EARLYDESK_TEXT } },
+      { id: "pps-signoff", type: "text", html: "<p>Ngā mihi nui,<br><strong>{{sender_name}}</strong><br>{{sender_role}} | {{centre_name}}</p>", style: { ...EARLYDESK_TEXT } },
+    ],
+  };
+}
+
+/** Which built-in design a template key is, for opening it before the
+ * migration saves it (and so it's always there for admins). */
+export const PAY_PARITY_TEMPLATES = {
+  [PAY_PARITY_PROGRESS_TEMPLATE_KEY]: { key: PAY_PARITY_PROGRESS_TEMPLATE_KEY, label: PAY_PARITY_PROGRESS_TEMPLATE_LABEL, subject: PAY_PARITY_PROGRESS_SUBJECT, preview_text: PAY_PARITY_PROGRESS_PREVIEW, design: payParityProgressDesign },
+  [PAY_PARITY_STEP_TEMPLATE_KEY]: { key: PAY_PARITY_STEP_TEMPLATE_KEY, label: PAY_PARITY_STEP_TEMPLATE_LABEL, subject: PAY_PARITY_STEP_SUBJECT, preview_text: PAY_PARITY_STEP_PREVIEW, design: payParityStepDesign },
+} as const;

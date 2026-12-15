@@ -10,7 +10,7 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentProfile } from "@/lib/data/profiles";
-import { getPayImportContext, payImportedBefore } from "@/lib/data/pay-parity";
+import { getPayImportContext, getPayParityView, payImportedBefore } from "@/lib/data/pay-parity";
 import { readPayHistory } from "@/lib/pay-parity/pay-history";
 import { planPayImport, type ImportPlan } from "@/lib/pay-parity/import-plan";
 import { maxStep, QUALIFICATION_GROUPS, type FundingLevel, type QualificationGroup } from "@/lib/pay-parity/scales";
@@ -18,6 +18,7 @@ import { sha256Hex } from "@/lib/payroll/leave-csv";
 import { isIsoDate } from "@/lib/payroll/smartly";
 import { nzTodayDateString } from "@/lib/utils";
 import { balanceProblems, type BalanceInput } from "@/lib/pay-parity/balance";
+import { stepEligibility } from "@/lib/pay-parity/eligibility";
 
 const ADMIN_ONLY = "Only an admin login can see or change pay parity.";
 const NOT_READY = "Pay parity needs the latest database update (migration 0119) to be run in Supabase first.";
@@ -128,6 +129,76 @@ export async function approvePayParityDraft(balanceId: string): Promise<Result> 
     return { ok: false, error: friendly(e2.message ?? "") };
   }
   refresh();
+  return { ok: true };
+}
+
+// ---- Recording a step change (0121) -------------------------------------------
+
+/** Records a step change once the hours are reached and the standards are
+ * confirmed. The step, the pay period and the hours carried over are worked
+ * out here from the saved figures, not taken from the page. Pay isn't changed. */
+export async function recordPayParityStep(
+  staffId: string,
+  input: {
+    balanceId: string;
+    standardsConfirmed: boolean;
+    confirmedOn: string;
+    evidence: string;
+    hoursCompletedOn: string | null;
+    hoursEvidence: string;
+    effectiveFrom: string;
+    agreementNote: string;
+    notes: string;
+  },
+): Promise<Result> {
+  const refused = await admin();
+  if (refused) return { ok: false, error: refused };
+  if (!input.standardsConfirmed) return { ok: false, error: "Tick to confirm the Teaching Council standards assessment first." };
+  const evidence = (input.evidence ?? "").trim();
+  if (!evidence) return { ok: false, error: "Say how the standards were confirmed (for example, the appraisal and who signed it off)." };
+  if ([input.evidence, input.notes, input.hoursEvidence, input.agreementNote].some((x) => (x ?? "").length > 500)) return { ok: false, error: "Notes can be up to 500 characters." };
+  const today = nzTodayDateString();
+  const view = await getPayParityView();
+  if (!view.ready) return { ok: false, error: NOT_READY };
+  if (!view.stepChangesReady) return { ok: false, error: "Recording a step change needs the latest database update (migration 0121) to be run in Supabase first." };
+  const t = view.teachers.find((x) => x.staffId === staffId);
+  const p = t?.progress;
+  if (!t || !t.approved || !p) return { ok: false, error: "This teacher has no approved starting figure." };
+  if (t.approved.id !== input.balanceId) return { ok: false, error: "Their figures changed since this page loaded. Refresh and try again." };
+  if (p.atMax) return { ok: false, error: `Step ${p.step} is the top step for their qualification group.` };
+  if (!p.hoursReached || !p.reachedInPeriodEnding || p.carryOver === null) return { ok: false, error: `They haven't reached the hours for Step ${p.step + 1} yet.` };
+  if (p.reachedInPeriodEnding <= t.approved.asAt) return { ok: false, error: `Their starting figure already has the hours for Step ${p.step + 1}. Approve a corrected starting figure at Step ${p.step + 1} instead.` };
+  const el = stepEligibility({ reachedPeriodEnd: p.reachedInPeriodEnding, standardsOn: input.confirmedOn || null, hoursCompletedOn: input.hoursCompletedOn || null, today });
+  if (el.problems.length || !el.eligibleFrom) return { ok: false, error: el.problems.join(" ") };
+  if (el.needsHoursDate && !(input.hoursEvidence ?? "").trim()) return { ok: false, error: "Say which record shows the day the hours were completed (for example, the timesheet)." };
+  if (!isIsoDate(input.effectiveFrom)) return { ok: false, error: "Enter the date the new step applies from." };
+  if (input.effectiveFrom < el.eligibleFrom) return { ok: false, error: `The new step can't apply before they became eligible on ${el.eligibleFrom}.` };
+  if (input.effectiveFrom > el.eligibleFrom && !(input.agreementNote ?? "").trim()) return { ok: false, error: "A date after they became eligible needs the term in their agreement that sets it." };
+  const { error } = await (createClient() as any).rpc("record_pay_parity_step", {
+    p_staff: staffId,
+    p_balance: t.approved.id,
+    p_to_step: p.step + 1,
+    p_reached: p.reachedInPeriodEnding,
+    p_confirmed_on: input.confirmedOn,
+    p_evidence: evidence,
+    p_hours_completed_on: el.needsHoursDate ? input.hoursCompletedOn : null,
+    p_hours_evidence: el.needsHoursDate ? input.hoursEvidence.trim() : null,
+    p_effective: input.effectiveFrom,
+    p_agreement_note: input.agreementNote ?? "",
+    p_carry: p.carryOver,
+    p_notes: input.notes ?? "",
+  });
+  if (error) {
+    const m = String(error.message ?? "");
+    if (/changed/.test(m)) return { ok: false, error: "Their figures changed since this page loaded. Refresh and try again." };
+    if (/record_pay_parity_step|does not exist|schema cache/i.test(m)) return { ok: false, error: "Recording a step change needs the latest database update (migration 0121) to be run in Supabase first." };
+    if (/not_allowed/.test(m)) return { ok: false, error: ADMIN_ONLY };
+    if (/^bad: /.test(m)) return { ok: false, error: `Check the dates: ${m.replace(/^bad: /, "")}.` };
+    return { ok: false, error: `Couldn't record the step change: ${m}` };
+  }
+  refresh();
+  revalidatePath(`/staff/${staffId}`);
+  revalidatePath("/dashboard");
   return { ok: true };
 }
 

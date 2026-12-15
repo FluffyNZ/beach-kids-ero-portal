@@ -9,7 +9,8 @@
 
 import { FONTS, isEarlydesk, photosIn, type Block, type Design, type Photo, type TextStyle } from "@/lib/email-design/model";
 import { escapeHtml, richToText, safeHref, sanitizeRichHtml } from "@/lib/email-design/sanitize";
-import { bannerRow, renderEarlydeskEmail, trioRow } from "@/lib/email-design/render-earlydesk";
+import { PAY_PARITY_SAMPLE_VALUES } from "@/lib/pay-parity/email-values";
+import { bannerRow, progressRow, renderEarlydeskEmail, trioRow } from "@/lib/email-design/render-earlydesk";
 
 /** Where the email's built-in images and fonts are (…/email), worked out
  * from the logo address the caller already passes. */
@@ -97,6 +98,8 @@ function blockRow(b: Block, logoUrl: string): string {
       return row(`<div style="border-top:1px solid ${b.color};font-size:0;line-height:0;height:0;">&nbsp;</div>`, `14px ${PAD_X}px 14px ${PAD_X}px`);
     case "spacer":
       return `<tr><td style="height:${b.height}px;font-size:0;line-height:0;">&nbsp;</td></tr>`;
+    case "progress":
+      return nested(progressRow(b));
   }
 }
 
@@ -161,6 +164,7 @@ export function designToText(design: Design): string {
     else if (b.type === "photos3") parts.push([photo(b.main), photo(b.top), photo(b.bottom)].filter(Boolean).join("\n"));
     else if (b.type === "button") parts.push(`${b.label}: ${safeHref(b.url) ?? ""}`.trim());
     else if (b.type === "divider") parts.push("----------");
+    else if (b.type === "progress") parts.push([b.title, b.value, ...(b.rows ?? []).map((r) => `${r.label}: ${r.value}`), b.note].map((x) => x.trim()).filter(Boolean).join("\n"));
   }
   return parts.filter((p) => p.trim()).join("\n\n").trim();
 }
@@ -184,6 +188,8 @@ export const SAMPLE_VALUES: Record<string, string> = {
   event_name: "Sample event",
   event_details: "Sample event details",
   missing_items: "Sample form",
+  // Pay parity templates (fictional figures).
+  ...PAY_PARITY_SAMPLE_VALUES,
 };
 
 export function designTokens(design: Design, ...texts: string[]): string[] {
@@ -199,6 +205,7 @@ export function designTokens(design: Design, ...texts: string[]): string[] {
     if (b.type === "button") scan(b.label);
     if (b.type === "photo") scan(`${b.photo.caption} ${b.photo.alt}`);
     if (b.type === "photos2") scan(`${b.left.caption} ${b.left.alt} ${b.right.caption} ${b.right.alt}`);
+    if (b.type === "progress") scan(`${b.title} ${b.value} ${b.percent} ${b.note} ${(b.rows ?? []).map((r) => `${r.label} ${r.value}`).join(" ")}`);
   }
   return Array.from(seen);
 }
@@ -207,6 +214,9 @@ export function designTokens(design: Design, ...texts: string[]): string[] {
  * rather than holding up the email: "Happy Birthday, Mia!" instead of
  * "Happy 4th Birthday, Mia!" for a child with no date of birth. */
 export const OPTIONAL_TOKENS = new Set(["turning_age"]);
+/** A heading or paragraph that uses one of these is left out whole when it
+ * isn't known: a pay parity estimate that can't be made reliably. */
+export const OPTIONAL_BLOCK_TOKENS = new Set(["estimated_weeks"]);
 const GONE = "\u0000";
 
 /** Fills {{tokens}}; a missing value becomes [[token — fill in]] and is listed. */
@@ -240,7 +250,9 @@ export function fillDesign(
 ): { design: Design; subject: string; previewText: string; missing: string[] } {
   const missing = new Set<string>();
   const photo = (p: Photo): Photo => ({ ...p, caption: fillText(p.caption, values, missing), alt: fillText(p.alt, values, missing) });
-  const blocks = design.blocks.map((b): Block => {
+  const unknown = (t: string) => Array.from(OPTIONAL_BLOCK_TOKENS).some((k) => t.includes(`{{${k}}}`) && (values[k] === null || values[k] === undefined || values[k] === ""));
+  const kept = design.blocks.filter((b) => !((b.type === "heading" || b.type === "text") && unknown(b.html)));
+  const blocks = kept.map((b): Block => {
     switch (b.type) {
       case "heading":
       case "text":
@@ -255,6 +267,15 @@ export function fillDesign(
         return { ...b, main: photo(b.main), top: photo(b.top), bottom: photo(b.bottom) };
       case "banner":
         return { ...b, kicker: fillText(b.kicker, values, missing, true), title: fillText(b.title, values, missing, true) };
+      case "progress":
+        return {
+          ...b,
+          title: fillText(b.title, values, missing),
+          value: fillText(b.value, values, missing),
+          percent: fillText(b.percent, values, missing),
+          note: fillText(b.note, values, missing),
+          ...(b.rows ? { rows: b.rows.map((r) => ({ label: fillText(r.label, values, missing), value: fillText(r.value, values, missing) })) } : {}),
+        };
       default:
         return b;
     }

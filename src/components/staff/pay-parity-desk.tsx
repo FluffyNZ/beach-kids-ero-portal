@@ -7,6 +7,7 @@ import {
   approvePayParityDraft,
   discardPayParityDraft,
   previewPayHistory,
+  recordPayParityStep,
   savePayParityDraft,
   savePayParitySettings,
   savePayParityTeacher,
@@ -14,6 +15,8 @@ import {
   type PayPreview,
 } from "@/lib/actions/pay-parity";
 import type { PayParityView, PpBalance, PpTeacher } from "@/lib/data/pay-parity";
+import type { PayParityAlert } from "@/lib/pay-parity/alerts";
+import { stepEligibility } from "@/lib/pay-parity/eligibility";
 import type { Progress } from "@/lib/pay-parity/progress";
 import { FUNDING_LEVEL_LABEL, QUALIFICATION_GROUPS, rateOn, type FundingLevel, type QualificationGroup } from "@/lib/pay-parity/scales";
 import { SOURCE_LABEL, SOURCES, type BalanceSource } from "@/lib/pay-parity/balance";
@@ -79,7 +82,7 @@ function ProgressCells({ p, b }: { p: Progress | null; b: PpBalance | null }) {
   );
 }
 
-function TeacherEditor({ t, onDone }: { t: PpTeacher; onDone: () => void }) {
+function TeacherEditor({ t, onDone, stepChangesReady, today }: { t: PpTeacher; onDone: () => void; stepChangesReady: boolean; today: string }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -92,7 +95,7 @@ function TeacherEditor({ t, onDone }: { t: PpTeacher; onDone: () => void }) {
   const [hours, setHours] = useState(base ? String(base.hoursTowardsNext) : "");
   const [asAt, setAsAt] = useState(base?.asAt ?? "");
   const [partWeek, setPartWeek] = useState(base?.countPartWeek ?? false);
-  const [source, setSource] = useState<BalanceSource>(base?.source ?? "signed_confirmation");
+  const [source, setSource] = useState<BalanceSource>(base && base.source !== "step_change" ? base.source : base ? "manual" : "signed_confirmation");
   const [evidence, setEvidence] = useState(base?.evidence ?? "");
   const run = (fn: () => Promise<{ ok: true } | { ok: false; error: string }>) =>
     start(async () => {
@@ -237,12 +240,251 @@ function TeacherEditor({ t, onDone }: { t: PpTeacher; onDone: () => void }) {
           {error}
         </p>
       )}
+      {t.approved && t.progress?.hoursReached && <StepChangeForm t={t} ready={stepChangesReady} today={today} />}
+      <TeacherHistory t={t} />
       <div className="flex justify-end">
         <button type="button" className="btn-ghost" onClick={onDone}>
           Close
         </button>
       </div>
     </div>
+  );
+}
+
+function StepChangeForm({ t, ready, today }: { t: PpTeacher; ready: boolean; today: string }) {
+  const router = useRouter();
+  const p = t.progress!;
+  const next = p.step + 1;
+  const reached = p.reachedInPeriodEnding;
+  const [confirmed, setConfirmed] = useState(false);
+  const [confirmedOn, setConfirmedOn] = useState("");
+  const [evidence, setEvidence] = useState("");
+  const [hoursOn, setHoursOn] = useState("");
+  const [hoursEvidence, setHoursEvidence] = useState("");
+  const [effective, setEffective] = useState("");
+  const [effectiveTouched, setEffectiveTouched] = useState(false);
+  const [agreement, setAgreement] = useState("");
+  const [notes, setNotes] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  if (reached && t.approved && reached <= t.approved.asAt)
+    return (
+      <p className="rounded-xl border border-status-attention/40 bg-status-attentionBg/50 p-3 text-sm" data-pp-step-start>
+        The starting figure already has the hours for Step {next}. Save and approve a corrected starting figure at Step {next} instead.
+      </p>
+    );
+  const el = reached ? stepEligibility({ reachedPeriodEnd: reached, standardsOn: confirmedOn || null, hoursCompletedOn: hoursOn || null, today }) : null;
+  const eligible = el?.eligibleFrom ?? null;
+  const effectiveValue = effectiveTouched ? effective : eligible ?? "";
+  const later = Boolean(eligible && effectiveValue && effectiveValue > eligible);
+  return (
+    <fieldset className="flex flex-col gap-3 rounded-xl border border-status-action/30 bg-white p-4" data-pp-step-form>
+      <legend className="px-1 text-sm font-semibold">Record the move to Step {next}</legend>
+      <p className="text-sm text-charcoal/80">
+        The 2,080 hours were reached in the pay period ending {fmtPayDate(reached)} ({fmtPayDate(el?.hoursWindow.from ?? null)} to {fmtPayDate(reached)}). {hrs(p.carryOver)} hours past that carry on towards the next step.
+        A teacher moves up once they have <strong>both</strong> completed the hours <strong>and</strong> been assessed as meeting the Teaching Council standards, so Step {next} applies from the later of the two.
+        Earlydesk records it; it doesn&apos;t change their pay. Update Smartly yourself.
+      </p>
+      {!ready ? (
+        <p className="text-sm text-charcoal/70" data-pp-step-not-ready>
+          Recording a step change needs the latest database update (migration 0121) to be run in Supabase first.
+        </p>
+      ) : (
+        <>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-1" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} data-pp-step-confirm />
+            <span>I&apos;ve confirmed {t.name.split(" ")[0]} has been assessed as meeting the Teaching Council standards (Ngā Paerewa) for this step.</span>
+          </label>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className="flex flex-col gap-1 text-sm">
+              <span className="font-medium">Assessed as meeting the standards on</span>
+              <input type="date" className="input" max={today} value={confirmedOn} onChange={(e) => setConfirmedOn(e.target.value)} data-pp-step-confirmed-on />
+            </label>
+            <label className="flex flex-col gap-1 text-sm sm:col-span-2">
+              <span className="font-medium">How they were assessed</span>
+              <input className="input" maxLength={500} placeholder="e.g. Appraisal signed off by the head teacher" value={evidence} onChange={(e) => setEvidence(e.target.value)} data-pp-step-evidence />
+            </label>
+            {el?.needsHoursDate && (
+              <>
+                <label className="flex flex-col gap-1 text-sm">
+                  <span className="font-medium">Day the hours were completed</span>
+                  <input type="date" className="input" min={el.hoursWindow.from} max={el.hoursWindow.to} value={hoursOn} onChange={(e) => setHoursOn(e.target.value)} data-pp-step-hours-on />
+                </label>
+                <label className="flex flex-col gap-1 text-sm sm:col-span-2">
+                  <span className="font-medium">From which record</span>
+                  <input className="input" maxLength={500} placeholder="e.g. Timesheet for that week" value={hoursEvidence} onChange={(e) => setHoursEvidence(e.target.value)} data-pp-step-hours-evidence />
+                </label>
+                <p className="text-xs text-charcoal/70 sm:col-span-3" data-pp-step-hours-note>
+                  The standards were met by the end of that pay period, and Smartly only gives weekly totals, so Earlydesk can&apos;t tell which day the 2,080th hour was worked. Enter it from the timesheet or roster.
+                </p>
+              </>
+            )}
+            <label className="flex flex-col gap-1 text-sm">
+              <span className="font-medium">Step {next} applies from</span>
+              <input
+                type="date"
+                className="input"
+                min={eligible ?? undefined}
+                value={effectiveValue}
+                onChange={(e) => {
+                  setEffectiveTouched(true);
+                  setEffective(e.target.value);
+                }}
+                data-pp-step-effective
+              />
+              <span className="text-xs text-charcoal/70" data-pp-step-eligible>
+                {eligible ? `Eligible from ${fmtPayDate(eligible)}` : "Fill in the dates above to see when they became eligible."}
+              </span>
+            </label>
+            <label className="flex flex-col gap-1 text-sm sm:col-span-2">
+              <span className="font-medium">Agreement term {later ? "(needed for a later date)" : "(only if their agreement sets a later date)"}</span>
+              <input className="input" maxLength={500} value={agreement} onChange={(e) => setAgreement(e.target.value)} data-pp-step-agreement />
+            </label>
+            <label className="flex flex-col gap-1 text-sm sm:col-span-3">
+              <span className="font-medium">Notes</span>
+              <input className="input" maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} data-pp-step-notes />
+            </label>
+          </div>
+          {error && (
+            <p role="alert" className="text-sm text-status-action" data-pp-step-error>
+              {error}
+            </p>
+          )}
+          <div className="flex justify-end">
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={pending}
+              onClick={() =>
+                start(async () => {
+                  setError(null);
+                  const r = await recordPayParityStep(t.staffId, {
+                    balanceId: t.approved!.id,
+                    standardsConfirmed: confirmed,
+                    confirmedOn,
+                    evidence,
+                    hoursCompletedOn: hoursOn || null,
+                    hoursEvidence,
+                    effectiveFrom: effectiveValue,
+                    agreementNote: agreement,
+                    notes,
+                  });
+                  if (!r.ok) setError(r.error);
+                  else router.refresh();
+                })
+              }
+              data-pp-step-save
+            >
+              Record Step {next}
+            </button>
+          </div>
+        </>
+      )}
+    </fieldset>
+  );
+}
+
+function TeacherHistory({ t }: { t: PpTeacher }) {
+  if (!t.stepChanges.length && !t.history.length && !t.recentWeeks.length) return null;
+  return (
+    <div className="grid gap-4 rounded-xl border border-charcoal/10 bg-white p-4 text-sm sm:grid-cols-2" data-pp-history>
+      <div>
+        <h4 className="font-semibold">Step changes and earlier figures</h4>
+        {!t.stepChanges.length && !t.history.length ? (
+          <p className="text-charcoal/70">None yet.</p>
+        ) : (
+          <ul className="mt-1 flex flex-col gap-1.5">
+            {t.stepChanges.map((c) => (
+              <li key={c.id} data-pp-step-change>
+                <span className="font-medium">
+                  Step {c.fromStep} → {c.toStep}
+                </span>{" "}
+                from {fmtPayDate(c.effectiveFrom)}
+                <span className="block text-xs text-charcoal/70">
+                  Eligible {fmtPayDate(c.eligibleFrom)} · hours reached in the pay period ending {fmtPayDate(c.reachedPeriodEnd)} · standards {fmtPayDate(c.standardsConfirmedOn)}: {c.standardsEvidence}
+                  {c.agreementNote && <> · applies later under: {c.agreementNote}</>}
+                </span>
+              </li>
+            ))}
+            {t.history.map((b) => (
+              <li key={b.id} className="text-charcoal/80" data-pp-old-figure>
+                Step {b.step}, {hrs(b.hoursTowardsNext)} hours as at {fmtPayDate(b.asAt)}
+                <span className="block text-xs text-charcoal/60">
+                  {SOURCE_LABEL[b.source]} · replaced {b.supersededAt ? new Date(b.supersededAt).toLocaleDateString("en-NZ") : ""}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <div>
+        <h4 className="font-semibold">Recent pay weeks (hours paid + leave)</h4>
+        {!t.recentWeeks.length ? (
+          <p className="text-charcoal/70">No pay history imported.</p>
+        ) : (
+          <table className="mt-1 w-full text-left text-xs" data-pp-weeks>
+            <tbody className="divide-y divide-charcoal/10">
+              {t.recentWeeks
+                .slice()
+                .reverse()
+                .map((w) => (
+                  <tr key={w.periodEnd}>
+                    <td className="py-1 pr-3">{fmtPayDate(w.periodEnd)}</td>
+                    <td className="py-1 text-right">{hrs(w.hours)}</td>
+                  </tr>
+                ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const ALERT_GROUPS: Array<{ key: string; label: string; kinds: PayParityAlert["kind"][]; tone: "action" | "attention" | "neutral" }> = [
+  { key: "due", label: "Due now", kinds: ["due"], tone: "action" },
+  { key: "soon", label: "Within 6 weeks", kinds: ["soon"], tone: "attention" },
+  { key: "approve", label: "To approve", kinds: ["drafts"], tone: "neutral" },
+  { key: "check", label: "To check", kinds: ["rate", "stale"], tone: "attention" },
+];
+
+function Summary({ alerts, onOpen }: { alerts: PayParityAlert[]; onOpen: (staffId: string | null) => void }) {
+  return (
+    <section className="card flex flex-col gap-3 p-4 sm:p-5" data-pp-summary>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {ALERT_GROUPS.map((g) => {
+          const n = alerts.filter((a) => g.kinds.includes(a.kind)).length;
+          return (
+            <div key={g.key} className={cn("rounded-xl border px-4 py-3", n ? (g.tone === "action" ? "border-status-action/40 bg-status-actionBg/60" : g.tone === "attention" ? "border-status-attention/40 bg-status-attentionBg/60" : "border-charcoal/10 bg-charcoal/[0.03]") : "border-charcoal/10")} data-pp-tile={g.key}>
+              <p className="text-2xl font-semibold">{n}</p>
+              <p className="text-xs text-charcoal/70">{g.label}</p>
+            </div>
+          );
+        })}
+      </div>
+      {alerts.length === 0 ? (
+        <p className="text-sm text-charcoal/70">Nothing needs you right now.</p>
+      ) : (
+        <ul className="divide-y divide-charcoal/10 text-sm" data-pp-alerts>
+          {alerts.map((a) => {
+            const staffId = /^pp-(due|soon|rate)-(.+)$/.exec(a.id)?.[2] ?? (a.href.includes("open=") ? a.href.split("open=")[1] : null);
+            return (
+              <li key={a.id} className="flex flex-wrap items-center justify-between gap-2 py-2" data-pp-alert={a.kind}>
+                <span>
+                  <span className="font-medium">{a.title}</span>
+                  {(a.when || a.context) && <span className="block text-xs text-charcoal/70">{[a.when, a.context].filter(Boolean).join(" · ")}</span>}
+                </span>
+                {staffId && (
+                  <button type="button" className="btn-ghost px-3 py-1" onClick={() => onOpen(staffId)}>
+                    Open
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
   );
 }
 
@@ -568,12 +810,18 @@ function AddTeacher({ others }: { others: PayParityView["others"] }) {
   );
 }
 
-export function PayParityDesk({ view }: { view: PayParityView }) {
-  const [open, setOpen] = useState<string | null>(null);
+export function PayParityDesk({ view, openId = null }: { view: PayParityView; openId?: string | null }) {
+  const [open, setOpen] = useState<string | null>(openId && view.teachers.some((t) => t.staffId === openId) ? openId : null);
+  const openTeacher = (id: string | null) => {
+    if (!id) return;
+    setOpen(id);
+    requestAnimationFrame(() => document.querySelector(`[data-pp-row="${id}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" }));
+  };
   const shown = view.teachers;
   const needs = shown.filter((t) => t.tracked && !t.approved).length;
   return (
     <div className="flex flex-col gap-6">
+      <Summary alerts={view.alerts} onOpen={openTeacher} />
       <SettingsCard view={view} />
 
       <section className="card flex flex-col gap-3 p-4 sm:p-5" data-pp-teachers>
@@ -647,7 +895,7 @@ export function PayParityDesk({ view }: { view: PayParityView }) {
                       {open === t.staffId && (
                         <tr>
                           <td colSpan={9} className="p-0">
-                            <TeacherEditor t={t} onDone={() => setOpen(null)} />
+                            <TeacherEditor t={t} onDone={() => setOpen(null)} stepChangesReady={view.stepChangesReady} today={view.today} />
                           </td>
                         </tr>
                       )}

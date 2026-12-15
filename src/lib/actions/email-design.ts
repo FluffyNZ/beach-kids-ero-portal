@@ -14,7 +14,10 @@ import { explainTestSendError, normaliseAddress } from "@/lib/email/test-email";
 import { contentFingerprint, normalizeDesign, photosIn, templateSafe, type Design } from "@/lib/email-design/model";
 import { designProblems, designToText, fillDesign, SAMPLE_VALUES } from "@/lib/email-design/render";
 import type { EmailReminderKind, EmailTemplateCategory } from "@/lib/types";
-import { managementOnly } from "@/lib/data/profiles";
+import { getCurrentProfile, managementOnly } from "@/lib/data/profiles";
+import { isPayParityKind, PAY_PARITY_SAMPLE_VALUES, type PayParityEmailKind } from "@/lib/pay-parity/email-values";
+import { PAY_PARITY_ADMIN_ONLY, PAY_PARITY_NOT_READY, payParityCheck, payParityEmailContext, payrollAdmin, teacherAddressProblem } from "@/lib/data/pay-parity-email";
+import { ensureStepLetter, letterAttachmentPath } from "@/lib/data/pay-parity-letter";
 
 // Design emails: saving, photos, approval, tests and sending. They're
 // stored exactly like quick emails (one email_messages row per recipient,
@@ -37,12 +40,12 @@ export type Approval = { at: string; byName: string | null; hash: string } | nul
 
 /** The occasion an email is for: a child's (childId) or, for birthdays, a
  * staff member's (staffId, childId null). */
-export type DesignReminder = { kind: EmailReminderKind; date: string; childId: string | null; staffId?: string | null };
+export type DesignReminder = { kind: EmailReminderKind | PayParityEmailKind; date: string; childId: string | null; staffId?: string | null; stepChangeId?: string | null };
 
 /** The one recipient a reminder belongs to. */
 const reminderMatches = (r: { childId: string | null; staffId: string | null }, m: DesignReminder) =>
-  m.childId ? r.childId === m.childId : Boolean(m.staffId) && m.kind === "birthday" && !r.childId && r.staffId === m.staffId;
-const REMINDER_KINDS: EmailReminderKind[] = ["birthday", "welcome", "farewell"];
+  m.childId ? r.childId === m.childId : Boolean(m.staffId) && (m.kind === "birthday" || isPayParityKind(m.kind)) && !r.childId && r.staffId === m.staffId;
+const REMINDER_KINDS: Array<EmailReminderKind | PayParityEmailKind> = ["birthday", "welcome", "farewell", "pay_parity_progress", "pay_parity_step"];
 
 export type SaveDesignResult =
   | { success: true; rows: Array<{ id: string; email: string }>; savedAt: string; approval: Approval }
@@ -162,8 +165,28 @@ export async function saveDesignDraft(input: {
     return { kind: only.reminder_kind, date: only.reminder_event_date, childId: only.child_id ?? null, staffId: only.child_id ? null : only.staff_id ?? null };
   })();
   const asked = input.reminder ?? kept;
+  // Pay parity (0122): admin only, one teacher, their own address, never changed to anyone else.
+  const payParity = (asked && isPayParityKind(asked.kind)) || existing.some((r) => isPayParityKind(r.reminder_kind));
+  let ppContext: Awaited<ReturnType<typeof payParityEmailContext>> | null = null;
+  if (payParity) {
+    if (!(await payrollAdmin())) return { success: false, error: PAY_PARITY_ADMIN_ONLY };
+    const ppKind = (asked?.kind ?? existing[0]?.reminder_kind) as PayParityEmailKind;
+    const ppStaff = asked?.staffId ?? existing[0]?.staff_id ?? null;
+    if (!ppStaff || input.recipients.length !== 1 || input.recipients[0].staffId !== ppStaff || input.recipients[0].childId) return { success: false, error: "A pay parity email can only go to that teacher." };
+    const problem = await teacherAddressProblem(ppStaff, input.recipients[0].email);
+    if (problem) return { success: false, error: problem };
+    if (existing.length === 0) {
+      ppContext = await payParityEmailContext(ppStaff, ppKind, { stepChangeId: asked?.stepChangeId ?? null });
+      if (!ppContext.ok || !ppContext.figures || ppContext.toStep === null) return { success: false, error: `Check their pay parity records first: ${ppContext.reason ?? "the figures couldn't be worked out."}` };
+      const { data: dup, error: dupError } = await (supabase.from("pay_parity_emails") as any).select("email_id").eq("staff_id", ppStaff).eq("kind", ppKind).eq("to_step", ppContext.toStep).limit(1);
+      if (dupError) return { success: false, error: PAY_PARITY_NOT_READY };
+      if ((dup ?? []).length) return { success: false, error: "There's already an email for this teacher and step. Open it from Home or Email history." };
+    }
+  }
   const reminder =
     asked && REMINDER_KINDS.includes(asked.kind) && /^\d{4}-\d{2}-\d{2}$/.test(asked.date) && input.recipients.length === 1 && reminderMatches(input.recipients[0], asked) ? asked : null;
+  if (payParity && !reminder) return { success: false, error: "A pay parity email can only go to that teacher." };
+  if (!payParity && input.templateKey?.startsWith("pay_parity_")) return { success: false, error: "Pay parity emails are prepared for one teacher at a time, from Home or Staff → Pay parity." };
   const recipientFields = (r: DesignRecipientInput) => ({
     recipient_email: r.email.trim(),
     recipient_name: r.name?.trim() || null,
@@ -225,9 +248,39 @@ export async function saveDesignDraft(input: {
           .maybeSingle();
         return { success: false, error: other?.status === "sent" ? "This email has already been sent for this occasion." : "There's already a draft for this occasion. Open it from Email history." };
       }
+      if (payParity && /reminder_kind|row-level security/i.test(error.message ?? "")) return { success: false, error: PAY_PARITY_NOT_READY };
       return { success: false, error: friendly(`Couldn't save the draft: ${error.message}`) };
     }
     inserted = data ?? [];
+    // Pay parity: link the new email to the teacher, kind and step, with the
+    // figures it was prepared with, and attach the step letter.
+    if (ppContext && reminder && inserted.length === 1) {
+      const undo = async (msg: string) => {
+        await supabase.from("email_messages").delete().eq("id", inserted[0].id).in("status", ["draft", "failed"]);
+        return { success: false as const, error: msg };
+      };
+      let letterId: string | null = null;
+      if (reminder.kind === "pay_parity_step" && ppContext.stepChangeId) {
+        const letter = await ensureStepLetter(reminder.staffId!, ppContext.stepChangeId);
+        if (!letter.ok) return undo(letter.error);
+        letterId = letter.letter.id;
+        const { error: attachError } = await (supabase.from("email_messages") as any)
+          .update({ attachments: [{ name: letter.letter.fileName, storage_path: letterAttachmentPath(letter.letter.id), size: letter.letter.size }] })
+          .eq("id", inserted[0].id);
+        if (attachError) return undo(`Couldn't attach the letter: ${attachError.message}`);
+      }
+      const { error: linkError } = await (supabase.from("pay_parity_emails") as any).insert({
+        email_id: inserted[0].id,
+        staff_id: reminder.staffId,
+        kind: reminder.kind,
+        to_step: ppContext.toStep,
+        step_change_id: ppContext.stepChangeId,
+        figures: ppContext.figures,
+        letter_id: letterId,
+        created_by: me.id,
+      });
+      if (linkError) return undo(linkError.code === "23505" ? "There's already an email for this teacher and step. Open it from Home or Email history." : PAY_PARITY_NOT_READY);
+    }
   }
 
   const ids = [...keptIds, ...inserted.map((r) => r.id)];
@@ -352,7 +405,9 @@ export async function sendDesignTest(input: { to: string; subject: string; previ
 
   // Sample names, or (when chosen) one recipient's own details: either
   // way it only goes to the authorised test address.
-  const values = input.as ? await valuesFor(input.as) : SAMPLE_VALUES;
+  // Pay parity: a test always uses fictional sample figures, so no one's
+  // hours or steps go to a test inbox.
+  const values = input.as && isPayParityKind(input.as.reminderKind) ? { ...SAMPLE_VALUES, ...PAY_PARITY_SAMPLE_VALUES } : input.as ? await valuesFor(input.as) : SAMPLE_VALUES;
   const filled = fillDesign(normalizeDesign(input.design), input.subject, input.previewText, values);
   let message;
   try {
@@ -381,10 +436,11 @@ export async function sendDesignTest(input: { to: string; subject: string; previ
 // Preview as one recipient
 // ---------------------------------------------------------------------------
 
-export type PreviewTarget = { childId: string | null; enquiryId: string | null; staffName: string | null; recipientName: string | null; birthdayOn: string | null };
+export type PreviewTarget = { childId: string | null; enquiryId: string | null; staffName: string | null; recipientName: string | null; birthdayOn: string | null; staffId?: string | null; reminderKind?: string | null };
 
 async function valuesFor(t: PreviewTarget): Promise<Record<string, string | null>> {
-  return tokenValuesFor({ childId: t.childId, enquiryId: t.enquiryId, staffName: t.staffName, recipientName: t.recipientName, birthdayOn: t.birthdayOn });
+  if (isPayParityKind(t.reminderKind) && !(await payrollAdmin())) return {};
+  return tokenValuesFor({ childId: t.childId, enquiryId: t.enquiryId, staffName: t.staffName, recipientName: t.recipientName, birthdayOn: t.birthdayOn, staffId: t.staffId ?? null, reminderKind: t.reminderKind ?? null });
 }
 
 /** The details one recipient's copy is filled in with, for Preview. Read
@@ -458,7 +514,7 @@ export type DesignReview = {
 };
 
 async function personalised(row: MessageRow, design: Design, subject: string, previewText: string) {
-  const values = await tokenValuesFor({ childId: row.childId, enquiryId: row.enquiryId, staffName: row.staffName, recipientName: row.recipientName, birthdayOn: row.reminderKind === "birthday" ? row.reminderDate : null });
+  const values = await tokenValuesFor({ childId: row.childId, enquiryId: row.enquiryId, staffName: row.staffName, recipientName: row.recipientName, birthdayOn: row.reminderKind === "birthday" ? row.reminderDate : null, staffId: row.staffId, reminderKind: row.reminderKind });
   return fillDesign(design, subject, previewText, values);
 }
 
@@ -501,12 +557,19 @@ export async function approveDesignDraft(leadId: string, expectedHash: string): 
   if (!fp || fp !== expectedHash) return { success: false, error: "The saved draft is different from what's on screen. Wait for it to save, then approve again." };
   const problems = designProblems(normalizeDesign(unsent[0].design));
   if (problems.length) return { success: false, error: problems[0] };
+  const pp = await payParityCheck(unsent, "approve");
+  if (!pp.ok) return { success: false, error: pp.error };
   const at = new Date().toISOString();
   const { error } = await (createClient().from("email_messages") as any)
     .update({ approved_at: at, approved_by: me.id, approved_hash: fp })
     .in("id", unsent.map((r) => r.id))
     .in("status", ["draft", "failed"]);
   if (error) return { success: false, error: friendly(`Couldn't approve: ${error.message}`) };
+  // Pay parity: the figures it was approved with, and the letter approved with it.
+  if (pp.link) {
+    await (createClient().from("pay_parity_emails") as any).update({ approved_figures: pp.figures }).eq("id", pp.link.id);
+    if (pp.link.letter_id) await (createClient().from("pay_parity_letters") as any).update({ approved_at: at, approved_by: me.id }).eq("id", pp.link.letter_id).is("sent_at", null);
+  }
   revalidate();
   return { success: true, approval: { at, byName: me.name, hash: fp } };
 }
@@ -539,6 +602,15 @@ export async function sendDesignDraft(input: { leadId: string; ids: string[]; ap
     return { success: false, error: `${photos.blocked[0].child} doesn't have newsletter photo permission (photo ${photos.blocked[0].photo}). Replace or remove that photo.` };
   }
   if (photos.unknown.length && !input.photosConfirmed) return { success: false, error: "Confirm you've checked permission for everyone in the photos first." };
+  // Pay parity: refreshed figures and the teacher's own address, right now.
+  const pp = await payParityCheck(unsent, "send");
+  if (!pp.ok) {
+    if (pp.changed) {
+      await (createClient().from("email_messages") as any).update({ approved_at: null, approved_by: null, approved_hash: null, scheduled_for: null, scheduled_by: null, scheduled_content: null }).in("id", unsent.map((r) => r.id)).in("status", ["draft", "failed"]);
+      revalidate();
+    }
+    return { success: false, error: pp.error };
+  }
 
   // Loaded through an unsent row: the lead may already have gone in an earlier group.
   const rows = (await getDraftBatch(unsent[0].id)).filter((r) => (r.status === "draft" || r.status === "failed") && input.ids.includes(r.id));
@@ -563,7 +635,10 @@ export async function sendDesignDraft(input: { leadId: string; ids: string[]; ap
       continue;
     }
     const result = await sendEmail(r.id);
-    if (result.success) sent.push(r.id);
+    if (result.success) {
+      sent.push(r.id);
+      if (pp.link?.letter_id) await (supabase.from("pay_parity_letters") as any).update({ email_id: r.id, sent_to: r.recipientEmail, sent_at: new Date().toISOString() }).eq("id", pp.link.letter_id);
+    }
     else {
       failed.push({ id: r.id, email: r.recipientEmail, error: result.error });
       // Back to the draft as written, so it can be fixed and sent again.

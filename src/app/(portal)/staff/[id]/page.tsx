@@ -45,6 +45,9 @@ import { STAFF_TAB_TITLES, tabTitle } from "@/lib/page-titles";
 import { StaffLeavePanel } from "@/components/staff/staff-leave-panel";
 import { getPayrollDetails, getStaffLeaveView } from "@/lib/data/payroll";
 import { PayrollDetailsPanel } from "@/components/staff/payroll-details-panel";
+import { PayParityProfilePanel } from "@/components/staff/pay-parity-profile-panel";
+import { getPayParityView } from "@/lib/data/pay-parity";
+import { getStaffLetters } from "@/lib/data/pay-parity-letter";
 
 // The browser tab names the section shown, never the staff member.
 export async function generateMetadata({ searchParams }: { searchParams: { tab?: string; week?: string } }) {
@@ -83,6 +86,10 @@ export default async function StaffDetailPage({
   const leaveView = accessLevel === "full" ? await getStaffLeaveView(staff.id).catch(() => null) : null;
   // IRD number and bank account (0118): the same admin logins only.
   const payrollDetails = accessLevel === "full" ? await getPayrollDetails(staff.id).catch(() => null) : null;
+  // Pay parity (0119): admin only; nothing shown before 0119 or for someone not tracked.
+  const payParity = accessLevel === "full" ? await getPayParityView().catch(() => null) : null;
+  const payParityTeacher = payParity?.ready ? payParity.teachers.find((t) => t.staffId === staff.id && t.tracked) ?? null : null;
+  const payParityLetters = payParityTeacher ? await getStaffLetters(staff.id).catch(() => []) : [];
 
   // Required vs other documents — the existing rules, split between the
   // Qualifications tab (qualification/registration, first aid) and the
@@ -222,6 +229,7 @@ export default async function StaffDetailPage({
             onSave={updateStaffQualification.bind(null, staff.id)}
           />
         </Panel>
+        {payParityTeacher && payParity && <PayParityProfilePanel t={payParityTeacher} alerts={payParity.alerts} letters={payParityLetters} />}
         <a
           href={teachingCouncilSearchUrl(staff.full_name)}
           target="_blank"

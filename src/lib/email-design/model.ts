@@ -76,6 +76,8 @@ export const BANNER_TINTS = [
  * use it without uploading anything. */
 export const BUILTIN_ART = {
   birthday: { file: "banner-birthday.jpg", label: "Birthday balloons and cake", width: 1092, height: 320 },
+  /** Native silver fern and koru (pay parity emails). Decorative only. */
+  fern: { file: "banner-fern.jpg", label: "Silver fern and koru", width: 1092, height: 320 },
 } as const;
 export type BuiltinArtKey = keyof typeof BUILTIN_ART;
 
@@ -114,7 +116,13 @@ export type Block =
   | { id: string; type: "photos3"; main: Photo; top: Photo; bottom: Photo }
   | { id: string; type: "button"; label: string; url: string; color: string; align: Align }
   | { id: string; type: "divider"; color: string }
-  | { id: string; type: "spacer"; height: number };
+  | { id: string; type: "spacer"; height: number }
+  /** Pay parity (stage 4): a lilac panel with a title, a figure on the
+   * right, an optional progress bar and a note under it. Every part is live
+   * text filled in from payroll records ({{fields}}), never an image, so it
+   * reads the same with pictures blocked. `percent` is a field or a number
+   * from 0 to 100; left empty there's no bar. */
+  | { id: string; type: "progress"; title: string; value: string; percent: string; note: string; rows?: Array<{ label: string; value: string }> };
 
 export type BlockType = Block["type"];
 
@@ -152,6 +160,7 @@ export const BLOCK_LABEL: Record<BlockType, string> = {
   button: "Button",
   divider: "Divider",
   spacer: "Spacer",
+  progress: "Pay parity summary",
 };
 
 let counter = 0;
@@ -195,6 +204,8 @@ export function newBlock(type: BlockType, theme?: Theme): Block {
       return { id, type, color: ed ? "#e8e5eb" : "#dddddd" };
     case "spacer":
       return { id, type, height: 32 };
+    case "progress":
+      return { id, type, title: "Step {{current_step}} to Step {{next_step}}", value: "{{hours_counted}} of {{hours_threshold}} hours", percent: "{{progress_percent}}", note: "Hours recorded to {{data_through}}" };
   }
 }
 
@@ -334,6 +345,17 @@ export function normalizeDesign(raw: unknown): Design {
         break;
       case "spacer":
         blocks.push({ id, type: "spacer", height: num(b.height, SPACER_HEIGHTS.map((h) => h.value), 32) });
+        break;
+      case "progress":
+        blocks.push({
+          id,
+          type: "progress",
+          title: str(b.title, 200),
+          value: str(b.value, 200),
+          percent: str(b.percent, 40),
+          note: str(b.note, 300),
+          ...(Array.isArray(b.rows) && b.rows.length ? { rows: b.rows.slice(0, 6).map((r: any) => ({ label: str(r?.label, 60), value: str(r?.value, 120) })) } : {}),
+        });
         break;
       default:
         break;

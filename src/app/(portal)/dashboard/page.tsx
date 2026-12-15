@@ -8,6 +8,8 @@ import { JobsStrip, JobsStripLoading } from "@/components/home/jobs-strip";
 import { AttentionList } from "@/components/home/attention-list";
 import { TodayCard } from "@/components/home/today-card";
 import { ComingUp } from "@/components/home/coming-up";
+import { getPayParityHome } from "@/lib/data/pay-parity-home";
+import type { PpComingUpItem } from "@/lib/pay-parity/home";
 import { TasksCard } from "@/components/home/tasks-card";
 import { NewEmailsCard } from "@/components/home/new-emails-card";
 import { Panel } from "@/components/ui/panel";
@@ -42,11 +44,16 @@ export default async function DashboardPage() {
   const feeWeekP = loadFeeWeek(mondayOfDateString(today));
   // A section whose loading breaks says so in its own place; the rest of
   // Home still shows. (Needs you then lists every area as not checked.)
-  const needsYouP = overviewP.then((o) => getNeedsYou(o, feeWeekP)).catch(() => needsYouUnreadable());
+  const profileP = getCurrentProfile();
+  const needsYouP = Promise.all([overviewP, profileP])
+    .then(([o, me]) => getNeedsYou(o, feeWeekP, { payParity: me?.role === "admin" && (me as { active?: boolean }).active !== false }))
+    .catch(() => needsYouUnreadable());
   const jobsP = getJobs(today, feeWeekP).catch(() => jobsUnreadable(today));
   const comingUpP = (async () => getComingUp(today))().catch(() => null);
+  // Pay parity reminders (0119+): admin (payroll) logins only; nothing is even read for anyone else.
+  const payParityP = profileP.then((me) => (me?.role === "admin" && (me as { active?: boolean }).active !== false ? getPayParityHome().then((h) => h.comingUp) : [])).catch(() => []);
   const tasksP = getHomeTasks(5).catch((): HomeTasks => ({ items: [], total: 0, failed: true }));
-  const [profile, overview] = await Promise.all([getCurrentProfile(), overviewP]);
+  const [profile, overview] = await Promise.all([profileP, overviewP]);
   const header = getHeaderInfo(profile?.full_name);
 
   return (
@@ -69,7 +76,7 @@ export default async function DashboardPage() {
           </div>
           <div className="order-3 min-w-0 lg:order-none">
             <Suspense fallback={<SectionLoading id="coming-up" title="Coming up" description="Next 14 days" />}>
-              <ComingUpSection data={comingUpP} today={header.today} />
+              <ComingUpSection data={comingUpP} payParity={payParityP} today={header.today} />
             </Suspense>
           </div>
         </div>
@@ -101,8 +108,8 @@ async function NeedsYouSection({ data }: { data: Promise<NeedsYou> }) {
   return <AttentionList items={needs.items} clear={needs.clear} failed={needs.failed} />;
 }
 
-async function ComingUpSection({ data, today }: { data: Promise<Awaited<ReturnType<typeof getComingUp>> | null>; today: string }) {
-  const comingUp = await data;
+async function ComingUpSection({ data, payParity, today }: { data: Promise<Awaited<ReturnType<typeof getComingUp>> | null>; payParity: Promise<PpComingUpItem[]>; today: string }) {
+  const [comingUp, pp] = await Promise.all([data, payParity]);
   if (!comingUp) {
     return (
       <Panel id="coming-up" title="Coming up" description="Next 14 days" action={{ label: "View calendar", href: "/calendar" }}>
@@ -112,7 +119,7 @@ async function ComingUpSection({ data, today }: { data: Promise<Awaited<ReturnTy
       </Panel>
     );
   }
-  return <ComingUp items={comingUp.items} centreEvents={comingUp.centreEvents} today={today} />;
+  return <ComingUp items={comingUp.items} centreEvents={comingUp.centreEvents} today={today} payParity={pp} />;
 }
 
 async function TasksSection({ data }: { data: Promise<HomeTasks> }) {

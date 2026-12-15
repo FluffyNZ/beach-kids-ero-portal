@@ -27,7 +27,7 @@ import {
   type PhotoSlot,
   type TextStyle,
 } from "@/lib/email-design/model";
-import { bannerTitleSize, visibleLength } from "@/lib/email-design/render-earlydesk";
+import { bannerTitleSize, percentOf, visibleLength } from "@/lib/email-design/render-earlydesk";
 import { safeHref } from "@/lib/email-design/sanitize";
 import { cn } from "@/lib/utils";
 
@@ -492,6 +492,34 @@ function BlockBody(
       );
     case "spacer":
       return <div style={{ height: block.height }} className="bg-[repeating-linear-gradient(45deg,transparent,transparent_6px,rgba(41,39,53,0.03)_6px,rgba(41,39,53,0.03)_12px)]" />;
+    case "progress": {
+      const pct = percentOf(block.percent);
+      return (
+        <div className={cn(PAD, "py-3")} data-progress-block>
+          <div className="rounded-2xl bg-[#F3F0F8] px-6 py-5" style={{ fontFamily: fontStack("dm_sans") }}>
+            {(block.rows ?? []).map((r, i) => (
+              <div key={i} className={cn("flex flex-wrap justify-between gap-x-3 text-base", i > 0 && "mt-3")}>
+                <span className="text-[#625F6D]">{r.label}</span>
+                <span className="font-bold text-charcoal">{r.value}</span>
+              </div>
+            ))}
+            {!(block.rows ?? []).length && (
+            <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+              <span className="text-[18px] font-bold text-charcoal">{block.title}</span>
+              <span className="text-[17px] font-bold text-[#62527e]">{block.value}</span>
+            </div>
+            )}
+            {!(block.rows ?? []).length && (pct !== null || /\{\{/.test(block.percent)) && (
+              <div className="mt-3.5 h-2 overflow-hidden rounded-md bg-[#E3DDEC]">
+                <div className="h-2 rounded-md bg-[#8B78B5]" style={{ width: `${pct ?? 70}%` }} />
+              </div>
+            )}
+            {block.note && <p className="mt-3 text-sm text-[#625F6D]">{block.note}</p>}
+          </div>
+          <p className="mt-1.5 text-xs text-charcoal/60">Filled in from each teacher&apos;s pay parity records when it&apos;s previewed or sent. The {"{{fields}}"} can&apos;t be typed over here.</p>
+        </div>
+      );
+    }
   }
 }
 

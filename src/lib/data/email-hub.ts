@@ -1,4 +1,6 @@
 import "server-only";
+import { isPayParityKind } from "@/lib/pay-parity/email-values";
+import { payParityEmailContext, senderValues } from "@/lib/data/pay-parity-email";
 import { createClient } from "@/lib/supabase/server";
 import { getEmailTemplates, getEnquiryTemplateTokenValues, getFamilyEnquiries, getTemplateTokenValues, getUpcomingFamilyReminders } from "@/lib/data/email";
 import { getContactFromAddress } from "@/lib/email/resend-client";
@@ -360,6 +362,9 @@ export type PersonaliseTarget = {
   /** The birthday this email is for (a birthday reminder's date). The age
    * is worked out at that birthday, not from today. */
   birthdayOn?: string | null;
+  /** Pay parity emails (0122): the teacher and which email it is. */
+  staffId?: string | null;
+  reminderKind?: string | null;
 };
 
 function firstName(full: string | null | undefined) {
@@ -370,6 +375,13 @@ function firstName(full: string | null | undefined) {
  * can't be filled is listed in `missing` and left marked in the text. */
 /** The {{field}} values for one recipient (child, enquiry or staff member). */
 export async function tokenValuesFor(target: PersonaliseTarget): Promise<Record<string, string | null>> {
+  // A pay parity email: that teacher's own figures, worked out now (only an
+  // admin login can read them), plus who it's from.
+  if (target.staffId && isPayParityKind(target.reminderKind)) {
+    const link = await (createClient().from("pay_parity_emails") as any).select("step_change_id").eq("staff_id", target.staffId).eq("kind", target.reminderKind).order("created_at", { ascending: false }).limit(1);
+    const ctx = await payParityEmailContext(target.staffId, target.reminderKind, { stepChangeId: ((link.data ?? []) as any[])[0]?.step_change_id ?? null });
+    return { parent_name: firstName(target.staffName ?? target.recipientName), ...(await senderValues()), ...(ctx.ok ? ctx.values : {}) };
+  }
   if (target.childId) return getTemplateTokenValues(target.childId, target.recipientName, { birthdayOn: target.birthdayOn ?? null });
   if (target.enquiryId) return getEnquiryTemplateTokenValues(target.enquiryId);
   return { parent_name: firstName(target.staffName ?? target.recipientName) };

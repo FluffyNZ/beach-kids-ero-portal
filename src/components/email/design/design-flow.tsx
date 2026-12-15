@@ -34,6 +34,10 @@ export type DesignInitial = {
   notice?: string | null;
   /** Already scheduled to send (0110). */
   scheduled?: { at: string; byName: string | null } | null;
+  /** Pay parity (0122): only the teacher's own address; recipients can't be changed. */
+  lockRecipients?: string | null;
+  /** Pay parity (0122): an attachment that goes with it (the step letter). */
+  attachmentNote?: { name: string; href: string } | null;
 };
 
 const TRIO_ASPECT = 3 / 4;
@@ -216,7 +220,16 @@ export function DesignFlow({
       if (prev && !res.approval) setApprovalLost(true);
       return res.approval;
     });
-    if (!cur.rows.length && ordered[0]) window.history.replaceState(null, "", `/email/design?draftId=${ordered[0].id}`);
+    if (!cur.rows.length && ordered[0]) {
+      // A pay parity step email gets its letter on first save: reopen it so the letter shows.
+      if (reminder?.kind === "pay_parity_step") {
+        router.replace(`/email/design?draftId=${ordered[0].id}`);
+        router.refresh();
+        setSave("saved");
+        return;
+      }
+      window.history.replaceState(null, "", `/email/design?draftId=${ordered[0].id}`);
+    }
     const changedSince = latest.current.design !== cur.design || latest.current.subject !== cur.subject || latest.current.previewText !== cur.previewText || latest.current.recipients !== cur.recipients;
     setSave(changedSince ? "dirty" : "saved");
     if (again.current || changedSince) {
@@ -325,7 +338,15 @@ export function DesignFlow({
     const r = recipients.find((x) => x.key === key);
     if (!r) return null;
     const child = r.childIds.length === 1 ? r.childIds[0] : null;
-    return { childId: child, enquiryId: r.enquiryId, staffName: r.staffId ? r.name : null, recipientName: r.name, birthdayOn: reminder?.kind === "birthday" && reminder.childId === child ? reminder.date : null };
+    return {
+      childId: child,
+      enquiryId: r.enquiryId,
+      staffName: r.staffId ? r.name : null,
+      recipientName: r.name,
+      birthdayOn: reminder?.kind === "birthday" && reminder.childId === child ? reminder.date : null,
+      staffId: r.staffId,
+      reminderKind: reminder && !child && reminder.staffId === r.staffId ? reminder.kind : null,
+    };
   };
   useEffect(() => {
     let live = true;
@@ -404,10 +425,25 @@ export function DesignFlow({
           <span className="min-w-0 flex-1 truncate text-sm text-charcoal" data-to-summary>
             {recipients.length === 0 ? <span className="text-charcoal/60">Nobody yet</span> : recipients.length <= 3 ? recipients.map((r) => r.name).join(", ") : `${recipients.length} recipients`}
           </span>
-          <button type="button" className="btn-secondary px-3 py-1.5 text-sm" onClick={() => setPanel("to")} data-choose-recipients>
-            {recipients.length ? "Change recipients" : "Choose recipients"}
-          </button>
+          {initial.lockRecipients ? (
+            <span className="text-xs text-charcoal/70" data-recipients-locked>
+              {initial.lockRecipients}
+            </span>
+          ) : (
+            <button type="button" className="btn-secondary px-3 py-1.5 text-sm" onClick={() => setPanel("to")} data-choose-recipients>
+              {recipients.length ? "Change recipients" : "Choose recipients"}
+            </button>
+          )}
         </div>
+        )}
+        {initial.attachmentNote && (
+          <div className="flex flex-wrap items-center gap-2" data-attachment-note>
+            <span className="w-24 shrink-0 text-sm font-medium text-charcoal">Attached</span>
+            <a href={initial.attachmentNote.href} target="_blank" rel="noreferrer" className="text-sm font-medium text-lilac-700 underline-offset-4 hover:underline" data-attachment-link>
+              {initial.attachmentNote.name}
+            </a>
+            <span className="text-xs text-charcoal/60">Preview the PDF before approving.</span>
+          </div>
         )}
         <label className="flex flex-wrap items-center gap-2">
           <span className="w-24 shrink-0 text-sm font-medium text-charcoal">Subject</span>
@@ -471,9 +507,11 @@ export function DesignFlow({
           <button type="button" className="btn-secondary px-3 py-1.5 text-sm" onClick={() => setPanel("test")} data-open-test>
             Send test
           </button>
-          <button type="button" className="btn-secondary px-3 py-1.5 text-sm" onClick={() => setPanel("template")} data-open-template>
-            {templateMode ? "Save a copy as a new template" : "Save as template"}
-          </button>
+          {!initial.lockRecipients && (
+            <button type="button" className="btn-secondary px-3 py-1.5 text-sm" onClick={() => setPanel("template")} data-open-template>
+              {templateMode ? "Save a copy as a new template" : "Save as template"}
+            </button>
+          )}
           {templateMode ? (
             <Link href="/email/templates" className="btn-primary px-3 py-1.5 text-sm" data-done-template>
               Done

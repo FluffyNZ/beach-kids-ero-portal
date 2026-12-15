@@ -10,7 +10,10 @@ import { fmtDate } from "@/lib/finance-format";
 import type { EmailReminderKind } from "@/lib/types";
 import { birthdayFacts } from "@/lib/data/email";
 import { looksLikeBirthdayEmail } from "@/lib/email/birthday-occasion";
-import { STAFF_BIRTHDAY_PREVIEW, STAFF_BIRTHDAY_SUBJECT, STAFF_BIRTHDAY_TEMPLATE_KEY, STAFF_BIRTHDAY_TEMPLATE_LABEL, staffBirthdayDesign } from "@/lib/email-design/presets";
+import { PAY_PARITY_PROGRESS_TEMPLATE_KEY, PAY_PARITY_STEP_TEMPLATE_KEY, PAY_PARITY_TEMPLATES, STAFF_BIRTHDAY_PREVIEW, STAFF_BIRTHDAY_SUBJECT, STAFF_BIRTHDAY_TEMPLATE_KEY, STAFF_BIRTHDAY_TEMPLATE_LABEL, staffBirthdayDesign } from "@/lib/email-design/presets";
+import { getCurrentProfile } from "@/lib/data/profiles";
+import { getPayParityEmailLinks, payParityEmailContext } from "@/lib/data/pay-parity-email";
+import { isPayParityKind, type PayParityEmailKind } from "@/lib/pay-parity/email-values";
 import { nzTodayDateString } from "@/lib/utils";
 import type { Recipient } from "@/components/email/recipient-picker";
 
@@ -36,7 +39,7 @@ function NotFound({ title, text }: { title: string; text: string }) {
 export default async function DesignEmailPage({
   searchParams,
 }: {
-  searchParams: { draftId?: string; template?: string; editTemplate?: string; childId?: string; staffId?: string; reminderKind?: string; reminderDate?: string };
+  searchParams: { draftId?: string; template?: string; editTemplate?: string; childId?: string; staffId?: string; reminderKind?: string; reminderDate?: string; payParity?: string; stepChangeId?: string };
 }) {
   const [directory, templates, testAddresses] = await Promise.all([getRecipientDirectory(), getTemplatesForCompose(), getAuthorisedTestAddresses().catch(() => [] as string[])]);
   const sender = getSenderIdentity();
@@ -66,6 +69,49 @@ export default async function DesignEmailPage({
     notice: null,
   };
 
+  // Pay parity (0122): admin logins only, from Home. One teacher, their own
+  // address, the figures worked out now; an existing draft is reopened.
+  const ppKind: PayParityEmailKind | null = searchParams.payParity === "progress" ? "pay_parity_progress" : searchParams.payParity === "step" ? "pay_parity_step" : null;
+  if (ppKind || (searchParams.template && searchParams.template.startsWith("pay_parity_"))) {
+    const me = await getCurrentProfile();
+    if (me?.role !== "admin") return frame(<NotFound title="Admin only" text="Pay parity emails are for admin logins only." />);
+  }
+  // A pay parity template is only used from Home or Staff → Pay parity, for one teacher.
+  if (!ppKind && !searchParams.draftId && !searchParams.editTemplate && searchParams.template?.startsWith("pay_parity_")) {
+    return frame(<NotFound title="Prepare it for a teacher" text="Pay parity emails are prepared for one teacher at a time, from Home or Staff → Pay parity, so the right figures and address are used." />);
+  }
+  if (ppKind && !searchParams.draftId) {
+    const staffId = searchParams.staffId ?? "";
+    const { ready, links } = await getPayParityEmailLinks();
+    if (!ready) return frame(<NotFound title="Not ready yet" text="Pay parity emails need the latest database updates (migrations 0121 and 0122) to be run in Supabase first." />);
+    const ctx = await payParityEmailContext(staffId, ppKind, { stepChangeId: searchParams.stepChangeId ?? null });
+    if (!ctx.ok || !ctx.figures || ctx.toStep === null) return frame(<NotFound title="Check records first" text={`This email can't be prepared yet: ${ctx.reason ?? "the figures couldn't be worked out."} Open Staff → Pay parity.`} />);
+    const existing = links.find((l) => l.staffId === staffId && l.kind === ppKind && l.toStep === ctx.toStep);
+    if (existing && (existing.status === "draft" || existing.status === "failed")) redirect(`/email/design?draftId=${existing.emailId}`);
+    if (existing) return frame(<NotFound title="Already sent" text={`This email to ${ctx.name} for Step ${ctx.toStep} was already sent${existing.sentAt ? ` on ${fmtDate(existing.sentAt.slice(0, 10))}` : ""}.`} />);
+    const key = ppKind === "pay_parity_progress" ? PAY_PARITY_PROGRESS_TEMPLATE_KEY : PAY_PARITY_STEP_TEMPLATE_KEY;
+    const saved = templates.find((x) => x.key === key && x.design);
+    const builtIn = PAY_PARITY_TEMPLATES[key];
+    initial.design = cloneDesign(normalizeDesign(saved?.design ?? builtIn.design()));
+    initial.subject = saved?.subject ?? builtIn.subject;
+    initial.previewText = saved?.preview_text ?? builtIn.preview_text;
+    initial.templateKey = key;
+    initial.templateLabel = saved?.label ?? builtIn.label;
+    initial.lockRecipients = "Only the teacher's own address";
+    const date = ctx.figures.kind === "progress" ? ctx.figures.dataThrough : ctx.figures.effectiveFrom;
+    initial.reminder = { kind: ppKind, date, childId: null, staffId, stepChangeId: ctx.stepChangeId };
+    if (ctx.recipientProblem || !ctx.email) {
+      initial.notice = `${ctx.recipientProblem ?? "They have no email address on file."} It can't be saved or sent until that's fixed on their staff record.`;
+    } else {
+      initial.recipients = [{ key: ctx.email.toLowerCase(), email: ctx.email, name: ctx.name ?? ctx.email, relationship: "Staff", childIds: [], childNames: [], billPayerId: null, staffId, enquiryId: null }];
+      initial.notice =
+        ppKind === "pay_parity_step"
+          ? `Started from the "${initial.templateLabel}" template for ${ctx.name}. Their step letter is made when this first saves, and attached. Check both, then approve.`
+          : `Started from the "${initial.templateLabel}" template for ${ctx.name}. The hours are their own, worked out now; they're checked again before it goes.`;
+    }
+    return frame(<DesignFlow directory={directory} sender={sender} testAddresses={testAddresses} initial={initial} />);
+  }
+
   if (searchParams.draftId) {
     const batch = await getDraftBatch(searchParams.draftId);
     if (batch.length === 0) return frame(<NotFound title="Draft not found" text="It may have been sent or discarded. Check Email history." />);
@@ -93,6 +139,12 @@ export default async function DesignEmailPage({
     initial.previewText = lead.previewText ?? "";
     if (lead.reminderKind && lead.reminderDate && lead.childId) initial.reminder = { kind: lead.reminderKind, date: lead.reminderDate, childId: lead.childId };
     else if (lead.reminderKind === "birthday" && lead.reminderDate && lead.staffId && batch.length === 1) initial.reminder = { kind: "birthday", date: lead.reminderDate, childId: null, staffId: lead.staffId };
+    else if (isPayParityKind(lead.reminderKind) && lead.reminderDate && lead.staffId && batch.length === 1) {
+      initial.reminder = { kind: lead.reminderKind, date: lead.reminderDate, childId: null, staffId: lead.staffId };
+      initial.lockRecipients = "Only the teacher's own address";
+      const letter = lead.attachments.find((a) => a.storage_path.startsWith("pay-parity-letter:"));
+      if (letter) initial.attachmentNote = { name: letter.name, href: `/staff/pay-parity/letter/${letter.storage_path.split(":")[1]}` };
+    }
     initial.scheduled = await scheduledInfo(batch);
     initial.design = normalizeDesign(lead.design);
     initial.templateKey = lead.templateKey;

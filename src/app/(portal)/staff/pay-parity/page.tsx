@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 
 // Staff → Pay parity (0119): admin logins only, like pay rates. The
 // database refuses anyone else as well.
-export default async function PayParityPage() {
+export default async function PayParityPage({ searchParams }: { searchParams?: { open?: string } }) {
   const me = await getCurrentProfile();
   const crumbs = (
     <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-sm text-charcoal/70">
@@ -43,7 +43,7 @@ export default async function PayParityPage() {
           Pay parity needs the latest database update (migration 0119) to be run in Supabase first.
         </p>
       ) : (
-        <PayParityDesk view={view} />
+        <PayParityDesk view={view} openId={searchParams?.open ?? null} />
       )}
     </div>
   );

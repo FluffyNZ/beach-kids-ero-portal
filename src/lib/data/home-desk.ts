@@ -19,6 +19,7 @@ import { displayName } from "@/lib/name-format";
 import { addDays, formatCurrency, formatShortDate, mondayOfDateString, nzTodayDateString } from "@/lib/utils";
 import type { StaffDocumentCategory } from "@/lib/supabase/database.types";
 import { centreShortDays, shortDaysText, childGaps, homeTaskOrder, rosterJobWeek, upToDate, type AreaState, type ChildGapInput } from "@/lib/home/desk";
+import { getPayParityHome } from "@/lib/data/pay-parity-home";
 import { centreNeeds, daysBetween, dueWords, nzDateOf, plural, relativeDayLabel, timedShifts, type AttentionItem, type AttentionUrgency, type TodayOverview } from "@/lib/data/home-dashboard";
 
 // ---------------------------------------------------------------------------
@@ -101,8 +102,10 @@ export type NeedsYou = {
   failed: string[];
 };
 
-export async function getNeedsYou(overview: TodayOverview, feeWeekP?: Promise<FeeWeek>): Promise<NeedsYou> {
+export async function getNeedsYou(overview: TodayOverview, feeWeekP?: Promise<FeeWeek>, opts: { payParity?: boolean } = {}): Promise<NeedsYou> {
   const supabase = createClient();
+  // Pay parity (0119): admin logins only. Started now, read at the end.
+  const payParityP = opts.payParity ? getPayParityHome().catch(() => null) : Promise.resolve(undefined);
   const today = overview.today;
   const items: AttentionItem[] = [];
   const areas: AreaState[] = [];
@@ -646,6 +649,28 @@ export async function getNeedsYou(overview: TodayOverview, feeWeekP?: Promise<Fe
       });
     }
     mark("tasks", Boolean(actionsResult.error), before);
+  }
+
+  // --- Pay parity (admin only) ---------------------------------------------
+  {
+    const before = items.length;
+    const home = await payParityP;
+    const view = home?.view ?? null;
+    if (home === null) areas.push({ area: "pay parity", state: "failed" });
+    // Only named as an area once someone is tracked: otherwise there's nothing to check.
+    else if (home && view && view.ready && view.teachers.some((t) => t.tracked)) {
+      // Nearing a step shows under Coming up (with Prepare email), not here.
+      view.alerts
+        .filter((a) => a.kind !== "soon")
+        .forEach((a) =>
+          items.push({ id: a.id, category: "Pay parity", title: a.title, context: a.context, when: a.when, urgency: a.urgency, actionLabel: a.kind === "due" ? "Review step" : "Open pay parity", href: a.href, sortKey: a.sortKey }),
+        );
+      // A recorded step: its confirmation email and letter.
+      home.confirmations.forEach((c) =>
+        items.push({ id: c.id, category: "Pay parity", title: c.title, context: c.context, when: null, urgency: "medium", actionLabel: c.action.label, href: c.action.href, sortKey: 2 }),
+      );
+      areas.push({ area: "pay parity", state: items.length > before ? "found" : "clear" });
+    }
   }
 
   const urgencyRank: Record<AttentionUrgency, number> = { high: 0, medium: 1, low: 2 };

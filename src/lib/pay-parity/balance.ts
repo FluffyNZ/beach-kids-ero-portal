@@ -1,7 +1,7 @@
 // Pay parity starting figures (0119): what an admin enters, checked. Pure.
 import { isIsoDate } from "@/lib/payroll/smartly";
 
-export type BalanceSource = "signed_confirmation" | "pay_parity_agreement" | "employment_agreement" | "payroll" | "manual";
+export type BalanceSource = "signed_confirmation" | "pay_parity_agreement" | "employment_agreement" | "payroll" | "manual" | "step_change";
 
 export const SOURCE_LABEL: Record<BalanceSource, string> = {
   signed_confirmation: "Signed hours confirmation",
@@ -9,6 +9,7 @@ export const SOURCE_LABEL: Record<BalanceSource, string> = {
   employment_agreement: "Employment agreement",
   payroll: "Payroll records",
   manual: "Other (see evidence)",
+  step_change: "Recorded step change",
 };
 
 export type BalanceInput = {
@@ -21,6 +22,7 @@ export type BalanceInput = {
   evidence: string;
 };
 
+/** What an admin can choose for a starting figure (a step change is recorded separately). */
 export const SOURCES: BalanceSource[] = ["signed_confirmation", "pay_parity_agreement", "employment_agreement", "payroll", "manual"];
 
 export function balanceProblems(b: BalanceInput, top: number, today: string): string[] {

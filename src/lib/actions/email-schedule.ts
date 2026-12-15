@@ -9,6 +9,7 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getDraftBatch, personalise, tokenValuesFor, type MessageRow } from "@/lib/data/email-hub";
+import { payParityCheck } from "@/lib/data/pay-parity-email";
 import { managementOnly } from "@/lib/data/profiles";
 import { checkScheduleTime, formatNzDateTime } from "@/lib/nz-time";
 import { quickFingerprint, type ScheduledContent } from "@/lib/email/schedule";
@@ -206,13 +207,17 @@ export async function scheduleDesignEmail(input: { leadId: string; approvedHash:
   const photos = await checkDesignPhotos(createClient(), design, rows.map((r) => r.childId));
   if (photos.blocked.length) return { success: false, error: `${photos.blocked[0].child} doesn't have newsletter photo permission (photo ${photos.blocked[0].photo}). Replace or remove that photo.` };
   if (photos.unknown.length && !input.photosConfirmed) return { success: false, error: "Confirm you've checked permission for everyone in the photos first." };
+  // Pay parity (0122): figures and address checked again; held if anything changed since approval.
+  const raw = await (createClient().from("email_messages") as any).select("*").in("id", rows.map((r) => r.id));
+  const pp = await payParityCheck((raw.data ?? []) as any[], "send");
+  if (!pp.ok) return { success: false, error: pp.error };
   const occasion = await findOccasion(rows);
   const taken = occasion ? await occasionTaken(occasion) : null;
   if (taken) return { success: false, error: taken };
 
   const prepared: Array<{ id: string; content: ScheduledContent }> = [];
   for (const r of rows) {
-    const values = await tokenValuesFor({ childId: r.childId, enquiryId: r.enquiryId, staffName: r.staffName, recipientName: r.recipientName, birthdayOn: birthdayOn(r, occasion) });
+    const values = await tokenValuesFor({ childId: r.childId, enquiryId: r.enquiryId, staffName: r.staffName, recipientName: r.recipientName, birthdayOn: birthdayOn(r, occasion), staffId: r.staffId, reminderKind: r.reminderKind });
     const p = fillDesign(design, r.subject, r.previewText ?? "", values);
     if (p.missing.length) return { success: false, error: `Missing ${p.missing.join(", ").replace(/_/g, " ")} for ${r.recipientName || r.recipientEmail}.` };
     prepared.push({ id: r.id, content: { subject: p.subject, body: designToText(p.design), design: p.design, preview_text: p.previewText } });

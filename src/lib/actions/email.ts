@@ -395,6 +395,16 @@ export async function sendEmail(emailId: string): Promise<SendEmailResult> {
     return { success: false, error: "This design email needs approving before it can be sent." };
   }
 
+  // A pay parity email (0122) only goes through the design editor's send,
+  // which checks the teacher's figures and address again first.
+  if (typeof claimed.reminder_kind === "string" && claimed.reminder_kind.startsWith("pay_parity_")) {
+    const { data: link } = await (supabase.from("pay_parity_emails") as any).select("approved_figures").eq("email_id", emailId).maybeSingle();
+    if (!link?.approved_figures) {
+      await supabase.from("email_messages").update({ status: "draft" } as any).eq("id", emailId);
+      return { success: false, error: "This pay parity email needs approving in the design editor before it can be sent." };
+    }
+  }
+
   const rawField = /\{\{\w+\}\}/;
   const designText = claimed.design ? JSON.stringify(claimed.design) + String(claimed.preview_text ?? "") : "";
   if (rawField.test(claimed.subject) || rawField.test(claimed.body) || rawField.test(designText)) {

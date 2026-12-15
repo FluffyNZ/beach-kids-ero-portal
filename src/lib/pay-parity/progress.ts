@@ -26,6 +26,8 @@ export type Progress = {
   hoursReached: boolean;
   /** The pay period in which the hours were reached. */
   reachedInPeriodEnding: string | null;
+  /** Hours past the step's hours by the end of that pay period: they count towards the step after. */
+  carryOver: number | null;
   /** Enough hours for more than one step — needs a look, steps go one at a time. */
   pastTwoSteps: boolean;
   lastPeriodEnd: string | null;
@@ -70,14 +72,21 @@ export function payParityProgress(balance: Balance, rows: HistoryRow[], opts: { 
   const hoursSince = r2(counted.reduce((s, r) => s + lineHours(r), 0));
   const total = r2(balance.hoursTowardsNext + hoursSince);
   let reachedInPeriodEnding: string | null = null;
+  let carryOver: number | null = null;
   if (!atMax) {
     let run = balance.hoursTowardsNext;
-    if (run >= opts.hoursPerStep) reachedInPeriodEnding = balance.asAt;
-    else
-      for (const r of counted) {
-        run += lineHours(r);
+    if (run >= opts.hoursPerStep) {
+      reachedInPeriodEnding = balance.asAt;
+      carryOver = r2(run - opts.hoursPerStep);
+    } else
+      for (let i = 0; i < counted.length; i++) {
+        run += lineHours(counted[i]);
         if (run >= opts.hoursPerStep - 0.005) {
-          reachedInPeriodEnding = r.periodEnd;
+          // Every line for that same pay period belongs to it.
+          const end = counted[i].periodEnd;
+          for (let j = i + 1; j < counted.length && counted[j].periodEnd === end; j++) run += lineHours(counted[j]);
+          reachedInPeriodEnding = end;
+          carryOver = r2(Math.max(0, run - opts.hoursPerStep));
           break;
         }
       }
@@ -111,6 +120,7 @@ export function payParityProgress(balance: Balance, rows: HistoryRow[], opts: { 
     remaining: atMax ? null : r2(Math.max(0, opts.hoursPerStep - total)),
     hoursReached,
     reachedInPeriodEnding: hoursReached ? reachedInPeriodEnding : null,
+    carryOver: hoursReached ? carryOver : null,
     pastTwoSteps,
     lastPeriodEnd,
     partWeek,

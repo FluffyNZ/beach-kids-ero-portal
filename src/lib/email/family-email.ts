@@ -48,6 +48,15 @@ async function loadAttachments(attachments: EmailAttachment[], client?: ReturnTy
   const supabase = client ?? createClient();
   const loaded: Array<{ filename: string; content: Buffer }> = [];
   for (const a of attachments) {
+    // A pay parity step letter (0122) is kept in its own admin-only table,
+    // not in file storage.
+    const letterId = /^pay-parity-letter:([0-9a-f-]{36})$/i.exec(a.storage_path)?.[1];
+    if (letterId) {
+      const { data: letter } = await (supabase.from("pay_parity_letters") as any).select("file_name, pdf_base64").eq("id", letterId).maybeSingle();
+      if (!letter) throw new Error(`Could not load the letter "${a.name}" to send it.`);
+      loaded.push({ filename: letter.file_name, content: Buffer.from(String(letter.pdf_base64), "base64") });
+      continue;
+    }
     const { data, error } = await supabase.storage.from(ATTACHMENTS_BUCKET).download(a.storage_path);
     if (error || !data) throw new Error(`Could not load attachment "${a.name}" to send it: ${error?.message ?? "not found"}`);
     loaded.push({ filename: a.name, content: Buffer.from(await data.arrayBuffer()) });

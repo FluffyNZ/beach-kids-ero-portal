@@ -19,6 +19,8 @@ import { normalizeDesign } from "@/lib/email-design/model";
 import { checkDesignPhotos } from "@/lib/email-design/photo-check";
 import type { ScheduledContent } from "@/lib/email/schedule";
 import type { EmailAttachment } from "@/lib/types";
+import { isPayParityKind, sameFigures } from "@/lib/pay-parity/email-values";
+import { payParityEmailContext, teacherAddressProblem } from "@/lib/data/pay-parity-email";
 
 export type ScheduledEmailRun = { due: number; sent: string[]; failed: Array<{ id: string; reason: string }> };
 
@@ -47,6 +49,19 @@ export async function recheckBeforeSending(supabase: any, row: any, groupChildId
   if (c.design) {
     const photos = await checkDesignPhotos(supabase, normalizeDesign(c.design), groupChildIds);
     if (photos.blocked.length) return `${photos.blocked[0].child} no longer has newsletter photo permission (photo ${photos.blocked[0].photo}).`;
+  }
+  // Pay parity (0122): the teacher's own address, and exactly the figures it
+  // was approved with, worked out again now. Anything different: held.
+  if (isPayParityKind(row.reminder_kind)) {
+    if (groupChildIds.length !== 1) return "Held for review: a pay parity email goes to one teacher only.";
+    const { data: link } = await supabase.from("pay_parity_emails").select("*").eq("email_id", row.id).maybeSingle();
+    if (!link) return "Held for review: this pay parity email isn't linked to a teacher and step.";
+    const address = await teacherAddressProblem(row.staff_id, row.recipient_email, supabase);
+    if (address) return `Held for review: ${address}`;
+    const ctx = await payParityEmailContext(row.staff_id, row.reminder_kind, { client: supabase, stepChangeId: link.step_change_id });
+    if (!ctx.ok || !ctx.figures || ctx.toStep !== link.to_step || !sameFigures(link.approved_figures, ctx.figures)) {
+      return "Held for review: their pay parity figures changed since it was approved. Check the email and approve it again.";
+    }
   }
   return null;
 }
@@ -108,6 +123,11 @@ export async function sendScheduledEmails(supabase: any, now: Date = new Date())
     const problem = await recheckBeforeSending(supabase, row, groupChildIds);
     if (problem) {
       await fail(`Not sent at the scheduled time: ${problem}`);
+      // A held pay parity email is taken off the schedule and needs approving
+      // again once it's been checked: nothing goes on its own after that.
+      if (isPayParityKind(row.reminder_kind)) {
+        await supabase.from("email_messages").update({ scheduled_for: null, scheduled_by: null, scheduled_content: null, approved_at: null, approved_by: null, approved_hash: null }).eq("id", row.id).eq("status", "failed");
+      }
       continue;
     }
 
@@ -142,6 +162,11 @@ export async function sendScheduledEmails(supabase: any, now: Date = new Date())
           .eq("id", row.id)
           .eq("status", "sending");
         run.sent.push(row.id);
+        // A pay parity step letter: when and to whom it went.
+        if (isPayParityKind(row.reminder_kind)) {
+          const { data: link } = await supabase.from("pay_parity_emails").select("letter_id").eq("email_id", row.id).maybeSingle();
+          if (link?.letter_id) await supabase.from("pay_parity_letters").update({ email_id: row.id, sent_to: row.recipient_email, sent_at: new Date().toISOString() }).eq("id", link.letter_id);
+        }
       }
     } catch (e) {
       await fail(e instanceof Error ? e.message : "Something went wrong sending it.");

@@ -90,6 +90,46 @@ export function bannerRow(b: Extract<Block, { type: "banner" }>, assetBase: stri
   );
 }
 
+/** A number from 0 to 100 in a filled-in percent field (else no bar). */
+export function percentOf(v: string): number | null {
+  const n = Number(String(v).trim().replace(/%$/, ""));
+  return String(v).trim() !== "" && Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : null;
+}
+
+/** The pay parity summary: lilac panel, title left and figure right (stacked
+ * on phones), a progress bar made of table cells (so it shows with images
+ * blocked), and a note. All live text. */
+export function progressRow(b: Extract<Block, { type: "progress" }>): string {
+  const t = escapeHtml(b.title.trim());
+  const v = escapeHtml(b.value.trim());
+  const n = escapeHtml(b.note.trim());
+  const rows = (b.rows ?? []).filter((r) => r.label.trim() || r.value.trim());
+  if (rows.length) {
+    // Label on the left, value on the right: previous step, new step, date.
+    const lines = rows
+      .map(
+        (r, i) =>
+          `<tr><td class="ed-pp-l" valign="top" style="${F}font-size:16px;line-height:22px;color:${C.muted};padding:${i ? 12 : 0}px 12px 0 0;">${escapeHtml(r.label.trim())}</td><td class="ed-pp-r" valign="top" align="right" style="${F}font-size:16px;line-height:22px;font-weight:bold;color:${C.charcoal};text-align:right;padding:${i ? 12 : 0}px 0 0;">${escapeHtml(r.value.trim())}</td></tr>`
+      )
+      .join("");
+    return row(`${tb("background:#F3F0F8;border-radius:16px;", 'bgcolor="#F3F0F8" class="ed-pp" data-progress')}<tr><td style="padding:20px 24px;">${tb()}${lines}</table>${n ? `<p style="margin:12px 0 0;${F}font-size:14px;line-height:20px;color:${C.muted};">${n}</p>` : ""}</td></tr></table>`, "padding:14px 0 10px;");
+  }
+  if (!t && !v && !n) return "";
+  const pct = percentOf(b.percent);
+  const done = pct === null ? 0 : Math.round(pct);
+  const bar =
+    pct === null
+      ? ""
+      : `${tb("margin:14px 0 0;border-radius:6px;background:#E3DDEC;", 'bgcolor="#E3DDEC" data-progress-bar')}<tr>${
+          done > 0 ? `<td width="${done}%" height="8" bgcolor="#8B78B5" style="width:${done}%;height:8px;font-size:1px;line-height:8px;background:#8B78B5;border-radius:6px;">&nbsp;</td>` : ""
+        }${done < 100 ? `<td width="${100 - done}%" height="8" style="width:${100 - done}%;height:8px;font-size:1px;line-height:8px;">&nbsp;</td>` : ""}</tr></table>`;
+  const head = `${tb()}<tr><td class="ed-pp-l" valign="top" style="${F}font-size:18px;line-height:24px;font-weight:bold;color:${C.charcoal};padding:0 12px 0 0;">${t}</td>${
+    v ? `<td class="ed-pp-r" valign="top" align="right" style="${F}font-size:17px;line-height:24px;font-weight:bold;color:${C.lilacInk};text-align:right;white-space:nowrap;">${v}</td>` : ""
+  }</tr></table>`;
+  const note = n ? `<p style="margin:${pct === null ? 8 : 12}px 0 0;${F}font-size:14px;line-height:20px;color:${C.muted};">${n}</p>` : "";
+  return row(`${tb("background:#F3F0F8;border-radius:16px;", 'bgcolor="#F3F0F8" class="ed-pp" data-progress')}<tr><td style="padding:20px 24px;">${head}${bar}${note}</td></tr></table>`, "padding:14px 0 10px;");
+}
+
 const img = (p: Photo, width: number, height: number | null, cls = "ed-img") =>
   `<img class="${cls}" src="${escapeHtml(p.src ?? "")}" width="${width}"${height ? ` height="${height}"` : ""} alt="${escapeHtml(p.alt)}" style="display:block;width:100%;max-width:${width}px;height:auto;border:0;outline:none;text-decoration:none;border-radius:12px;">`;
 const caption = (p: Photo) =>
@@ -167,6 +207,8 @@ function block(b: Block, assetBase: string): string {
       return row("&nbsp;", `font-size:1px;line-height:1px;height:1px;padding-top:14px;border-bottom:1px solid ${b.color};`) + row("&nbsp;", "font-size:1px;line-height:14px;height:14px;");
     case "spacer":
       return row("&nbsp;", `font-size:1px;line-height:${b.height}px;height:${b.height}px;`);
+    case "progress":
+      return progressRow(b);
   }
 }
 
@@ -177,6 +219,7 @@ const MEDIA = `
 .ed-kick{font-size:16px!important;line-height:21px!important}.ed-kick-s{font-size:14px!important;line-height:19px!important}
 .ed-t1{font-size:32px!important;line-height:36px!important}.ed-t2{font-size:28px!important;line-height:32px!important}.ed-t3{font-size:24px!important;line-height:28px!important}.ed-t4{font-size:21px!important;line-height:25px!important}
 .ed-logo{width:96px!important;height:96px!important}
+.ed-pp-l,.ed-pp-r{display:block!important;width:100%!important;text-align:left!important;padding:0!important;white-space:normal!important}.ed-pp-r{padding:4px 0 0!important}
 }
 @media only screen and (max-width:480px){
 .ed-col{display:block!important;width:100%!important;padding:0 0 ${GAP}px 0!important}

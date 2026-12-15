@@ -3,6 +3,7 @@ import { Panel } from "@/components/ui/panel";
 import { EmptyState } from "@/components/ui/empty-state";
 import { addDays, formatShortDate, mondayOfDateString } from "@/lib/utils";
 import { relativeDayLabel, type CentreEventsState, type ComingUpItem, type ComingUpKind } from "@/lib/data/home-dashboard";
+import type { PpComingUpItem } from "@/lib/pay-parity/home";
 
 const dayFormat = new Intl.DateTimeFormat("en-NZ", { weekday: "long", day: "numeric", month: "short", timeZone: "UTC" });
 
@@ -52,7 +53,48 @@ function weekHeading(date: string, today: string): string {
  * leaving, approved staff leave and public holidays. Only days with
  * something on are listed. Whether centre events loaded is always said
  * underneath, so "none" is never confused with "couldn't load". */
-export function ComingUp({ items, today, centreEvents }: { items: ComingUpItem[]; today: string; centreEvents: CentreEventsState }) {
+/** Pay parity (stage 4): teachers nearing their next step. Admin logins
+ * only (the page passes nothing for anyone else). Like a birthday row: the
+ * same dot, text and links, with Prepare email and View hours. */
+function PayParityRows({ items }: { items: PpComingUpItem[] }) {
+  return (
+    <section data-coming-pay-parity aria-label="Pay parity" className="border-t border-charcoal/10">
+      <h3 className="flex items-center gap-2 px-5 pb-2 pt-3 text-sm font-semibold text-charcoal">
+        Pay parity <span className="rounded-full bg-lilac-50 px-2 py-0.5 text-[11px] font-medium text-lilac-700">Admin only</span>
+      </h3>
+      <ul className="divide-y divide-charcoal/[0.06] border-t border-charcoal/10">
+        {items.map((item) => (
+          <li key={item.key} data-coming-up="pay_parity" data-pp-state={item.state} className="flex gap-3 px-5 py-3">
+            <span aria-hidden="true" className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${item.state === "check" ? "bg-status-attention" : "bg-lilac-600"}`} />
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium text-charcoal [overflow-wrap:anywhere]">{item.title}</p>
+              <p className="text-sm text-charcoal/70">Pay parity · {item.detail}</p>
+              {item.note && (
+                <p className="text-sm text-charcoal" data-pp-note>
+                  {item.note}
+                </p>
+              )}
+              <p className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+                {item.primary && (
+                  <Link href={item.primary.href} className={LINK} data-pp-primary>
+                    {item.primary.label}
+                  </Link>
+                )}
+                <Link href={item.secondary.href} className={LINK} data-pp-secondary>
+                  {item.secondary.label}
+                </Link>
+              </p>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+const LINK = "inline-block rounded text-sm font-medium text-lilac-700 underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lilac-700";
+
+export function ComingUp({ items, today, centreEvents, payParity = [] }: { items: ComingUpItem[]; today: string; centreEvents: CentreEventsState; payParity?: PpComingUpItem[] }) {
   const weeks: { label: string; days: { date: string; items: ComingUpItem[] }[] }[] = [];
   for (const item of items) {
     const label = weekHeading(item.date, today);
@@ -73,6 +115,7 @@ export function ComingUp({ items, today, centreEvents }: { items: ComingUpItem[]
       description={`Next 14 days, to ${formatShortDate(addDays(today, 14))}`}
       action={{ label: "View calendar", href: "/calendar" }}
     >
+      {payParity.length > 0 && <PayParityRows items={payParity} />}
       {weeks.length === 0 ? (
         <EmptyState
           title="Nothing in the next two weeks"
