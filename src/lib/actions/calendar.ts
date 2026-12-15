@@ -4,11 +4,64 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import type { StaffLeaveType, StaffLeaveStatus } from "@/lib/supabase/database.types";
 import { NOTE_MAX_LENGTH, validateCentreEvent, type CentreEventInput, type FieldErrors } from "@/lib/calendar/validate";
+import { getNzPublicHolidaysInRange } from "@/lib/nz-public-holidays";
+import { isPhLeaveType, phLeaveProblems } from "@/lib/public-holiday-leave";
+import { addDays, formatShortDate } from "@/lib/utils";
 
-const LEAVE_TYPES: StaffLeaveType[] = ["annual", "sick", "unpaid", "other", "unavailable", "day_off"];
+const LEAVE_TYPES: StaffLeaveType[] = ["annual", "sick", "unpaid", "other", "unavailable", "day_off", "stat_taken", "alt_taken", "ph_worked"];
 const LEAVE_STATUSES: StaffLeaveStatus[] = ["requested", "approved", "declined", "cancelled"];
 
-export type StaffLeaveResult = { success: true; id: string } | { success: false; error: string };
+export type StaffLeaveResult =
+  | { success: true; id: string }
+  /** `confirmShift`: a stat or alternative holiday on a day with a shift — say so, and save only if confirmed. */
+  | { success: false; error: string; confirmShift?: boolean };
+
+const NEEDS_0116 = "These leave types need the latest database update (migration 0116) to be run in Supabase first.";
+const missing0116 = (m: string) => /paid_hours|invalid input value for enum|staff_leave_public_holiday_day/i.test(m);
+
+/** Public holiday leave (0116): one day, hours entered, the right kind of
+ * day, nothing already recorded for it — and a stat or alternative holiday
+ * on a day they're rostered needs confirming. */
+async function checkPublicHolidayLeave(
+  supabase: ReturnType<typeof createClient>,
+  input: { id: string | null; staffId: string; type: StaffLeaveType; start: string; end: string; paidHours: number | null; confirmShift: boolean }
+): Promise<{ success: false; error: string; confirmShift?: boolean } | null> {
+  if (!isPhLeaveType(input.type)) return null;
+  const holiday = /^\d{4}-\d{2}-\d{2}$/.test(input.start) ? getNzPublicHolidaysInRange(input.start, addDays(input.start, 1))[0] ?? null : null;
+  const { data: sameDay } = await supabase
+    .from("staff_leave")
+    .select("id, leave_type, status")
+    .eq("staff_id", input.staffId)
+    .lte("start_date", input.start)
+    .gte("end_date", input.start);
+  const problems = phLeaveProblems({
+    type: input.type,
+    start: input.start,
+    end: input.end,
+    paidHours: input.paidHours,
+    holidayName: holiday?.name ?? null,
+    sameDay: ((sameDay ?? []) as Array<{ id: string; leave_type: string; status: string }>).filter((l) => l.id !== input.id && (l.status === "approved" || l.status === "requested")),
+  });
+  if (problems.length) return { success: false, error: problems.join(" ") };
+  if (input.type !== "ph_worked" && !input.confirmShift) {
+    const { data: shifts } = await supabase.from("roster_shifts").select("id").eq("staff_id", input.staffId).eq("shift_date", input.start);
+    const n = (shifts ?? []).length;
+    if (n > 0) {
+      return {
+        success: false,
+        confirmShift: true,
+        error: `There ${n === 1 ? "is a shift" : `are ${n} shifts`} rostered for this person on ${formatShortDate(input.start)}. Save the ${input.type === "stat_taken" ? "statutory" : "alternative"} holiday anyway? The shift stays on the roster until you remove it.`,
+      };
+    }
+  }
+  return null;
+}
+
+const readHours = (v: FormDataEntryValue | null | number | undefined): number | null => {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  return Number.isNaN(n) ? NaN : n;
+};
 
 // Leave now feeds the Roster pages too (Phase 2), not just the Calendar —
 // so every write here revalidates both areas.
@@ -57,11 +110,13 @@ function readLeaveFormFields(formData: FormData) {
   const endTime = String(formData.get("end_time") ?? "").trim() || null;
   const notes = String(formData.get("notes") ?? "").trim() || null;
   const privateNotes = String(formData.get("private_notes") ?? "").trim() || null;
-  return { staffId, leaveType, status, startDate, endDate, startTime, endTime, notes, privateNotes };
+  const paidHours = readHours(formData.get("paid_hours"));
+  const confirmShift = formData.get("confirm_shift") === "1";
+  return { staffId, leaveType, status, startDate, endDate, startTime, endTime, notes, privateNotes, paidHours, confirmShift };
 }
 
 export async function createStaffLeave(formData: FormData): Promise<StaffLeaveResult> {
-  const { staffId, leaveType, status, startDate, endDate, startTime, endTime, notes, privateNotes } =
+  const { staffId, leaveType, status, startDate, endDate, startTime, endTime, notes, privateNotes, paidHours, confirmShift } =
     readLeaveFormFields(formData);
 
   if (!staffId) return { success: false, error: "Choose which staff member this leave is for." };
@@ -70,10 +125,13 @@ export async function createStaffLeave(formData: FormData): Promise<StaffLeaveRe
   if (!startDate || !endDate) return { success: false, error: "Enter both a start and end date." };
   if (endDate < startDate) return { success: false, error: "The end date can't be before the start date." };
 
-  const timeError = validateLeaveTimes({ start_date: startDate, end_date: endDate, start_time: startTime, end_time: endTime });
+  const ph = isPhLeaveType(leaveType);
+  const timeError = ph ? null : validateLeaveTimes({ start_date: startDate, end_date: endDate, start_time: startTime, end_time: endTime });
   if (timeError) return { success: false, error: timeError };
 
   const supabase = createClient();
+  const phProblem = await checkPublicHolidayLeave(supabase, { id: null, staffId, type: leaveType, start: startDate, end: endDate, paidHours, confirmShift });
+  if (phProblem) return phProblem;
   const {
     data: { user },
   } = await supabase.auth.getUser();
@@ -92,8 +150,9 @@ export async function createStaffLeave(formData: FormData): Promise<StaffLeaveRe
       status,
       start_date: startDate,
       end_date: endDate,
-      start_time: startTime,
-      end_time: endTime,
+      start_time: ph ? null : startTime,
+      end_time: ph ? null : endTime,
+      ...(ph ? { paid_hours: paidHours } : {}),
       notes,
       private_notes: privateNotes,
       created_by: user?.id ?? null,
@@ -104,6 +163,7 @@ export async function createStaffLeave(formData: FormData): Promise<StaffLeaveRe
     .single<{ id: string }>();
 
   if (error || !row) {
+    if (error && missing0116(error.message)) return { success: false, error: NEEDS_0116 };
     return {
       success: false,
       error: `Could not save the leave: ${error?.message ?? "unknown error"}. If this mentions a missing column, migration 0060_staff_leave_status.sql hasn't been run in Supabase yet.`,
@@ -126,7 +186,9 @@ export async function updateStaffLeave(
     end_time?: string | null;
     notes?: string | null;
     private_notes?: string | null;
-  }
+    paid_hours?: number | null;
+  },
+  options: { confirmShift?: boolean } = {}
 ): Promise<StaffLeaveResult> {
   if (fields.start_date && fields.end_date && fields.end_date < fields.start_date) {
     return { success: false, error: "The end date can't be before the start date." };
@@ -143,6 +205,33 @@ export async function updateStaffLeave(
 
   const supabase = createClient();
   const update: Record<string, unknown> = { ...fields };
+
+  // Public holiday leave (0116): check the record as it will be after the change.
+  if (fields.leave_type !== undefined || fields.paid_hours !== undefined || fields.start_date !== undefined || fields.end_date !== undefined || fields.staff_id !== undefined) {
+    const { data: current } = await (supabase.from("staff_leave") as any).select("*").eq("id", leaveId).maybeSingle();
+    if (current) {
+      const type = (fields.leave_type ?? current.leave_type) as StaffLeaveType;
+      if (isPhLeaveType(type)) {
+        const phProblem = await checkPublicHolidayLeave(supabase, {
+          id: leaveId,
+          staffId: fields.staff_id ?? current.staff_id,
+          type,
+          start: fields.start_date ?? current.start_date,
+          end: fields.end_date ?? current.end_date,
+          paidHours: fields.paid_hours !== undefined ? fields.paid_hours : current.paid_hours === null || current.paid_hours === undefined ? null : Number(current.paid_hours),
+          // Only a new date, person or type needs the shift confirmed again.
+          confirmShift: Boolean(options.confirmShift) || ((fields.start_date ?? current.start_date) === current.start_date && (fields.staff_id ?? current.staff_id) === current.staff_id && type === current.leave_type),
+        });
+        if (phProblem) return phProblem;
+        update.start_time = null;
+        update.end_time = null;
+      } else if (current.paid_hours !== null && current.paid_hours !== undefined) {
+        update.paid_hours = null;
+      } else {
+        delete update.paid_hours;
+      }
+    }
+  }
 
   // Only stamp decided_by/decided_at when the status is actually changing
   // into Approved/Declined here — otherwise an unrelated edit (fixing a
@@ -167,6 +256,7 @@ export async function updateStaffLeave(
 
   const { error } = await (supabase.from("staff_leave") as any).update(update as any).eq("id", leaveId);
   if (error) {
+    if (missing0116(error.message)) return { success: false, error: NEEDS_0116 };
     return { success: false, error: `Could not save the leave: ${error.message}` };
   }
 

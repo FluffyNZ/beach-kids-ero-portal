@@ -6,6 +6,7 @@ import Link from "next/link";
 import { StaffLeaveModal } from "./staff-leave-modal";
 import { deleteStaffLeave, setStaffLeaveStatus } from "@/lib/actions/calendar";
 import { STAFF_LEAVE_TYPE_LABEL, STAFF_LEAVE_STATUS_LABEL } from "@/lib/constants";
+import { hoursLabel, isPhLeaveType } from "@/lib/public-holiday-leave";
 import { formatDate, formatTime } from "@/lib/utils";
 import { PlusIcon, TrashIcon } from "@/components/icons";
 import type { StaffLeave } from "@/lib/types";
@@ -106,6 +107,11 @@ export function StaffLeaveManager({
                     {l.staff_name}
                   </Link>
                   <span className="font-normal text-charcoal/50">— {STAFF_LEAVE_TYPE_LABEL[l.leave_type]}</span>
+                  {isPhLeaveType(l.leave_type) && l.paid_hours ? (
+                    <span className="badge bg-sky-100 text-sky-800" data-leave-hours>
+                      {l.leave_type === "ph_worked" ? `${hoursLabel(l.paid_hours)} worked` : `${hoursLabel(l.paid_hours)} paid`}
+                    </span>
+                  ) : null}
                   <span className={`badge ${STATUS_BADGE_CLASS[l.status]}`}>{STAFF_LEAVE_STATUS_LABEL[l.status]}</span>
                 </p>
                 <p className="text-xs text-charcoal/50">

@@ -24,7 +24,9 @@ export type LeaveClass = "paid" | "unpaid" | "other" | "not_leave";
  * separate (not counted as paid or unpaid); Unavailable and Day off are
  * shown but aren't leave. */
 export function leaveClass(type: string): LeaveClass {
-  if (type === "annual" || type === "sick") return "paid";
+  // Statutory and alternative holidays taken are paid days off (0116);
+  // Public Holiday Worked is time at work, not leave.
+  if (type === "annual" || type === "sick" || type === "stat_taken" || type === "alt_taken") return "paid";
   if (type === "unpaid") return "unpaid";
   if (type === "other") return "other";
   return "not_leave";
@@ -214,9 +216,12 @@ export function buildRosterHistory({
               notes: s.notes,
             };
           });
+        // A statutory or alternative holiday inside other leave is that
+        // day's leave: the other leave isn't counted for it as well (0116).
+        const onDay = isWeekday(date) ? counted.filter((l) => date >= l.start_date && date <= l.end_date) : [];
+        const phDay = onDay.some((l) => l.status === "approved" && (l.leave_type === "stat_taken" || l.leave_type === "alt_taken"));
         const dayLeave: DayLeave[] = isWeekday(date)
-          ? counted
-              .filter((l) => date >= l.start_date && date <= l.end_date)
+          ? onDay
               .map((l) => ({
                 id: l.id,
                 type: l.leave_type,
@@ -226,7 +231,7 @@ export function buildRosterHistory({
                   l.start_time && l.end_time
                     ? { start: l.start_time.slice(0, 5), end: l.end_time.slice(0, 5), minutes: span(l.start_time, l.end_time) }
                     : null,
-                counted: l.status === "approved" && leaveClass(l.leave_type) !== "not_leave",
+                counted: l.status === "approved" && leaveClass(l.leave_type) !== "not_leave" && (!phDay || l.leave_type === "stat_taken" || l.leave_type === "alt_taken"),
                 coveredBy: coversOfMyLeave
                   .filter((c) => c.shift_date === date && (!c.leave_id || c.leave_id === l.id))
                   .map((c) => `${c.name} ${c.start_time.slice(0, 5)}–${c.end_time.slice(0, 5)}`),

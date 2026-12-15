@@ -92,7 +92,7 @@ export async function getStaffLeaveView(staffId: string, client?: Client): Promi
     lastAnnual: current && !current.figures.annual_reported ? live.find((e) => e.figures.annual_reported) ?? null : null,
     history: entries,
     upcoming: ((leave.data ?? []) as any[])
-      .filter((r) => r.leave_type !== "unavailable" && r.leave_type !== "day_off")
+      .filter((r) => r.leave_type !== "unavailable" && r.leave_type !== "day_off" && r.leave_type !== "ph_worked")
       .map((r) => ({ id: r.id, type: r.leave_type, start: r.start_date, end: r.end_date, startTime: r.start_time ? String(r.start_time).slice(0, 5) : null, endTime: r.end_time ? String(r.end_time).slice(0, 5) : null })),
   };
 }

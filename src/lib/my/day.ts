@@ -274,6 +274,9 @@ export const MY_LEAVE_TYPE_LABEL: Record<string, string> = {
   other: "Other leave",
   unavailable: "Not available",
   day_off: "Day off",
+  stat_taken: "Statutory Holiday Taken",
+  alt_taken: "Alternative Holiday Taken",
+  ph_worked: "Public Holiday Worked",
 };
 
 export const MY_LEAVE_STATUS: Record<string, { label: string; tone: "ready" | "attention" | "action" | "neutral" }> = {

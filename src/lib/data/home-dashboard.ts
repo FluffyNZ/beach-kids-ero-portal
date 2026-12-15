@@ -240,7 +240,8 @@ export async function getTodayOverview(): Promise<TodayOverview> {
   // as a day off remove them from the count too, but aren't "away".
   type LeaveToday = { id: string; staff_id: string; leave_type: string; start_time: string | null };
   const leaveToday = leaveResult.error ? null : ((leaveResult.data ?? []) as LeaveToday[]);
-  const awayAllDay = new Set((leaveToday ?? []).filter((l) => !l.start_time).map((l) => l.staff_id));
+  // Public Holiday Worked (0116) is time at work, not leave.
+  const awayAllDay = new Set((leaveToday ?? []).filter((l) => !l.start_time && l.leave_type !== "ph_worked").map((l) => l.staff_id));
 
   // Rooms come from the roster's own list (everything except the old
   // "Float" room), in the order set there. Float, Admin and Event shifts
@@ -340,7 +341,7 @@ export async function getTodayOverview(): Promise<TodayOverview> {
 
   const away: AwayToday[] | null = leaveToday
     ? leaveToday
-        .filter((l) => l.leave_type !== "unavailable" && l.leave_type !== "day_off")
+        .filter((l) => l.leave_type !== "unavailable" && l.leave_type !== "day_off" && l.leave_type !== "ph_worked")
         .map((l) => {
           const coverShift = todayShifts.find((s) => s.covering_for_staff_id === l.staff_id);
           return { staffId: l.staff_id, name: nameOf(l.staff_id), partDay: Boolean(l.start_time), coveredBy: coverShift ? nameOf(coverShift.staff_id) : null };

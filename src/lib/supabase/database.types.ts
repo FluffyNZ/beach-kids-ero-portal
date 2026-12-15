@@ -58,7 +58,7 @@ export type LearningStoryStatus = "draft" | "awaiting_approval" | "returned_for_
 export type HazardCheckCategory = "indoor" | "outdoor" | "allergy";
 export type HazardRiskLevel = "low" | "medium" | "high";
 export type LearningStoryMediaKind = "image" | "video" | "pdf";
-export type StaffLeaveType = "annual" | "sick" | "unpaid" | "other" | "unavailable" | "day_off";
+export type StaffLeaveType = "annual" | "sick" | "unpaid" | "other" | "unavailable" | "day_off" | "stat_taken" | "alt_taken" | "ph_worked";
 export type StaffLeaveStatus = "requested" | "approved" | "declined" | "cancelled";
 
 type ProfilesRow = {
@@ -935,6 +935,8 @@ type StaffLeaveRow = {
   private_notes: string | null;
   decided_by: string | null;
   decided_at: string | null;
+  /** 0116: paid hours for Statutory/Alternative Holiday Taken, hours worked for Public Holiday Worked. */
+  paid_hours?: number | null;
 };
 
 export interface Database {

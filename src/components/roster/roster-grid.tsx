@@ -7,6 +7,7 @@ import { addDays, formatShortDate, formatTime } from "@/lib/utils";
 import { getRoomColorClasses, STAFF_LEAVE_TYPES, STAFF_LEAVE_TYPE_LABEL } from "@/lib/constants";
 import { PlusIcon } from "@/components/icons";
 import { RosterShiftPanel } from "@/components/roster/roster-shift-panel";
+import { isAbsenceType, leaveBadgeText, pickDayLeave } from "@/lib/public-holiday-leave";
 import { RosterCoverPanel } from "@/components/roster/roster-cover-panel";
 import {
   ROLE_LABEL,
@@ -50,6 +51,10 @@ const LEAVE_TONE: Record<string, string> = {
   other: "bg-sand-100 text-charcoal/50",
   unavailable: "bg-status-actionBg text-status-action",
   day_off: "bg-charcoal/5 text-charcoal/50",
+  // 0116: public holiday leave.
+  stat_taken: "bg-sky-100 text-sky-800",
+  alt_taken: "bg-teal-50 text-teal-800",
+  ph_worked: "bg-orange-50 text-orange-800",
 };
 
 // No-room shifts get their own neutral tones — never a room's colour.
@@ -71,16 +76,16 @@ type StaffOption = {
 
 // Declined/cancelled leave didn't happen — the roster ignores it, same as
 // the Calendar. Requested leave shows as an informational pill.
+// A statutory holiday inside annual leave shows as the statutory holiday.
 function dayLeaveFor(leave: StaffLeave[], staffId: string, date: string): StaffLeave | null {
-  return (
-    leave.find(
-      (l) => l.staff_id === staffId && l.status !== "declined" && l.status !== "cancelled" && date >= l.start_date && date <= l.end_date
-    ) ?? null
+  return pickDayLeave(
+    leave.filter((l) => l.staff_id === staffId && l.status !== "declined" && l.status !== "cancelled" && date >= l.start_date && date <= l.end_date)
   );
 }
 
+// Public Holiday Worked is time at work, not leave.
 function leaveDaysThisWeek(leave: StaffLeave[], staffId: string, days: string[]): number {
-  return days.filter((d) => leave.some((l) => l.staff_id === staffId && l.status === "approved" && d >= l.start_date && d <= l.end_date)).length;
+  return days.filter((d) => leave.some((l) => l.staff_id === staffId && l.status === "approved" && isAbsenceType(l.leave_type) && d >= l.start_date && d <= l.end_date)).length;
 }
 
 type Section = {
@@ -140,6 +145,8 @@ export function RosterGrid({
     defaultKind: "room" | ShiftRole;
     defaultRoomId: string | null;
     otherShifts: { start_time: string; end_time: string; label: string }[];
+    /** Leave opened from its badge (0116). */
+    leave?: StaffLeave | null;
   } | null>(null);
   // People brought into a section with "+ Add someone" before their first
   // shift there is saved — display only, keyed by section.
@@ -527,7 +534,7 @@ export function RosterGrid({
                             const hereShifts = dayShifts.filter((s) => activityKey(activityOf(s)) === key);
                             const elsewhereShifts = dayShifts.filter((s) => activityKey(activityOf(s)) !== key);
                             const dayLeave = isUsualRow ? dayLeaveFor(leave, person.id, d) : null;
-                            const approvedLeave = dayLeave?.status === "approved" ? dayLeave : null;
+                            const approvedLeave = dayLeave?.status === "approved" && isAbsenceType(dayLeave.leave_type) ? dayLeave : null;
                             const elsewhereLabel = elsewhereShifts.map((s) => activityLabel(activityOf(s))).join(", ");
                             // Cover arranged for this person's leave today (shifts on other people's rows).
                             const coversForLeave = approvedLeave
@@ -540,16 +547,22 @@ export function RosterGrid({
                               <td key={d} className={`px-1.5 py-1.5 align-top ${shade(d)}`} data-date={d}>
                                 <div className="flex min-w-[110px] flex-col gap-1">
                                   {dayLeave && (
-                                    <span
-                                      className={`rounded-lg px-2.5 py-1.5 text-xs font-medium ${LEAVE_TONE[dayLeave.leave_type] ?? LEAVE_TONE.other} ${
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setCovering(null);
+                                        setEditing({ staffId: person.id, staffName: person.full_name, shiftDate: d, shift: null, defaultKind: section.role ?? "room", defaultRoomId: section.room?.id ?? null, otherShifts: [], leave: dayLeave });
+                                      }}
+                                      className={`rounded-lg px-2.5 py-1.5 text-left text-xs font-medium hover:opacity-80 ${LEAVE_TONE[dayLeave.leave_type] ?? LEAVE_TONE.other} ${
                                         dayLeave.status === "requested" ? "border border-dashed border-current opacity-70" : ""
                                       }`}
-                                      title={dayLeave.notes ?? undefined}
+                                      title={dayLeave.notes ?? `Change or remove this ${STAFF_LEAVE_TYPE_LABEL[dayLeave.leave_type].toLowerCase()}`}
+                                      data-leave-badge={dayLeave.leave_type}
                                     >
-                                      {STAFF_LEAVE_TYPE_LABEL[dayLeave.leave_type]}
+                                      {leaveBadgeText(dayLeave, STAFF_LEAVE_TYPE_LABEL[dayLeave.leave_type])}
                                       {dayLeave.start_time && dayLeave.end_time ? ` ${formatTime(dayLeave.start_time)}–${formatTime(dayLeave.end_time)}` : ""}
                                       {dayLeave.status === "requested" ? " (requested)" : ""}
-                                    </span>
+                                    </button>
                                   )}
                                   {approvedLeave &&
                                     coversForLeave.map((c) => (
@@ -622,7 +635,7 @@ export function RosterGrid({
                                       —<span className="sr-only"> rostered in {elsewhereLabel}</span>
                                     </span>
                                   )}
-                                  {approvedLeave ? (
+                                  {approvedLeave?.leave_type === "stat_taken" ? null : approvedLeave ? (
                                     <button
                                       type="button"
                                       data-arrange-cover
@@ -821,7 +834,7 @@ export function RosterGrid({
           <div className="fixed inset-0 z-40 bg-charcoal/20 md:hidden" onClick={() => setEditing(null)} aria-hidden="true" />
           <div className="fixed inset-0 z-50 md:sticky md:top-20 md:inset-auto md:z-auto md:max-h-[calc(100vh-6rem)] md:w-[26rem] md:shrink-0 md:rounded-xl md:border md:border-charcoal/10 md:bg-white md:shadow-cardHover print:hidden">
             <RosterShiftPanel
-              key={`${editing.staffId}-${editing.shiftDate}-${editing.shift?.id ?? "new"}`}
+              key={`${editing.staffId}-${editing.shiftDate}-${editing.shift?.id ?? editing.leave?.id ?? "new"}`}
               onClose={() => setEditing(null)}
               weekStartDate={weekStartDate}
               staffId={editing.staffId}
@@ -833,6 +846,7 @@ export function RosterGrid({
               defaultRoomId={editing.defaultRoomId}
               otherShiftsThatDay={editing.otherShifts}
               availability={dayAvailability(editing.staffId, editing.shiftDate)}
+              existingLeave={editing.leave ?? null}
             />
           </div>
         </>

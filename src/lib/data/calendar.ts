@@ -4,6 +4,7 @@ import { getAwayRanges } from "@/lib/data/time-away";
 import { awayDatesLabel } from "@/lib/time-away";
 import { getRoomCombinations } from "@/lib/data/room-combinations";
 import { combinedLabel } from "@/lib/room-combinations";
+import { hoursLabel, isPhLeaveType } from "@/lib/public-holiday-leave";
 import { getProfilesMap } from "@/lib/data/profiles";
 import { addDays, addMonths, mondayOfDateString } from "@/lib/utils";
 import { getNzPublicHolidaysInRange } from "@/lib/nz-public-holidays";
@@ -39,6 +40,8 @@ type StaffLeaveRow = {
   decided_at: string | null;
   created_at: string;
   updated_at: string;
+  /** 0116 — absent before it's run. */
+  paid_hours?: number | string | null;
 };
 
 /** Declined/cancelled leave didn't happen — it's kept in the table as a
@@ -164,6 +167,7 @@ export async function getCalendarMonth(monthKey: string): Promise<CalendarWeek[]
       end_time: r.end_time,
       notes: r.notes,
       private_notes: r.private_notes,
+      paid_hours: r.paid_hours === null || r.paid_hours === undefined ? null : Number(r.paid_hours),
       status: r.status,
       decided_by_name: r.decided_by ? profiles.get(r.decided_by)?.full_name ?? null : null,
       decided_at: r.decided_at,
@@ -245,6 +249,7 @@ export async function getStaffLeaveForRange(startDate: string, endDate: string):
       end_time: r.end_time,
       notes: r.notes,
       private_notes: r.private_notes,
+      paid_hours: r.paid_hours === null || r.paid_hours === undefined ? null : Number(r.paid_hours),
       status: r.status,
       decided_by_name: r.decided_by ? profiles.get(r.decided_by)?.full_name ?? null : null,
       decided_at: r.decided_at,
@@ -276,6 +281,7 @@ export async function getPendingLeaveRequests(today: string): Promise<StaffLeave
     end_time: r.end_time,
     notes: r.notes,
     private_notes: r.private_notes,
+      paid_hours: r.paid_hours === null || r.paid_hours === undefined ? null : Number(r.paid_hours),
     status: r.status,
     decided_by_name: null,
     decided_at: r.decided_at,
@@ -525,6 +531,7 @@ export async function getCalendarItems(start: string, endExclusive: string, toda
       end_time: r.end_time,
       notes: r.notes,
       private_notes: r.private_notes,
+      paid_hours: r.paid_hours === null || r.paid_hours === undefined ? null : Number(r.paid_hours),
       status: r.status,
       decided_by_name: r.decided_by ? profiles.get(r.decided_by)?.full_name ?? null : null,
       decided_at: r.decided_at,
@@ -534,7 +541,7 @@ export async function getCalendarItems(start: string, endExclusive: string, toda
     items.push({
       key: `leave:${r.id}`,
       category: "staff_leave",
-      title: `${leave.staff_name} — ${r.leave_type === "unavailable" || r.leave_type === "day_off" ? STAFF_LEAVE_TYPE_LABEL[r.leave_type].toLowerCase() : `${STAFF_LEAVE_TYPE_LABEL[r.leave_type].toLowerCase()} leave`}`,
+      title: `${leave.staff_name} — ${isPhLeaveType(r.leave_type) ? `${STAFF_LEAVE_TYPE_LABEL[r.leave_type]}${leave.paid_hours ? ` (${hoursLabel(leave.paid_hours)})` : ""}` : r.leave_type === "unavailable" || r.leave_type === "day_off" ? STAFF_LEAVE_TYPE_LABEL[r.leave_type].toLowerCase() : `${STAFF_LEAVE_TYPE_LABEL[r.leave_type].toLowerCase()} leave`}`,
       startDate: r.start_date,
       endDate: r.end_date,
       allDay: !r.start_time,

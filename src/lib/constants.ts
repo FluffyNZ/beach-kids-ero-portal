@@ -261,6 +261,9 @@ export const STAFF_LEAVE_TYPES: StaffLeaveType[] = [
   "other",
   "unavailable",
   "day_off",
+  "stat_taken",
+  "alt_taken",
+  "ph_worked",
 ];
 
 export const STAFF_LEAVE_TYPE_LABEL: Record<StaffLeaveType, string> = {
@@ -270,6 +273,10 @@ export const STAFF_LEAVE_TYPE_LABEL: Record<StaffLeaveType, string> = {
   other: "Other",
   unavailable: "Unavailable",
   day_off: "Day off",
+  // 0116 — the names Smartly uses.
+  stat_taken: "Statutory Holiday Taken",
+  alt_taken: "Alternative Holiday Taken",
+  ph_worked: "Public Holiday Worked",
 };
 
 export const STAFF_LEAVE_STATUSES: StaffLeaveStatus[] = ["requested", "approved", "declined", "cancelled"];

@@ -54,7 +54,7 @@ export default async function RosterCoveragePage({
   // Someone on approved whole-day leave isn't counted in a room that day,
   // even if a shift is still saved for them.
   const onLeave = (staffId: string, date: string) =>
-    leave.some((l) => l.staff_id === staffId && l.status === "approved" && !l.start_time && date >= l.start_date && date <= l.end_date);
+    leave.some((l) => l.staff_id === staffId && l.status === "approved" && l.leave_type !== "ph_worked" && !l.start_time && date >= l.start_date && date <= l.end_date);
 
   // ?room= shows just that room's row; no (or an unknown) room means All rooms.
   const selectedRoom = allRooms.find((r) => r.id === searchParams.room) ?? null;

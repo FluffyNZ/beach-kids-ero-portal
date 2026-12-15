@@ -21,7 +21,7 @@ export const MIN_OPENERS = 2;
 export const MIN_CLOSERS = 2;
 
 type ShiftLike = Pick<RosterShift, "id" | "staff_id" | "shift_date" | "start_time" | "end_time" | "room_id" | "notes"> & { role?: RosterShift["role"] };
-type LeaveLike = Pick<StaffLeave, "staff_id" | "status" | "start_date" | "end_date" | "start_time" | "end_time">;
+type LeaveLike = Pick<StaffLeave, "staff_id" | "status" | "start_date" | "end_date" | "start_time" | "end_time"> & { leave_type?: string };
 
 export type DutyDay =
   | { state: "closed"; reason: string }
@@ -41,7 +41,7 @@ const hhmm = (t: string | null | undefined) => (t ? t.slice(0, 5) : "");
 
 function onLeaveAt(leave: LeaveLike[], staffId: string, date: string, time: string): boolean {
   return leave.some((l) => {
-    if (l.staff_id !== staffId || l.status !== "approved" || date < l.start_date || date > l.end_date) return false;
+    if (l.staff_id !== staffId || l.status !== "approved" || l.leave_type === "ph_worked" || date < l.start_date || date > l.end_date) return false;
     if (!l.start_time || !l.end_time) return true;
     return hhmm(l.start_time) <= time && time < hhmm(l.end_time);
   });

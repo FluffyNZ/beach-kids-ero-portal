@@ -1334,6 +1334,9 @@ export type StaffLeave = {
    * those, not by the database. Only shown in the editable leave manager. */
   private_notes: string | null;
   status: StaffLeaveStatus;
+  /** 0116: paid hours for Statutory/Alternative Holiday Taken, hours
+   * worked for Public Holiday Worked. Null for other leave. */
+  paid_hours?: number | null;
   decided_by_name: string | null;
   decided_at: string | null;
   created_at: string;

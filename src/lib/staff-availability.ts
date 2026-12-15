@@ -161,7 +161,8 @@ export function availabilityOn({
   const week = patternWeekFor(availability, date);
   const pattern = weekday ? patternDay(availability, week ?? 1, weekday) : ({ mode: "not_recorded" } as DayPattern);
   const hours = centreHoursOn(centreDay, usualHours, date);
-  const mine = leave.filter((l) => l.staff_id === staffId && date >= l.start_date && date <= l.end_date);
+  // Public Holiday Worked (0116) is time at work, not leave.
+  const mine = leave.filter((l) => l.staff_id === staffId && date >= l.start_date && date <= l.end_date && l.leave_type !== "ph_worked");
   const approved = mine.find((l) => l.status === "approved") ?? null;
   const requested = mine.find((l) => l.status === "requested") ?? null;
   return {
@@ -189,6 +190,10 @@ function leavePhrase(type: StaffLeave["leave_type"]): string {
       return "has approved time off (marked unavailable)";
     case "day_off":
       return "has an approved day off";
+    case "stat_taken":
+      return "has the statutory holiday off (paid)";
+    case "alt_taken":
+      return "is taking an alternative holiday (paid)";
     default:
       return "has approved leave";
   }
@@ -352,6 +357,9 @@ const LEAVE_SHORT: Record<StaffLeave["leave_type"], string> = {
   other: "Leave",
   unavailable: "Time off (unavailable)",
   day_off: "Day off",
+  stat_taken: "Statutory holiday (paid)",
+  alt_taken: "Alternative holiday (paid)",
+  ph_worked: "Public holiday worked",
 };
 
 /** A short label for one person's day, for a grid cell. */

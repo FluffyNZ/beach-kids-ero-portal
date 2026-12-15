@@ -7,6 +7,8 @@ import { createStaffLeave, updateStaffLeave } from "@/lib/actions/calendar";
 import { STAFF_LEAVE_TYPES, STAFF_LEAVE_TYPE_LABEL, STAFF_LEAVE_STATUSES, STAFF_LEAVE_STATUS_LABEL } from "@/lib/constants";
 import type { StaffLeave } from "@/lib/types";
 import type { StaffLeaveType, StaffLeaveStatus } from "@/lib/supabase/database.types";
+import { isPhLeaveType, type PhLeaveType } from "@/lib/public-holiday-leave";
+import { PaidHoursField } from "@/components/roster/paid-hours-field";
 
 /** Add/edit modal for a single booked block of staff leave. Editing an
  * existing block just calls updateStaffLeave with the whole form instead of
@@ -36,6 +38,12 @@ export function StaffLeaveModal({
   const [startDate, setStartDate] = useState(editing?.start_date ?? "");
   const [endDate, setEndDate] = useState(editing?.end_date ?? "");
   const [usePartialTime, setUsePartialTime] = useState(Boolean(editing?.start_time && editing?.end_time));
+  // Public holiday leave (0116): one day, with paid hours.
+  const [leaveType, setLeaveType] = useState<StaffLeaveType>(editing?.leave_type ?? "annual");
+  const [staffId, setStaffId] = useState(editing?.staff_id ?? "");
+  const [paidHours, setPaidHours] = useState(editing?.paid_hours ? String(editing.paid_hours) : "");
+  const [confirmShift, setConfirmShift] = useState<string | null>(null);
+  const ph = isPhLeaveType(leaveType);
 
   // This component stays mounted the whole time (Modal just returns null
   // while closed), so the useState initializers above only run once —
@@ -46,18 +54,30 @@ export function StaffLeaveModal({
     setStartDate(editing?.start_date ?? "");
     setEndDate(editing?.end_date ?? "");
     setUsePartialTime(Boolean(editing?.start_time && editing?.end_time));
+    setLeaveType(editing?.leave_type ?? "annual");
+    setStaffId(editing?.staff_id ?? "");
+    setPaidHours(editing?.paid_hours ? String(editing.paid_hours) : "");
+    setConfirmShift(null);
   }, [open, editing]);
 
   const singleDay = Boolean(startDate) && startDate === endDate;
 
-  function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+  function handleSubmit(e: React.FormEvent<HTMLFormElement>, confirmed = false) {
     e.preventDefault();
     setError(null);
-    const formData = new FormData(e.currentTarget);
-    if (!singleDay || !usePartialTime) {
+    submit(new FormData(e.currentTarget), confirmed);
+  }
+
+  function submit(formData: FormData, confirmed: boolean) {
+    if (!singleDay || !usePartialTime || ph) {
       formData.set("start_time", "");
       formData.set("end_time", "");
     }
+    if (ph) {
+      formData.set("end_date", String(formData.get("start_date") ?? ""));
+      formData.set("paid_hours", paidHours);
+    } else formData.delete("paid_hours");
+    if (confirmed) formData.set("confirm_shift", "1");
 
     startTransition(async () => {
       const result = editing
@@ -71,13 +91,19 @@ export function StaffLeaveModal({
             end_time: String(formData.get("end_time") ?? "").trim() || null,
             notes: String(formData.get("notes") ?? "").trim() || null,
             private_notes: String(formData.get("private_notes") ?? "").trim() || null,
-          })
+            ...(ph ? { paid_hours: paidHours === "" ? null : Number(paidHours) } : {}),
+          }, { confirmShift: confirmed })
         : await createStaffLeave(formData);
 
       if (!result.success) {
+        if (result.confirmShift) {
+          setConfirmShift(result.error);
+          return;
+        }
         setError(result.error);
         return;
       }
+      setConfirmShift(null);
       formRef.current?.reset();
       router.refresh();
       onClose();
@@ -95,7 +121,8 @@ export function StaffLeaveModal({
             id="staff_id"
             name="staff_id"
             required
-            defaultValue={editing?.staff_id ?? ""}
+            value={staffId}
+            onChange={(e) => setStaffId(e.target.value)}
             className="input"
           >
             <option value="" disabled>
@@ -114,7 +141,7 @@ export function StaffLeaveModal({
             <label className="label" htmlFor="leave_type">
               Type
             </label>
-            <select id="leave_type" name="leave_type" defaultValue={editing?.leave_type ?? "annual"} className="input">
+            <select id="leave_type" name="leave_type" value={leaveType} onChange={(e) => { setLeaveType(e.target.value as StaffLeaveType); setConfirmShift(null); }} className="input">
               {STAFF_LEAVE_TYPES.map((t) => (
                 <option key={t} value={t}>
                   {STAFF_LEAVE_TYPE_LABEL[t]}
@@ -151,7 +178,7 @@ export function StaffLeaveModal({
               className="input"
             />
           </div>
-          <div>
+          <div className={ph ? "hidden" : undefined}>
             <label className="label" htmlFor="end_date">
               End date
             </label>
@@ -160,14 +187,18 @@ export function StaffLeaveModal({
               name="end_date"
               type="date"
               required
-              value={endDate}
+              value={ph ? startDate : endDate}
               onChange={(e) => setEndDate(e.target.value)}
               className="input"
             />
           </div>
         </div>
 
-        {singleDay && (
+        {ph && (
+          <PaidHoursField staffId={staffId} date={startDate} type={leaveType as PhLeaveType} value={paidHours} onChange={setPaidHours} />
+        )}
+
+        {singleDay && !ph && (
           <div>
             <label className="flex items-center gap-2 text-sm text-charcoal">
               <input
@@ -239,6 +270,19 @@ export function StaffLeaveModal({
           />
         </div>
 
+        {confirmShift && (
+          <div className="rounded-lg bg-status-attentionBg px-3 py-2 text-sm text-charcoal" role="alert" data-leave-shift-warning>
+            <p>{confirmShift}</p>
+            <div className="mt-2 flex gap-2">
+              <button type="button" className="btn-secondary px-3 py-1" disabled={pending} onClick={() => formRef.current && submit(new FormData(formRef.current), true)} data-leave-save-anyway>
+                Save anyway
+              </button>
+              <button type="button" className="btn-ghost px-2 py-1" onClick={() => setConfirmShift(null)}>
+                Go back
+              </button>
+            </div>
+          </div>
+        )}
         {error && <p className="rounded-lg bg-status-actionBg px-3 py-2 text-sm text-status-action">{error}</p>}
 
         <div className="flex justify-end gap-2 pt-1">

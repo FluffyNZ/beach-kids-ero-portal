@@ -7,6 +7,8 @@ import { CloseIcon } from "@/components/icons";
 import type { RosterRoom, RosterShift } from "@/lib/types";
 import { floatRoomIdOf, shiftActivity, shiftRooms, type ShiftRole } from "@/lib/roster-activity";
 import { checkShift, clockTime, describeAvailability, type DayAvailability } from "@/lib/staff-availability";
+import { RosterLeaveForm } from "@/components/roster/roster-leave-form";
+import type { StaffLeave } from "@/lib/types";
 
 /** The brief's "clicking a cell opens a side panel, closing it returns the
  * roster to full width" — same docked-panel pattern already used for
@@ -30,6 +32,7 @@ export function RosterShiftPanel({
   defaultRoomId = null,
   otherShiftsThatDay = [],
   availability = null,
+  existingLeave = null,
 }: {
   onClose: () => void;
   weekStartDate: string;
@@ -46,7 +49,11 @@ export function RosterShiftPanel({
   otherShiftsThatDay?: { start_time: string; end_time: string; label: string }[];
   /** This person's availability on shiftDate (lib/staff-availability). */
   availability?: DayAvailability | null;
+  /** Leave already recorded that day, opened from its badge (0116). */
+  existingLeave?: StaffLeave | null;
 }) {
+  // A new cell: a shift or leave. A saved shift or leave opens as itself.
+  const [mode, setMode] = useState<"shift" | "leave">(existingLeave ? "leave" : "shift");
   const floatRoomId = floatRoomIdOf(rooms);
   const roomChoices = shiftRooms(rooms);
   const existingActivity = existingShift ? shiftActivity(existingShift, floatRoomId) : null;
@@ -146,6 +153,29 @@ export function RosterShiftPanel({
         </button>
       </div>
 
+      {!existingShift && !existingLeave && (
+        <div className="flex gap-1 border-b border-charcoal/10 px-5 py-2" role="tablist" aria-label="Add a shift or leave">
+          {(["shift", "leave"] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              role="tab"
+              aria-selected={mode === m}
+              onClick={() => setMode(m)}
+              className={mode === m ? "btn-primary px-3 py-1 text-xs" : "btn-ghost px-3 py-1 text-xs"}
+              data-cell-mode={m}
+            >
+              {m === "shift" ? "Shift" : "Leave"}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {mode === "leave" ? (
+        <div className="flex flex-1 flex-col overflow-y-auto px-5 py-4">
+          <RosterLeaveForm staffId={staffId} date={shiftDate} existing={existingLeave} onDone={onClose} />
+        </div>
+      ) : (
       <form onSubmit={handleSave} className="flex flex-1 flex-col gap-4 overflow-y-auto px-5 py-4">
         {availability && availability.pattern.mode !== "not_recorded" || availability?.leave || availability?.closed ? (
           <AvailabilityNote availability={availability!} firstName={staffName.split(" ")[0]} start={startTime} end={endTime} onTimes={(s, e) => { if (s) setStartTime(s); if (e) setEndTime(e); }} />
@@ -292,6 +322,7 @@ export function RosterShiftPanel({
           </div>
         </div>
       </form>
+      )}
     </div>
   );
 }
