@@ -69,9 +69,14 @@ export default async function StaffPage({
         actions={
           <span className="flex flex-wrap gap-2">
             {me?.role === "admin" && (
-              <Link href="/staff/import" className="btn-secondary" data-staff-import>
-                Import from Smartly
-              </Link>
+              <>
+                <Link href="/staff/pay-parity" className="btn-secondary" data-staff-pay-parity>
+                  Pay parity
+                </Link>
+                <Link href="/staff/import" className="btn-secondary" data-staff-import>
+                  Import from Smartly
+                </Link>
+              </>
             )}
             <NewStaffButton />
           </span>
