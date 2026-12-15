@@ -100,6 +100,11 @@ export default async function MyDayPage({ searchParams }: { searchParams?: { roo
                   </span>
                   <span className="font-normal text-charcoal/70">{room.children.length}</span>
                 </h3>
+                {room.combinedNote && (
+                  <p className="border-b border-charcoal/10 bg-charcoal/[0.03] px-4 py-2 text-sm text-charcoal" data-my-combined>
+                    {room.combinedNote}
+                  </p>
+                )}
                 {room.children.length === 0 ? (
                   <p className="px-4 py-4 text-sm text-charcoal/70">Nobody booked in today.</p>
                 ) : (

@@ -12,6 +12,8 @@ import { addDays, formatShortDate } from "@/lib/utils";
 import { getDayStatuses } from "@/lib/data/day-status";
 import { isClosedKind, type DayStatusKind } from "@/lib/day-status";
 import { bookingOverlapsOpenHours, timeToMinutes } from "@/lib/expected-roll";
+import { getRoomCombinations } from "@/lib/data/room-combinations";
+import { combinationFor, isCombinedOn, mergeRoomGroups } from "@/lib/room-combinations";
 
 // Re-exported under this module's existing names so every caller that was
 // already importing AttendanceWeekday/ATTENDANCE_WEEKDAYS from here keeps
@@ -43,6 +45,8 @@ export type AttendanceRollChild = {
   >;
   notes: string | null;
   tbc: boolean;
+  /** On a combined sheet (0115): the child's own room. */
+  roomName?: string;
 };
 
 export type AttendanceRollRoom = {
@@ -53,6 +57,10 @@ export type AttendanceRollRoom = {
   bookedTotals: Record<AttendanceWeekday, number>;
   /** Closed or reduced-hours days this week, for the column headings. */
   dayStatus?: Partial<Record<AttendanceWeekday, { kind: DayStatusKind; label: string }>>;
+  /** Combined rooms (0115) on some days: "With Ohinemuri, in Pukewa". */
+  combinedDays?: Partial<Record<AttendanceWeekday, string>>;
+  /** A combined sheet for the whole week: where the group is. */
+  combinedNote?: string;
 };
 
 type ScheduleRow = {
@@ -99,13 +107,15 @@ type ScheduleRow = {
 export async function getAttendanceRoll(roomId?: string, weekStart?: string): Promise<AttendanceRollRoom[]> {
   const supabase = createClient();
 
-  const [rooms, allChildren, statuses, awayRanges] = await Promise.all([
+  const [rooms, allChildren, statuses, awayRanges, combos] = await Promise.all([
     getRosterRooms(),
     getChildrenList({ status: "active" }),
     // Closures, statutory holidays and reduced hours for the week (same as the Roster).
     weekStart ? getDayStatuses(weekStart, addDays(weekStart, 4)).catch(() => null) : Promise.resolve(null),
     weekStart ? getAwayRanges(weekStart, addDays(weekStart, 4)).catch(() => []) : Promise.resolve([]),
+    weekStart ? getRoomCombinations(weekStart, addDays(weekStart, 4)).catch(() => []) : Promise.resolve([]),
   ]);
+  const roomNameOf = (id: string) => rooms.find((r) => r.id === id)?.name ?? "Room";
   const dayOf = (i: number) => (weekStart && statuses ? statuses.statuses[addDays(weekStart, i)] : undefined);
   const centreDayOf = (i: number) => (weekStart && statuses ? statuses.centreDays[addDays(weekStart, i)] : undefined);
   const dayStatus = Object.fromEntries(
@@ -128,7 +138,7 @@ export async function getAttendanceRoll(roomId?: string, weekStart?: string): Pr
 
   const scheduleByChildId = new Map((scheduleRows ?? []).map((r) => [(r as ScheduleRow).child_id, r as ScheduleRow]));
 
-  return rooms
+  const sheets: AttendanceRollRoom[] = rooms
     .filter((r) => HOME_ROOM_NAMES.includes(r.name) && (!roomId || r.id === roomId))
     .sort((a, b) => HOME_ROOM_NAMES.indexOf(a.name) - HOME_ROOM_NAMES.indexOf(b.name))
     .map((room) => {
@@ -176,6 +186,19 @@ export async function getAttendanceRoll(roomId?: string, weekStart?: string): Pr
         ])
       ) as Record<AttendanceWeekday, number>;
 
+      // Combined rooms on some of this week's days.
+      const combinedDays = weekStart
+        ? (Object.fromEntries(
+            ATTENDANCE_WEEKDAYS.map((d, i) => {
+              const st = dayOf(i);
+              const c = st && isClosedKind(st.kind) ? null : combinationFor(combos, room.id, addDays(weekStart, i));
+              if (!c) return [d.key, null];
+              const others = c.roomIds.filter((id) => id !== room.id).map(roomNameOf).join(" + ");
+              return [d.key, c.hostRoomId === room.id ? `With ${others}, in ${room.name}` : `With ${others}, in ${roomNameOf(c.hostRoomId)}`];
+            }).filter(([, v]) => v)
+          ) as AttendanceRollRoom["combinedDays"])
+        : undefined;
+
       return {
         id: room.id,
         name: room.name,
@@ -183,6 +206,22 @@ export async function getAttendanceRoll(roomId?: string, weekStart?: string): Pr
         children: roomChildren,
         bookedTotals,
         dayStatus,
+        ...(combinedDays && Object.keys(combinedDays).length ? { combinedDays } : {}),
       };
     });
+
+  // Combined for every open day of the week: one sheet for the group, with
+  // each child's own room beside their name.
+  if (!weekStart) return sheets;
+  const openDates = ATTENDANCE_WEEKDAYS.map((_, i) => i).filter((i) => !(dayOf(i) && isClosedKind(dayOf(i)!.kind))).map((i) => addDays(weekStart, i));
+  const wholeWeek = combos.filter((c) => openDates.length > 0 && openDates.every((d) => isCombinedOn(c, d)));
+  return mergeRoomGroups(sheets, wholeWeek, (r) => (r.combinedNote ? null : r.id), (members, c) => ({
+    id: members[0].id,
+    name: members.map((m) => m.name).join(" + "),
+    color: members[0].color,
+    children: members.flatMap((m) => m.children.map((ch) => ({ ...ch, roomName: m.name }))).sort((a, b) => a.full_name.localeCompare(b.full_name)),
+    bookedTotals: Object.fromEntries(ATTENDANCE_WEEKDAYS.map((d) => [d.key, members.reduce((n, m) => n + m.bookedTotals[d.key], 0)])) as Record<AttendanceWeekday, number>,
+    dayStatus,
+    combinedNote: `Together in ${roomNameOf(c.hostRoomId)} all week`,
+  }));
 }

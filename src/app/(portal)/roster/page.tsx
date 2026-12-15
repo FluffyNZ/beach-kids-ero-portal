@@ -12,6 +12,10 @@ import { RosterGrid } from "@/components/roster/roster-grid";
 import { RosterWeekNav } from "@/components/roster/roster-week-nav";
 import { RosterNav } from "@/components/roster/roster-nav";
 import { shiftRooms } from "@/lib/roster-activity";
+import Link from "next/link";
+import { getRoomCombinations } from "@/lib/data/room-combinations";
+import { combinedLabel } from "@/lib/room-combinations";
+import { awayDatesLabel } from "@/lib/time-away";
 
 export const metadata = { title: "Roster" };
 
@@ -38,7 +42,7 @@ export default async function RosterPage({
   // Open / reduced / closed for each date — from the Calendar, Settings and
   // NZ public holidays. Expected children follow it (0 on a closed day).
   const dayStatusP = getDayStatuses(weekStartDate, addDays(weekStartDate, 4)).catch(() => null);
-  const [dayStatus, rooms, staff, week, recentWeeks, ratioSummary, leave, availability] = await Promise.all([
+  const [dayStatus, rooms, staff, week, recentWeeks, ratioSummary, leave, availability, combos] = await Promise.all([
     dayStatusP,
     getRosterRooms(),
     getStaffList({ status: "active" }),
@@ -47,6 +51,7 @@ export default async function RosterPage({
     dayStatusP.then((ds) => getWeekRoomRatioSummary(ds ? { weekStartDate, centreDays: ds.centreDays } : undefined)),
     getStaffLeaveForRange(weekStartDate, addDays(weekStartDate, 5)),
     getAvailabilityContext(weekStartDate, addDays(weekStartDate, 4)).catch(() => null),
+    getRoomCombinations(weekStartDate, addDays(weekStartDate, 4)).catch(() => []),
   ]);
   const toCheck = await getBookingTimesToCheck();
   // The old "Float" room isn't a room you can filter to any more — Float
@@ -111,6 +116,24 @@ export default async function RosterPage({
         duplicateFromWeekId={priorWeekWithShifts?.id ?? null}
         duplicateFromLabel={priorWeekWithShifts?.week_start_date ?? null}
       />
+
+      {combos.length > 0 && (
+        <p className="card px-4 py-3 text-sm text-charcoal" data-roster-combined>
+          {combos.map((c) => (
+            <span key={c.id} className="block">
+              <span className="font-semibold">{combinedLabel(c, (id) => rooms.find((r) => r.id === id)?.name ?? "Room", rooms.map((r) => r.id))}</span>
+              {" · "}
+              {awayDatesLabel(c.start, c.end)}
+            </span>
+          ))}
+          <span className="mt-1 block text-xs text-charcoal/70">
+            Combined rooms are counted together for ratios, with the staff from all of them.{" "}
+            <Link href={`/roster/ratios?week=${weekStartDate}#combined-rooms`} className="font-medium text-lilac-700 underline underline-offset-2">
+              Change
+            </Link>
+          </span>
+        </p>
+      )}
 
       <RosterGrid
         weekStartDate={weekStartDate}

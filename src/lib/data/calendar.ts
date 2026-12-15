@@ -2,6 +2,8 @@ import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import { getAwayRanges } from "@/lib/data/time-away";
 import { awayDatesLabel } from "@/lib/time-away";
+import { getRoomCombinations } from "@/lib/data/room-combinations";
+import { combinedLabel } from "@/lib/room-combinations";
 import { getProfilesMap } from "@/lib/data/profiles";
 import { addDays, addMonths, mondayOfDateString } from "@/lib/utils";
 import { getNzPublicHolidaysInRange } from "@/lib/nz-public-holidays";
@@ -390,7 +392,11 @@ function anniversariesIn(date: string, start: string, endExclusive: string): str
 
 export async function getCalendarItems(start: string, endExclusive: string, todayNz: string): Promise<CalendarItem[]> {
   const supabase = createClient();
-  const awayRanges = await getAwayRanges(start, addDays(endExclusive, -1)).catch(() => []);
+  const [awayRanges, combos, { data: roomRows }] = await Promise.all([
+    getAwayRanges(start, addDays(endExclusive, -1)).catch(() => []),
+    getRoomCombinations(start, addDays(endExclusive, -1)).catch(() => []),
+    supabase.from("roster_rooms").select("id, name, sort_order").order("sort_order", { ascending: true }),
+  ]);
   const [events, leaveRows, staffRes, childRes, policyRes, docRes, qualRes, growthRes, settingsRes, profiles] = await Promise.all([
     getCentreEvents(start, endExclusive),
     supabase.from("staff_leave").select("*").lt("start_date", endExclusive).gte("end_date", start),
@@ -409,6 +415,29 @@ export async function getCalendarItems(start: string, endExclusive: string, toda
   const staffById = new Map(staff.map((s) => [s.id, s]));
   const activeStaff = (id: string) => staffById.get(id)?.status === "active";
   const staffName = (id: string) => staffById.get(id)?.full_name ?? "Former staff member";
+
+  // Combined rooms (0115): one item over its days.
+  const roomRowsList = (roomRows ?? []) as Array<{ id: string; name: string }>;
+  for (const c of combos) {
+    const label = combinedLabel(c, (id) => roomRowsList.find((r) => r.id === id)?.name ?? "Room", roomRowsList.map((r) => r.id));
+    items.push({
+      key: `combined:${c.id}`,
+      category: "rooms_combined",
+      title: `Combined: ${label}`,
+      startDate: c.start < start ? start : c.start,
+      endDate: c.end,
+      allDay: true,
+      startTime: null,
+      endTime: null,
+      location: null,
+      notes: c.note,
+      detail: `Together ${awayDatesLabel(c.start, c.end)}. Counted as one group for ratios and the roll; everyone keeps their own room.`,
+      source: "Roster → Room ratios (combined rooms)",
+      sourceHref: "/roster/ratios#combined-rooms",
+      sourceLinkLabel: "Open combined rooms",
+      editable: null,
+    });
+  }
 
   // Centre events — the only items created on the Calendar.
   for (const e of events) {

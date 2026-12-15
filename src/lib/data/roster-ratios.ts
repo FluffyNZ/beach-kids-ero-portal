@@ -8,6 +8,8 @@ import { minAdults } from "@/lib/ratios";
 import type { CentreDay } from "@/lib/centre-days";
 import { getAwayRanges } from "@/lib/data/time-away";
 import { awayOn } from "@/lib/time-away";
+import { getRoomCombinations } from "@/lib/data/room-combinations";
+import { combinationsOn, mergeRolls } from "@/lib/room-combinations";
 import { buildRoll, RATIO_SNAPSHOT_TIMES, timeToMinutes, type BookedChild, type RoomDayRoll } from "@/lib/expected-roll";
 
 export { RATIO_SNAPSHOT_TIMES };
@@ -110,6 +112,9 @@ export type WeekdayRatioCell = {
   /** The highest "min. staff" figure across the day's four ratio snapshot
    * times — the tightest moment of that day, not an average. */
   peakMinStaff: number;
+  /** Combined rooms (0115): this room is with others that day, counted as
+   * one group in the host room. `peakMinStaff` here is the group's. */
+  combined?: { label: string; hostRoomId: string; hostName: string; roomIds: string[]; roomNames: string[]; peakMinStaff: number };
 };
 
 export type RoomWeekRatioRow = {
@@ -153,13 +158,14 @@ export async function getWeekRoomRatioSummary(week?: {
   centreRow: Record<Weekday, WeekdayRatioCell>;
 }> {
   const weekdayKeys = WEEKDAYS.map((w) => w.key);
-  const [rollsByWeekday, rooms] = await Promise.all([
+  const [rollsByWeekday, rooms, combos] = await Promise.all([
     Promise.all(
       weekdayKeys.map((wd, i) =>
         week ? getWeekdayRoomRoll(wd, new Date(), week.centreDays[addDays(week.weekStartDate, i)], addDays(week.weekStartDate, i)) : getWeekdayRoomRoll(wd)
       )
     ),
     getRosterRooms(),
+    week ? getRoomCombinations(week.weekStartDate, addDays(week.weekStartDate, 4)).catch(() => []) : Promise.resolve([]),
   ]);
 
   const rowByRoomId = new Map<string, RoomWeekRatioRow>();
@@ -183,6 +189,19 @@ export async function getWeekRoomRatioSummary(week?: {
         unassignedRow.cells[wd] = cell;
       }
     });
+
+    // Combined rooms that day: each member room's cell carries the group.
+    if (week) {
+      mergeRolls(rolls, combinationsOn(combos, addDays(week.weekStartDate, i))).forEach((g) => {
+        if (!g.combined) return;
+        const groupPeak = cellFromRoll(g).peakMinStaff;
+        const label = `${g.combined.roomNames.join(" + ")} (in ${g.combined.hostName})`;
+        g.combined.roomIds.forEach((id) => {
+          const row = rowByRoomId.get(id);
+          if (row) row.cells[wd] = { ...row.cells[wd], combined: { label, hostRoomId: g.combined!.hostRoomId, hostName: g.combined!.hostName, roomIds: g.combined!.roomIds, roomNames: g.combined!.roomNames, peakMinStaff: groupPeak } };
+        });
+      });
+    }
 
     const perTimeMinStaff = RATIO_SNAPSHOT_TIMES.map((_, timeIdx) => {
       const under2 = rolls.reduce((s, r) => s + r.snapshots[timeIdx].under2, 0);

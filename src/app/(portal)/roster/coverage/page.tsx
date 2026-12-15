@@ -64,14 +64,16 @@ export default async function RosterCoveragePage({
   const hasWeekData = Boolean(week && week.shifts.length > 0);
   const ratioByRoomId = new Map(ratioSummary.rows.filter((r) => r.room).map((r) => [r.room!.id, r]));
 
-  const rosteredCount = (roomId: string, weekday: (typeof WEEKDAYS)[number]["key"]) => {
+  // A combined group (0115) counts the staff of all its rooms.
+  const rosteredCount = (roomIds: string | string[], weekday: (typeof WEEKDAYS)[number]["key"]) => {
     if (!week) return 0;
+    const ids = Array.isArray(roomIds) ? roomIds : [roomIds];
     const date = addDays(weekStartDate, WEEKDAYS.findIndex((w) => w.key === weekday));
     const staffIds = new Set(
       week.shifts
         .filter((s) => {
           const a = shiftActivity(s, floatRoomId);
-          return a.kind === "room" && a.roomId === roomId && s.shift_date === date && !onLeave(s.staff_id, date);
+          return a.kind === "room" && ids.includes(a.roomId) && s.shift_date === date && !onLeave(s.staff_id, date);
         })
         .map((s) => s.staff_id)
     );
@@ -173,9 +175,17 @@ export default async function RosterCoveragePage({
                           </td>
                         );
                       }
-                      const required = ratioRow?.cells[w.key].peakMinStaff ?? 0;
-                      const rostered = rosteredCount(room.id, w.key);
-                      const covers = floatCovers(room.id, w.key);
+                      const combined = ratioRow?.cells[w.key].combined;
+                      if (combined && combined.hostRoomId !== room.id) {
+                        return (
+                          <td key={w.key} className="px-3 py-2.5 align-top text-xs text-charcoal/70" data-room={room.name} data-day={w.key} data-combined-into={combined.hostName}>
+                            Combined, in {combined.hostName}
+                          </td>
+                        );
+                      }
+                      const required = combined ? combined.peakMinStaff : ratioRow?.cells[w.key].peakMinStaff ?? 0;
+                      const rostered = rosteredCount(combined ? combined.roomIds : room.id, w.key);
+                      const covers = (combined ? combined.roomIds : [room.id]).flatMap((id) => floatCovers(id, w.key));
                       const gap = required - rostered;
                       // Floats only fill the gap during their recorded period.
                       const coveredDuringPeriod = gap > 0 && covers.length > 0 && rostered + covers.length >= required;
@@ -192,8 +202,13 @@ export default async function RosterCoveragePage({
                               {rostered}/{required}
                             </span>
                           )}
-                          {covers.map((c) => (
-                            <span key={c.staffId} className="mt-1 block text-[11px] text-amber-800" data-float-cover>
+                          {combined && (
+                            <span className="mt-1 block text-[11px] text-charcoal/70" data-combined-group>
+                              {combined.label}
+                            </span>
+                          )}
+                          {covers.map((c, ci) => (
+                            <span key={`${c.staffId}-${ci}`} className="mt-1 block text-[11px] text-amber-800" data-float-cover>
                               + {nameOf(c.staffId)} (float) {formatTime(c.period.from)}–{formatTime(c.period.to)}
                             </span>
                           ))}

@@ -7,10 +7,16 @@ import {
   type Weekday,
 } from "@/lib/data/roster-ratios";
 import { getRoomColorClasses } from "@/lib/constants";
-import { addDays, formatShortDate, formatTime } from "@/lib/utils";
+import { addDays, formatShortDate, formatTime, nzTodayDateString } from "@/lib/utils";
 import { rosterHref, weekFromParam } from "@/lib/roster-links";
 import { getDayStatuses } from "@/lib/data/day-status";
 import { isClosedKind } from "@/lib/day-status";
+import { getRoomCombinations, getUpcomingRoomCombinations } from "@/lib/data/room-combinations";
+import { combinationsOn, mergeRolls } from "@/lib/room-combinations";
+import { getRosterRooms } from "@/lib/data/roster";
+import { shiftRooms } from "@/lib/roster-activity";
+import { isManagementLogin } from "@/lib/data/profiles";
+import { RoomCombinationsPanel } from "@/components/roster/room-combinations-panel";
 
 export const metadata = { title: "Room ratios" };
 
@@ -56,7 +62,16 @@ export default async function RosterRatiosPage({
   const closedDay = status ? isClosedKind(status.kind) : false;
   const ratiosHref = (wd: Weekday, week: string) => `/roster/ratios?weekday=${wd}&week=${week}`;
 
-  const rolls = await getWeekdayRoomRoll(weekday, new Date(), dayStatus?.centreDays[date], date);
+  const today = nzTodayDateString();
+  const [roomRolls, combosToday, upcoming, allRooms, canEdit] = await Promise.all([
+    getWeekdayRoomRoll(weekday, new Date(), dayStatus?.centreDays[date], date),
+    getRoomCombinations(date, date),
+    getUpcomingRoomCombinations(today),
+    getRosterRooms(),
+    isManagementLogin(),
+  ]);
+  // Combined rooms (0115): on those days the rooms are counted as one group.
+  const rolls = mergeRolls(roomRolls, combinationsOn(combosToday, date));
 
   const centreTotals = RATIO_SNAPSHOT_TIMES.map((time, i) => {
     const under2 = rolls.reduce((sum, r) => sum + r.snapshots[i].under2, 0);
@@ -181,6 +196,11 @@ export default async function RosterRatiosPage({
                 <div className="flex items-center gap-2">
                   <span className={`h-2.5 w-2.5 rounded-full ${colors.chip}`} />
                   <h2 className={`font-display text-lg font-semibold ${colors.text}`}>{roomName}</h2>
+                  {roll.combined && (
+                    <span className={`text-sm ${colors.text}`} data-ratios-combined>
+                      · combined, in {roll.combined.hostName}
+                    </span>
+                  )}
                 </div>
                 <span className={`text-sm font-medium ${colors.text}`}>
                   {roll.enrolledTotal} enrolled ({roll.enrolledUnder2} u2 / {roll.enrolledOver2} o2
@@ -254,7 +274,10 @@ export default async function RosterRatiosPage({
         })}
       </div>
 
+      <RoomCombinationsPanel rooms={shiftRooms(allRooms).map((r) => ({ id: r.id, name: r.name }))} items={upcoming.items} ready={upcoming.ready} today={today} canEdit={canEdit} />
+
       <p className="text-xs text-charcoal/40">
+        Combined rooms are counted as one group on their days, with the staff from all of them.{" "}
         Under 2 / 2 &amp; over is estimated by projecting each child&apos;s last recorded age (from Children &amp;
         Fees) forward to today — there&apos;s no exact date of birth on file. A child marked ⚠ is within about a
         month of turning 2 either way, so double-check their record before relying on the count for a real ratio

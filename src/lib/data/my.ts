@@ -3,6 +3,8 @@ import * as React from "react";
 import { createClient } from "@/lib/supabase/server";
 import { getAwayRanges } from "@/lib/data/time-away";
 import { awayOn } from "@/lib/time-away";
+import { getRoomCombinations } from "@/lib/data/room-combinations";
+import { combinationsOn, mergeRoomGroups } from "@/lib/room-combinations";
 import { getCurrentProfile } from "@/lib/data/profiles";
 import { getDayStatuses } from "@/lib/data/day-status";
 import { accessRole, type AccessRole } from "@/lib/access";
@@ -113,7 +115,7 @@ export async function getMyDay(date: string, myStaffId: string | null): Promise<
   const startCol = `${weekday}_start`;
   const endCol = `${weekday}_end`;
   const weekStart = mondayOfDateString(date);
-  const [children, schedules, allergies, restrictions, dayStatuses, week, awayRanges] = await Promise.all([
+  const [children, schedules, allergies, restrictions, dayStatuses, week, awayRanges, combos] = await Promise.all([
     supabase.from("children_daily").select("id, full_name, preferred_name, room_id, start_date, allergy_status, uses_own_sunblock, dietary_preferences, photo_storage_path"),
     supabase.from("child_enrolled_schedule").select(`child_id, ${startCol}, ${endCol}`),
     supabase.from("child_allergies").select("child_id, allergen"),
@@ -124,6 +126,7 @@ export async function getMyDay(date: string, myStaffId: string | null): Promise<
     getDayStatuses(date, date, supabase),
     getRosterWeek(weekStart, myStaffId, date),
     getAwayRanges(date, date, supabase).catch(() => []),
+    getRoomCombinations(date, date, supabase).catch(() => []),
   ]);
   // Planned time away: booked, but not expected today.
   const away = awayOn(awayRanges, date);
@@ -134,7 +137,7 @@ export async function getMyDay(date: string, myStaffId: string | null): Promise<
     .map((c) => ((c as { preferred_name?: string | null }).preferred_name || c.full_name).trim().split(/\s+/)[0])
     .sort();
 
-  const day = buildMyDay({
+  const builtDay = buildMyDay({
     date,
     children: childRows,
     schedules: scheduleRows.map((r) => (away.has(r.child_id) ? { ...r, start: null, end: null } : r)),
@@ -143,6 +146,17 @@ export async function getMyDay(date: string, myStaffId: string | null): Promise<
     rooms,
     centreDay: dayStatuses.centreDays[date],
   });
+  // Combined rooms today (0115): one group, everyone in it listed together.
+  const day = {
+    ...builtDay,
+    rooms: mergeRoomGroups(builtDay.rooms, combinationsOn(combos, date), (r) => r.id, (members) => ({
+      id: members[0].id,
+      name: members.map((m) => m.name).join(" + "),
+      color: members[0].color,
+      children: members.flatMap((m) => m.children).sort((a, b) => a.name.localeCompare(b.name, "en-NZ", { sensitivity: "base" })),
+      combinedNote: `Together in ${members[0].name} today`,
+    })),
+  };
 
   const photos: Record<string, string> = {};
   const withPhotos = day.rooms.flatMap((r) => r.children).filter((c) => c.photoPath);

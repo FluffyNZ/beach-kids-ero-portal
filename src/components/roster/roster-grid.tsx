@@ -480,6 +480,11 @@ export function RosterGrid({
                       return (
                         <td key={wd} className={`px-3 py-2 text-sm font-semibold ${colors.text} ${shade(days[i])}`} data-booked={room ? `${label} ${days[i]}` : undefined}>
                           {room ? closedDay ? "0" : cell && cell.enrolledTotal > 0 ? cell.enrolledTotal : <span className="opacity-40">—</span> : null}
+                          {room && !closedDay && cell?.combined && (
+                            <span className="block text-[10px] font-normal normal-case opacity-80" data-combined-tag>
+                              {cell.combined.hostRoomId === room.id ? `with ${cell.combined.roomNames.filter((n) => n !== room.name).join(" + ")}` : `in ${cell.combined.hostName}`}
+                            </span>
+                          )}
                         </td>
                       );
                     })}

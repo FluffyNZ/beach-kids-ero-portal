@@ -44,6 +44,11 @@ export function AttendanceRollTable({
             {room.name}
             <span className="text-base font-normal text-charcoal/80">· {weekLabel}</span>
           </h2>
+          {room.combinedNote && (
+            <p className="text-sm font-medium text-charcoal" data-roll-combined>
+              {room.combinedNote}
+            </p>
+          )}
         </div>
         <p className="text-xs text-charcoal/80">
           {room.children.length} {room.children.length === 1 ? "child" : "children"} · Beach Kids · printed {printedOn}
@@ -68,6 +73,11 @@ export function AttendanceRollTable({
                         {room.dayStatus[d.key]!.label}
                       </span>
                     )}
+                    {room.combinedDays?.[d.key] && (
+                      <span className="mt-0.5 block text-[11px] font-semibold leading-snug text-charcoal" data-roll-combined-day={d.key}>
+                        {room.combinedDays[d.key]}
+                      </span>
+                    )}
                   </th>
                 ))}
                 <th scope="col" className="w-40 px-3 py-2.5 print:w-[22%] print:px-1">
@@ -80,6 +90,7 @@ export function AttendanceRollTable({
                 <tr key={c.id} className="border-b border-charcoal/10 print:border-charcoal/30">
                   <th scope="row" className="sticky left-0 bg-white px-4 py-2.5 text-left font-medium text-charcoal print:static print:px-1 print:py-3">
                     {c.full_name}
+                    {c.roomName && <span className="block text-xs font-normal text-charcoal/70">{c.roomName}</span>}
                     {c.tbc && (
                       <span className="ml-1.5 rounded-full bg-status-attentionBg px-1.5 py-0.5 align-middle text-[10px] font-semibold uppercase tracking-wide text-charcoal">
                         TBC

@@ -14,6 +14,7 @@ export type CalendarCategory =
   | "birthday"
   | "child_dates"
   | "child_away"
+  | "rooms_combined"
   | "review"
   | "note";
 
@@ -49,12 +50,13 @@ export const CATEGORY_LABEL: Record<CalendarCategory, string> = {
   birthday: "Birthday",
   child_dates: "Starting / leaving",
   child_away: "Child away",
+  rooms_combined: "Combined rooms",
   review: "Review or renewal",
   note: "Note",
 };
 
 /** Filter chips — a few categories share one chip. */
-export type FilterGroup = "events" | "notes" | "closures" | "meetings" | "holidays" | "leave" | "birthdays" | "children" | "away" | "reviews";
+export type FilterGroup = "events" | "notes" | "closures" | "meetings" | "holidays" | "leave" | "birthdays" | "children" | "away" | "rooms" | "reviews";
 
 export const FILTER_GROUPS: { key: FilterGroup; label: string; categories: CalendarCategory[] }[] = [
   { key: "events", label: "Centre events", categories: ["centre_event", "excursion", "other"] },
@@ -66,6 +68,7 @@ export const FILTER_GROUPS: { key: FilterGroup; label: string; categories: Calen
   { key: "birthdays", label: "Birthdays", categories: ["birthday"] },
   { key: "children", label: "Starting / leaving", categories: ["child_dates"] },
   { key: "away", label: "Children away", categories: ["child_away"] },
+  { key: "rooms", label: "Combined rooms", categories: ["rooms_combined"] },
   { key: "reviews", label: "Reviews & renewals", categories: ["review"] },
 ];
 
@@ -88,6 +91,7 @@ export const CATEGORY_STYLE: Record<CalendarCategory, { chip: string; dot: strin
   birthday: { chip: "bg-orange-50 border-l-orange-400", dot: "bg-orange-400" },
   child_dates: { chip: "bg-indigo-50 border-l-indigo-500", dot: "bg-indigo-500" },
   child_away: { chip: "bg-cyan-50 border-l-cyan-600", dot: "bg-cyan-600" },
+  rooms_combined: { chip: "bg-violet-50 border-l-violet-500", dot: "bg-violet-500" },
   review: { chip: "bg-lime-50 border-l-lime-700", dot: "bg-lime-700" },
   // Notes also carry a note icon everywhere they appear.
   note: { chip: "bg-yellow-50 border-l-yellow-500", dot: "bg-yellow-500" },

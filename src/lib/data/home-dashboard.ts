@@ -11,6 +11,8 @@ import { CATEGORY_LABEL as CALENDAR_CATEGORY_LABEL, categoryOfCentreEvent } from
 import { timeLabel } from "@/lib/calendar/dates";
 import { getUpcomingFamilyReminders } from "@/lib/data/email";
 import { getAwayRanges } from "@/lib/data/time-away";
+import { getRoomCombinations } from "@/lib/data/room-combinations";
+import { combinationsOn, combinedLabel, mergeRolls, mergeRoomGroups } from "@/lib/room-combinations";
 import { getThisWeeksHazardCheckStatus, type RoomWeekStatus } from "@/lib/data/hazard-checks";
 import { getOpenHazards } from "@/lib/data/health-safety";
 import { hazardDateLabel, hazardDateSummary, openSinceLabel, statusReviewText, statusReviewWord } from "@/lib/health-safety/hazard-labels";
@@ -182,6 +184,7 @@ export async function getTodayOverview(): Promise<TodayOverview> {
   // than in a second round trip after the roster.
   // Today's status from the Calendar, Settings and public holidays (same as the Roster).
   const todayStatusP = weekdayKey ? getDayStatuses(today, today).catch(() => null) : Promise.resolve(null);
+  const combosP = weekdayKey ? getRoomCombinations(today, today).catch(() => []) : Promise.resolve([]);
   const [todayStatus, allRooms, week, monthGrid, roll, checkStatuses, { data: staffRows }, leaveResult, allergyResult, scheduleResult, rosterCheck] = await Promise.all([
     todayStatusP,
     getRosterRooms(),
@@ -253,7 +256,16 @@ export async function getTodayOverview(): Promise<TodayOverview> {
     staffByRoom.set(activity.roomId, set);
   });
 
-  const rollByRoomId = new Map(roll.filter((r) => r.room).map((r) => [r.room!.id, r]));
+  // Combined rooms today (0115): counted as one group, in the host room,
+  // with the staff from all of its rooms.
+  const combosToday = combinationsOn(await combosP, today);
+  const rollByRoomId = new Map(mergeRolls(roll, combosToday).filter((r) => r.room).map((r) => [r.room!.id, r]));
+  const roomUnits = mergeRoomGroups(
+    rooms.map((room) => ({ room, ids: [room.id], name: room.name })),
+    combosToday,
+    (u) => (u.ids.length === 1 ? u.ids[0] : null),
+    (members) => ({ room: members[0].room, ids: members.flatMap((m) => m.ids), name: `${members.map((m) => m.name).join(" + ")} (in ${members[0].name})` })
+  );
 
   // Children with an allergy on file who are booked today, by room.
   let allergyByRoom: Map<string | null, number> | null = null;
@@ -273,9 +285,9 @@ export async function getTodayOverview(): Promise<TodayOverview> {
     }
   }
 
-  const dashboardRooms: DashboardRoom[] = rooms.map((room) => {
+  const dashboardRooms: DashboardRoom[] = roomUnits.map(({ room, ids, name }) => {
     const r = rollByRoomId.get(room.id);
-    const staffIds = Array.from(staffByRoom.get(room.id) ?? []);
+    const staffIds = Array.from(new Set(ids.flatMap((id) => Array.from(staffByRoom.get(id) ?? []))));
     const staffNames = staffIds.map(nameOf).sort();
     const childrenExpected = r?.enrolledTotal ?? 0;
     const unknownAge = r?.enrolledUnknown ?? 0;
@@ -305,7 +317,7 @@ export async function getTodayOverview(): Promise<TodayOverview> {
 
     return {
       id: room.id,
-      name: room.name,
+      name,
       color: room.color,
       childrenExpected,
       under2: r?.enrolledUnder2 ?? 0,
@@ -313,7 +325,7 @@ export async function getTodayOverview(): Promise<TodayOverview> {
       unknownAge,
       staffNames,
       coverage,
-      allergyCount: closedReason ? 0 : allergyByRoom ? allergyByRoom.get(room.id) ?? 0 : null,
+      allergyCount: closedReason ? 0 : allergyByRoom ? ids.reduce((n, id) => n + (allergyByRoom!.get(id) ?? 0), 0) : null,
     };
   });
 
@@ -397,7 +409,7 @@ export function dueWords(days: number): { when: string; urgency: AttentionUrgenc
 // Coming up
 // ---------------------------------------------------------------------------
 
-export type ComingUpKind = "centre_event" | "child_birthday" | "starting" | "leaving" | "child_away" | "staff_birthday" | "staff_leave" | "public_holiday" | "milestone";
+export type ComingUpKind = "centre_event" | "rooms_combined" | "child_birthday" | "starting" | "leaving" | "child_away" | "staff_birthday" | "staff_leave" | "public_holiday" | "milestone";
 
 export type ComingUpItem = {
   key: string;
@@ -593,6 +605,21 @@ export async function getComingUp(today: string): Promise<ComingUp> {
     });
   });
 
+  // Combined rooms (0115): one row each, on its first day in the window.
+  const [combos, roomList] = await Promise.all([getRoomCombinations(today, end).catch(() => []), getRosterRooms().catch(() => [])]);
+  const roomName = (id: string) => roomList.find((r) => r.id === id)?.name ?? "Room";
+  combos.forEach((c) => {
+    items.push({
+      key: `combined-${c.id}`,
+      date: c.start < today ? today : c.start,
+      endDate: c.end !== c.start ? c.end : null,
+      kind: "rooms_combined",
+      title: `${combinedLabel(c, roomName, roomList.map((r) => r.id)).replace(/ \(in /, " combined (in ")}`,
+      detail: c.start < today ? `until ${formatShortDate(c.end)}` : null,
+      action: { label: "Open ratios", href: "/roster/ratios#combined-rooms" },
+    });
+  });
+
   // Turning 2, 3 or 5: said on the child's birthday row; a row of its own
   // only if the birthday row isn't there (the reminders couldn't load).
   const milestones = childResult.error
@@ -647,6 +674,7 @@ export async function getComingUp(today: string): Promise<ComingUp> {
     starting: 3,
     leaving: 4,
     child_away: 4.5,
+    rooms_combined: 1.5,
     child_birthday: 5,
     milestone: 5,
     staff_birthday: 6,

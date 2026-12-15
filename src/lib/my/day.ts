@@ -43,7 +43,14 @@ export type DayChild = {
   photoPath: string | null;
 };
 
-export type DayRoom = { id: string; name: string; color: string | null; children: DayChild[] };
+export type DayRoom = {
+  id: string;
+  name: string;
+  color: string | null;
+  children: DayChild[];
+  /** Combined rooms today (0115): "Together in Pukewa today". */
+  combinedNote?: string;
+};
 
 export type MyDay = { rooms: DayRoom[]; total: number; withAllergies: number; restricted: number };
 
