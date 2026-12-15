@@ -31,6 +31,8 @@ export default async function PortalLayout({ children }: { children: React.React
   // check, so the management menus are never drawn for one.
   if (profile && !isManagementRole(profile.role)) redirect(KAIAKO_HOME);
   const userName = profile?.full_name ?? "Manager";
+  // Photos (0123): admin logins only, for now.
+  const photosAllowed = profile?.role === "admin" && (profile as { active?: boolean }).active !== false;
 
   return (
     <InboxLiveProvider initial={inboxStatus}>
@@ -40,6 +42,7 @@ export default async function PortalLayout({ children }: { children: React.React
           userEmail={profile?.email}
           badgeCounts={{ emailReminders: emailReminderCount }}
           inboxAllowed={inboxStatus !== null}
+          photosAllowed={photosAllowed}
         />
         {/* min-w-0 lets this column shrink to the screen: without it, a wide
             table (Roster, Attendance, the booked roll) stretched the whole
@@ -49,7 +52,7 @@ export default async function PortalLayout({ children }: { children: React.React
           <Topbar userName={userName} />
           <main className="min-w-0 flex-1 px-4 pb-20 pt-6 md:px-8 md:pb-10 print:p-0">{children}</main>
         </div>
-        <MobileNav inboxAllowed={inboxStatus !== null} />
+        <MobileNav inboxAllowed={inboxStatus !== null} photosAllowed={photosAllowed} />
       </div>
     </InboxLiveProvider>
   );

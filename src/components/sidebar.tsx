@@ -34,6 +34,7 @@ import {
   LogoutIcon,
   InboxIcon,
   CreditCardIcon,
+  PhotosIcon,
 } from "@/components/icons";
 
 const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
@@ -45,6 +46,7 @@ const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   learning: BookOpenIcon,
   email: MailIcon,
   inbox: InboxIcon,
+  photos: PhotosIcon,
   marketing: MegaphoneIcon,
   calendar: CalendarIcon,
   actions: ActionsIcon,
@@ -179,15 +181,18 @@ export function Sidebar({
   userEmail,
   badgeCounts,
   inboxAllowed = false,
+  photosAllowed = false,
 }: {
   userName: string;
   userEmail?: string | null;
   badgeCounts?: Record<string, number>;
   /** Business Inbox is listed only for logins with inbox access. */
   inboxAllowed?: boolean;
+  /** Photos is listed only for logins that can see the photo gallery (admin, for now). */
+  photosAllowed?: boolean;
 }) {
   const pathname = usePathname();
-  const visible = (item: ShellNavItem) => item.requires !== "inbox" || inboxAllowed;
+  const visible = (item: ShellNavItem) => (item.requires === "inbox" ? inboxAllowed : item.requires === "photos" ? photosAllowed : true);
   const groups = NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter(visible) }));
   // Exactly one item is highlighted: the most specific match for this route.
   const allItems = [...groups.flatMap((g) => g.items), ...NAV_BOTTOM_ITEMS];

@@ -94,7 +94,7 @@ export type ShellNavItem = {
   badgeKey?: "emailReminders" | "inboxUnread";
   // Shown only to logins with Business Inbox access (admins, plus anyone an
   // admin has given access in Settings → Business Inbox).
-  requires?: "inbox";
+  requires?: "inbox" | "photos";
   // Other routes that belong to this item's area even though they live
   // under another path — e.g. the printable booked roll (/roster/
   // attendance-roll) belongs to Attendance, not Roster.
@@ -154,6 +154,7 @@ export const NAV_GROUPS: ShellNavGroup[] = [
   {
     label: "Engage",
     items: [
+      { href: "/photos", label: "Photos", icon: "photos", status: "active", requires: "photos" },
       { href: "/email", label: "Email", icon: "email", status: "active", badgeKey: "emailReminders" },
       { href: "/inbox", label: "Business Inbox", icon: "inbox", status: "active", badgeKey: "inboxUnread", requires: "inbox" },
       { href: "/marketing", label: "Marketing", icon: "marketing", status: "active" },

@@ -27,6 +27,7 @@ import {
   MegaphoneIcon,
   AttendanceIcon,
   InboxIcon,
+  PhotosIcon,
   CreditCardIcon,
 } from "@/components/icons";
 import { inboxBadge, useInboxStatus } from "@/components/inbox/inbox-live";
@@ -45,6 +46,7 @@ const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   calendar: CalendarIcon,
   email: MailIcon,
   inbox: InboxIcon,
+  photos: PhotosIcon,
   marketing: MegaphoneIcon,
   stock: StockIcon,
   fees: CreditCardIcon,
@@ -74,19 +76,20 @@ type MobileItem = { href: string; label: string; icon: string };
 
 /** NAV_ITEMS, with Business Inbox after Email for logins with inbox
  * access. */
-function navItems(inboxAllowed: boolean): MobileItem[] {
+function navItems(inboxAllowed: boolean, photosAllowed = false): MobileItem[] {
   const items: MobileItem[] = NAV_ITEMS.map((i) => ({ href: i.href, label: i.label, icon: i.icon }));
+  if (photosAllowed) items.splice(items.findIndex((i) => i.href === "/email"), 0, { href: "/photos", label: "Photos", icon: "photos" });
   if (!inboxAllowed) return items;
   const at = items.findIndex((i) => i.href === "/email");
   items.splice(at + 1, 0, { href: "/inbox", label: "Business Inbox", icon: "inbox" });
   return items;
 }
 
-export function MobileNav({ inboxAllowed = false }: { inboxAllowed?: boolean }) {
+export function MobileNav({ inboxAllowed = false, photosAllowed = false }: { inboxAllowed?: boolean; photosAllowed?: boolean }) {
   const pathname = usePathname();
   const inboxStatus = useInboxStatus();
   const badge = inboxAllowed ? inboxBadge(inboxStatus) : null;
-  const ITEMS = navItems(inboxAllowed);
+  const ITEMS = navItems(inboxAllowed, photosAllowed);
   const [moreOpen, setMoreOpen] = useState(false);
   // Only the single most specific match is highlighted (e.g. Attendance,
   // not Children as well, on /children/hours).
