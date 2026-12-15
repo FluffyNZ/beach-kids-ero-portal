@@ -43,7 +43,8 @@ import { formatNzDate } from "@/lib/child-format";
 import { formatDate, mondayOfDateString, nzTodayDateString, teachingCouncilSearchUrl } from "@/lib/utils";
 import { STAFF_TAB_TITLES, tabTitle } from "@/lib/page-titles";
 import { StaffLeavePanel } from "@/components/staff/staff-leave-panel";
-import { getStaffLeaveView } from "@/lib/data/payroll";
+import { getPayrollDetails, getStaffLeaveView } from "@/lib/data/payroll";
+import { PayrollDetailsPanel } from "@/components/staff/payroll-details-panel";
 
 // The browser tab names the section shown, never the staff member.
 export async function generateMetadata({ searchParams }: { searchParams: { tab?: string; week?: string } }) {
@@ -80,6 +81,8 @@ export default async function StaffDetailPage({
   const firstName = staff.full_name.trim().split(/\s+/)[0];
   // Smartly leave balances (0113): authorised (admin) logins only, like pay.
   const leaveView = accessLevel === "full" ? await getStaffLeaveView(staff.id).catch(() => null) : null;
+  // IRD number and bank account (0118): the same admin logins only.
+  const payrollDetails = accessLevel === "full" ? await getPayrollDetails(staff.id).catch(() => null) : null;
 
   // Required vs other documents — the existing rules, split between the
   // Qualifications tab (qualification/registration, first aid) and the
@@ -300,7 +303,20 @@ export default async function StaffDetailPage({
   const tabs = [
     { key: "overview", label: "Overview", content: overview },
     { key: "employment", label: "Employment", content: employment },
-    ...(leaveView ? [{ key: "leave", label: "Leave", content: <StaffLeavePanel view={leaveView} firstName={firstName} /> }] : []),
+    ...(leaveView
+      ? [
+          {
+            key: "leave",
+            label: "Leave",
+            content: (
+              <div className="flex flex-col gap-5">
+                {payrollDetails && <PayrollDetailsPanel staffId={staff.id} ready={payrollDetails.ready} ird={payrollDetails.ird} bank={payrollDetails.bank} />}
+                <StaffLeavePanel view={leaveView} firstName={firstName} />
+              </div>
+            ),
+          },
+        ]
+      : []),
     {
       key: "roster",
       label: "Roster history",

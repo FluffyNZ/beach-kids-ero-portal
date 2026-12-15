@@ -139,3 +139,11 @@ export async function importedBefore(sha: string, client?: Client): Promise<stri
   const { data } = await ((client ?? createClient()).from("payroll_imports") as any).select("approved_at").eq("file_sha256", sha).order("approved_at", { ascending: false }).limit(1);
   return ((data ?? []) as any[])[0]?.approved_at ?? null;
 }
+
+/** IRD number and bank account (0118). Admin logins only — the database
+ * returns nothing to anyone else. */
+export async function getPayrollDetails(staffId: string, client?: Client): Promise<{ ready: boolean; ird: string | null; bank: string | null; updatedAt: string | null }> {
+  const { data, error } = await ((client ?? createClient()).from("staff_payroll_details") as any).select("ird_number, bank_account, updated_at").eq("staff_id", staffId).maybeSingle();
+  if (error) return { ready: false, ird: null, bank: null, updatedAt: null };
+  return { ready: true, ird: data?.ird_number ?? null, bank: data?.bank_account ?? null, updatedAt: data?.updated_at ?? null };
+}

@@ -13,6 +13,7 @@ import { getPayrollContext, importedBefore } from "@/lib/data/payroll";
 import { applyPayload, parseStaffReview, planLeaveRefresh, planStaffReview, type Plan } from "@/lib/payroll/smartly";
 import { parseCsv, rowsFromCsv, sha256Hex, type ColumnMap } from "@/lib/payroll/leave-csv";
 import { nzTodayDateString } from "@/lib/utils";
+import { payrollDetailsProblems } from "@/lib/payroll/details";
 
 const MAX_BYTES = 2_000_000;
 const NOT_READY = "Smartly imports need the latest database update (migration 0113) to be run in Supabase first.";
@@ -139,5 +140,25 @@ export async function publishPayrollImport(importId: string): Promise<{ ok: true
   if (error) return { ok: false, error: friendly(error.message ?? "") };
   if (!((data ?? []) as any[]).length) return { ok: false, error: "That import was already published, or couldn't be found." };
   revalidate();
+  return { ok: true };
+}
+
+/** Staff profile → Leave → Payroll details (0118): IRD number and bank
+ * account. Admin only; nothing is sent to Smartly. */
+export async function savePayrollDetails(staffId: string, input: { ird: string; bank: string }): Promise<{ ok: true } | { ok: false; error: string }> {
+  const refused = await admin();
+  if (refused) return { ok: false, error: refused };
+  const checked = payrollDetailsProblems(input);
+  if (checked.errors.length) return { ok: false, error: checked.errors.join(" ") };
+  const supabase = createClient();
+  const { data: staff } = await supabase.from("staff").select("id").eq("id", staffId).maybeSingle();
+  if (!staff) return { ok: false, error: "Staff member not found." };
+  const { data: auth } = await supabase.auth.getUser();
+  const { error } = await (supabase.from("staff_payroll_details") as any).upsert(
+    { staff_id: staffId, ird_number: checked.ird, bank_account: checked.bank, updated_at: new Date().toISOString(), updated_by: auth?.user?.id ?? null },
+    { onConflict: "staff_id" }
+  );
+  if (error) return { ok: false, error: /staff_payroll_details|does not exist|schema cache/i.test(error.message) ? "This needs the latest database update (migration 0118) to be run in Supabase first." : `Couldn't save: ${error.message}` };
+  revalidatePath(`/staff/${staffId}`);
   return { ok: true };
 }
