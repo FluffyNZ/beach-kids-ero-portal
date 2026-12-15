@@ -158,6 +158,11 @@ export async function updateStaffDetails(staffId: string, fields: UpdateStaffDet
   }
   revalidatePath(`/staff/${staffId}`);
   revalidatePath("/staff");
+  // A pay rate feeds the roster's staff cost estimates.
+  if (fields.pay_rate !== undefined) {
+    revalidatePath("/roster");
+    revalidatePath("/roster/costs");
+  }
 }
 
 export type DeleteStaffResult = { success: true } | { success: false; error: string };

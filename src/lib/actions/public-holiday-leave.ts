@@ -79,7 +79,7 @@ export async function applyStatHoliday(date: string, entries: Array<{ staffId: s
   if (error) {
     return { ok: false, error: /paid_hours|invalid input value for enum/i.test(error.message) ? "This needs the latest database update (migration 0116) to be run in Supabase first." : `Couldn't save: ${error.message}` };
   }
-  for (const p of ["/roster", "/roster/leave", "/roster/coverage", "/calendar", "/dashboard"]) revalidatePath(p);
+  for (const p of ["/roster", "/roster/costs", "/roster/leave", "/roster/coverage", "/calendar", "/dashboard"]) revalidatePath(p);
   return { ok: true, saved: list.length };
 }
 

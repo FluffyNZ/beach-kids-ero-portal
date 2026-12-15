@@ -1,3 +1,4 @@
+import { canSeeStaffCosts } from "@/lib/data/staff-costs";
 import Link from "next/link";
 import { getRosterRooms, getRosterWeekByStartDate } from "@/lib/data/roster";
 import { getWeekRoomRatioSummary, WEEKDAYS } from "@/lib/data/roster-ratios";
@@ -108,7 +109,7 @@ export default async function RosterCoveragePage({
         </p>
       </div>
 
-      <RosterNav weekStartDate={weekStartDate} roomId={roomId} />
+      <RosterNav weekStartDate={weekStartDate} roomId={roomId} costs={await canSeeStaffCosts()} />
 
       <div className="card flex flex-wrap items-center justify-between gap-3 px-4 py-3">
         <div className="flex flex-wrap items-center gap-1.5">

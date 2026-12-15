@@ -13,7 +13,7 @@ const NOT_READY = "Combining rooms needs the latest database update (migration 0
 const notReady = (m: string) => /room_combinations|does not exist|schema cache/i.test(m);
 
 function refresh() {
-  for (const p of ["/roster", "/roster/ratios", "/roster/coverage", "/roster/attendance-roll", "/dashboard", "/calendar", "/my"]) revalidatePath(p);
+  for (const p of ["/roster", "/roster/costs", "/roster/ratios", "/roster/coverage", "/roster/attendance-roll", "/dashboard", "/calendar", "/my"]) revalidatePath(p);
 }
 
 export async function addRoomCombination(input: { roomIds: string[]; hostRoomId: string; start: string; end: string; note: string }): Promise<Result> {

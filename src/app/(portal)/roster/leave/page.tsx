@@ -1,3 +1,4 @@
+import { canSeeStaffCosts } from "@/lib/data/staff-costs";
 import Link from "next/link";
 import { getStaffList } from "@/lib/data/staff";
 import { getPendingLeaveRequests, getStaffLeaveForRange } from "@/lib/data/calendar";
@@ -57,7 +58,7 @@ export default async function RosterLeavePage({
         <p className="mt-1 text-sm text-charcoal/60">Leave booked this week, and everyone&apos;s regular availability.</p>
       </div>
 
-      <RosterNav weekStartDate={weekStartDate} />
+      <RosterNav weekStartDate={weekStartDate} costs={await canSeeStaffCosts()} />
 
       <PendingLeaveRequests requests={requests} />
 

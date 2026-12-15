@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { rosterHref } from "@/lib/roster-links";
+import { LockIcon } from "@/components/icons";
 
 const ROSTER_TABS = [
   { label: "Weekly roster", href: "/roster" },
@@ -25,7 +26,7 @@ function isActive(pathname: string, href: string): boolean {
  * Room Board, Room Ratios and Attendance Roll predate this redesign and
  * aren't part of the brief's three tabs, but stay reachable (never remove
  * existing routes/functionality) as small secondary links on the right. */
-export function RosterNav({ weekStartDate, roomId }: { weekStartDate: string; roomId?: string | null }) {
+export function RosterNav({ weekStartDate, roomId, costs = false }: { weekStartDate: string; roomId?: string | null; /** Staff costs tab (admin logins only, checked on the server). */ costs?: boolean }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   // The page's own (already snapped, NZ) week, and the selected room — from
@@ -37,7 +38,7 @@ export function RosterNav({ weekStartDate, roomId }: { weekStartDate: string; ro
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-charcoal/10">
       <nav className="flex flex-wrap gap-1 overflow-x-auto" role="tablist" aria-label="Roster sections">
-        {ROSTER_TABS.map((tab) => {
+        {[...ROSTER_TABS, ...(costs ? [{ label: "Staff costs", href: "/roster/costs" }] : [])].map((tab) => {
           const active = isActive(pathname ?? "", tab.href);
           return (
             <Link
@@ -50,6 +51,7 @@ export function RosterNav({ weekStartDate, roomId }: { weekStartDate: string; ro
                 active ? "border-charcoal text-charcoal" : "border-transparent text-charcoal/50 hover:text-charcoal"
               )}
             >
+              {tab.href === "/roster/costs" && <LockIcon className="-mt-0.5 mr-1.5 inline h-3.5 w-3.5" />}
               {tab.label}
             </Link>
           );

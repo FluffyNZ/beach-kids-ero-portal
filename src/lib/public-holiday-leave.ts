@@ -59,12 +59,19 @@ const mins = (t: string) => {
   return h * 60 + (m || 0);
 };
 
+/** A working day's minutes from its start and finish (one or more spans):
+ * the time rostered, the unpaid break (30 minutes once the day is over 5
+ * hours, never more than once a day) and what's left to pay. Exact minutes. */
+export function dayMinutes(spans: Array<{ start: string; end: string }>): { gross: number; unpaidBreak: number; paid: number } {
+  const gross = spans.reduce((n, s) => n + Math.max(0, mins(s.end) - mins(s.start)), 0);
+  const unpaidBreak = gross > BREAK_AFTER_MINUTES ? UNPAID_BREAK_MINUTES : 0;
+  return { gross, unpaidBreak, paid: gross - unpaidBreak };
+}
+
 /** Paid hours for a working day from its start and finish (one or more
  * spans), less the unpaid break when the day is over 5 hours. */
 export function paidHoursForDay(spans: Array<{ start: string; end: string }>): number {
-  const total = spans.reduce((n, s) => n + Math.max(0, mins(s.end) - mins(s.start)), 0);
-  const paid = total > BREAK_AFTER_MINUTES ? total - UNPAID_BREAK_MINUTES : total;
-  return Math.round((paid / 60) * 100) / 100;
+  return Math.round((dayMinutes(spans).paid / 60) * 100) / 100;
 }
 
 export type HoursSuggestion = { hours: number | null; basis: string };

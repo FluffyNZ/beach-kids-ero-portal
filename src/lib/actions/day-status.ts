@@ -95,7 +95,7 @@ export async function setDayStatus(input: {
   const { data: shiftRows } = await supabase.from("roster_shifts").select("id").eq("shift_date", date);
   const shiftsOnDay = (shiftRows ?? []).length;
 
-  for (const p of ["/roster", "/roster/coverage", "/roster/ratios", "/roster/leave", "/calendar", "/dashboard", "/"]) revalidatePath(p);
+  for (const p of ["/roster", "/roster/costs", "/roster/coverage", "/roster/ratios", "/roster/leave", "/calendar", "/dashboard", "/"]) revalidatePath(p);
 
   const label = statusLabel(input.kind, reason, opens, closes);
   const closedNow = input.kind === "closed" || input.kind === "holiday";

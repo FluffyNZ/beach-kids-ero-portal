@@ -178,6 +178,7 @@ export async function saveRosterShift(input: SaveShiftInput) {
   }
   await markWeekTouchedIfApproved(weekId);
   revalidatePath("/roster");
+  revalidatePath("/roster/costs");
 }
 
 export async function deleteRosterShift(shiftId: string) {
@@ -189,6 +190,7 @@ export async function deleteRosterShift(shiftId: string) {
   }
   if (shift?.week_id) await markWeekTouchedIfApproved(shift.week_id);
   revalidatePath("/roster");
+  revalidatePath("/roster/costs");
 }
 
 export type DuplicateWeekResult = { weekId: string; weekStartDate: string };
@@ -285,6 +287,7 @@ export async function duplicateRosterWeek(
 
   await markWeekTouchedIfApproved(targetWeekId);
   revalidatePath("/roster");
+  revalidatePath("/roster/costs");
   return { weekId: targetWeekId, weekStartDate: targetWeekStartDate };
 }
 
@@ -415,6 +418,7 @@ export async function assignCover(input: AssignCoverInput): Promise<CoverResult>
   }
   await markWeekTouchedIfApproved(weekId);
   revalidatePath("/roster");
+  revalidatePath("/roster/costs");
   return { ok: true };
 }
 
@@ -449,6 +453,7 @@ export async function removeCover(coverShiftId: string): Promise<CoverResult> {
   }
   await markWeekTouchedIfApproved(shift.week_id);
   revalidatePath("/roster");
+  revalidatePath("/roster/costs");
   return { ok: true };
 }
 
@@ -475,6 +480,7 @@ export async function approveRosterWeek(weekId: string): Promise<RosterWeekStatu
 
   if (error) return { success: false, error: `Could not approve the roster: ${error.message}` };
   revalidatePath("/roster");
+  revalidatePath("/roster/costs");
   return { success: true };
 }
 
@@ -490,5 +496,6 @@ export async function revertRosterWeekToDraft(weekId: string): Promise<RosterWee
 
   if (error) return { success: false, error: `Could not revert the roster to draft: ${error.message}` };
   revalidatePath("/roster");
+  revalidatePath("/roster/costs");
   return { success: true };
 }

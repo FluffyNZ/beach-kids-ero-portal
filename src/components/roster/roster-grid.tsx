@@ -29,6 +29,7 @@ import type { CentreDay } from "@/lib/centre-days";
 import { usualHoursFor } from "@/lib/staff-availability";
 import { DAY_STATUS_LABEL, isClosedKind, type DayStatus } from "@/lib/day-status";
 import { DayStatusDialog } from "@/components/roster/day-status-dialog";
+import { formatHours, formatMoney, type RosterGridCosts } from "@/lib/staff-costs";
 
 /** Light shading for a closed column (prints too). */
 const CLOSED_CELL = "bg-charcoal/[0.05] [print-color-adjust:exact]";
@@ -118,6 +119,7 @@ export function RosterGrid({
   dayStatuses = null,
   roomId = null,
   availability = null,
+  costs = null,
 }: {
   weekStartDate: string;
   shifts: RosterShift[];
@@ -134,6 +136,9 @@ export function RosterGrid({
   /** Everyone's regular availability, closures and usual hours for this
    * week — used to explain and flag shifts, never to change them. */
   availability?: { byStaff: Record<string, StaffAvailability>; centreDays: Record<string, CentreDay>; usualHours: CentreHours } | null;
+  /** Staff costs (admin login with Show costs on only): whole-centre totals,
+   * each person's week and the shift editor's preview. Never printed. */
+  costs?: RosterGridCosts | null;
 }) {
   // Arrange cover for someone's approved leave (or change cover already arranged).
   const [covering, setCovering] = useState<{ absent: StaffOption; date: string; leave: StaffLeave; existingCover: RosterShift | null } | null>(null);
@@ -226,6 +231,10 @@ export function RosterGrid({
     // Admin and Event only appear in weeks that have them.
     .filter((sec) => (sec.role === "admin" || sec.role === "event" ? sec.people.length > 0 : true))
     .filter((sec) => !roomId || sec.room?.id === roomId);
+
+  // A person's paid hours and cost show once, in the first section they're listed in.
+  const costRowKey = new Map<string, string>();
+  for (const sec of sections) for (const p of sec.people) if (!costRowKey.has(p.id)) costRowKey.set(p.id, sec.key);
 
   // With one room selected, floats recorded as covering it are listed too.
   const coveringRoom = roomId ? roomById.get(roomId) ?? null : null;
@@ -466,6 +475,30 @@ export function RosterGrid({
                   ))}
                 </tr>
               )}
+              {costs && (
+                <tr className="border-b border-charcoal/10 bg-lilac-50 print:hidden" data-cost-row>
+                  <th scope="row" className="sticky left-0 z-10 bg-charcoal px-2.5 py-2 text-left text-white sm:px-4">
+                    <span className="block text-[11px] font-medium text-white/80">Estimated weekly wages</span>
+                    <span className="block text-base font-bold tabular-nums" data-cost-week={costs.totals.cents}>
+                      {formatMoney(costs.totals.cents)}
+                      {costs.totals.incomplete && <span className="ml-1 text-xs text-amber-200" title="Known subtotal: some hours couldn't be costed">*</span>}
+                    </span>
+                    <span className="block text-[10px] font-normal text-white/70">Whole centre{roomId ? " (all rooms)" : ""}</span>
+                  </th>
+                  {days.map((d) => {
+                    const c = costs.days[d];
+                    return (
+                      <td key={d} className={`px-3 py-2 text-center ${shade(d)}`} data-cost-day={d}>
+                        <span className="block text-[11px] text-charcoal/60">{formatHours(c?.units ?? 0)} paid hrs</span>
+                        <span className="block text-sm font-bold tabular-nums text-charcoal" data-cost-day-cents={c?.cents ?? 0}>
+                          {formatMoney(c?.cents ?? 0)}
+                          {c?.incomplete && <span className="ml-0.5 text-xs text-status-attention" title="Known subtotal">*</span>}
+                        </span>
+                      </td>
+                    );
+                  })}
+                </tr>
+              )}
             </thead>
             {sections.map((section) => {
               const { key, label, room, role, colors, people, candidates } = section;
@@ -528,6 +561,12 @@ export function RosterGrid({
                               {hours > 0 ? `${hours}h rostered this week` : "—"}
                               {leaveDays > 0 ? ` · ${leaveDays} day${leaveDays === 1 ? "" : "s"} leave` : ""}
                             </span>
+                            {costs && costRowKey.get(person.id) === key && (
+                              <span className="mt-0.5 block pl-10 text-[11px] font-medium text-charcoal/70 print:hidden" data-person-cost={costs.people[person.id]?.cents ?? 0}>
+                                {formatHours(costs.people[person.id]?.units ?? 0)} paid hrs · {formatMoney(costs.people[person.id]?.cents ?? 0)}
+                                {costs.people[person.id]?.incomplete && <span className="text-status-attention" title="Known subtotal: some hours couldn't be costed"> *</span>}
+                              </span>
+                            )}
                           </th>
                           {days.map((d) => {
                             const dayShifts = shiftsByStaffAndDate.get(`${person.id}__${d}`) ?? [];
@@ -847,6 +886,7 @@ export function RosterGrid({
               otherShiftsThatDay={editing.otherShifts}
               availability={dayAvailability(editing.staffId, editing.shiftDate)}
               existingLeave={editing.leave ?? null}
+              costPreview={costs?.preview ?? null}
             />
           </div>
         </>

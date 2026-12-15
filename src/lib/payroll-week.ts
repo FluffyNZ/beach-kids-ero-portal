@@ -11,7 +11,7 @@
 //   sick leave for that day, so it's never counted twice.
 // - A public holiday inside annual or sick leave is never counted as annual
 //   or sick leave; it's flagged until a statutory holiday is recorded.
-import { isPhLeaveType, paidHoursForDay } from "@/lib/public-holiday-leave";
+import { dayMinutes, isPhLeaveType, paidHoursForDay } from "@/lib/public-holiday-leave";
 
 export type WeekdayKey = "mon" | "tue" | "wed" | "thu" | "fri";
 export const WEEKDAY_KEYS: WeekdayKey[] = ["mon", "tue", "wed", "thu", "fri"];
@@ -47,6 +47,120 @@ export type PayWeek = PayCategories & { verified: boolean; days: PayDay[]; flags
 const round = (n: number) => Math.round(n * 100) / 100;
 const fmtDate = (d: string) => new Intl.DateTimeFormat("en-NZ", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(`${d}T00:00:00Z`));
 
+/** One person's day under the Hours & pay rules — the single place those
+ * rules live. Hours & pay adds the days up into the Smartly categories;
+ * Staff costs prices the same entries. `hours` are paid hours (two
+ * decimals, as Hours & pay shows them); shift minutes are exact. */
+export type PayDayDetail = {
+  date: string;
+  key: WeekdayKey;
+  label: string | null;
+  phWorked: boolean;
+  flags: string[];
+  /** The day's shifts counted as rostered work (none on a day away all day,
+   * or on a Public Holiday Worked day, where the recorded hours count). */
+  counted: boolean;
+  /** Exact minutes of the counted shifts: rostered, unpaid break, paid. */
+  minutes: { gross: number; unpaidBreak: number; paid: number };
+  rostered: number;
+  annual: number;
+  sick: number;
+  stat: number;
+  phWorkedHours: number;
+  alt: number;
+  unpaid: number;
+  /** Paid leave whose hours couldn't be told (usual hours unknown). */
+  unknownLeave: "annual" | "sick" | "unpaid" | null;
+  /** Leave Earlydesk doesn't count (type "other"). */
+  otherLeave: boolean;
+  /** Approved leave records that day, as given. */
+  leaveTypes: string[];
+};
+
+export function payDay(input: {
+  date: string;
+  key: WeekdayKey;
+  /** This person's shifts that day. */
+  shifts: Array<{ start: string; end: string }>;
+  /** This person's approved leave covering the date. */
+  leave: PayLeave[];
+  usualHours: number | null | undefined;
+  holiday: string | null;
+}): PayDayDetail {
+  const { date, holiday } = input;
+  const flags: string[] = [];
+  const on = input.leave.filter((l) => l.start <= date && date <= l.end);
+  const ph = on.find((l) => isPhLeaveType(l.type)) ?? null;
+  const other = on.find((l) => !isPhLeaveType(l.type)) ?? null;
+  const wholeDayAway = (other && !other.startTime && ["annual", "sick", "unpaid", "other"].includes(other.type)) || (ph && ph.type !== "ph_worked");
+  const shifts = input.shifts;
+  const d: PayDayDetail = {
+    date,
+    key: input.key,
+    label: null,
+    phWorked: false,
+    flags,
+    counted: false,
+    minutes: { gross: 0, unpaidBreak: 0, paid: 0 },
+    rostered: 0,
+    annual: 0,
+    sick: 0,
+    stat: 0,
+    phWorkedHours: 0,
+    alt: 0,
+    unpaid: 0,
+    unknownLeave: null,
+    otherLeave: false,
+    leaveTypes: on.map((l) => l.type),
+  };
+
+  // Public holiday leave
+  if (ph) {
+    const h = ph.paidHours ?? 0;
+    if (ph.type === "stat_taken") { d.stat += h; d.label = "STAT – Paid"; }
+    else if (ph.type === "alt_taken") { d.alt += h; d.label = "ALT – Paid"; }
+    else { d.phWorkedHours += h; d.label = "PH Worked"; }
+  }
+
+  // Annual, sick or unpaid leave — never on a stat/alt day, never a public holiday.
+  if (other && ["annual", "sick", "unpaid"].includes(other.type) && !(ph && ph.type !== "ph_worked")) {
+    const name = other.type === "annual" ? "Annual leave" : other.type === "sick" ? "Sick leave" : "Unpaid leave";
+    if (holiday && !other.startTime) {
+      if (other.type !== "unpaid") flags.push(`${fmtDate(date)} is ${holiday}, inside ${other.type} leave: not counted as ${other.type} leave. Record the statutory holiday if it's a day they'd otherwise work.`);
+      d.label = d.label ?? `${name} (${holiday})`;
+    } else {
+      const h = other.startTime && other.endTime ? paidHoursForDay([{ start: other.startTime, end: other.endTime }]) : input.usualHours;
+      if (h === null || h === undefined) {
+        flags.push(`${fmtDate(date)}: couldn't tell their usual hours for ${name.toLowerCase()}, so it isn't counted. Check in Smartly.`);
+        d.unknownLeave = other.type as "annual" | "sick" | "unpaid";
+      } else if (other.type === "annual") d.annual += h;
+      else if (other.type === "sick") d.sick += h;
+      else d.unpaid += h;
+      d.label = d.label ?? name;
+    }
+  } else if (other && !d.label) {
+    d.label = other.type === "other" ? "Other leave (not counted)" : other.type === "day_off" ? "Day off" : other.type === "unavailable" ? "Not available" : null;
+  }
+  if (other?.type === "other" && !(ph && ph.type !== "ph_worked")) d.otherLeave = true;
+
+  // Rostered hours: not on a day they're away all day.
+  const phWorkedDay = ph?.type === "ph_worked";
+  if (shifts.length && phWorkedDay) {
+    // Counted once, under Public holidays worked.
+  } else if (shifts.length) {
+    if (wholeDayAway) flags.push(`${fmtDate(date)}: rostered while on leave. The shift isn't counted.`);
+    else {
+      d.counted = true;
+      d.minutes = dayMinutes(shifts.map((s) => ({ start: s.start, end: s.end })));
+      d.rostered = paidHoursForDay(shifts.map((s) => ({ start: s.start, end: s.end })));
+      if (holiday && !(ph && ph.type === "ph_worked")) flags.push(`${fmtDate(date)} is ${holiday} and they're rostered: record Public Holiday Worked if they worked it.`);
+    }
+  }
+  if (holiday && !d.label && !shifts.length) d.label = holiday;
+  d.phWorked = phWorkedDay;
+  return d;
+}
+
 export function payWeek(input: {
   dates: string[]; // Mon–Fri
   shifts: PayShift[];
@@ -61,55 +175,16 @@ export function payWeek(input: {
   const flags: string[] = [];
   const days: PayDay[] = input.dates.map((date, i) => {
     const key = WEEKDAY_KEYS[i];
-    const on = input.leave.filter((l) => l.start <= date && date <= l.end);
-    const ph = on.find((l) => isPhLeaveType(l.type)) ?? null;
-    const other = on.find((l) => !isPhLeaveType(l.type)) ?? null;
-    const wholeDayAway = (other && !other.startTime && ["annual", "sick", "unpaid", "other"].includes(other.type)) || (ph && ph.type !== "ph_worked");
-    const shifts = input.shifts.filter((s) => s.date === date);
-    const holiday = input.holidays[date] ?? null;
-    let label: string | null = null;
-
-    // Public holiday leave
-    if (ph) {
-      const h = ph.paidHours ?? 0;
-      if (ph.type === "stat_taken") { c.stat += h; label = "STAT – Paid"; }
-      else if (ph.type === "alt_taken") { c.alt += h; label = "ALT – Paid"; }
-      else { c.phWorked += h; label = "PH Worked"; }
-    }
-
-    // Annual, sick or unpaid leave — never on a stat/alt day, never a public holiday.
-    if (other && ["annual", "sick", "unpaid"].includes(other.type) && !(ph && ph.type !== "ph_worked")) {
-      const name = other.type === "annual" ? "Annual leave" : other.type === "sick" ? "Sick leave" : "Unpaid leave";
-      if (holiday && !other.startTime) {
-        if (other.type !== "unpaid") flags.push(`${fmtDate(date)} is ${holiday}, inside ${other.type} leave: not counted as ${other.type} leave. Record the statutory holiday if it's a day they'd otherwise work.`);
-        label = label ?? `${name} (${holiday})`;
-      } else {
-        const h = other.startTime && other.endTime ? paidHoursForDay([{ start: other.startTime, end: other.endTime }]) : input.usualHours[date];
-        if (h === null || h === undefined) flags.push(`${fmtDate(date)}: couldn't tell their usual hours for ${name.toLowerCase()}, so it isn't counted. Check in Smartly.`);
-        else if (other.type === "annual") c.annual += h;
-        else if (other.type === "sick") c.sick += h;
-        else c.unpaid += h;
-        label = label ?? name;
-      }
-    } else if (other && !label) {
-      label = other.type === "other" ? "Other leave (not counted)" : other.type === "day_off" ? "Day off" : other.type === "unavailable" ? "Not available" : null;
-    }
-
-    // Rostered hours: not on a day they're away all day.
-    let rostered = 0;
-    const phWorkedDay = ph?.type === "ph_worked";
-    if (shifts.length && phWorkedDay) {
-      // Counted once, under Public holidays worked.
-    } else if (shifts.length) {
-      if (wholeDayAway) flags.push(`${fmtDate(date)}: rostered while on leave. The shift isn't counted.`);
-      else {
-        rostered = paidHoursForDay(shifts.map((s) => ({ start: s.start, end: s.end })));
-        if (holiday && !(ph && ph.type === "ph_worked")) flags.push(`${fmtDate(date)} is ${holiday} and they're rostered: record Public Holiday Worked if they worked it.`);
-      }
-    }
-    if (holiday && !label && !shifts.length) label = holiday;
-    c.rostered += rostered;
-    return { date, key, rostered: round(rostered), label, ...(phWorkedDay ? { phWorked: true } : {}) };
+    const d = payDay({ date, key, shifts: input.shifts.filter((s) => s.date === date), leave: input.leave, usualHours: input.usualHours[date], holiday: input.holidays[date] ?? null });
+    flags.push(...d.flags);
+    c.annual += d.annual;
+    c.sick += d.sick;
+    c.unpaid += d.unpaid;
+    c.stat += d.stat;
+    c.alt += d.alt;
+    c.phWorked += d.phWorkedHours;
+    c.rostered += d.rostered;
+    return { date, key, rostered: round(d.rostered), label: d.label, ...(d.phWorked ? { phWorked: true } : {}) };
   });
 
   const verified = Boolean(input.confirmed);

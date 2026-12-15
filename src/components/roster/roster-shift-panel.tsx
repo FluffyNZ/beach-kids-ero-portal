@@ -9,6 +9,8 @@ import { floatRoomIdOf, shiftActivity, shiftRooms, type ShiftRole } from "@/lib/
 import { checkShift, clockTime, describeAvailability, type DayAvailability } from "@/lib/staff-availability";
 import { RosterLeaveForm } from "@/components/roster/roster-leave-form";
 import type { StaffLeave } from "@/lib/types";
+import { formatHours, formatMoney, formatRate, previewShift, weekdayName, type CostPreviewContext } from "@/lib/staff-costs";
+import { LockIcon } from "@/components/icons";
 
 /** The brief's "clicking a cell opens a side panel, closing it returns the
  * roster to full width" — same docked-panel pattern already used for
@@ -33,6 +35,7 @@ export function RosterShiftPanel({
   otherShiftsThatDay = [],
   availability = null,
   existingLeave = null,
+  costPreview = null,
 }: {
   onClose: () => void;
   weekStartDate: string;
@@ -51,6 +54,8 @@ export function RosterShiftPanel({
   availability?: DayAvailability | null;
   /** Leave already recorded that day, opened from its badge (0116). */
   existingLeave?: StaffLeave | null;
+  /** Staff costs preview (admin login with Show costs on only). */
+  costPreview?: CostPreviewContext | null;
 }) {
   // A new cell: a shift or leave. A saved shift or leave opens as itself.
   const [mode, setMode] = useState<"shift" | "leave">(existingLeave ? "leave" : "shift");
@@ -284,6 +289,29 @@ export function RosterShiftPanel({
           </div>
         </div>
 
+        {costPreview && (
+          <CostChange
+            ctx={costPreview}
+            staffId={staffId}
+            staffName={staffName}
+            shiftDate={shiftDate}
+            shiftId={existingShift?.id ?? null}
+            proposed={
+              startTime && endTime && endTime > startTime
+                ? {
+                    start: startTime,
+                    end: endTime,
+                    activity: kind === "room" ? roomChoices.find((r) => r.id === roomId)?.name ?? "Room" : kind === "float" ? "Float" : kind === "admin" ? "Admin" : "Event",
+                    kind,
+                    roomId: kind === "room" ? roomId || null : null,
+                    coveringFor: null,
+                    note: null,
+                  }
+                : null
+            }
+          />
+        )}
+
         <div>
           <label className="label" htmlFor="shift_notes">
             Notes
@@ -370,5 +398,76 @@ function AvailabilityNote({
       )}
       {check && check.level !== "ok" && <p className="mt-1 text-charcoal/70">You can still save it. Existing shifts are never changed automatically.</p>}
     </div>
+  );
+}
+
+/** Estimated wage change for the shift being edited: old and proposed
+ * figures for the shift (or their day), their week, the day and the whole
+ * week. Works out the person's whole day again in the browser; nothing is
+ * saved until Save. Admin logins with Show costs on only. */
+function CostChange({
+  ctx,
+  staffId,
+  staffName,
+  shiftDate,
+  shiftId,
+  proposed,
+}: {
+  ctx: CostPreviewContext;
+  staffId: string;
+  staffName: string;
+  shiftDate: string;
+  shiftId: string | null;
+  proposed: Parameters<typeof previewShift>[1]["proposed"];
+}) {
+  const pv = previewShift(ctx, { staffId, date: shiftDate, shiftId, proposed, staffName });
+  if (!pv) return null;
+  const first = staffName.split(" ")[0];
+  const removal = shiftId ? previewShift(ctx, { staffId, date: shiftDate, shiftId, proposed: null, staffName }) : null;
+  const delta = pv.after.weekCents - pv.before.weekCents;
+  const sign = (c: number) => (c > 0 ? `+${formatMoney(c)}` : c < 0 ? `−${formatMoney(-c)}` : formatMoney(0));
+  const rows: Array<[string, number | null, number | null, string]> = [
+    pv.onlyShift && (pv.before.shiftCents !== null || pv.after.shiftCents !== null)
+      ? ["Shift cost", pv.before.shiftCents ?? 0, pv.after.shiftCents ?? 0, "shift"]
+      : [`${first}'s day (all shifts)`, pv.before.personDayCents, pv.after.personDayCents, "day-person"],
+    [`${first}'s week`, pv.before.personWeekCents, pv.after.personWeekCents, "person-week"],
+    [`${weekdayName(shiftDate)} total`, pv.before.dayTotalCents, pv.after.dayTotalCents, "day"],
+    ["Whole week", pv.before.weekCents, pv.after.weekCents, "week"],
+  ];
+  return (
+    <section className="rounded-xl border border-charcoal/10 bg-sand-50 p-3 print:hidden" aria-labelledby="cost-change-heading" data-cost-preview>
+      <p className="mb-2 text-xs text-charcoal/70" data-cost-preview-line>
+        {pv.after.unpaidBreak ? `${pv.after.unpaidBreak} min unpaid break · ` : "No unpaid break · "}
+        {formatHours(pv.after.dayUnits)} paid hours that day{pv.rate4 !== null ? ` · ${formatRate(pv.rate4)} per hour` : ""}
+      </p>
+      <div className="flex items-center justify-between gap-2">
+        <h3 id="cost-change-heading" className="flex items-center gap-1.5 text-sm font-semibold text-charcoal">
+          <LockIcon className="h-3.5 w-3.5" /> Estimated wage change
+        </h3>
+        <span className="rounded-md bg-lilac-100 px-2 py-0.5 text-sm font-semibold tabular-nums text-lilac-700" data-cost-delta={delta}>
+          {sign(delta)}
+        </span>
+      </div>
+      <dl className="mt-2 divide-y divide-charcoal/10 text-sm">
+        {rows.map(([label, before, after, k]) => (
+          <div key={k} className="flex items-center justify-between gap-2 py-1.5" data-cost-line={k}>
+            <dt className="text-charcoal/80">{label}</dt>
+            <dd className="flex items-center gap-2 tabular-nums">
+              <span className="text-charcoal/50" data-before={before ?? ""}>{formatMoney(before)}</span>
+              <span aria-hidden="true" className="text-charcoal/40">→</span>
+              <span className="sr-only">changes to</span>
+              <span className="font-semibold text-charcoal" data-after={after ?? ""}>{formatMoney(after)}</span>
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {(pv.problems.length > 0 || pv.after.incomplete) && (
+        <p className="mt-1.5 text-xs font-medium text-status-attention" data-cost-preview-incomplete>
+          {pv.problems[0] ?? "Some hours this week can't be costed"}: totals are a known subtotal.
+        </p>
+      )}
+      {removal && <p className="mt-1.5 text-xs text-charcoal/60" data-cost-remove>Removing this shift: {sign(removal.after.weekCents - removal.before.weekCents)} for the week.</p>}
+      <p className="mt-1.5 text-[11px] text-charcoal/50">Preview only · nothing is saved until you press Save. Smartly calculates final pay.</p>
+    </section>
   );
 }

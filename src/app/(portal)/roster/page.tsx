@@ -1,3 +1,6 @@
+import { canSeeStaffCosts, getStaffCostWeek, showCostsOn } from "@/lib/data/staff-costs";
+import { RosterCostsBar } from "@/components/roster/roster-costs-bar";
+import { rosterCostsForGrid } from "@/lib/staff-costs";
 import { getRosterRooms, getRosterWeekByStartDate, listRosterWeeks } from "@/lib/data/roster";
 import { getBookingTimesToCheck } from "@/lib/data/booking-checks";
 import { BookingTimesNotice } from "@/components/children/booking-times-notice";
@@ -56,6 +59,10 @@ export default async function RosterPage({
     getRoomCombinations(weekStartDate, addDays(weekStartDate, 4)).catch(() => []),
   ]);
   const toCheck = await getBookingTimesToCheck();
+  // Staff costs: only for an admin login, and only when its Show costs
+  // switch is on — otherwise no rate or cost is put in the page at all.
+  const [costsAllowed, costsOn] = await Promise.all([canSeeStaffCosts(), showCostsOn()]);
+  const costData = costsOn ? await getStaffCostWeek(weekStartDate) : null;
   // The old "Float" room isn't a room you can filter to any more — Float
   // cover is its own section of the roster.
   const realRooms = shiftRooms(rooms);
@@ -93,7 +100,7 @@ export default async function RosterPage({
         </div>
       </div>
 
-      <RosterNav weekStartDate={weekStartDate} roomId={roomId} />
+      <RosterNav weekStartDate={weekStartDate} roomId={roomId} costs={costsAllowed} />
 
       <BookingTimesNotice items={toCheck} context="roster" />
 
@@ -145,8 +152,11 @@ export default async function RosterPage({
         </p>
       )}
 
+      {costsAllowed && <RosterCostsBar on={Boolean(costData)} weekStartDate={weekStartDate} roomId={roomId} />}
+
       <RosterGrid
         weekStartDate={weekStartDate}
+        costs={costData ? rosterCostsForGrid(costData.week, costData.preview) : null}
         shifts={week?.shifts ?? []}
         staff={staff.map((s) => ({ id: s.id, full_name: s.full_name, room_id: s.room_id, is_relief: s.is_relief, photo_url: s.photo_url, reliever: s.is_relief || s.contract_type === "relief" }))}
         rooms={rooms}

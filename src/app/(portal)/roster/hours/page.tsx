@@ -1,3 +1,4 @@
+import { canSeeStaffCosts } from "@/lib/data/staff-costs";
 import Link from "next/link";
 import { addDays, formatShortDate } from "@/lib/utils";
 import { rosterHref, weekFromParam } from "@/lib/roster-links";
@@ -25,7 +26,7 @@ export default async function RosterHoursPage({ searchParams }: { searchParams: 
         <p className="mt-1 text-sm text-charcoal/60">Hours and leave for the week, in the categories Smartly uses. Smartly does the pay.</p>
       </div>
 
-      <RosterNav weekStartDate={weekStartDate} />
+      <RosterNav weekStartDate={weekStartDate} costs={await canSeeStaffCosts()} />
 
       <div className="card flex flex-wrap items-center justify-between gap-3 px-4 py-3">
         <div className="flex items-center gap-1.5">

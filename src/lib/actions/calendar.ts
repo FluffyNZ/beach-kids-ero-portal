@@ -32,6 +32,7 @@ function revalidateCalendar() {
   revalidatePath("/marketing/ideas");
   revalidatePath("/dashboard");
   revalidatePath("/roster");
+  revalidatePath("/roster/costs");
   revalidatePath("/roster/leave");
   revalidatePath("/roster/coverage");
 }
