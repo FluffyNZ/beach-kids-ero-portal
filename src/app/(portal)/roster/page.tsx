@@ -16,6 +16,8 @@ import Link from "next/link";
 import { getRoomCombinations } from "@/lib/data/room-combinations";
 import { combinedLabel } from "@/lib/room-combinations";
 import { awayDatesLabel } from "@/lib/time-away";
+import { getNzPublicHolidaysInRange } from "@/lib/nz-public-holidays";
+import { StatHolidayBar } from "@/components/roster/stat-holiday-dialog";
 
 export const metadata = { title: "Roster" };
 
@@ -115,6 +117,14 @@ export default async function RosterPage({
         lastModifiedAt={week?.last_modified_at ?? null}
         duplicateFromWeekId={priorWeekWithShifts?.id ?? null}
         duplicateFromLabel={priorWeekWithShifts?.week_start_date ?? null}
+      />
+
+      <StatHolidayBar
+        holidays={getNzPublicHolidaysInRange(weekStartDate, addDays(weekStartDate, 5)).map((h) => ({
+          date: h.date,
+          name: h.name,
+          recorded: leave.filter((l) => l.leave_type === "stat_taken" && l.status === "approved" && l.start_date === h.date).length,
+        }))}
       />
 
       {combos.length > 0 && (

@@ -4,9 +4,8 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import type { StaffLeaveType, StaffLeaveStatus } from "@/lib/supabase/database.types";
 import { NOTE_MAX_LENGTH, validateCentreEvent, type CentreEventInput, type FieldErrors } from "@/lib/calendar/validate";
-import { getNzPublicHolidaysInRange } from "@/lib/nz-public-holidays";
-import { isPhLeaveType, phLeaveProblems } from "@/lib/public-holiday-leave";
-import { addDays, formatShortDate } from "@/lib/utils";
+import { isPhLeaveType } from "@/lib/public-holiday-leave";
+import { checkPublicHolidayLeave } from "@/lib/data/public-holiday-leave";
 
 const LEAVE_TYPES: StaffLeaveType[] = ["annual", "sick", "unpaid", "other", "unavailable", "day_off", "stat_taken", "alt_taken", "ph_worked"];
 const LEAVE_STATUSES: StaffLeaveStatus[] = ["requested", "approved", "declined", "cancelled"];
@@ -18,44 +17,6 @@ export type StaffLeaveResult =
 
 const NEEDS_0116 = "These leave types need the latest database update (migration 0116) to be run in Supabase first.";
 const missing0116 = (m: string) => /paid_hours|invalid input value for enum|staff_leave_public_holiday_day/i.test(m);
-
-/** Public holiday leave (0116): one day, hours entered, the right kind of
- * day, nothing already recorded for it — and a stat or alternative holiday
- * on a day they're rostered needs confirming. */
-async function checkPublicHolidayLeave(
-  supabase: ReturnType<typeof createClient>,
-  input: { id: string | null; staffId: string; type: StaffLeaveType; start: string; end: string; paidHours: number | null; confirmShift: boolean }
-): Promise<{ success: false; error: string; confirmShift?: boolean } | null> {
-  if (!isPhLeaveType(input.type)) return null;
-  const holiday = /^\d{4}-\d{2}-\d{2}$/.test(input.start) ? getNzPublicHolidaysInRange(input.start, addDays(input.start, 1))[0] ?? null : null;
-  const { data: sameDay } = await supabase
-    .from("staff_leave")
-    .select("id, leave_type, status")
-    .eq("staff_id", input.staffId)
-    .lte("start_date", input.start)
-    .gte("end_date", input.start);
-  const problems = phLeaveProblems({
-    type: input.type,
-    start: input.start,
-    end: input.end,
-    paidHours: input.paidHours,
-    holidayName: holiday?.name ?? null,
-    sameDay: ((sameDay ?? []) as Array<{ id: string; leave_type: string; status: string }>).filter((l) => l.id !== input.id && (l.status === "approved" || l.status === "requested")),
-  });
-  if (problems.length) return { success: false, error: problems.join(" ") };
-  if (input.type !== "ph_worked" && !input.confirmShift) {
-    const { data: shifts } = await supabase.from("roster_shifts").select("id").eq("staff_id", input.staffId).eq("shift_date", input.start);
-    const n = (shifts ?? []).length;
-    if (n > 0) {
-      return {
-        success: false,
-        confirmShift: true,
-        error: `There ${n === 1 ? "is a shift" : `are ${n} shifts`} rostered for this person on ${formatShortDate(input.start)}. Save the ${input.type === "stat_taken" ? "statutory" : "alternative"} holiday anyway? The shift stays on the roster until you remove it.`,
-      };
-    }
-  }
-  return null;
-}
 
 const readHours = (v: FormDataEntryValue | null | number | undefined): number | null => {
   if (v === null || v === undefined || v === "") return null;

@@ -135,3 +135,95 @@ export function phLeaveProblems(input: {
   if (clash) out.push(`There's already ${PH_BADGE[clash.leave_type as PhLeaveType]} recorded for that day.`);
   return out;
 }
+
+// ---- Stage 2: who gets the statutory holiday ---------------------------------
+//
+// Employment New Zealand's "otherwise working day" test weighs the
+// employment agreement, the usual work pattern, rosters and whether they'd
+// normally have worked that day — and someone can't be left off the roster
+// to avoid it. Earlydesk only suggests: a clear pattern is ticked, anything
+// uncertain is flagged for the manager, and nobody is assumed entitled.
+
+export type StatRowStatus = "recorded" | "suggested" | "check" | "not_suggested" | "not_eligible";
+
+export type StatRowInput = {
+  weekdayLabel: string; // "Friday"
+  /** The availability pattern that weekday. */
+  pattern: { mode: "times"; start: string; end: string } | { mode: "unavailable" } | { mode: "open_close" } | { mode: "not_recorded" };
+  /** Same weekday over recent weeks the centre was rostered (not holidays or closures). */
+  history: { worked: number; comparable: number; days: Array<{ date: string; spans: Array<{ start: string; end: string }> }> };
+  weeksLookedAt: number;
+  contractType: string | null;
+  isRelief: boolean;
+  startDate: string | null;
+  date: string;
+  /** Approved leave covering the date, if any (not public holiday leave). */
+  leaveType: string | null;
+  /** A statutory/alternative/PH worked record already there that day. */
+  existing: { type: PhLeaveType; hours: number | null } | null;
+  shiftsThatDay: number;
+};
+
+export type StatRow = { status: StatRowStatus; ticked: boolean; hours: number | null; reason: string; flag: string | null };
+
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+
+export function statSuggestion(i: StatRowInput): StatRow {
+  const wd = i.weekdayLabel;
+  if (i.existing) return { status: "recorded", ticked: false, hours: i.existing.hours, reason: `${PH_BADGE[i.existing.type]} already recorded.`, flag: null };
+  if (i.startDate && i.startDate > i.date) return { status: "not_eligible", ticked: false, hours: null, reason: "Starts after this date.", flag: null };
+
+  const fromPattern = i.pattern.mode === "times" ? paidHoursForDay([{ start: i.pattern.start, end: i.pattern.end }]) : null;
+  const fromHistory = suggestPaidHours({ weekdayLabel: wd, pattern: null, recentDays: i.history.days, weeksLookedAt: i.weeksLookedAt }).hours;
+  const hours = fromPattern ?? fromHistory;
+  const { worked, comparable } = i.history;
+  const historyText = comparable > 0 ? `rostered ${worked} of the last ${plural(comparable, wd)} the centre was open` : `no recent ${wd}s to compare`;
+  const share = comparable > 0 ? worked / comparable : null;
+
+  // How strong the evidence is that this is a day they'd otherwise work.
+  let level: "yes" | "check" | "no";
+  let reason: string;
+  if (i.pattern.mode === "times") {
+    if (share !== null && comparable >= 4 && share < 0.5) {
+      level = "check";
+      reason = `Usual hours on ${wd}s are recorded, but ${historyText}.`;
+    } else {
+      level = "yes";
+      reason = `Usually works ${wd}s (${clockTime(i.pattern.start)}–${clockTime(i.pattern.end)})${comparable ? `; ${historyText}` : ""}.`;
+    }
+  } else if (i.pattern.mode === "unavailable") {
+    if (share !== null && share >= 0.5) {
+      level = "check";
+      reason = `Marked not available on ${wd}s, but ${historyText}.`;
+    } else {
+      level = "no";
+      reason = `Not available on ${wd}s${comparable ? `; ${historyText}` : ""}.`;
+    }
+  } else if (share === null || comparable < 2) {
+    level = worked > 0 ? "check" : "no";
+    reason = worked > 0 ? `No usual hours recorded; ${historyText}. Too few weeks to tell.` : `No usual hours recorded and ${historyText}.`;
+  } else if (share >= 0.75) {
+    level = "yes";
+    reason = `No usual hours recorded, but ${historyText}.`;
+  } else if (share >= 0.25) {
+    level = "check";
+    reason = `No usual hours recorded; ${historyText}. The pattern isn't clear.`;
+  } else {
+    level = "no";
+    reason = `No usual hours recorded; ${historyText}.`;
+  }
+
+  // Things that always need a person to look.
+  const flags: string[] = [];
+  if (i.contractType === "casual" || i.contractType === "relief" || i.isRelief) flags.push("Relief or casual: check whether this is a day they'd usually work.");
+  if (i.leaveType === "unpaid") flags.push("On unpaid leave that day: usually not paid, unless the unpaid leave is because sick leave ran out. Check.");
+  if (i.leaveType === "unavailable" || i.leaveType === "day_off") flags.push(`Marked ${i.leaveType === "day_off" ? "day off" : "not available"} that day. Check whether that was only because of the holiday.`);
+  if (i.shiftsThatDay > 0) flags.push(`${plural(i.shiftsThatDay, "shift")} rostered that day. If they're working, record Public Holiday Worked instead.`);
+  if ((i.leaveType === "annual" || i.leaveType === "sick") && level !== "no") reason += ` On ${i.leaveType} leave: the statutory holiday replaces ${i.leaveType} leave for this day.`;
+  if (level === "check") flags.unshift("Working pattern uncertain: check before ticking.");
+
+  if (level === "no" && !flags.length) return { status: "not_suggested", ticked: false, hours, reason, flag: null };
+  const ticked = level === "yes" && flags.length === 0 && hours !== null;
+  if (level === "yes" && hours === null) flags.push("Couldn't work out their hours: enter them.");
+  return { status: ticked ? "suggested" : level === "no" ? "not_suggested" : "check", ticked, hours, reason, flag: flags.length ? flags.join(" ") : null };
+}

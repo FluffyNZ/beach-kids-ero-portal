@@ -9,6 +9,8 @@ import { RosterAvailabilityPanel } from "@/components/roster/roster-availability
 import { PendingLeaveRequests } from "@/components/roster/pending-leave-requests";
 import { getAvailabilityContext } from "@/lib/data/staff-availability";
 import { nzTodayDateString } from "@/lib/utils";
+import { getLeaveOverHolidays } from "@/lib/data/public-holiday-leave";
+import { LeaveOverHolidays } from "@/components/roster/leave-over-holidays";
 
 export const metadata = { title: "Leave & availability" };
 
@@ -38,11 +40,14 @@ export default async function RosterLeavePage({
   // Roster tabs keep it.
   const room = searchParams.room || null;
 
-  const [staff, leave, availability, requests] = await Promise.all([
+  const today = nzTodayDateString();
+  const [staff, leave, availability, requests, overHolidays] = await Promise.all([
     getStaffList({ status: "active" }),
     getStaffLeaveForRange(weekStartDate, addDays(weekStartDate, 5)),
     getAvailabilityContext(weekStartDate, addDays(weekStartDate, 4)),
-    getPendingLeaveRequests(nzTodayDateString()).catch(() => []),
+    getPendingLeaveRequests(today).catch(() => []),
+    // Annual or sick leave over a public holiday, six weeks back to six months ahead (0116).
+    getLeaveOverHolidays(addDays(today, -42), addDays(today, 182)).catch(() => []),
   ]);
 
   return (
@@ -55,6 +60,8 @@ export default async function RosterLeavePage({
       <RosterNav weekStartDate={weekStartDate} />
 
       <PendingLeaveRequests requests={requests} />
+
+      <LeaveOverHolidays items={overHolidays} />
 
       <div className="card flex flex-wrap items-center justify-between gap-3 px-4 py-3">
         <div className="flex items-center gap-1.5">
