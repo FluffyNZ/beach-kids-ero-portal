@@ -80,6 +80,32 @@ export function aiErrorMessage(status: number, body: string): string {
   return `AI help couldn't be reached (error ${status}). Try again in a moment.${anthropicReason(body)}`;
 }
 
+/** Models that have refused a forced tool ("tool_choice … not supported for
+ * this model"), so they're asked without forcing from then on. Per server
+ * instance; it only saves a wasted request. */
+const FORCED_TOOL_REFUSED = new Set<string>();
+
+export function isForcedToolRefusal(status: number, body: string): boolean {
+  return status === 400 && /tool_choice/i.test(body) && /not supported/i.test(body);
+}
+
+/** When a model wasn't forced to use the tool and answered in text instead:
+ * the JSON object in that text, if there is one. Callers check it as they
+ * would the tool's answer. */
+export function readJsonAnswer(reply: unknown): unknown | null {
+  const content = (reply as { content?: unknown })?.content;
+  if (!Array.isArray(content)) return null;
+  const text = content.filter((b: any) => b?.type === "text" && typeof b.text === "string").map((b: any) => b.text).join("\n");
+  const start = text.indexOf("{"), end = text.lastIndexOf("}");
+  if (start < 0 || end <= start) return null;
+  try {
+    const v = JSON.parse(text.slice(start, end + 1));
+    return v && typeof v === "object" && !Array.isArray(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function askClaudeWithTool(args: {
   /** Shown in messages, e.g. "Organise". */
   feature: string;
@@ -98,17 +124,19 @@ export async function askClaudeWithTool(args: {
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), args.timeoutMs ?? 30_000);
-  try {
-    const response = await fetch(API_URL, {
+  const model = args.model ?? modelFor(args.speed);
+  const send = (forced: boolean) =>
+    fetch(API_URL, {
       method: "POST",
       signal: controller.signal,
       headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
       body: JSON.stringify({
-        model: args.model ?? modelFor(args.speed),
+        model,
         max_tokens: args.maxTokens ?? 2000,
-        system: args.system,
+        // Some newer models won't be made to use a tool; they're asked to instead.
+        system: forced ? args.system : `${args.system}\n\nAnswer only by calling the ${args.tool.name} tool, exactly once. Don't reply in plain text.`,
         tools: [args.tool],
-        tool_choice: { type: "tool", name: args.tool.name },
+        tool_choice: forced ? { type: "tool", name: args.tool.name } : { type: "auto" },
         messages: [
           {
             role: "user",
@@ -117,15 +145,25 @@ export async function askClaudeWithTool(args: {
         ],
       }),
     });
+  try {
+    let forced = !FORCED_TOOL_REFUSED.has(model);
+    let response = await send(forced);
     if (!response.ok) {
       const body = await response.text().catch(() => "");
-      return { ok: false, error: aiErrorMessage(response.status, body) };
+      if (!(forced && isForcedToolRefusal(response.status, body))) return { ok: false, error: aiErrorMessage(response.status, body) };
+      // This model doesn't allow a forced tool: remember that and ask again without forcing it.
+      FORCED_TOOL_REFUSED.add(model);
+      forced = false;
+      response = await send(false);
+      if (!response.ok) {
+        const again = await response.text().catch(() => "");
+        return { ok: false, error: aiErrorMessage(response.status, again) };
+      }
     }
     const reply = await response.json().catch(() => null);
     const usage = usageOf(reply);
-    const model = args.model ?? modelFor(args.speed);
     if ((reply as { stop_reason?: string })?.stop_reason === "max_tokens") return { ok: false, usage, model, error: `That was too much to ${args.feature.toLowerCase()} in one go. Try a shorter piece.` };
-    const data = readToolInput(reply, args.tool.name);
+    const data = readToolInput(reply, args.tool.name) ?? (forced ? null : readJsonAnswer(reply));
     if (!data) return { ok: false, usage, model, error: "AI help didn't give a usable answer. Try again, or do this by hand." };
     return { ok: true, data, usage, model };
   } catch (err) {
