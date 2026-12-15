@@ -32,9 +32,16 @@ const COLS: Record<string, (h: string) => boolean> = {
   daysPaid: (h) => norm(h) === "dayspaid",
   normalPay: (h) => norm(h) === "normalpay",
   grossPay: (h) => norm(h) === "grosspay",
-  name: (h) => ["employee", "employeename", "name"].includes(norm(h)),
-  code: (h) => ["employeecode", "code", "employeeid"].includes(norm(h)),
+  name: (h) => ["employee", "employeename", "employeefullname", "fullname", "name", "staff", "staffname", "staffmember"].includes(norm(h)),
+  firstName: (h) => ["firstname", "firstnames", "givenname", "givennames", "employeefirstname"].includes(norm(h)),
+  lastName: (h) => ["surname", "lastname", "familyname", "employeesurname", "employeelastname"].includes(norm(h)),
+  code: (h) => ["employeecode", "code", "employeeid", "employeeno", "employeenumber"].includes(norm(h)),
 };
+
+/** A cell that could be a person's name: has letters, isn't a figure, date or total. */
+const isNameLike = (c: string) =>
+  c !== "" && /[A-Za-z]/.test(c) && c.length <= 80 && !/^totals?\b|^totals for/i.test(c) && parseNzDate(c) === null && parseNumber(c.replace(/[$%]/g, "")) === "bad";
+const shape = (c: string) => (c === "" ? "blank" : parseNzDate(c) ? "date" : parseNumber(c.replace(/[$%]/g, "")) !== "bad" ? "number" : "text");
 
 const money = (v: string | undefined) => {
   const n = parseNumber((v ?? "").replace(/\$/g, ""));
@@ -58,32 +65,67 @@ export function readPayHistory(text: string): PayHistoryRead {
   if (headerAt === -1) return { lines: [], errors: ["This doesn't look like Smartly's Employee Pay (Detailed) report: there's no PPE Date and Hours Paid heading."], layout: null };
   const head = table[headerAt];
   const at = (k: keyof typeof COLS) => head.findIndex(COLS[k]);
-  const idx = { periodEnd: at("periodEnd"), hoursPaid: at("hoursPaid"), leaveHours: at("leaveHours"), daysPaid: at("daysPaid"), normalPay: at("normalPay"), grossPay: at("grossPay"), name: at("name"), code: at("code") };
+  const idx = {
+    periodEnd: at("periodEnd"), hoursPaid: at("hoursPaid"), leaveHours: at("leaveHours"), daysPaid: at("daysPaid"), normalPay: at("normalPay"), grossPay: at("grossPay"),
+    name: at("name"), firstName: at("firstName"), lastName: at("lastName"), code: at("code"),
+  };
   if (idx.leaveHours === -1) errors.push("There's no Leave Hours column, so paid leave can't be counted. Export the report with leave hours.");
-  const layout: "flat" | "grouped" = idx.name !== -1 ? "flat" : "grouped";
+  const named = idx.name !== -1 || (idx.firstName !== -1 && idx.lastName !== -1);
+  const layout: "flat" | "grouped" = named ? "flat" : "grouped";
+  const figureCols = new Set([idx.periodEnd, idx.hoursPaid, idx.leaveHours, idx.daysPaid, idx.normalPay, idx.grossPay].filter((x) => x >= 0));
   const lines: PayLine[] = [];
   const body = table.slice(headerAt + 1);
   const dateIn = (r: string[]) => (idx.periodEnd >= 0 && r[idx.periodEnd] ? parseNzDate(r[idx.periodEnd]) : null);
+  const clean = (v: string) => v.replace(/\s+/g, " ").trim();
   let current: string | null = null;
+  let currentCode: string | null = null;
+  let noName = 0;
+  let firstNoName: string[] | null = null;
 
   body.forEach((r, i) => {
     const lineNo = headerAt + 2 + i;
     const filled = r.filter((c) => c !== "");
-    if (/^totals?\b/i.test(filled[0] ?? "") || filled.some((c) => /^totals for/i.test(c))) return;
+    if (/^totals?\b/i.test(filled[0] ?? "") || filled.some((c) => /^totals for|^report totals?|^grand totals?/i.test(c))) {
+      // The end of an employee's lines: nothing after it can carry their name.
+      current = null;
+      currentCode = null;
+      return;
+    }
     const date = dateIn(r);
-    if (layout === "grouped" && !date) {
-      // A label row: the employee's name if pay lines follow it, else a pay group or department.
-      const next = body.slice(i + 1).find((x) => x.some((c) => c !== ""));
-      if (filled.length >= 1 && next && dateIn(next)) current = filled[0].replace(/\s+/g, " ").trim();
-      return;
-    }
     if (!date) {
-      if (filled.length) errors.push(`Line ${lineNo}: no pay period end date.`);
+      if (layout === "grouped") {
+        // A label row: the employee's name if pay lines follow it, else a pay group or department.
+        const next = body.slice(i + 1).find((x) => x.some((c) => c !== ""));
+        const label = r.filter(isNameLike);
+        if (label.length && next && dateIn(next)) {
+          current = clean(label[label.length - 1]);
+          currentCode = null;
+        }
+      } else if (filled.length) errors.push(`Line ${lineNo}: no pay period end date.`);
       return;
     }
-    const name = layout === "flat" ? (r[idx.name] ?? "").replace(/\s+/g, " ").trim() : current;
+    let name: string | null = null;
+    if (layout === "flat") {
+      const n = idx.name !== -1 ? clean(r[idx.name] ?? "") : clean(`${r[idx.firstName] ?? ""} ${r[idx.lastName] ?? ""}`);
+      // Some exports only print the name on an employee's first line.
+      if (n) current = n;
+      name = n || current;
+    } else {
+      // The name may sit in an unheaded column on the pay line itself (after any
+      // pay group or department), or only on the employee's first line.
+      const left = r.slice(0, idx.periodEnd).map((c, j) => (figureCols.has(j) ? "" : c)).filter(isNameLike);
+      const right = r.map((c, j) => (j > idx.periodEnd && !figureCols.has(j) && isNameLike(c) ? c : "")).filter(Boolean);
+      const here = left.length ? left[left.length - 1] : right[0];
+      if (here) {
+        current = clean(here);
+        currentCode = null;
+      }
+      name = current;
+    }
+    if (idx.code >= 0 && r[idx.code]) currentCode = r[idx.code];
     if (!name) {
-      errors.push(`Line ${lineNo}: pay line with no employee.`);
+      noName++;
+      firstNoName ??= r;
       return;
     }
     const hp = parseNumber(r[idx.hoursPaid]);
@@ -97,7 +139,7 @@ export function readPayHistory(text: string): PayHistoryRead {
     }
     lines.push({
       name,
-      code: idx.code >= 0 ? r[idx.code] || null : null,
+      code: idx.code >= 0 ? (r[idx.code] || currentCode || null) : null,
       periodEnd: date,
       hoursPaid: (hp as number | null) ?? 0,
       leaveHours: (lh as number | null) ?? 0,
@@ -107,6 +149,14 @@ export function readPayHistory(text: string): PayHistoryRead {
       line: lineNo,
     });
   });
+  if (noName) {
+    // One message, with the layout described without any names or figures in it.
+    const headings = head.map((h, j) => `${j + 1}: ${h || "(no heading)"}`).join(" · ");
+    const cells = (firstNoName ?? []).map((c, j) => `${j + 1}: ${shape(c)}`).join(" · ");
+    errors.unshift(
+      `${noName} pay ${noName === 1 ? "line has" : "lines have"} no employee name that Earlydesk could find, so ${noName === 1 ? "it wasn't" : "they weren't"} read. Columns: ${headings}. First such line: ${cells}.`,
+    );
+  }
   if (!lines.length && !errors.length) errors.push("No pay lines were found in the file.");
   return { lines, errors: errors.slice(0, 40), layout };
 }
