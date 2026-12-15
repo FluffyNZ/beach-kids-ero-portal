@@ -11,7 +11,7 @@ import { PreviewDialog, ReviewDialog, SentPanel, TemplateDialog, TestDialog } fr
 import { ChildPhotoDialog } from "@/components/email/design/child-photos";
 import { ScheduledBar } from "@/components/email/schedule-send";
 import { cancelScheduledEmail } from "@/lib/actions/email-schedule";
-import { designPreviewValues, saveDesignDraft, updateDesignTemplate, type Approval, type DesignReminder, type PreviewTarget } from "@/lib/actions/email-design";
+import { designPreviewValues, remakeDraftLetter, saveDesignDraft, updateDesignTemplate, type Approval, type DesignReminder, type PreviewTarget } from "@/lib/actions/email-design";
 import { clearPhotos, contentFingerprint, normalizeDesign, photoAt, photosIn, withPhoto, type Block, type Design, type Photo } from "@/lib/email-design/model";
 import type { RecipientDirectory } from "@/lib/data/email-hub";
 import { cn } from "@/lib/utils";
@@ -76,6 +76,14 @@ export function DesignFlow({
   const [approval, setApproval] = useState<Approval>(initial.approval);
   // True when a change cleared an approval (until it's approved again).
   const [approvalLost, setApprovalLost] = useState(false);
+  const [attachment, setAttachment] = useState(initial.attachmentNote ?? null);
+  const [remake, setRemake] = useState<{ busy: boolean; message: string | null; error: string | null }>({ busy: false, message: null, error: null });
+  // The letter is made when the draft first saves; pick it up when the page refreshes.
+  const noteHref = initial.attachmentNote?.href ?? null;
+  const noteName = initial.attachmentNote?.name ?? null;
+  useEffect(() => {
+    if (noteHref && noteName) setAttachment((cur) => (cur && cur.href.split("?")[0] === noteHref ? cur : { name: noteName, href: noteHref }));
+  }, [noteHref, noteName]);
   const [uploading, setUploading] = useState<Set<string>>(new Set());
   const [photoError, setPhotoError] = useState<string | null>(null);
   const templateMode = initial.mode === "template";
@@ -436,13 +444,46 @@ export function DesignFlow({
           )}
         </div>
         )}
-        {initial.attachmentNote && (
-          <div className="flex flex-wrap items-center gap-2" data-attachment-note>
-            <span className="w-24 shrink-0 text-sm font-medium text-charcoal">Attached</span>
-            <a href={initial.attachmentNote.href} target="_blank" rel="noreferrer" className="text-sm font-medium text-lilac-700 underline-offset-4 hover:underline" data-attachment-link>
-              {initial.attachmentNote.name}
-            </a>
-            <span className="text-xs text-charcoal/60">Preview the PDF before approving.</span>
+        {attachment && (
+          <div className="flex flex-col gap-1" data-attachment-note>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="w-24 shrink-0 text-sm font-medium text-charcoal">Attached</span>
+              <a href={attachment.href} target="_blank" rel="noreferrer" className="text-sm font-medium text-lilac-700 underline-offset-4 hover:underline" data-attachment-link>
+                {attachment.name}
+              </a>
+              <span className="text-xs text-charcoal/60">Preview the PDF before approving.</span>
+              {leadId && (
+                <button
+                  type="button"
+                  className="btn-secondary px-3 py-1.5 text-sm"
+                  disabled={remake.busy}
+                  onClick={async () => {
+                    setRemake({ busy: true, message: null, error: null });
+                    const res = await remakeDraftLetter(leadId);
+                    if (!res.success) return setRemake({ busy: false, message: null, error: res.error });
+                    setAttachment({ name: res.fileName, href: `${res.href}?v=${Date.now()}` });
+                    if (res.clearedApproval) {
+                      setApproval(null);
+                      setApprovalLost(true);
+                    }
+                    setRemake({ busy: false, error: null, message: `Letter remade from their record as it is now${res.clearedApproval ? ". Approve the email again before it goes" : ""}.` });
+                  }}
+                  data-remake-letter
+                >
+                  {remake.busy ? "Remaking…" : "Remake letter"}
+                </button>
+              )}
+            </div>
+            {remake.message && (
+              <p role="status" className="text-xs text-status-ready" data-remake-done>
+                {remake.message}
+              </p>
+            )}
+            {remake.error && (
+              <p role="alert" className="text-xs text-status-action" data-remake-error>
+                {remake.error}
+              </p>
+            )}
           </div>
         )}
         <label className="flex flex-wrap items-center gap-2">

@@ -144,7 +144,7 @@ export function TestDialog({
   onTested?: (to: string) => void;
 }) {
   const [to, setTo] = useState(addresses[0] ?? "");
-  const [state, setState] = useState<{ busy: boolean; error: string | null; sent: string | null; figures?: "real" | "sample" }>({ busy: false, error: null, sent: null });
+  const [state, setState] = useState<{ busy: boolean; error: string | null; sent: string | null; figures?: "real" | "sample"; letter?: string | null }>({ busy: false, error: null, sent: null });
   const busy = useRef(false);
   const payParity = Boolean(target && isPayParityKind(target.reminderKind));
   async function send() {
@@ -153,7 +153,7 @@ export function TestDialog({
     setState({ busy: true, error: null, sent: null });
     const res = await sendDesignTest({ to, subject, previewText, design, as: target });
     busy.current = false;
-    setState(res.success ? { busy: false, error: null, sent: res.to, figures: res.figures } : { busy: false, error: res.error, sent: null });
+    setState(res.success ? { busy: false, error: null, sent: res.to, figures: res.figures, letter: res.letter ?? null } : { busy: false, error: res.error, sent: null });
     if (res.success) onTested?.(res.to);
   }
   return (
@@ -175,7 +175,7 @@ export function TestDialog({
         </p>
         {payParity && (
           <p className="rounded-xl bg-lilac-50 px-3 py-2" data-test-pay-parity>
-            Pay figures: a test to <strong>your own inbox</strong> uses their real hours and step. A test to any other address uses made-up figures (Sample Teacher), so pay details only go to you.
+            Pay figures: a test to <strong>your own inbox</strong> uses their real hours and step, with their step letter attached when there is one. A test to any other address uses made-up figures (Sample Teacher), so pay details only go to you.
           </p>
         )}
         <AsPicker choices={choices} as={as} onAs={onAs} />
@@ -188,7 +188,8 @@ export function TestDialog({
         {state.sent && (
           <p role="status" className="rounded-xl border border-status-ready/30 bg-status-readyBg px-3 py-2" data-test-sent>
             Test sent to {state.sent}
-            {state.figures === "real" ? " with their real figures" : state.figures === "sample" ? " with made-up figures" : ""}. No families were emailed.
+            {state.figures === "real" ? " with their real figures" : state.figures === "sample" ? " with made-up figures" : ""}
+            {state.letter ? `, with the letter attached (${state.letter})` : ""}. No families were emailed.
           </p>
         )}
         <div className="flex justify-end gap-2">

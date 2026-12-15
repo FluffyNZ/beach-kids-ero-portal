@@ -72,6 +72,28 @@ export async function ensureStepLetter(staffId: string, stepChangeId: string, cl
   return { ok: true, letter: toStored(data) };
 }
 
+/** Makes an unsent letter again from the teacher's record as it is now
+ * (and the signed-in sender's name and role), keeping the same letter. Any
+ * approval of the letter is cleared. A letter that has been sent is never
+ * changed. */
+export async function remakeStepLetter(letterId: string, client?: Client): Promise<{ ok: true; letter: StoredLetter } | { ok: false; error: string }> {
+  const supabase = client ?? createClient();
+  const { data: row } = await (supabase.from("pay_parity_letters") as any).select("id, staff_id, step_change_id, sent_at").eq("id", letterId).maybeSingle();
+  if (!row) return { ok: false, error: "That letter couldn't be found." };
+  if (row.sent_at) return { ok: false, error: "This letter has already been sent, so it's kept exactly as it went." };
+  const input = await letterInput(row.staff_id, row.step_change_id, supabase);
+  if (!input) return { ok: false, error: "That step change couldn't be found." };
+  const b64 = toBase64(buildLetterPdf(input));
+  const { data, error } = await (supabase.from("pay_parity_letters") as any)
+    .update({ file_name: letterFileName(input.teacherName, input.toStep), pdf_base64: b64, sha256: sha256Hex(b64), approved_at: null, approved_by: null })
+    .eq("id", letterId)
+    .is("sent_at", null)
+    .select("id, file_name, pdf_base64, approved_at, sent_at, sent_to, step_change_id, created_at");
+  const saved = (data ?? [])[0];
+  if (error || !saved) return { ok: false, error: `Couldn't remake the letter: ${error?.message ?? "it may have just been sent"}` };
+  return { ok: true, letter: { id: saved.id, fileName: saved.file_name, size: Math.floor((String(saved.pdf_base64 ?? "").length * 3) / 4), approvedAt: null, sentAt: null, sentTo: null, stepChangeId: saved.step_change_id, createdAt: saved.created_at } };
+}
+
 /** A teacher's letters, newest first (no file contents). */
 export async function getStaffLetters(staffId: string, client?: Client): Promise<StoredLetter[]> {
   const { data, error } = await ((client ?? createClient()).from("pay_parity_letters") as any)

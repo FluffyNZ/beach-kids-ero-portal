@@ -17,7 +17,7 @@ import type { EmailReminderKind, EmailTemplateCategory } from "@/lib/types";
 import { getCurrentProfile, managementOnly } from "@/lib/data/profiles";
 import { isPayParityKind, PAY_PARITY_SAMPLE_VALUES, type PayParityEmailKind } from "@/lib/pay-parity/email-values";
 import { PAY_PARITY_ADMIN_ONLY, PAY_PARITY_NOT_READY, payParityCheck, payParityEmailContext, payrollAdmin, teacherAddressProblem } from "@/lib/data/pay-parity-email";
-import { ensureStepLetter, letterAttachmentPath } from "@/lib/data/pay-parity-letter";
+import { ensureStepLetter, letterAttachmentPath, remakeStepLetter } from "@/lib/data/pay-parity-letter";
 
 // Design emails: saving, photos, approval, tests and sending. They're
 // stored exactly like quick emails (one email_messages row per recipient,
@@ -388,7 +388,7 @@ async function checkPhotos(design: Design, recipientChildIds: Array<string | nul
 // Test email (sample names, test address only, writes nothing)
 // ---------------------------------------------------------------------------
 
-export type DesignTestResult = { success: true; to: string; figures?: "real" | "sample" } | { success: false; error: string };
+export type DesignTestResult = { success: true; to: string; figures?: "real" | "sample"; letter?: string | null } | { success: false; error: string };
 
 /** The signed-in person's own email addresses (login and profile). */
 async function ownAddresses(): Promise<string[]> {
@@ -422,6 +422,7 @@ export async function sendDesignTest(input: { to: string; subject: string; previ
   // so no one's hours or steps reach someone without payroll access.
   let values: Record<string, string | null>;
   let figures: "real" | "sample" | undefined;
+  let testAttachments: Array<{ name: string; storage_path: string; size: number }> = [];
   if (input.as && isPayParityKind(input.as.reminderKind)) {
     const own = input.as.staffId && (await ownAddresses()).includes(to) && (await payrollAdmin());
     if (own) {
@@ -429,6 +430,21 @@ export async function sendDesignTest(input: { to: string; subject: string; previ
       const key = input.as.reminderKind === "pay_parity_step" ? "new_step" : "hours_remaining";
       if (!values[key]) return { success: false, error: "Their figures can't be worked out right now, so no test was sent. Open Preview to see why." };
       figures = "real";
+      // A step confirmation: the letter she'll get goes with the test too.
+      if (input.as.reminderKind === "pay_parity_step") {
+        const { data: links } = await (createClient().from("pay_parity_emails") as any)
+          .select("letter_id")
+          .eq("staff_id", input.as.staffId)
+          .eq("kind", "pay_parity_step")
+          .not("letter_id", "is", null)
+          .order("created_at", { ascending: false })
+          .limit(1);
+        const letterId = ((links ?? []) as Array<{ letter_id: string | null }>)[0]?.letter_id ?? null;
+        if (letterId) {
+          const { data: letter } = await (createClient().from("pay_parity_letters") as any).select("file_name").eq("id", letterId).maybeSingle();
+          if (letter) testAttachments = [{ name: letter.file_name, storage_path: letterAttachmentPath(letterId), size: 0 }];
+        }
+      }
     } else {
       values = { ...SAMPLE_VALUES, ...PAY_PARITY_SAMPLE_VALUES };
       figures = "sample";
@@ -440,7 +456,7 @@ export async function sendDesignTest(input: { to: string; subject: string; previ
     message = await buildFamilyEmail({
       subject: `[Test] ${filled.subject}`,
       body: designToText(filled.design),
-      attachments: [],
+      attachments: testAttachments,
       design: filled.design,
       previewText: filled.previewText,
     });
@@ -452,10 +468,50 @@ export async function sendDesignTest(input: { to: string; subject: string; previ
     const { data, error } = await getResendClient().emails.send({ ...message, to: [to], tags: [{ name: "earlydesk_test", value: "true" }] });
     if (error) return { success: false, error: explainTestSendError(error.message ?? String(error), message.from, to) };
     if (!data?.id) return { success: false, error: `The sending service didn't confirm the test to ${to}. Nothing was sent to families. Try again in a minute.` };
-    return { success: true, to, figures };
+    return { success: true, to, figures, letter: testAttachments[0]?.name ?? null };
   } catch (err) {
     return { success: false, error: explainTestSendError(err instanceof Error ? err.message : String(err), message.from, to) };
   }
+}
+
+// ---------------------------------------------------------------------------
+// Remaking a pay parity step letter (unsent only)
+// ---------------------------------------------------------------------------
+
+export type RemakeLetterResult = { success: true; fileName: string; href: string; clearedApproval: boolean } | { success: false; error: string };
+
+/** Makes the step letter on a pay parity draft again from the teacher's
+ * record as it is now. The email's approval and any schedule are cleared,
+ * because what it would attach has changed. Nothing is sent. */
+export async function remakeDraftLetter(leadId: string): Promise<RemakeLetterResult> {
+  if (!(await payrollAdmin())) return { success: false, error: PAY_PARITY_ADMIN_ONLY };
+  const me = await userAndName();
+  if (!me) return { success: false, error: "Please sign in again." };
+  const all = await wholeBatch(leadId);
+  const unsent = all.filter((r) => r.status === "draft" || r.status === "failed");
+  if (unsent.length !== 1) return { success: false, error: "This draft couldn't be found. It may have been sent or deleted." };
+  const supabase = createClient();
+  const { data: link } = await (supabase.from("pay_parity_emails") as any).select("id, letter_id").eq("email_id", unsent[0].id).maybeSingle();
+  if (!link?.letter_id) return { success: false, error: "This email doesn't have a step letter." };
+  const made = await remakeStepLetter(link.letter_id, supabase);
+  if (!made.ok) return { success: false, error: made.error };
+  const clearedApproval = Boolean(unsent[0].approved_at || unsent[0].scheduled_for);
+  const { error } = await (supabase.from("email_messages") as any)
+    .update({
+      attachments: [{ name: made.letter.fileName, storage_path: letterAttachmentPath(made.letter.id), size: made.letter.size }],
+      approved_at: null,
+      approved_by: null,
+      approved_hash: null,
+      scheduled_for: null,
+      scheduled_by: null,
+      scheduled_content: null,
+    })
+    .eq("id", unsent[0].id)
+    .in("status", ["draft", "failed"]);
+  if (error) return { success: false, error: friendly(`The letter was remade, but the email couldn't be updated: ${error.message}`) };
+  await (supabase.from("pay_parity_emails") as any).update({ approved_figures: null }).eq("id", link.id);
+  revalidate();
+  return { success: true, fileName: made.letter.fileName, href: `/staff/pay-parity/letter/${made.letter.id}`, clearedApproval };
 }
 
 // ---------------------------------------------------------------------------
