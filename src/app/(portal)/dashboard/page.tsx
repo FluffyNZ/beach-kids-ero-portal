@@ -8,6 +8,7 @@ import { JobsStrip, JobsStripLoading } from "@/components/home/jobs-strip";
 import { AttentionList } from "@/components/home/attention-list";
 import { TodayCard } from "@/components/home/today-card";
 import { ComingUp } from "@/components/home/coming-up";
+import { CertificateAlerts } from "@/components/staff/certificate-renewals";
 import { getPayParityHome } from "@/lib/data/pay-parity-home";
 import type { PpComingUpItem } from "@/lib/pay-parity/home";
 import { TasksCard } from "@/components/home/tasks-card";
@@ -127,16 +128,18 @@ async function NeedsYouSection({ data }: { data: Promise<NeedsYou> }) {
 
 async function ComingUpSection({ data, payParity, today }: { data: Promise<Awaited<ReturnType<typeof getComingUp>> | null>; payParity: Promise<PpComingUpItem[]>; today: string }) {
   const [comingUp, pp] = await Promise.all([data, payParity]);
+  const certificates = <Suspense fallback={null}><CertificateAlerts /></Suspense>;
   if (!comingUp) {
     return (
       <Panel id="coming-up" title="Coming up" description="Next 14 days" action={{ label: "View calendar", href: "/calendar" }}>
+        {certificates}
         <p role="alert" data-coming-up-failed className="border-t border-charcoal/10 bg-status-actionBg px-5 py-3 text-sm text-charcoal">
           Coming up couldn&apos;t be loaded. Refresh the page to try again, or check the Calendar.
         </p>
       </Panel>
     );
   }
-  return <ComingUp items={comingUp.items} centreEvents={comingUp.centreEvents} today={today} payParity={pp} />;
+  return <ComingUp items={comingUp.items} centreEvents={comingUp.centreEvents} today={today} payParity={pp} certificates={certificates} />;
 }
 
 async function MomentsBlock({ data }: { data: Promise<{ centreName: string; page: FeedPage | null; review: number; canShare: boolean } | null> }) {

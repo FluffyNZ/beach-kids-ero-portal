@@ -1,6 +1,8 @@
 "use server";
 
 import { randomUUID } from "crypto";
+import { CERTIFICATE_KEY } from "@/lib/certificates/constants";
+import { renewalProblem, certificateAdmin } from "@/lib/data/certificate-renewals";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { sendEmail } from "@/lib/actions/email";
@@ -154,6 +156,17 @@ export async function saveDesignDraft(input: {
     }
   }
 
+  // Renewal drafts are created by prepareRenewal, with the teacher and
+  // expiry already fixed. A recipient change must never detach that link.
+  const renewal = existing.find(r => r.template_key === CERTIFICATE_KEY);
+  if (renewal || input.templateKey === CERTIFICATE_KEY) {
+    const to = input.recipients[0];
+    if (!renewal || input.templateKey !== CERTIFICATE_KEY || existing.length !== 1 || input.recipients.length !== 1 ||
+        input.reminder || to.staffId !== renewal.staff_id || normaliseAddress(to.email) !== normaliseAddress(renewal.recipient_email) ||
+        to.childId || to.enquiryId || to.billPayerId || !(await certificateAdmin())) {
+      return { success: false, error: "Prepare the reminder from the teacher’s own practising certificate." };
+    }
+  }
   const shared = { subject, body, design, preview_text: previewText, template_key: input.templateKey };
   const createdAt: string = existing[0]?.created_at ?? new Date().toISOString();
   const createdBy: string | null = existing[0]?.created_by ?? me.id;
@@ -197,7 +210,7 @@ export async function saveDesignDraft(input: {
     staff_id: r.staffId,
     family_enquiry_id: r.enquiryId,
     reminder_kind: reminder && reminderMatches(r, reminder) ? reminder.kind : null,
-    reminder_event_date: reminder && reminderMatches(r, reminder) ? reminder.date : null,
+    reminder_event_date: renewal ? renewal.reminder_event_date : reminder && reminderMatches(r, reminder) ? reminder.date : null,
   });
 
   // Recipients taken off.
@@ -424,6 +437,13 @@ export async function sendDesignTest(input: { to: string; subject: string; previ
   let values: Record<string, string | null>;
   let figures: "real" | "sample" | undefined;
   let testAttachments: Array<{ name: string; storage_path: string; size: number }> = [];
+  if (input.as?.reminderKind === "certificate_renewal") {
+    const admin = await certificateAdmin();
+    if (!admin || !input.as.staffId || normaliseAddress(admin.email) !== to)
+      return { success: false, error: "Only send a certificate test to your own admin email address." };
+    const { data: staff } = await createClient().from("staff").select("email").eq("id", input.as.staffId).maybeSingle();
+    if (!staff || normaliseAddress(staff.email) === to) return { success: false, error: "A test must not go to the teacher." };
+  }
   if (input.as && isPayParityKind(input.as.reminderKind)) {
     const own = input.as.staffId && (await ownAddresses()).includes(to) && (await payrollAdmin());
     if (own) {
@@ -640,6 +660,8 @@ export async function approveDesignDraft(leadId: string, expectedHash: string): 
   if (!fp || fp !== expectedHash) return { success: false, error: "The saved draft is different from what's on screen. Wait for it to save, then approve again." };
   const problems = designProblems(normalizeDesign(unsent[0].design));
   if (problems.length) return { success: false, error: problems[0] };
+  const problem = await renewalProblem(unsent);
+  if (problem) return { success: false, error: problem };
   const pp = await payParityCheck(unsent, "approve");
   if (!pp.ok) return { success: false, error: pp.error };
   const at = new Date().toISOString();
@@ -686,6 +708,8 @@ export async function sendDesignDraft(input: { leadId: string; ids: string[]; ap
   if (photos.blocked.length) return { success: false, error: blockedText(photos.blocked[0], photos.use) };
   if (photos.unknown.length && !input.photosConfirmed) return { success: false, error: "Confirm you've checked permission for everyone in the photos first." };
   // Pay parity: refreshed figures and the teacher's own address, right now.
+  const problem = await renewalProblem(unsent);
+  if (problem) return { success: false, error: problem };
   const pp = await payParityCheck(unsent, "send");
   if (!pp.ok) {
     if (pp.changed) {

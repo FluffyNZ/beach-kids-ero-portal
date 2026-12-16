@@ -56,6 +56,7 @@ function AsPicker({ choices, as, onAs }: { choices: Choice[]; as: string; onAs: 
 }
 
 export function PreviewDialog({
+  certificate = false,
   design,
   subject,
   previewText,
@@ -67,6 +68,7 @@ export function PreviewDialog({
   onAs = () => undefined,
   values = null,
 }: {
+  certificate?: boolean;
   design: Design;
   subject: string;
   previewText: string;
@@ -79,9 +81,20 @@ export function PreviewDialog({
   values?: Record<string, string | null> | null;
 }) {
   const [device, setDevice] = useState<"desktop" | "phone">("desktop");
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [printReady, setPrintReady] = useState(false);
   const loading = as !== "sample" && !values;
   const html = useSampleHtml(design, subject, previewText, logoUrl, values);
   const filled = fillDesign(design, subject, previewText, values ?? SAMPLE_VALUES);
+  // Only the preview frame is printed. This style never goes in the draft or email.
+  const preview = certificate ? html.replace("</head>", `<style>
+    @media print {
+      @page { size: A4 portrait; margin: 10mm; }
+      body { zoom: .8; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+      .ed-outer { padding: 0 !important; }
+      .ed-pad > table > tbody > tr { break-inside: avoid; }
+    }
+  </style></head>`) : html;
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-charcoal/60 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Preview" data-preview>
       <div className="flex flex-wrap items-center justify-between gap-2 bg-white px-4 py-2.5 shadow">
@@ -92,7 +105,14 @@ export function PreviewDialog({
             </button>
           ))}
         </div>
-        {choices.length > 1 ? (
+        {certificate ? (
+          <>
+            <span className="text-sm text-charcoal">For {choices[0]?.label ?? "this teacher"}</span>
+            <button type="button" className="btn-secondary px-3 py-1.5" disabled={!printReady || loading || filled.missing.length > 0} onClick={() => frame.current?.contentWindow?.print()} data-print-renewal>
+              Print / Save PDF
+            </button>
+          </>
+        ) : choices.length > 1 ? (
           <AsPicker choices={choices} as={as} onAs={onAs} />
         ) : (
           <span className="hidden text-xs text-charcoal/60 sm:inline">Sample names are shown in place of each family&apos;s details.</span>
@@ -112,7 +132,9 @@ export function PreviewDialog({
               {filled.previewText && <span className="text-charcoal/60"> — {filled.previewText}</span>}
             </span>
           </div>
-          <iframe title="Email preview" srcDoc={html} className="block w-full border-0" style={{ height: "75vh" }} data-preview-frame={device} />
+          {(!certificate || !loading) && (
+            <iframe ref={frame} title="Email preview" srcDoc={preview} onLoad={certificate ? () => setPrintReady(true) : undefined} className="block w-full border-0" style={{ height: "75vh" }} data-preview-frame={device} />
+          )}
         </div>
       </div>
     </div>
@@ -148,6 +170,7 @@ export function TestDialog({
   const [state, setState] = useState<{ busy: boolean; error: string | null; sent: string | null; figures?: "real" | "sample"; letter?: string | null }>({ busy: false, error: null, sent: null });
   const busy = useRef(false);
   const payParity = Boolean(target && isPayParityKind(target.reminderKind));
+  const certificate = target?.reminderKind === "certificate_renewal";
   async function send() {
     if (busy.current) return;
     busy.current = true;
@@ -162,12 +185,21 @@ export function TestDialog({
       <div className="flex flex-col gap-4 text-sm text-charcoal" data-test-dialog>
         <label className="flex flex-col gap-1.5">
           <span className="font-medium">Send test to</span>
-          <input className="input" list="design-test-addresses" value={to} onChange={(e) => setTo(e.target.value)} inputMode="email" />
-          <datalist id="design-test-addresses">
-            {addresses.map((a) => (
-              <option key={a} value={a} />
-            ))}
-          </datalist>
+          {certificate ? (
+            <select className="input" value={to} disabled={addresses.length < 2} onChange={(e) => setTo(e.target.value)}>
+              {!addresses.length && <option value="">No authorised test address available</option>}
+              {addresses.map((a) => <option key={a} value={a}>{a}</option>)}
+            </select>
+          ) : (
+            <>
+              <input className="input" list="design-test-addresses" value={to} onChange={(e) => setTo(e.target.value)} inputMode="email" />
+              <datalist id="design-test-addresses">
+                {addresses.map((a) => (
+                  <option key={a} value={a} />
+                ))}
+              </datalist>
+            </>
+          )}
         </label>
         <p className="rounded-xl bg-lilac-50 px-3 py-2" data-test-destination>
           This test goes <strong>only to {to || "…"}</strong>.{" "}
@@ -180,7 +212,9 @@ export function TestDialog({
           </p>
         )}
         <AsPicker choices={choices} as={as} onAs={onAs} />
-        {addresses.length > 0 && <p className="text-xs text-charcoal/60">Tests can go to Earlydesk account emails and approved test addresses only.</p>}
+        {certificate ? (
+          <p className="text-xs text-charcoal/70">This reminder can only be tested in your own inbox. No PDF is attached.</p>
+        ) : addresses.length > 0 && <p className="text-xs text-charcoal/60">Tests can go to Earlydesk account emails and approved test addresses only.</p>}
         {state.error && (
           <p role="alert" className="rounded-xl border border-status-action/40 bg-status-actionBg px-3 py-2">
             {state.error}
@@ -190,7 +224,7 @@ export function TestDialog({
           <p role="status" className="rounded-xl border border-status-ready/30 bg-status-readyBg px-3 py-2" data-test-sent>
             Test sent to {state.sent}
             {state.figures === "real" ? " with their real figures" : state.figures === "sample" ? " with made-up figures" : ""}
-            {state.letter ? `, with the letter attached (${state.letter})` : ""}. No families were emailed.
+            {state.letter ? `, with the letter attached (${state.letter})` : ""}. {certificate ? "The teacher wasn’t emailed." : "No families were emailed."}
           </p>
         )}
         <div className="flex justify-end gap-2">

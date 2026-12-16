@@ -1,5 +1,6 @@
 "use server";
 
+import { CERTIFICATE_KEY } from "@/lib/certificates/constants";
 import { randomUUID } from "crypto";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
@@ -81,6 +82,8 @@ export async function saveDraftBatch(input: {
   } = await supabase.auth.getUser();
   const createdAt: string = existing[0]?.created_at ?? new Date().toISOString();
   const createdBy: string | null = existing[0]?.created_by ?? user?.id ?? null;
+  if (input.templateKey === CERTIFICATE_KEY || existing.some(r => r.template_key === CERTIFICATE_KEY))
+    return { success: false, error: "Open this certificate reminder in Design email." };
   const sharedAttachments: EmailAttachment[] = existing[0]?.attachments ?? [];
   const byEmail = new Map(existing.map((r: any) => [String(r.recipient_email).toLowerCase(), r]));
   const single = input.recipients.length === 1 ? input.recipients[0] : null;
@@ -200,6 +203,7 @@ export async function addBatchAttachment(ids: string[], formData: FormData): Pro
   if (file.size > 20 * 1024 * 1024) return { success: false, error: "Attachments must be under 20 MB." };
   const { rows, error } = await editableRows(ids);
   if (error) return { success: false, error };
+  if (rows.some(r => r.template_key === CERTIFICATE_KEY)) return { success: false, error: "Certificate reminders are email only." };
   if (rows.length === 0) return { success: false, error: "Save the draft before adding attachments." };
 
   const supabase = createClient();

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { getStaffById } from "@/lib/data/staff";
 import { getRosterRooms, getRosterWeekByStartDate } from "@/lib/data/roster";
@@ -24,6 +25,7 @@ import { StaffDocumentsSummary } from "@/components/staff/staff-documents-summar
 import { StaffQualificationsSummary } from "@/components/staff/staff-qualifications-summary";
 import { StaffGrowthSummary } from "@/components/staff/staff-growth-summary";
 import { StaffQualificationForm } from "@/components/staff/staff-qualification-form";
+import { CertificateAlerts } from "@/components/staff/certificate-renewals";
 import { RequiredDocumentsPanel } from "@/components/staff/required-documents-panel";
 import { StaffGrowthPanel } from "@/components/staff/staff-growth-panel";
 import { StaffNotesPanel } from "@/components/staff/staff-notes-panel";
@@ -222,6 +224,11 @@ export default async function StaffDetailPage({
   const qualifications = (
     <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
       <div className="flex flex-col gap-5">
+        {accessLevel === "full" && staff.status === "active" && (
+          <Suspense fallback={null}>
+            <CertificateAlerts staffId={staff.id} />
+          </Suspense>
+        )}
         <Panel id="panel-qualification" title="Qualification and pay parity" bodyClassName="border-t border-charcoal/10 px-5 py-5">
           <StaffQualificationForm
             qualification={staff.qualification}
@@ -240,8 +247,7 @@ export default async function StaffDetailPage({
           <span>
             <span className="font-medium text-lilac-700">Check {firstName}&apos;s Teaching Council registration ↗</span>
             <span className="mt-0.5 block text-charcoal/70">
-              Opens the Teaching Council&apos;s own search with this name filled in. Registration status and expiry
-              aren&apos;t stored in Earlydesk.
+              Opens the Teaching Council register with this name filled in. Compare the result with the records on file.
             </span>
           </span>
         </a>

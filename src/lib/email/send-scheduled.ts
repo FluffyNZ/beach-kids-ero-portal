@@ -21,6 +21,8 @@ import { blockedText } from "@/lib/email-design/photo-words";
 import { hasGalleryPhotos, syncEmailPhotoUses } from "@/lib/photos/usage";
 import type { ScheduledContent } from "@/lib/email/schedule";
 import type { EmailAttachment } from "@/lib/types";
+import { renewalProblem } from "@/lib/data/certificate-renewals";
+import { CERTIFICATE_KEY } from "@/lib/certificates/constants";
 import { isPayParityKind, sameFigures } from "@/lib/pay-parity/email-values";
 import { payParityEmailContext, teacherAddressProblem } from "@/lib/data/pay-parity-email";
 
@@ -39,6 +41,11 @@ export async function recheckBeforeSending(supabase: any, row: any, groupChildId
   if (!isValidEmail(String(row.recipient_email ?? "").trim())) return `${row.recipient_email || "The address"} isn't a valid email address.`;
   const text = `${c.subject}\n${c.body}\n${c.preview_text ?? ""}\n${c.design ? JSON.stringify(c.design) : ""}`;
   if (rawField.test(text)) return "A personalised field wasn't filled in.";
+  if (row.template_key === CERTIFICATE_KEY) {
+    if (groupChildIds.length !== 1) return "A practising certificate reminder must go to one teacher only.";
+    const problem = await renewalProblem([row], supabase);
+    if (problem) return problem;
+  }
   if (row.child_id) {
     const { data: child } = await supabase.from("children").select("id, status").eq("id", row.child_id).maybeSingle();
     if (!child) return "The child this email is about is no longer on file.";
@@ -127,7 +134,7 @@ export async function sendScheduledEmails(supabase: any, now: Date = new Date())
       await fail(`Not sent at the scheduled time: ${problem}`);
       // A held pay parity email is taken off the schedule and needs approving
       // again once it's been checked: nothing goes on its own after that.
-      if (isPayParityKind(row.reminder_kind)) {
+      if (isPayParityKind(row.reminder_kind) || row.template_key === CERTIFICATE_KEY) {
         await supabase.from("email_messages").update({ scheduled_for: null, scheduled_by: null, scheduled_content: null, approved_at: null, approved_by: null, approved_hash: null }).eq("id", row.id).eq("status", "failed");
       }
       continue;

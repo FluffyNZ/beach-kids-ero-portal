@@ -1,6 +1,8 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { CERTIFICATE_KEY } from "@/lib/certificates/constants";
+import { renewalProblem } from "@/lib/data/certificate-renewals";
 import { randomUUID } from "crypto";
 import { createClient } from "@/lib/supabase/server";
 import { getResendClient } from "@/lib/email/resend-client";
@@ -267,6 +269,7 @@ export async function updateDraftEmail(
   const supabase = createClient();
   const { data, error } = await supabase.from("email_messages")
     .update(fields as any)
+    .or("template_key.is.null,template_key.neq." + CERTIFICATE_KEY)
     .eq("id", id)
     .in("status", ["draft", "failed"])
     .select("id")
@@ -307,7 +310,7 @@ export async function addEmailAttachment(emailId: string, formData: FormData): P
   const supabase = createClient();
   const { data: existing, error: fetchError } = await supabase
     .from("email_messages")
-    .select("attachments, status")
+    .select("attachments, status, template_key")
     .eq("id", emailId)
     .maybeSingle();
   if (fetchError || !existing) return { success: false, error: "Couldn't find this email." };
@@ -315,6 +318,7 @@ export async function addEmailAttachment(emailId: string, formData: FormData): P
     return { success: false, error: "This email has already been sent — attachments can't be changed." };
   }
 
+  if (existing.template_key === CERTIFICATE_KEY) return { success: false, error: "Certificate reminders are email only." };
   const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
   const storagePath = `${emailId}/${randomUUID()}-${safeName}`;
   const arrayBuffer = await file.arrayBuffer();
@@ -342,7 +346,7 @@ export async function removeEmailAttachment(emailId: string, storagePath: string
   const supabase = createClient();
   const { data: existing, error: fetchError } = await supabase
     .from("email_messages")
-    .select("attachments, status")
+    .select("attachments, status, template_key")
     .eq("id", emailId)
     .maybeSingle();
   if (fetchError || !existing) return { success: false, error: "Couldn't find this email." };
@@ -393,6 +397,15 @@ export async function sendEmail(emailId: string): Promise<SendEmailResult> {
   if (claimed.design && !claimed.approved_at) {
     await supabase.from("email_messages").update({ status: "draft" } as any).eq("id", emailId);
     return { success: false, error: "This design email needs approving before it can be sent." };
+  }
+
+  if (claimed.template_key === CERTIFICATE_KEY) {
+    const problem = await renewalProblem([claimed]);
+    if (problem || !claimed.approved_at || !claimed.approved_hash) {
+      await supabase.from("email_messages").update({ status: "draft", approved_at: null, approved_by: null, approved_hash: null,
+        scheduled_for: null, scheduled_by: null, scheduled_content: null }).eq("id", emailId).eq("status", "sending");
+      return { success: false, error: problem || "Approve the reminder before sending." };
+    }
   }
 
   // A pay parity email (0122) only goes through the design editor's send,

@@ -78,6 +78,7 @@ export const BUILTIN_ART = {
   birthday: { file: "banner-birthday.jpg", label: "Birthday balloons and cake", width: 1092, height: 320 },
   /** Native silver fern and koru (pay parity emails). Decorative only. */
   fern: { file: "banner-fern.jpg", label: "Silver fern and koru", width: 1092, height: 320 },
+  sunrise: { file: "banner-sunrise.jpg", label: "Coastal sunrise", width: 1092, height: 320 },
 } as const;
 export type BuiltinArtKey = keyof typeof BUILTIN_ART;
 
@@ -112,7 +113,7 @@ export type Block =
   | { id: string; type: "logo"; width: number; align: Align }
   | { id: string; type: "banner"; art: BannerArt | null; tint: string; kicker: string; title: string }
   | { id: string; type: "heading"; html: string; style: TextStyle }
-  | { id: string; type: "text"; html: string; style: TextStyle }
+  | { id: string; type: "text"; html: string; style: TextStyle; panel?: "sea" }
   | { id: string; type: "photo"; photo: Photo }
   | { id: string; type: "photos2"; left: Photo; right: Photo }
   /** One large photo with two stacked beside it. Empty spots are left out
@@ -337,7 +338,7 @@ export function normalizeDesign(raw: unknown): Design {
         blocks.push({ id, type: "heading", html: str(b.html, 2000), style: normStyle(b.style, HEADING_STYLE, HEADING_SIZES.map((s) => s.value)) });
         break;
       case "text":
-        blocks.push({ id, type: "text", html: str(b.html, 20000), style: normStyle(b.style, TEXT_STYLE, TEXT_SIZES.map((s) => s.value)) });
+        blocks.push({ id, type: "text", html: str(b.html, 20000), style: normStyle(b.style, TEXT_STYLE, TEXT_SIZES.map((s) => s.value)), ...(earlydesk && b.panel === "sea" ? { panel: "sea" as const } : {}) });
         break;
       case "photo":
         blocks.push({ id, type: "photo", photo: normPhoto(b.photo) });

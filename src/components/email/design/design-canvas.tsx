@@ -344,6 +344,9 @@ function BannerSettings(p: FrameProps & { block: Extract<Block, { type: "banner"
         <button type="button" className={cn("btn-secondary px-3 py-1.5", block.art?.builtin === "birthday" && "ring-2 ring-charcoal")} onClick={() => set({ art: { builtin: "birthday" } })} data-art-birthday>
           Birthday balloons
         </button>
+        <button type="button" className={cn("btn-secondary px-3 py-1.5", block.art?.builtin === "sunrise" && "ring-2 ring-charcoal")} onClick={() => set({ art: { builtin: "sunrise" } })} data-art-sunrise>
+          {BUILTIN_ART.sunrise.label}
+        </button>
         <button type="button" className="btn-secondary px-3 py-1.5" disabled={busy} onClick={() => input.current?.click()} data-art-upload>
           {busy ? "Uploading…" : block.art && !block.art.builtin ? "Replace artwork" : "Upload artwork"}
         </button>
@@ -420,7 +423,9 @@ function BlockBody(
                 inline
                 label="Banner line above the title"
                 className="font-bold [&:empty]:before:text-charcoal/40 [&:empty]:before:content-['Line_above_(optional)']"
-                style={{ fontFamily: fontStack("dm_sans"), fontSize: 19, lineHeight: 1.3, color: "#62527e" }}
+                style={block.art?.builtin === "sunrise"
+                  ? { fontFamily: fontStack("dm_sans"), fontSize: 12, lineHeight: 1.4, color: "#163f49", letterSpacing: "1px", textTransform: "uppercase" }
+                  : { fontFamily: fontStack("dm_sans"), fontSize: 19, lineHeight: 1.3, color: "#62527e" }}
                 onFocus={focus("kicker")}
                 onChange={(html) => p.update((b) => ({ ...(b as Extract<Block, { type: "banner" }>), kicker: html }), false)}
               />
@@ -458,8 +463,9 @@ function BlockBody(
     case "heading":
     case "text": {
       const s = block.style;
+      const sea = block.type === "text" && block.panel === "sea";
       return (
-        <div className={cn(PAD, block.type === "heading" ? (ed ? "pb-1.5 pt-5" : "pb-2.5 pt-5") : "py-1.5")}>
+        <div className={sea ? "mb-4 mt-0.5 rounded-xl bg-[#eaf5f3] px-[18px] pb-0.5 pt-3.5" : cn(PAD, block.type === "heading" ? (ed ? "pb-1.5 pt-5" : "pb-2.5 pt-5") : "py-1.5")}>
           <RichText
             ref={p.rich}
             html={block.html}
