@@ -74,7 +74,12 @@ async function weeklyFees(weekStartDate: string, client?: FeesReadClient) {
     const calc = calculateFee(input.agreement, input.booking, input.ctx, "week");
     // Attendance uses these hours to prefill the roll. Charging for a booked
     // absence must never put the child back on that roll as present.
-    const hours = Object.fromEntries(calc.days.map((d) => [`${d.day}_hours`, d.absenceCharge === "charge" ? 0 : d.countedHours])) as unknown as WeekdayHours;
+    // Hours entered for the week are the attendance record exactly as entered
+    // (from 14 Dec the fee can charge more than these: see BOOKED_MINIMUM_FROM).
+    const actual = input.ctx.actualHours;
+    const hours = Object.fromEntries(
+      calc.days.map((d) => [`${d.day}_hours`, actual ? Number(actual[`${d.day}_hours` as keyof WeekdayHours]) || 0 : d.absenceCharge === "charge" ? 0 : d.countedHours]),
+    ) as unknown as WeekdayHours;
     return {
       child_id: child.id,
       full_name: child.full_name,

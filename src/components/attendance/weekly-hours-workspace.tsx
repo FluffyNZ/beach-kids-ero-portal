@@ -789,7 +789,9 @@ export function WeeklyHoursWorkspace({
       <p className="text-xs text-charcoal/70">
         Booked hours come from each child&apos;s regular schedule (edit it on the child&apos;s Bookings tab). Earlydesk doesn&apos;t
         record daily sign-in and sign-out — confirmed hours are the attendance record. A child&apos;s fee is charged on their
-        bookings and any absence fee choices, unless different hours are entered for the week here. Booked hours leave out days the centre is closed and, on
+        bookings and any absence fee choices. From the week of 14 December, hours entered here only ever add to the fee
+        (a late stay or an extra day); fewer hours than booked still charge the booking. To charge less, mark the day on
+        Planned absences as no charge. Booked hours leave out days the centre is closed and, on
         reduced-hours days, the time it&apos;s shut (from Calendar → Centre closure, the Christmas closure in Settings and
         public holidays).
       </p>

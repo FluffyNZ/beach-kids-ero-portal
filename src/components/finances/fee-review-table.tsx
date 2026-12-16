@@ -229,7 +229,7 @@ function Breakdown({ row, weekStart, historical = false }: { row: FeeReviewRow; 
                   <span className="block text-xs font-normal text-charcoal/70">
                     {c.room_name ?? "No room"} · {c.is_estimated ? "booked hours" : "hours entered for the week"}
                   </span>
-                  {c.calc?.days.map((d) => d.absenceCharge && (
+                  {c.calc?.days.map((d) => (d.absenceCharge || /^(Extra hours|Booked hours charged)|\(not charged\)$/.test(d.note ?? "")) && (
                     <span key={d.day} className="block text-xs font-normal text-charcoal/80">{DAY_SHORT[d.day]}: {d.note}</span>
                   ))}
                   {c.fee_status === "estimate" && (

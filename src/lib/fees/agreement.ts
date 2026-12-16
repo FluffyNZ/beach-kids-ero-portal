@@ -188,6 +188,13 @@ export const ESTIMATE_TEXT = "Estimate — 20 Hours ECE not confirmed yet";
 export const round2 = (n: number) => Math.round(n * 100) / 100;
 const r2h = (n: number) => Math.round(n * 100) / 100;
 
+/** From this billing week (fees from bookings, stage F2), hours entered for
+ * a booked day can add to the booking but never reduce it, and nothing is
+ * charged on a day the centre is closed. Charging less is a deliberate
+ * choice: a planned absence marked waive, or a fee waiver. Earlier weeks are
+ * worked out exactly as before, so their invoices never show as changed. */
+export const BOOKED_MINIMUM_FROM = "2026-12-14";
+
 const minutes = (t: string) => {
   const [h, m] = t.slice(0, 5).split(":").map(Number);
   return h * 60 + m;
@@ -406,10 +413,17 @@ export function calculateFee(agreement: FeeAgreement | null, booking: BookingVer
     if (openHours > 0) openBookedDays++;
     const absenceCharge = absence && confirmed !== null && confirmed > 0 ? "attended" : openHours > 0 ? absence : undefined;
     const useConfirmed = confirmed !== null && (!absence || confirmed > 0);
-    let counted = useConfirmed ? confirmed : openHours;
+    // F2: entered hours only add to the booking; a closed day is never charged.
+    const bookedMinimum = week && ctx.weekStart >= BOOKED_MINIMUM_FROM;
+    const closedDay = bookedMinimum && centre[d]?.state === "closed";
+    let counted = useConfirmed ? (bookedMinimum ? (closedDay ? 0 : Math.max(confirmed, openHours)) : confirmed) : openHours;
     let note: string | null = null;
     if (absenceCharge === "attended") {
-      note = `Confirmed attendance of ${fmtHours(counted)} overrides the planned absence`;
+      note = `Confirmed attendance of ${fmtHours(confirmed ?? 0)} overrides the planned absence`;
+    } else if (useConfirmed && bookedMinimum) {
+      if (closedDay) note = `Centre closed — ${centre[d]!.reason} (not charged)`;
+      else if (confirmed > openHours + 0.001) note = `Extra hours: ${fmtHours(confirmed)} attended, ${fmtHours(openHours)} booked`;
+      else if (confirmed < openHours - 0.001) note = `Booked hours charged (${fmtHours(confirmed)} attended)`;
     } else if (useConfirmed) {
       if (Math.abs(counted - bookedHours) > 0.001) note = `Confirmed attendance: ${fmtHours(counted)}`;
     } else if (notStarted) {

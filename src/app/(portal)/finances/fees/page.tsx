@@ -6,6 +6,7 @@ import { getFeeReview } from "@/lib/data/finance-hub";
 import { fmtWeek, plural } from "@/lib/finance-format";
 import { addDays, formatCurrency, mondayOfDateString, nzTodayDateString } from "@/lib/utils";
 import { reducedHoursLabel } from "@/lib/centre-days";
+import { BOOKED_MINIMUM_FROM } from "@/lib/fees/agreement";
 
 export const metadata = { title: "Fees" };
 
@@ -65,7 +66,8 @@ export default async function FeesPage({ searchParams }: { searchParams: { week?
         <div role="note" className="rounded-xl border border-charcoal/10 bg-white px-4 py-3 text-sm text-charcoal" data-fees-booked-note>
           <p className="font-medium">Fees for {fmtWeek(weekStart)} are charged on each child&apos;s booked hours.</p>
           <p className="mt-0.5">
-            Absences don&apos;t change the fee. Only record hours for a child whose week was different, such as an extra day.{" "}
+            Absences don&apos;t change the fee unless the day is marked no charge on Planned absences.
+            {weekStart >= BOOKED_MINIMUM_FROM ? " Hours entered for an extra day or a late stay are added; fewer hours than booked never lower the fee." : ""}{" "}
             <Link href={`/children/hours?week=${weekStart}`} className="font-medium text-lilac-700 underline-offset-4 hover:underline">
               Change hours for this week
             </Link>
