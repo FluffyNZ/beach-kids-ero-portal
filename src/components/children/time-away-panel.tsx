@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { addTimeAway, cancelTimeAway } from "@/lib/actions/time-away";
 import { AWAY_REASON_LABEL, awayDatesLabel, weekdaysBetween, type AwayReason } from "@/lib/time-away";
@@ -40,12 +41,14 @@ export function TimeAwayPanel({ childId, firstName, items, ready, today, canEdit
                 <span className="block font-semibold text-charcoal">{awayDatesLabel(a.start, a.end)}</span>
                 <span className="text-charcoal/70">
                   {AWAY_REASON_LABEL[a.reason]} · {weekdaysBetween(a.start, a.end)} {weekdaysBetween(a.start, a.end) === 1 ? "weekday" : "weekdays"}
+                  {a.charge && (a.charge === "charge" ? " · Charge as booked" : " · No charge")}
                   {a.note ? ` · ${a.note}` : ""}
                 </span>
               </span>
               <span className="flex items-center gap-2">
                 {a.start <= today && <StatusPill tone="attention">Away now</StatusPill>}
-                {canEdit &&
+                {canEdit && a.charge && <Link className="btn-ghost px-2 py-1" href={"/children/hours/absences?week=" + a.start}>View in Attendance</Link>}
+                {canEdit && !a.charge &&
                   (confirmCancel === a.id ? (
                     <span className="flex items-center gap-2">
                       <span className="text-charcoal/70">Cancel this time away?</span>
@@ -158,7 +161,7 @@ export function TimeAwayPanel({ childId, firstName, items, ready, today, canEdit
       )}
 
       <p className="text-xs text-charcoal/70">
-        While away, {firstName} isn&apos;t counted on the roll, in ratios or on My day. In Attendance those days show as 0 hours, ready for you to confirm, just like any other absence: an hourly fee won&apos;t include them once the week is confirmed, and a fixed weekly fee doesn&apos;t change. Nothing is recorded as attendance in advance.
+        While away, {firstName} isn&apos;t counted on the roll, in ratios or on My day. Time away added here starts at 0 hours in Attendance. Once confirmed, those hours won’t be charged at an hourly rate; fixed weekly fees stay the same. To choose whether to charge for specific days, an admin can use Attendance → Planned absences.
       </p>
 
       {past.length > 0 && (
@@ -167,7 +170,7 @@ export function TimeAwayPanel({ childId, firstName, items, ready, today, canEdit
           <ul className="mt-1 list-disc pl-5">
             {past.map((a) => (
               <li key={a.id}>
-                {awayDatesLabel(a.start, a.end)} · {AWAY_REASON_LABEL[a.reason]}
+                {awayDatesLabel(a.start, a.end)} · {AWAY_REASON_LABEL[a.reason]}{a.charge && (a.charge === "charge" ? " · Charge as booked" : " · No charge")}
               </li>
             ))}
           </ul>

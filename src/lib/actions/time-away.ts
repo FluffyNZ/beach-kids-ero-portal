@@ -13,7 +13,7 @@ const NOT_READY = "Time away needs the latest database update (migration 0114) t
 const notReady = (m: string) => /child_time_away|children_away|does not exist|schema cache/i.test(m);
 
 function refresh(childId: string) {
-  for (const p of [`/children/${childId}`, "/dashboard", "/calendar", "/children/hours", "/roster/attendance-roll", "/roster/ratios", "/my"]) revalidatePath(p);
+  for (const p of [`/children/${childId}`, "/dashboard", "/calendar", "/children/hours", "/children/hours/absences", "/roster/attendance-roll", "/roster/ratios", "/my"]) revalidatePath(p);
 }
 
 export async function addTimeAway(childId: string, input: { start: string; end: string; reason: AwayReason; note: string }): Promise<Result> {
@@ -47,6 +47,9 @@ export async function cancelTimeAway(childId: string, id: string): Promise<Resul
   if (refused) return { ok: false, error: refused };
   const supabase = createClient();
   const { data: auth } = await supabase.auth.getUser();
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+    return { ok: false, error: "Manage this day and its fee from Attendance → Planned absences." };
+  }
   const { data, error } = await (supabase.from("child_time_away") as any)
     .update({ cancelled_at: new Date().toISOString(), cancelled_by: auth?.user?.id ?? null })
     .eq("id", id)
