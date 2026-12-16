@@ -1,3 +1,4 @@
+import { isAuthorisedManagement } from "@/lib/data/profiles";
 import { getWeeklyFeesSummary } from "@/lib/data/fees";
 import { getWeeklyHoursExtras } from "@/lib/data/weekly-hours";
 import { getRosterRooms } from "@/lib/data/roster";
@@ -29,11 +30,12 @@ export default async function WeeklyHoursPage({
   const valid = searchParams.week && /^\d{4}-\d{2}-\d{2}$/.test(searchParams.week) && !Number.isNaN(Date.parse(searchParams.week));
   const weekStartDate = mondayOfDateString(valid ? searchParams.week! : today);
 
-  const [summary, extras, rooms, toCheck] = await Promise.all([
+  const [summary, extras, rooms, toCheck, canPlan] = await Promise.all([
     getWeeklyFeesSummary(weekStartDate),
     getWeeklyHoursExtras(weekStartDate),
     getRosterRooms(),
     getBookingTimesToCheck(),
+    isAuthorisedManagement(),
   ]);
 
   const roomOrder = new Map(rooms.map((r, i) => [r.id, i]));
@@ -50,6 +52,8 @@ export default async function WeeklyHoursPage({
       timesToCheck: booking?.timesToCheck ?? [],
       closedOut: booking?.closedOut ?? [],
       awayDays: booking?.awayDays ?? [],
+      awayCharges: Object.fromEntries((c.calc?.days ?? []).flatMap(day =>
+        day.absenceCharge === "charge" || day.absenceCharge === "waive" ? [[day.day, day.absenceCharge]] : [])),
       confirmed: c.is_estimated ? null : c.hours,
       feeTotal: c.fee_total,
       parentPays: c.parent_pays,
@@ -74,6 +78,8 @@ export default async function WeeklyHoursPage({
       />
       <BookingTimesNotice items={toCheck} context="attendance" />
       <WeeklyHoursWorkspace
+        key={weekStartDate}
+        canPlan={canPlan}
         weekStartDate={weekStartDate}
         today={today}
         weekState={weekState}

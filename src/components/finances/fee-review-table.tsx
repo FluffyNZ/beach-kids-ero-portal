@@ -9,6 +9,7 @@ import { FilterChips, SearchField } from "@/components/finances/finance-page";
 import { createDraftInvoice, createDraftInvoices, type BulkDraftResult } from "@/lib/actions/invoices";
 import { bulkDraftSummary, canDraft } from "@/lib/invoices/workflow";
 import { formatCurrency, cn } from "@/lib/utils";
+import { DAY_SHORT } from "@/lib/fees/agreement";
 import { INVOICE_STATE_LABEL, fmtWeek, plural } from "@/lib/finance-format";
 import type { FeeReviewRow, FeeReviewStatus } from "@/lib/data/finance-hub";
 
@@ -193,7 +194,7 @@ function Breakdown({ row, weekStart, historical = false }: { row: FeeReviewRow; 
           <thead>
             <tr className="border-b border-charcoal/10 text-left text-xs font-medium text-charcoal/70">
               <th scope="col" className="px-3 py-2">Child</th>
-              <th scope="col" className="px-3 py-2 text-right">Hours</th>
+              <th scope="col" className="px-3 py-2 text-right">Fee hours</th>
               <th scope="col" className="px-3 py-2 text-right">20 Hours ECE</th>
               <th scope="col" className="px-3 py-2 text-right">Chargeable</th>
               <th scope="col" className="px-3 py-2 text-right">Rate</th>
@@ -229,13 +230,16 @@ function Breakdown({ row, weekStart, historical = false }: { row: FeeReviewRow; 
                   <span className="block text-xs font-normal text-charcoal/70">
                     {c.room_name ?? "No room"} · {c.is_estimated ? "booked hours (estimate)" : "confirmed hours"}
                   </span>
+                  {c.calc?.days.map((d) => d.absenceCharge && (
+                    <span key={d.day} className="block text-xs font-normal text-charcoal/80">{DAY_SHORT[d.day]}: {d.note}</span>
+                  ))}
                   {c.fee_status === "estimate" && (
                     <Link href={`/children/${c.child_id}?tab=invoices`} className="mt-0.5 inline-block rounded-full bg-status-attentionBg px-2 py-0.5 text-xs font-medium text-charcoal underline-offset-4 hover:underline" data-estimate-child={c.child_id}>
                       Estimate — confirm 20 Hours ECE
                     </Link>
                   )}
                 </th>
-                <td className="px-3 py-2 text-right tabular-nums">{hrs(c.weekly_hours)}</td>
+                <td className="px-3 py-2 text-right tabular-nums">{hrs(c.calc?.countedHours ?? c.weekly_hours)}</td>
                 <td className="px-3 py-2 text-right tabular-nums">{c.ece_free_hours > 0 ? `−${hrs(c.ece_free_hours)}` : "—"}</td>
                 <td className="px-3 py-2 text-right tabular-nums">{hrs(c.chargeable_hours)}</td>
                 <td className="px-3 py-2 text-right tabular-nums">{formatCurrency(c.hourly_rate)}</td>

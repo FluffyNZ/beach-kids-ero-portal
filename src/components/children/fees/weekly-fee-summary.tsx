@@ -57,7 +57,7 @@ export function EceHoursLine({ calc, counted = false }: { calc: FeeCalc; counted
   }
   return (
     <p className="text-sm font-medium tabular-nums text-charcoal" data-ece-line data-ece-source={calc.eceSource}>
-      <span data-booked>{n(booked)} booked</span> · <span data-ece>{ece}</span> · <span data-remaining>{n(calc.remainingHours)} remaining</span>
+      <span data-booked>{n(booked)} {counted && calc.days.some((d) => d.absenceCharge) ? "fee hours" : "booked"}</span> · <span data-ece>{ece}</span> · <span data-remaining>{n(calc.remainingHours)} remaining</span>
       {calc.eceSource === "suggested" && <span className="ml-1.5 rounded-full bg-status-attentionBg px-2 py-0.5 text-xs font-semibold text-charcoal">Estimate</span>}
     </p>
   );
@@ -96,6 +96,7 @@ export function FeeHeadline({ calc, label, winzWeekly, compact = false, children
         {calc.feeType === "fixed" ? "Fixed weekly fee (the agreed amount — not charged by the hour)" : `${fmtHours(calc.chargedHours)} charged × ${nzd(calc.hourlyRate)} an hour`}
         {calc.siblingDiscount > 0 && ` · sibling discount −${nzd(calc.siblingDiscount)}`}
         {calc.agreementDiscount > 0 && ` · agreed discount −${nzd(calc.agreementDiscount)}`}
+        {!!calc.fixedAbsenceDiscount && ` · planned absence −${nzd(calc.fixedAbsenceDiscount)}`}
         {calc.waiverAmount > 0 && ` · waiver −${nzd(calc.waiverAmount)}`}
       </p>
       {winzWeekly ? (
@@ -120,7 +121,7 @@ export function FeeDays({ calc, showCounted = false }: { calc: FeeCalc; showCoun
           <tr className="border-b border-charcoal/10 text-left text-xs uppercase tracking-wide text-charcoal/60">
             <th className="py-2 pr-2 font-semibold">Day</th>
             <th className="px-2 py-2 font-semibold">Session</th>
-            <th className="px-2 py-2 text-right font-semibold">Booked</th>
+            <th className="px-2 py-2 text-right font-semibold">{showCounted ? "Fee hours" : "Booked"}</th>
             <th className="px-2 py-2 font-semibold">20 Hours ECE here</th>
             <th className="py-2 pl-2 text-right font-semibold">Charged</th>
           </tr>
@@ -169,7 +170,7 @@ export function FeeDays({ calc, showCounted = false }: { calc: FeeCalc; showCoun
                   )}
                 </td>
                 <td className="py-2 pl-2 text-right tabular-nums">
-                  {fixed ? <span className="text-xs text-charcoal/70">Fixed fee</span> : held ? <span className="text-xs text-charcoal/70">{booked ? "On hold" : "—"}</span> : booked || d.countedHours ? fmtHours(d.chargedHours) : "—"}
+                  {fixed ? <span className="text-xs text-charcoal/70">{d.absenceCharge === "waive" ? "No charge" : "Fixed fee"}</span> : held ? <span className="text-xs text-charcoal/70">{booked ? "On hold" : "—"}</span> : booked || d.countedHours ? fmtHours(d.chargedHours) : "—"}
                 </td>
               </tr>
             );
@@ -263,7 +264,7 @@ export function WeeklyFeeSummary({ data, weekHref, idPrefix = "fee" }: { data: F
             )}
             {(week.differences.length > 0 || week.usedConfirmedHours) && (
               <ul className="list-disc pl-5 text-sm text-charcoal" data-week-reasons>
-                {week.usedConfirmedHours && <li>Confirmed attendance has been entered for this week and is used instead of booked hours.</li>}
+                {week.usedConfirmedHours && <li>Confirmed attendance is used this week, except where a planned absence keeps the usual booked charge.</li>}
                 {week.differences.map((d) => (
                   <li key={d}>{d}</li>
                 ))}

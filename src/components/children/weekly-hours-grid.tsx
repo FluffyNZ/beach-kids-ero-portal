@@ -32,6 +32,7 @@ export function WeeklyHoursGrid({
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [saved, setSaved] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const [hoursByChild, setHoursByChild] = useState<Record<string, WeekdayHours>>(() =>
     Object.fromEntries(children.map((c) => [c.child_id, { ...c.hours }]))
@@ -68,10 +69,19 @@ export function WeeklyHoursGrid({
   function handleSave() {
     setSaved(false);
     startTransition(async () => {
-      await saveWeeklyHours({
+      setSaveError(null);
+      const result = await saveWeeklyHours({
         weekStartDate,
-        entries: children.map((c) => ({ childId: c.child_id, hours: hoursByChild[c.child_id] })),
+        entries: children.map((c) => ({
+          childId: c.child_id,
+          hours: hoursByChild[c.child_id],
+          snapshot: {
+            confirmed: c.is_estimated ? null : c.hours,
+            awayDays: c.calc?.days.filter((d) => d.absenceCharge).map((d) => d.day) ?? [],
+          },
+        })),
       });
+      if (result.error) return setSaveError(result.error);
       setSaved(true);
       router.refresh();
     });
@@ -148,6 +158,7 @@ export function WeeklyHoursGrid({
         );
       })}
 
+      {saveError && <p role="alert">{saveError}</p>}
       <div className="sticky bottom-4 flex justify-end">
         <button type="button" onClick={handleSave} disabled={isPending} className="btn-primary shadow-lg">
           {isPending ? "Saving…" : saved ? "Saved ✓" : "Save changes"}

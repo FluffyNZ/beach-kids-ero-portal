@@ -2,6 +2,9 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { BOOKING_DAYS } from "@/lib/booking-times";
+import { awayWeekdays, type AwayRange } from "@/lib/time-away";
+import { addDays } from "@/lib/utils";
 import type { WeekdayHours } from "@/lib/types";
 
 async function currentUserId(): Promise<string | null> {
@@ -40,7 +43,11 @@ export async function ensureFeeWeek(weekStartDate: string): Promise<{ weekId: st
 
 export type SaveWeeklyHoursInput = {
   weekStartDate: string;
-  entries: Array<{ childId: string; hours: WeekdayHours }>;
+  entries: Array<{
+    childId: string;
+    hours: WeekdayHours;
+    snapshot: { confirmed: WeekdayHours | null; awayDays: string[] };
+  }>;
 };
 
 /** Bulk-saves every child's Mon–Fri hours for a week in one go — the hours
@@ -48,11 +55,39 @@ export type SaveWeeklyHoursInput = {
  * together rather than one request per child. A child with every day at
  * zero is still upserted (so clearing hours back to zero is saved, not
  * silently skipped). */
-export async function saveWeeklyHours(input: SaveWeeklyHoursInput) {
-  if (input.entries.length === 0) return;
+export async function saveWeeklyHours(input: SaveWeeklyHoursInput): Promise<{ error: string | null }> {
+  if (input.entries.length === 0) return { error: null };
+  if (input.entries.some((entry) => !entry.snapshot)) throw new Error("Reload Attendance before saving.");
 
   const { weekId } = await ensureFeeWeek(input.weekStartDate);
   const supabase = createClient();
+
+  // Optimistic check: a tab left open must not silently confirm booked hours
+  // over an absence recorded since loading, or replace another staff member's edits.
+  const ids = input.entries.map((entry) => entry.childId);
+  const [attendance, away] = await Promise.all([
+    supabase.from("child_weekly_hours").select("child_id, mon_hours, tue_hours, wed_hours, thu_hours, fri_hours")
+      .eq("week_id", weekId).in("child_id", ids),
+    supabase.from("children_away").select("id, child_id, start_date, end_date")
+      .lte("start_date", addDays(input.weekStartDate, 4)).gte("end_date", input.weekStartDate).in("child_id", ids),
+  ]);
+  // A full Supabase page can be truncated. Treat an incomplete check as a failed one.
+  if (attendance.error || away.error || !attendance.data || !away.data || attendance.data.length >= 1000 || away.data.length >= 1000) {
+    return { error: "Couldn't check attendance and planned absences. No hours were saved. Please try again." };
+  }
+  const confirmed = new Map<string, WeekdayHours>(attendance.data.map((row) => [row.child_id, row]));
+  const ranges: AwayRange[] = away.data.map((r) => ({ id: r.id, childId: r.child_id, start: r.start_date, end: r.end_date }));
+  for (const { childId, snapshot } of input.entries) {
+    const current = confirmed.get(childId);
+    const days = awayWeekdays(ranges, childId, input.weekStartDate);
+    const changed = BOOKING_DAYS.some(({ key }) =>
+      days.includes(key) !== snapshot.awayDays.includes(key) ||
+      current?.[`${key}_hours`] !== snapshot.confirmed?.[`${key}_hours`]
+    );
+    if (changed) {
+      return { error: "Attendance or planned absences changed since you opened this week. No hours were saved. Reload and review the week before saving again." };
+    }
+  }
 
   const rows = input.entries.map((entry) => ({
     week_id: weekId,
@@ -74,7 +109,9 @@ export async function saveWeeklyHours(input: SaveWeeklyHoursInput) {
 
   revalidatePath("/children");
   revalidatePath("/children/hours");
+  revalidatePath("/children/hours/absences");
   revalidatePath("/finances/fees");
+  return { error: null };
 }
 
 export type UpdateFeeSettingsInput = {

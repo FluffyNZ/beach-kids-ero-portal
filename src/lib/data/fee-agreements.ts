@@ -1,5 +1,6 @@
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
+import { readWeekAbsences } from "@/lib/data/absence-records";
 import { getCentreDays } from "@/lib/data/centre-days";
 import { centreWeek, type CentreWeek } from "@/lib/centre-days";
 import { classifyAgeGroup } from "@/lib/age";
@@ -52,6 +53,7 @@ export type FeeInputs = {
   settings: FeeSettings;
   centre: CentreWeek;
   closuresComplete: boolean;
+  plannerDataComplete?: boolean;
   /** Whether the 0089 tables exist yet. */
   agreementsReady: boolean;
   hasAnyHoursEntered: boolean;
@@ -93,11 +95,11 @@ function legacyAgreement(c: FeeChildInfo): FeeAgreement {
   });
 }
 
-export async function loadFeeInputs(children: FeeChildInfo[], weekStart: string, client?: Client): Promise<FeeInputs> {
+export async function loadFeeInputs(children: FeeChildInfo[], weekStart: string, client?: Client, absenceRead?: ReturnType<typeof readWeekAbsences>): Promise<FeeInputs> {
   const supabase = client ?? createClient();
   const ids = children.map((c) => c.id);
   const none = ids.length === 0;
-  const [settings, centreRes, weekRes, agreementRes, bookingRes, scheduleRes, waiverRes, winzRes] = await Promise.all([
+  const [settings, centreRes, weekRes, agreementRes, bookingRes, scheduleRes, waiverRes, winzRes, absences] = await Promise.all([
     getFeeSettingsFrom(supabase),
     getCentreDays(weekStart, addDays(weekStart, 4), client),
     supabase.from("fee_weeks").select("id").eq("week_start_date", weekStart).maybeSingle(),
@@ -106,14 +108,17 @@ export async function loadFeeInputs(children: FeeChildInfo[], weekStart: string,
     none ? Promise.resolve({ data: [], error: null }) : supabase.from("child_enrolled_schedule").select("*").in("child_id", ids),
     none ? Promise.resolve({ data: [], error: null }) : (supabase.from("child_fee_waivers") as any).select("*").in("child_id", ids).eq("week_start", weekStart).is("revoked_at", null),
     none ? Promise.resolve({ data: [], error: null }) : supabase.from("child_winz_subsidies").select("child_id, weekly_payment").in("child_id", ids),
+    absenceRead ?? readWeekAbsences(supabase, weekStart, ids),
   ]);
   const centre = centreWeek(weekStart, centreRes.days);
   const agreementsReady = !(agreementRes as any).error;
 
   const actualByChild = new Map<string, WeekdayHours>();
+  let plannerDataComplete = absences.ok && ![weekRes, agreementRes, bookingRes, scheduleRes, waiverRes, winzRes].some((result) => result.error);
   const week = (weekRes as any).data;
   if (week) {
-    const { data: hoursRows } = await supabase.from("child_weekly_hours").select("child_id, mon_hours, tue_hours, wed_hours, thu_hours, fri_hours").eq("week_id", week.id);
+    const { data: hoursRows, error: hoursError } = await supabase.from("child_weekly_hours").select("child_id, mon_hours, tue_hours, wed_hours, thu_hours, fri_hours").eq("week_id", week.id);
+    if (hoursError || !hoursRows || hoursRows.length >= 1000) plannerDataComplete = false;
     for (const r of (hoursRows ?? []) as any[]) {
       actualByChild.set(r.child_id, { mon_hours: Number(r.mon_hours), tue_hours: Number(r.tue_hours), wed_hours: Number(r.wed_hours), thu_hours: Number(r.thu_hours), fri_hours: Number(r.fri_hours) });
     }
@@ -160,6 +165,8 @@ export async function loadFeeInputs(children: FeeChildInfo[], weekStart: string,
         weekStart,
         settings,
         centre,
+        absenceCharges: absences.charges.get(c.id),
+        absenceChargesUnavailable: !absences.ok,
         actualHours: actualByChild.get(c.id) ?? null,
         siblingDiscountEligible: c.sibling_discount_eligible,
         winzWeekly: winzBy.get(c.id) ?? null,
@@ -171,7 +178,7 @@ export async function loadFeeInputs(children: FeeChildInfo[], weekStart: string,
     });
   }
 
-  return { weekStart, settings, centre, closuresComplete: centreRes.complete, agreementsReady, hasAnyHoursEntered: actualByChild.size > 0, byChild };
+  return { weekStart, settings, centre, plannerDataComplete, closuresComplete: centreRes.complete, agreementsReady, hasAnyHoursEntered: actualByChild.size > 0, byChild };
 }
 
 // ---------------------------------------------------------------------------
