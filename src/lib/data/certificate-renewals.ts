@@ -4,6 +4,8 @@ import { createClient } from "@/lib/supabase/server";
 import { getCurrentProfile } from "@/lib/data/profiles";
 import { CERTIFICATE_KEY, CERTIFICATE_CHOOSER } from "@/lib/certificates/constants";
 import { resolveCertificates, CERTIFICATE_DOC_SELECT, CERTIFICATE_QUAL_SELECT } from "@/lib/certificates/records";
+import { FUNDED_NOTE_ID, fundedRenewal } from "@/lib/certificates/fees";
+import { normalizeDesign } from "@/lib/email-design/model";
 import { isValidEmail } from "@/lib/email-format";
 import { normaliseAddress } from "@/lib/email/test-email";
 import { fmtDateTime as formatDateTime } from "@/lib/finance-format";
@@ -95,13 +97,16 @@ type RenewalRow = {
 
 /** Called on approval and again just before delivery, including by the
  * scheduler which runs without a signed-in session. Never retarget a draft. */
-export async function renewalProblem(rows: RenewalRow[], scheduler?: Client): Promise<string | null> {
+export async function renewalProblem(rows: RenewalRow[], scheduler?: Client, sendDate = nzTodayDateString()): Promise<string | null> {
   const row = rows.find(r => r.template_key === CERTIFICATE_KEY);
   if (!row) return null;
   if (!scheduler && !(await certificateAdmin())) return "Only an admin can manage certificate renewal emails.";
   const { staff_id: id, reminder_event_date: expiry } = row;
   if (rows.length !== 1 || !id || !expiry || !row.design || row.child_id || row.bill_payer_id || row.family_enquiry_id || row.id !== certificateDraftId(id, expiry))
     return "Prepare a separate certificate renewal email from the teacher’s profile.";
+  if (!fundedRenewal(expiry, sendDate) && normalizeDesign(row.design).blocks.some(b => b.id === FUNDED_NOTE_ID)) {
+    return "The funded renewal note isn’t valid on that date. Choose an earlier date or reopen the draft, remove any outdated funding section and approve again.";
+  }
   if (!Array.isArray(row.attachments) || row.attachments.length) return "Certificate reminders must be sent without attachments.";
   try {
     const db = scheduler ?? createClient();
