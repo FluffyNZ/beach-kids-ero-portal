@@ -331,19 +331,29 @@ export function ReviewDialog({
   const [busy, setBusy] = useState<null | "approve" | "send">(null);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
 
+  // Which approval the latest review was checked against, and a counter to check again.
+  const [reviewedFor, setReviewedFor] = useState<string | null | undefined>(undefined);
+  const [recheck, setRecheck] = useState(0);
   useEffect(() => {
     let live = true;
+    const asked = approval?.hash ?? null;
     reviewDesignDraft(leadId).then((r) => {
       if (!live) return;
-      if (r.success) setReview(r.review);
-      else setError(r.error);
+      if (r.success) {
+        setReview(r.review);
+        setReviewedFor(asked);
+      } else setError(r.error);
     });
     return () => {
       live = false;
     };
-  }, [leadId, approval?.hash]);
+  }, [leadId, approval?.hash, recheck]);
 
-  const approved = Boolean(approval && approval.hash === fingerprint);
+  // Approved only when this screen AND the saved email agree. If the saved
+  // email no longer matches the approval, say so and offer Approve again,
+  // rather than showing "Approved" with a send that's refused.
+  const serverAgrees = !review || reviewedFor !== (approval?.hash ?? null) || Boolean(review.approval && approval && review.approval.hash === approval.hash);
+  const approved = Boolean(approval && approval.hash === fingerprint && serverAgrees);
   const missing = review?.recipients.filter((r) => r.missing.length) ?? [];
   const blockers = [
     ...(review?.problems ?? []),
@@ -360,6 +370,8 @@ export function ReviewDialog({
     setBusy(null);
     if (!res.success) return setError(res.error);
     onApproved(res.approval);
+    // Check the saved email again (the approval may have the same fingerprint as before).
+    setRecheck((n) => n + 1);
   }
 
   async function send() {
@@ -374,7 +386,13 @@ export function ReviewDialog({
       const chunk = ids.slice(i, i + 5);
       const res = await sendDesignDraft({ leadId, ids: chunk, approvedHash: approval.hash, photosConfirmed: confirmPhotos });
       if (!res.success) {
-        if (sent === 0) setError(res.error);
+        if (sent === 0) {
+          setError(/changed since it was approved/i.test(res.error) ? "The saved email doesn't match what was approved. Approve it again, then send." : res.error);
+          // A refused send may have cleared the approval (e.g. pay parity
+          // figures changed): check the saved email again so the box shows
+          // what's true and Approve is offered straight away.
+          setRecheck((n) => n + 1);
+        }
         // Whatever hasn't gone stays a draft; say why.
         else failed.push(...ids.slice(i).map(() => ({ email: "", error: res.error })).slice(0, 1).map((f) => ({ ...f, email: `${ids.length - i} not sent` })));
         break;

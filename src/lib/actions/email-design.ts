@@ -674,6 +674,8 @@ export async function sendDesignDraft(input: { leadId: string; ids: string[]; ap
   const unsent = all.filter((r) => r.status === "draft" || r.status === "failed");
   if (!fp || unsent.length === 0) return { success: false, error: "This draft couldn't be found. It may have been sent or deleted." };
   if (!unsent.every((r) => r.approved_at && r.approved_hash === fp) || input.approvedHash !== fp) {
+    // Which check failed (hashes only, never content), to find the cause if it happens again.
+    console.warn("[email-design] send refused: approval mismatch", JSON.stringify({ lead: input.leadId, rows: all.length, unsent: unsent.length, now: fp, stored: unsent.map((r) => r.approved_hash ?? null), screen: input.approvedHash }));
     return { success: false, error: "The email or its recipients changed since it was approved. Approve it again before sending." };
   }
   const design = normalizeDesign(unsent[0].design);

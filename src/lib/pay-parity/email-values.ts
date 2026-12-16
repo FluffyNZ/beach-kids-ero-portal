@@ -14,7 +14,12 @@ export type ProgressFigures = { kind: "progress"; step: number; nextStep: number
 export type StepFigures = { kind: "step"; stepChangeId: string; oldStep: number; newStep: number; effectiveFrom: string };
 export type PayParityFigures = ProgressFigures | StepFigures;
 
-export const sameFigures = (a: PayParityFigures | null | undefined, b: PayParityFigures | null | undefined) => Boolean(a && b) && JSON.stringify(a) === JSON.stringify(b);
+/** The same figures, whatever order their fields are in. (The database
+ * stores the approved figures as JSON and hands them back with the fields
+ * in its own order, so a plain text comparison would always differ.) */
+const canonical = (v: unknown): unknown =>
+  Array.isArray(v) ? v.map(canonical) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v as object).sort().map((k) => [k, canonical((v as Record<string, unknown>)[k])])) : v;
+export const sameFigures = (a: PayParityFigures | null | undefined, b: PayParityFigures | null | undefined) => Boolean(a && b) && JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 export function longDate(iso: string): string {
