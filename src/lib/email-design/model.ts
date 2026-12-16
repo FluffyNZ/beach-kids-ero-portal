@@ -296,7 +296,7 @@ function normStyle(s: any, fallback: TextStyle, sizes: readonly number[]): TextS
   };
 }
 
-const MAX_BLOCKS = 80;
+export const MAX_BLOCKS = 80;
 
 function normArt(a: any): BannerArt | null {
   if (a && typeof a === "object" && typeof a.builtin === "string" && Object.prototype.hasOwnProperty.call(BUILTIN_ART, a.builtin)) return { builtin: a.builtin as BuiltinArtKey };

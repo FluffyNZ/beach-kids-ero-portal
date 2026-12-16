@@ -10,10 +10,11 @@ type Endorser = { staffId: string; name: string; registration: string; email: st
 type Props = {
   teacher: { staffId: string; name: string; email: string; expiry: string; category: string };
   options: Endorser[];
+  funded: boolean;
   selectedId?: string;
 };
 
-export function PrepareRenewal({ teacher, options, selectedId }: Props) {
+export function PrepareRenewal({ teacher, options, selectedId, funded }: Props) {
   const router = useRouter();
   const [choice, setChoice] = useState(options.find(o => o.staffId === selectedId)?.staffId ?? "");
   const [busy, setBusy] = useState(false);
@@ -60,7 +61,9 @@ export function PrepareRenewal({ teacher, options, selectedId }: Props) {
             <label className="block font-medium">Email address<input className={input} name="email" type="email" required defaultValue={selected?.email} /></label>
             <p className="text-charcoal/70">These details appear in the message. The endorser won’t receive a copy.</p>
           </fieldset>}
-          <p className="text-charcoal/70">You can edit the message, preview it and send yourself a test before approving. No PDF is attached.</p>
+          <p className="text-charcoal/70">{funded
+            ? "The email explains that the Government covers the standard renewal fee and levy. Late fees aren’t covered."
+            : "The email links to the Teaching Council’s current fees and levies."} You can send yourself a test before approving. No PDF is attached.</p>
           {error && <p role="alert" className="text-status-action">{error}</p>}
           <button disabled={busy} className="btn-primary" type="submit">{busy ? "Opening…" : "Open draft"}</button>
         </form>

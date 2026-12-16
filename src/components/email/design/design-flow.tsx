@@ -29,6 +29,7 @@ export type DesignInitial = {
   savedAt: string | null;
   approval: Approval;
   failedNote: string | null;
+  feesRefreshed?: boolean;
   /** The birthday (welcome, farewell) reminder this email is for. */
   reminder?: DesignReminder | null;
   /** "template": editing a design template itself (no recipients, no sending). */
@@ -76,7 +77,7 @@ export function DesignFlow({
   const editSnapshot = useRef<Design | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [rows, setRows] = useState<Array<{ id: string; email: string }>>(() => initial.batchIds.map((id, i) => ({ id, email: initial.recipients[i]?.email ?? "" })));
-  const [save, setSave] = useState<SaveState>(initial.mode === "template" || initial.batchIds.length ? "saved" : initial.recipients.length ? "dirty" : "needs_recipients");
+  const [save, setSave] = useState<SaveState>(initial.feesRefreshed ? "dirty" : initial.mode === "template" || initial.batchIds.length ? "saved" : initial.recipients.length ? "dirty" : "needs_recipients");
   const [savedAt, setSavedAt] = useState<string | null>(initial.savedAt);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [approval, setApproval] = useState<Approval>(initial.approval);

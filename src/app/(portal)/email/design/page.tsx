@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { CertificateRenewals } from "@/components/staff/certificate-renewals";
 import { PrepareRenewal } from "@/components/staff/prepare-renewal";
+import { fundedRenewal } from "@/lib/certificates/fees";
+import { refreshRenewalFees } from "@/lib/email-design/certificate";
 import { CERTIFICATE_KEY } from "@/lib/certificates/constants";
 import { certificateAdmin, certificateDirectory, certificateDraftId, getCertificateRenewals } from "@/lib/data/certificate-renewals";
 import { normaliseAddress } from "@/lib/email/test-email";
@@ -65,7 +67,7 @@ export default async function DesignEmailPage({
     const options = teachers.filter(t => t.staffId !== staff.staffId && t.expiry >= today)
       .map(t => ({ staffId: t.staffId, name: t.registeredName || t.name, registration: t.registration ?? "", email: t.email }));
     const { staffId, name, email, expiry, category } = staff;
-    return page(<PrepareRenewal key={staffId} teacher={{ staffId, name, email, expiry, category }} options={options} selectedId={searchParams.endorserId} />);
+    return page(<PrepareRenewal key={staffId} funded={fundedRenewal(expiry, today)} teacher={{ staffId, name, email, expiry, category }} options={options} selectedId={searchParams.endorserId} />);
   }
 
   const [directory, templates, testAddresses] = await Promise.all([getRecipientDirectory(), getTemplatesForCompose(), getAuthorisedTestAddresses().catch(() => [] as string[])]);
@@ -199,6 +201,14 @@ export default async function DesignEmailPage({
     initial.design = normalizeDesign(lead.design);
     initial.templateKey = lead.templateKey;
     initial.savedAt = batch.map((r) => r.updatedAt ?? r.createdAt).sort().reverse()[0];
+    if (lead.templateKey === CERTIFICATE_KEY && lead.reminderDate && !initial.scheduled) {
+      const updated = refreshRenewalFees(initial.design, lead.reminderDate, nzTodayDateString(), Boolean(lead.approvedAt));
+      if (updated !== initial.design) {
+        initial.design = updated;
+        initial.feesRefreshed = true;
+        initial.notice = "We’ve updated the renewal fee information. Please review it before approving. No PDF is attached.";
+      }
+    }
     const fp = contentFingerprint({ subject: lead.subject, previewText: lead.previewText ?? "", design: initial.design, recipients: batch.map((r) => r.recipientEmail) });
     if (batch.every((r) => r.approvedAt && r.approvedHash === fp)) {
       const { data } = lead.approvedBy ? await createClient().from("profiles").select("full_name").eq("id", lead.approvedBy).maybeSingle() : { data: null };

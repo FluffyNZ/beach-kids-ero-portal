@@ -1,4 +1,5 @@
-import { EARLYDESK_BACKGROUND, EARLYDESK_HEADING, EARLYDESK_TEXT, type Block, type Design } from "@/lib/email-design/model";
+import { EARLYDESK_BACKGROUND, EARLYDESK_HEADING, EARLYDESK_TEXT, MAX_BLOCKS, type Block, type Design } from "@/lib/email-design/model";
+import { COUNCIL_FEES, FUNDED_NOTE_ID, fundedRenewal } from "@/lib/certificates/fees";
 import { escapeHtml } from "@/lib/email-design/sanitize";
 
 const RENEWAL_GUIDE = "https://teachingcouncil.nz/en/maintain-my-practising-certificate/manage-my-practising-certificate/apply-to-renew-your-practising-certificate";
@@ -7,7 +8,7 @@ const dateFormat = new Intl.DateTimeFormat("en-NZ", { timeZone: "UTC", day: "num
 
 // A name or other saved field is literal text, never an editor merge field.
 const html = (value: string) => escapeHtml(value.trim()).replace(/\{\{/g, "｛｛");
-const paragraph = (id: string, content: string): Block => ({
+const paragraph = (id: string, content: string): Extract<Block, { type: "text" }> => ({
   id: `cert-${id}`,
   type: "text",
   html: `<p>${content}</p>`,
@@ -15,6 +16,29 @@ const paragraph = (id: string, content: string): Block => ({
 });
 const step = (number: number, title: string, content: string) =>
   paragraph(`step-${number}`, `<strong><span style="color:#8c491a">${number}.</span> ${title}</strong><br>${content}`);
+
+const submission = "Complete the declarations, give consent for the Police vet and upload any documents requested.";
+const legacyStep = step(3, "Submit your application", submission + " Submit and pay if prompted.");
+const submit = () => step(3, "Submit your application", submission + " Then submit your application.");
+const fundedNote = () => paragraph("fees-funded", `<strong>Good news — your renewal is funded.</strong><br>The Government covers the <a href="${COUNCIL_FEES}">standard renewal fee and levy</a>, so there’s nothing to pay if you apply on time. Please apply before your certificate expires to avoid a possible late fee.`);
+const feeNote = (expiry: string, today: string) => fundedRenewal(expiry, today)
+  ? fundedNote()
+  : paragraph("fees", `<strong>Renewal costs</strong><br>Please check the <a href="${COUNCIL_FEES}">Teaching Council’s current fees and levies</a> before you apply. A late fee may apply if your certificate has expired.`);
+
+/** Only refresh the original, unedited wording. Leave custom sections and
+ * deliberate deletions alone. Existing drafts used to mention payment in step 3. */
+export function refreshRenewalFees(design: Design, expiry: string, today: string, approved = false): Design {
+  const current = feeNote(expiry, today);
+  const funded = design.blocks.find(b => b.id === FUNDED_NOTE_ID);
+  if (funded && current.id !== funded.id && funded.type === "text" && funded.html === fundedNote().html) {
+    return { ...design, blocks: design.blocks.map(b => b === funded ? { ...funded, id: current.id, html: current.html } : b) };
+  }
+  if (funded || approved || design.blocks.length >= MAX_BLOCKS || design.blocks.some(b => b.id === "cert-fees")) return design;
+  const old = design.blocks.find(b => b.id === "cert-step-3" && b.type === "text" && b.html === legacyStep.html);
+  if (!old || !design.blocks.some(b => b.id === "cert-expiry")) return design;
+  const blocks = design.blocks.flatMap(b => b.id === "cert-expiry" ? [b, current] : [b === old ? { ...old, html: submit().html } : b]);
+  return { ...design, blocks };
+}
 
 /** One teacher's editable renewal email. Both dates are NZ calendar days (YYYY-MM-DD). */
 export function certificateDesign(input: {
@@ -69,9 +93,10 @@ export function certificateDesign(input: {
           html: `<p>${overdue ? "Expiry on file" : "Expires on"}: <strong>${date}</strong>${category ? `<br>Certificate: <strong>${html(category)}</strong>` : ""}</p>`,
           style: { ...EARLYDESK_TEXT, color: "#134d54" },
         },
+        feeNote(expiry, today),
         first,
         second,
-        step(3, "Submit your application", "Complete the declarations, give consent for the Police vet and upload any documents requested. Submit and pay if prompted."),
+        submit(),
         { id: "cert-login", type: "button", label: "Log in to My Rawa", url: "https://teachingcouncil.nz/en/login", color: "#105661", align: "left" },
         paragraph("guide", provisional ? `<a href="${MENTOR_GUIDE}">Induction and mentoring guide</a>` : `<a href="${RENEWAL_GUIDE}">Teaching Council renewal guide</a>`),
         { id: "cert-divider", type: "divider", color: "#e1e8e8" },

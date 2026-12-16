@@ -22,6 +22,7 @@ import { hasGalleryPhotos, syncEmailPhotoUses } from "@/lib/photos/usage";
 import type { ScheduledContent } from "@/lib/email/schedule";
 import type { EmailAttachment } from "@/lib/types";
 import { renewalProblem } from "@/lib/data/certificate-renewals";
+import { nzParts } from "@/lib/nz-time";
 import { CERTIFICATE_KEY } from "@/lib/certificates/constants";
 import { isPayParityKind, sameFigures } from "@/lib/pay-parity/email-values";
 import { payParityEmailContext, teacherAddressProblem } from "@/lib/data/pay-parity-email";
@@ -35,7 +36,7 @@ const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const rawField = /\{\{\w+\}\}|\[\[[^\]]*\]\]/;
 
 /** Why a scheduled email mustn't go now (null = fine). Reads only. */
-export async function recheckBeforeSending(supabase: any, row: any, groupChildIds: Array<string | null>): Promise<string | null> {
+export async function recheckBeforeSending(supabase: any, row: any, groupChildIds: Array<string | null>, now = new Date()): Promise<string | null> {
   const c = row.scheduled_content as ScheduledContent | null;
   if (!c || !row.approved_at) return "It isn't approved any more. Open it, check it and schedule it again.";
   if (!isValidEmail(String(row.recipient_email ?? "").trim())) return `${row.recipient_email || "The address"} isn't a valid email address.`;
@@ -43,7 +44,9 @@ export async function recheckBeforeSending(supabase: any, row: any, groupChildId
   if (rawField.test(text)) return "A personalised field wasn't filled in.";
   if (row.template_key === CERTIFICATE_KEY) {
     if (groupChildIds.length !== 1) return "A practising certificate reminder must go to one teacher only.";
-    const problem = await renewalProblem([row], supabase);
+    // Check the approved snapshot being sent, including a send delayed
+    // across midnight in New Zealand. Never silently rewrite an approval.
+    const problem = await renewalProblem([{ ...row, design: c.design }], supabase, nzParts(now).date);
     if (problem) return problem;
   }
   if (row.child_id) {
@@ -76,10 +79,13 @@ export async function recheckBeforeSending(supabase: any, row: any, groupChildId
 }
 
 /** Sends every scheduled email that's due. `now` is passed in for tests. */
-export async function sendScheduledEmails(supabase: any, now: Date = new Date()): Promise<ScheduledEmailRun> {
+export async function sendScheduledEmails(supabase: any, now?: Date): Promise<ScheduledEmailRun> {
   const run: ScheduledEmailRun = { due: 0, sent: [], failed: [] };
-  const nowIso = now.toISOString();
-  const stale = new Date(now.getTime() - STALE_MINUTES * 60_000).toISOString();
+  // Freeze the queue at the start, but check each delivery against the actual
+  // clock unless a test explicitly supplies a fixed time.
+  const started = now ?? new Date();
+  const nowIso = started.toISOString();
+  const stale = new Date(started.getTime() - STALE_MINUTES * 60_000).toISOString();
 
   // A send that stopped part-way goes back in the queue (same idempotency
   // key, so it can't arrive twice).
@@ -129,7 +135,7 @@ export async function sendScheduledEmails(supabase: any, now: Date = new Date())
       if (group?.length) groupChildIds = (group as any[]).map((g) => g.child_id ?? null);
     }
 
-    const problem = await recheckBeforeSending(supabase, row, groupChildIds);
+    const problem = await recheckBeforeSending(supabase, row, groupChildIds, now);
     if (problem) {
       await fail(`Not sent at the scheduled time: ${problem}`);
       // A held pay parity email is taken off the schedule and needs approving

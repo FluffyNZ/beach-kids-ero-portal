@@ -167,6 +167,66 @@ test("recheck holds stale, misdirected and attachment-bearing reminders, even in
   assert.ok(await renewalProblem([row], db));
 });
 
+const sample = { firstName: "Alex", category: "Tūturu / Full 1", senderName: "Test Admin", senderRole: "Manager", centreName: "Example Centre", endorser: null };
+
+test("the existing expiry determines funding even for early applications; late costs are never promised away", () => {
+  const mocks = {};
+  const { certificateDesign } = load("@/lib/email-design/certificate", mocks);
+  const { designToText, renderDesignEmail } = load("@/lib/email-design/render", mocks);
+  for (const [today, expiry, funded] of [
+    ["2025-06-01", "2025-06-30", false], ["2025-07-01", "2025-07-01", true],
+    ["2027-01-04", "2027-02-23", true], ["2028-06-30", "2028-06-30", true],
+    ["2028-06-01", "2028-07-01", false], ["2028-07-01", "2028-07-14", false],
+    ["2028-07-01", "2028-06-30", false], ["2027-03-01", "2027-02-27", false],
+  ]) {
+    const mail = certificateDesign({ ...sample, today, expiry });
+    const html = renderDesignEmail(mail.design, { ...mail, logoUrl: "https://example.org/logo.png" });
+    const text = designToText(mail.design);
+    assert.match(html, /href="https:\/\/teachingcouncil\.nz\/[^"]+\/fees-and-levy-information"/);
+    for (const body of [text, html]) {
+      assert.equal(body.includes("your renewal is funded"), funded, today + " / " + expiry);
+      assert.equal(body.includes("Renewal costs"), !funded);
+      assert.match(body, /late fee/i);
+      assert.doesNotMatch(body, /pay if prompted|506\.35|558\.72/);
+    }
+  }
+});
+
+test("refresh only the standard fee wording, preserving staff edits and approved legacy mail", () => {
+  const { certificateDesign, refreshRenewalFees } = load("@/lib/email-design/certificate");
+  const expiry = "2028-06-30";
+  const { design } = certificateDesign({ ...sample, today: "2028-05-12", expiry });
+  const legacy = { ...design, blocks: design.blocks.filter(b => b.id !== "cert-fees-funded").map(b =>
+    b.id === "cert-step-3" ? { ...b, html: b.html.replace("Then submit your application.", "Submit and pay if prompted.") } : b) };
+  legacy.blocks.find(b => b.id === "cert-intro").html = "<p>Custom greeting</p>";
+  assert.equal(refreshRenewalFees(legacy, expiry, expiry, true), legacy);
+  const updated = refreshRenewalFees(legacy, expiry, expiry);
+  assert.match(JSON.stringify(updated), /Custom greeting/);
+  assert.match(JSON.stringify(updated), /your renewal is funded/);
+  assert.doesNotMatch(JSON.stringify(updated), /pay if prompted/);
+  assert.equal(refreshRenewalFees(updated, expiry, expiry), updated);
+  const later = refreshRenewalFees(updated, expiry, "2028-07-01");
+  assert.doesNotMatch(JSON.stringify(later), /your renewal is funded/);
+  assert.match(JSON.stringify(later), /Renewal costs/);
+  assert.match(JSON.stringify(later), /Custom greeting/);
+});
+
+test("scheduled delivery checks the approved wording at midnight in New Zealand", async () => {
+  const { mocks, row, tables, db, certificateDraftId, renewalProblem } = setup();
+  Object.assign(mocks, { "@/lib/email/family-email": {}, "@/lib/email/resend-client": {}, "@/lib/photos/usage": {} });
+  const { recheckBeforeSending } = load("@/lib/email/send-scheduled", mocks);
+  const { certificateDesign } = load("@/lib/email-design/certificate", mocks);
+  const expiry = "2028-06-30";
+  tables.staff_qualifications[0] = { ...profile, notes: "Practising certificate expiry: " + expiry };
+  const { design } = certificateDesign({ ...sample, expiry, today: "2028-06-03" });
+  const draft = { ...row, id: certificateDraftId(teacher.id, expiry), design, reminder_event_date: expiry };
+  assert.match(await renewalProblem([draft], undefined, "2028-07-01"), /funded renewal note/);
+  const scheduled = { ...draft, design: {}, approved_at: "2028-06-03T00:00:00Z", scheduled_content: { subject: "Reminder", body: "Example", design } };
+  const check = at => recheckBeforeSending(db, scheduled, [null], new Date(at));
+  assert.equal(await check("2028-06-30T11:59:59Z"), null);
+  assert.match(await check("2028-06-30T12:00:00Z"), /funded renewal note/);
+});
+
 test("editor round trip keeps the sunrise, expiry, endorser and working Council links", () => {
   const mocks = {};
   const { certificateDesign } = load("@/lib/email-design/certificate", mocks);
