@@ -79,6 +79,13 @@ export type StockOverview =
   | { setupNeeded: true }
   | { setupNeeded: false; active: SupplierSummary[]; archived: SupplierSummary[]; error: string | null };
 
+/** Suppliers added from Finance → Match expenses (e.g. the power company)
+ * aren't shown here unless an admin ticks "Use in Stock Orders". Before
+ * database update 0129 the column doesn't exist and every supplier shows. */
+function inStockOrders(r: any): boolean {
+  return r?.in_stock_orders !== false;
+}
+
 export async function getStockOverview(): Promise<StockOverview> {
   const supabase = createClient();
   const [suppliers, items, orders] = await Promise.all([
@@ -100,6 +107,7 @@ export async function getStockOverview(): Promise<StockOverview> {
   });
 
   const summaries: SupplierSummary[] = (suppliers.data ?? [])
+    .filter(inStockOrders)
     .map((r: any) => ({ ...mapSupplier(r), currentCount: counts.get(r.id) ?? 0, lastOrderedOn: last.get(r.id) ?? null }))
     .sort((a: SupplierSummary, b: SupplierSummary) => a.name.localeCompare(b.name, "en-NZ", { sensitivity: "base" }));
 
@@ -251,7 +259,7 @@ export async function getStockWorkspace(): Promise<StockWorkspace> {
   }
 
   const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, "en-NZ", { sensitivity: "base" });
-  const allSuppliers: StockSupplier[] = (suppliers.data ?? []).map(mapSupplier);
+  const allSuppliers: StockSupplier[] = (suppliers.data ?? []).filter(inStockOrders).map(mapSupplier);
   const supplierById = new Map<string, StockSupplier>(allSuppliers.map((x) => [x.id, x]));
   const active = allSuppliers.filter((x: StockSupplier) => !x.archivedAt).sort(byName);
   const productRows = stockListReady ? ((products.data ?? []) as any[]) : [];

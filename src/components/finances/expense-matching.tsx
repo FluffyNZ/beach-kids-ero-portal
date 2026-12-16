@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Drawer } from "@/components/ui/drawer";
+import Link from "next/link";
 import { Modal } from "@/components/ui/modal";
 import { StatusPill } from "@/components/ui/status-pill";
 import { FigureStrip } from "@/components/finances/finance-page";
@@ -10,21 +10,13 @@ import { fmtDate, fmtDateTime } from "@/lib/finance-format";
 import { money } from "@/lib/fees/matching";
 import { cn } from "@/lib/utils";
 import { EXCLUDE_TYPES, excludeLabel, suggestionText } from "@/lib/expenses/suggest";
-import { EXPENSE_VIEWS, expenseTotals, filterExpenses, type ExpenseView } from "@/lib/expenses/list";
-import { decideExpense, excludeExpenses, getExpenseHistory, importBankStatement, linkStatementLine } from "@/lib/actions/expenses";
+import { CENTRE, EXPENSE_VIEWS, expenseTotals, filterExpenses, type ExpenseView } from "@/lib/expenses/list";
+import { excludeExpenses, importBankStatement } from "@/lib/actions/expenses";
+import { Note, Review } from "@/components/finances/expense-review";
 import { syncFeePayments } from "@/lib/actions/fee-payments";
-import type { ExpenseCategory, ExpenseHistoryEntry, ExpenseItem, MatchExpensesData } from "@/lib/data/expenses";
+import type { ExpenseItem, MatchExpensesData } from "@/lib/data/expenses";
 
 type Ready = Extract<MatchExpensesData, { state: "ready" }>;
-
-function Note({ tone, children }: { tone: "error" | "ok" | "info"; children: React.ReactNode }) {
-  const cls = tone === "error" ? "border-status-action/40 bg-status-actionBg" : tone === "ok" ? "border-status-ready/40 bg-status-readyBg" : "border-charcoal/10 bg-charcoal/[0.03]";
-  return (
-    <p role={tone === "error" ? "alert" : "status"} className={`rounded-xl border px-3 py-2 text-sm text-charcoal ${cls}`}>
-      {children}
-    </p>
-  );
-}
 
 function StatusOf({ i }: { i: ExpenseItem }) {
   if (i.needsRecheck) return <StatusPill tone="action">Recheck</StatusPill>;
@@ -34,260 +26,13 @@ function StatusOf({ i }: { i: ExpenseItem }) {
 }
 
 function categoryOrSuggestion(i: ExpenseItem, names: Map<string, string>): { text: string; suggested: boolean } {
+  if (i.status === "approved" && i.splits && i.splits.length > 1) {
+    const cats = Array.from(new Set(i.splits.map((p) => names.get(p.categoryId) ?? "—")));
+    return { text: `Split: ${cats.length > 2 ? `${cats.slice(0, 2).join(", ")} +${cats.length - 2}` : cats.join(", ")}`, suggested: false };
+  }
   if (i.status === "approved") return { text: names.get(i.categoryId ?? "") ?? "—", suggested: false };
   if (i.status === "excluded") return { text: excludeLabel(i.excludeType), suggested: false };
   return { text: suggestionText(i.suggestion), suggested: true };
-}
-
-// ---------------------------------------------------------------------------
-// The review panel
-
-function Facts({ i }: { i: ExpenseItem }) {
-  const row = (label: string, value: React.ReactNode) => (
-    <>
-      <dt className="text-charcoal/70">{label}</dt>
-      <dd className="break-words text-charcoal">{value}</dd>
-    </>
-  );
-  return (
-    <section aria-label="Original bank record" className="flex flex-col gap-2">
-      <h3 className="text-sm font-semibold text-charcoal">{i.source === "xero" ? "Original Xero transaction" : "Bank statement line (not in Xero)"}</h3>
-      <dl className="grid grid-cols-[7.5rem_1fr] gap-x-3 gap-y-1.5 rounded-xl border border-charcoal/10 bg-charcoal/[0.02] px-4 py-3 text-sm" data-facts>
-        {row("Amount", <span className="text-base font-semibold tabular-nums">{money(i.amount)}</span>)}
-        {row("Date", fmtDate(i.date))}
-        {row("Payee", i.payee ?? "—")}
-        {row("Bank reference", i.reference ?? "—")}
-        {row("Description", i.description ?? "—")}
-        {i.source === "xero" && row("GST", i.gst === null ? "Not stated in Xero" : `${money(i.gst)}${i.lineAmountTypes ? ` (amounts ${i.lineAmountTypes.toLowerCase()})` : ""}`)}
-        {i.source === "xero" && row("In Xero", [i.xeroType === "SPEND" ? "Spend money" : i.xeroType ?? "—", i.xeroStatus?.toLowerCase(), i.isReconciled ? "reconciled" : i.isReconciled === false ? "not reconciled" : null].filter(Boolean).join(" · "))}
-        {i.inStatement && row("Also in", "A bank statement import (counted once)")}
-      </dl>
-      {i.lines.length > 0 && (
-        <table className="w-full text-left text-xs" data-xero-lines>
-          <caption className="sr-only">Xero lines</caption>
-          <thead className="text-charcoal/70">
-            <tr>
-              <th className="py-1 pr-2 font-medium">Xero account</th>
-              <th className="py-1 pr-2 font-medium">Line</th>
-              <th className="py-1 pr-2 text-right font-medium">Amount</th>
-              <th className="py-1 font-medium">GST type</th>
-            </tr>
-          </thead>
-          <tbody>
-            {i.lines.map((l, n) => (
-              <tr key={n} className="border-t border-charcoal/10 align-top">
-                <td className="py-1 pr-2">{[l.account_code, l.account_name].filter(Boolean).join(" ") || "—"}</td>
-                <td className="py-1 pr-2">{l.description ?? "—"}</td>
-                <td className="py-1 pr-2 text-right tabular-nums">{money(l.line_amount)}</td>
-                <td className="py-1">{l.tax_type ?? "—"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-    </section>
-  );
-}
-
-function Review({ i, categories, onClose, onDone }: { i: ExpenseItem; categories: ExpenseCategory[]; onClose: () => void; onDone: (msg: string) => void }) {
-  const names = useMemo(() => new Map(categories.map((c) => [c.id, c.name])), [categories]);
-  const sug = i.suggestion;
-  const suggestedCat = sug?.kind === "category" ? categories.find((c) => c.name === sug.name && c.parentId === null)?.id ?? "" : "";
-  const [choice, setChoice] = useState<"approve" | "exclude">(i.suggestion?.kind === "exclude" ? "exclude" : "approve");
-  const [categoryId, setCategoryId] = useState(i.categoryId ?? suggestedCat);
-  const [excludeType, setExcludeType] = useState<string>(i.suggestion?.kind === "exclude" ? i.suggestion.type : "");
-  const [reason, setReason] = useState("");
-  const [reopenReason, setReopenReason] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [pending, start] = useTransition();
-  const [history, setHistory] = useState<ExpenseHistoryEntry[] | null>(null);
-
-  useEffect(() => {
-    let live = true;
-    getExpenseHistory({ receiptId: i.receiptId, lineId: i.lineId }).then((h) => live && setHistory(h)).catch(() => live && setHistory([]));
-    return () => {
-      live = false;
-    };
-  }, [i.receiptId, i.lineId]);
-
-  const run = (fn: () => Promise<{ ok: boolean; error?: string }>, msg: string) =>
-    start(async () => {
-      setError(null);
-      const r = await fn();
-      if (!r.ok) return setError((r as any).error);
-      onDone(msg);
-    });
-  const target = { receiptId: i.receiptId, lineId: i.lineId, expectedVersion: i.version };
-
-  const footer =
-    i.status === "awaiting" ? (
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <button type="button" className="btn-ghost" onClick={onClose}>
-          Cancel
-        </button>
-        {choice === "approve" ? (
-          <button type="button" className="btn-primary" disabled={pending || !categoryId} data-approve onClick={() => run(() => decideExpense({ ...target, action: "approve", categoryId }), `Approved: ${money(i.amount)} to ${names.get(categoryId)}.`)}>
-            {pending ? "Saving…" : "Approve as centre spending"}
-          </button>
-        ) : (
-          <button type="button" className="btn-primary" disabled={pending || !excludeType || !reason.trim()} data-exclude onClick={() => run(() => decideExpense({ ...target, action: "exclude", excludeType, reason }), `Excluded: ${money(i.amount)}.`)}>
-            {pending ? "Saving…" : "Exclude from spending"}
-          </button>
-        )}
-      </div>
-    ) : (
-      <div className="flex justify-end">
-        <button type="button" className="btn-ghost" onClick={onClose}>
-          Close
-        </button>
-      </div>
-    );
-
-  return (
-    <Drawer open onRequestClose={onClose} title={i.payee ?? "Bank transaction"} description={`${money(i.amount)} · ${fmtDate(i.date)}`} footer={footer}>
-      <div className="flex flex-col gap-5" data-review={i.key}>
-        <Facts i={i} />
-
-        {i.needsRecheck && (
-          <div className="flex flex-col gap-2 rounded-xl border border-status-action/40 bg-status-actionBg px-4 py-3 text-sm" data-recheck>
-            <p className="font-medium text-charcoal">{i.recheckReason ?? "This needs a recheck."}</p>
-            <p className="text-charcoal/80">Keep the decision as it is, against the bank record as it stands now, or reopen it below.</p>
-            <button type="button" className="btn-secondary self-start" disabled={pending} data-keep onClick={() => run(() => decideExpense({ ...target, action: "clear_recheck" }), "Decision kept.")}>
-              Keep the decision
-            </button>
-          </div>
-        )}
-
-        {i.source === "csv" && i.candidates.length > 0 && (
-          <div className="flex flex-col gap-2 rounded-xl border border-status-attention/40 bg-status-attentionBg px-4 py-3 text-sm" data-candidates>
-            <p className="font-medium text-charcoal">This may be the same money as a Xero transaction:</p>
-            <ul className="flex flex-col gap-1.5">
-              {i.candidates.map((c) => (
-                <li key={c.receiptId} className="flex flex-wrap items-center gap-2">
-                  <span>
-                    {fmtDate(c.date)} · {c.payee ?? "No payee"} · {money(c.amount)}
-                  </span>
-                  <button type="button" className="btn-secondary px-3 py-1" disabled={pending} onClick={() => run(() => linkStatementLine(i.lineId!, c.receiptId), "Linked: it's now counted once, as the Xero transaction.")}>
-                    Same transaction
-                  </button>
-                </li>
-              ))}
-            </ul>
-            <p className="text-xs text-charcoal/70">If none of these is the same money, review the line here.</p>
-          </div>
-        )}
-
-        {i.status === "awaiting" ? (
-          <section aria-label="Decision" className="flex flex-col gap-3">
-            <h3 className="text-sm font-semibold text-charcoal">Is this centre spending?</h3>
-            {i.suggestion && (
-              <p className="text-xs text-charcoal/70" data-suggestion>
-                Suggested: <span className="font-medium text-charcoal">{suggestionText(i.suggestion)}</span>
-                {"from" in i.suggestion ? ` — from ${i.suggestion.from.replace(/^Xero account /, "the Xero account ")}` : ""}. A suggestion only; nothing is approved until you choose.
-              </p>
-            )}
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Decision">
-              {(["approve", "exclude"] as const).map((c) => (
-                <label key={c} className={cn("flex cursor-pointer items-start gap-2 rounded-xl border-2 px-3 py-2.5 text-sm", choice === c ? "border-lilac-600 bg-lilac-50" : "border-charcoal/10")}>
-                  <input type="radio" name="decision" value={c} checked={choice === c} onChange={() => setChoice(c)} className="mt-0.5" />
-                  <span>
-                    <span className="block font-medium text-charcoal">{c === "approve" ? "Yes, centre spending" : "No, exclude it"}</span>
-                    <span className="block text-xs text-charcoal/70">{c === "approve" ? "Counts in approved spending." : "Transfers, financing, drawings, tax, refunds."}</span>
-                  </span>
-                </label>
-              ))}
-            </div>
-            {choice === "approve" ? (
-              <label className="flex flex-col gap-1 text-sm">
-                <span className="label">Category</span>
-                <select className="input" value={categoryId} onChange={(e) => setCategoryId(e.target.value)} data-category>
-                  <option value="">Choose a category</option>
-                  {categories
-                    .filter((c) => c.parentId === null)
-                    .map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                </select>
-              </label>
-            ) : (
-              <div className="flex flex-col gap-2">
-                <label className="flex flex-col gap-1 text-sm">
-                  <span className="label">Why it's excluded</span>
-                  <select className="input" value={excludeType} onChange={(e) => setExcludeType(e.target.value)} data-exclude-type>
-                    <option value="">Choose one</option>
-                    {EXCLUDE_TYPES.map((t) => (
-                      <option key={t.key} value={t.key}>
-                        {t.label}
-                      </option>
-                    ))}
-                  </select>
-                  {excludeType && <span className="text-xs text-charcoal/70">{EXCLUDE_TYPES.find((t) => t.key === excludeType)?.hint}</span>}
-                </label>
-                <label className="flex flex-col gap-1 text-sm">
-                  <span className="label">Reason</span>
-                  <input className="input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Monthly loan repayment" data-reason />
-                </label>
-              </div>
-            )}
-          </section>
-        ) : (
-          <section aria-label="Decision" className="flex flex-col gap-2 text-sm" data-decision={i.status}>
-            <h3 className="text-sm font-semibold text-charcoal">Decision</h3>
-            <p className="text-charcoal">
-              {i.status === "approved" ? (
-                <>
-                  Approved as <span className="font-medium">{names.get(i.categoryId ?? "") ?? "—"}</span>
-                </>
-              ) : (
-                <>
-                  Excluded: <span className="font-medium">{excludeLabel(i.excludeType)}</span>
-                  {i.excludeReason ? ` — ${i.excludeReason}` : ""}
-                </>
-              )}
-              {i.decidedByName ? ` by ${i.decidedByName}` : ""}
-              {i.decidedAt ? `, ${fmtDateTime(i.decidedAt)}` : ""}.
-            </p>
-            <div className="flex flex-col gap-2 rounded-xl border border-charcoal/10 p-3">
-              <label className="flex flex-col gap-1">
-                <span className="label">Reopen this decision</span>
-                <input className="input" value={reopenReason} onChange={(e) => setReopenReason(e.target.value)} placeholder="Why it's being reopened" data-reopen-reason />
-              </label>
-              <p className="text-xs text-charcoal/70">Reopening takes it out of the totals until it's decided again. Xero isn't changed, and the earlier decision stays in the history.</p>
-              <button type="button" className="btn-secondary self-start" disabled={pending || !reopenReason.trim()} data-reopen onClick={() => run(() => decideExpense({ ...target, action: "reopen", reason: reopenReason }), "Reopened. It's awaiting review again.")}>
-                Reopen
-              </button>
-            </div>
-          </section>
-        )}
-
-        {error && <Note tone="error">{error}</Note>}
-
-        <section aria-label="History" className="flex flex-col gap-1.5 text-sm">
-          <h3 className="text-sm font-semibold text-charcoal">History</h3>
-          {history === null ? (
-            <p className="text-charcoal/60">Loading…</p>
-          ) : history.length === 0 ? (
-            <p className="text-charcoal/70">No decisions yet.</p>
-          ) : (
-            <ol className="flex flex-col gap-1" data-history>
-              {history.map((h, n) => (
-                <li key={n} className="text-charcoal">
-                  <span className="font-medium">{h.action === "approved" ? `Approved${h.categoryName ? ` as ${h.categoryName}` : ""}` : h.action === "excluded" ? `Excluded: ${excludeLabel(h.excludeType)}` : h.action === "reopened" ? "Reopened" : h.action === "linked" ? "Linked" : "Recheck cleared"}</span>
-                  {h.reason ? ` — ${h.reason}` : ""}
-                  <span className="text-charcoal/60">
-                    {" "}
-                    · {h.actorName ?? "unknown"}, {fmtDateTime(h.at)}
-                  </span>
-                </li>
-              ))}
-            </ol>
-          )}
-        </section>
-      </div>
-    </Drawer>
-  );
 }
 
 // ---------------------------------------------------------------------------
@@ -356,6 +101,8 @@ export function ExpenseMatching({ data, initialView }: { data: Ready; initialVie
   const [view, setView] = useState<ExpenseView>(EXPENSE_VIEWS.some((v) => v.key === initialView) ? (initialView as ExpenseView) : "awaiting");
   const [payee, setPayee] = useState("");
   const [categoryId, setCategoryId] = useState("");
+  const [supplierId, setSupplierId] = useState("");
+  const [roomId, setRoomId] = useState("");
   const [search, setSearch] = useState("");
   const [from, setFrom] = useState(data.from);
   const [to, setTo] = useState(data.to);
@@ -369,7 +116,9 @@ export function ExpenseMatching({ data, initialView }: { data: Ready; initialVie
 
   const names = useMemo(() => new Map(data.categories.map((c) => [c.id, c.name])), [data.categories]);
   const totals = useMemo(() => expenseTotals(data.items), [data.items]);
-  const shown = useMemo(() => filterExpenses(data.items, { view, payee, categoryId, search, from: "", to: "" }, names.get(categoryId) ?? null), [data.items, view, payee, categoryId, search, names]);
+  const shown = useMemo(() => filterExpenses(data.items, { view, payee, categoryId, search, from: "", to: "", supplierId, roomId }, names.get(categoryId) ?? null), [data.items, view, payee, categoryId, search, names, supplierId, roomId]);
+  const views = EXPENSE_VIEWS.filter((v) => v.key !== "missing_receipts" || data.stage2Ready);
+  const usedSuppliers = useMemo(() => data.suppliers.filter((s) => data.items.some((i) => i.supplierId === s.id)), [data.items, data.suppliers]);
   const payees = useMemo(() => Array.from(new Set(data.items.map((i) => i.payee ?? "").filter(Boolean))).sort((a, b) => a.localeCompare(b)), [data.items]);
   const open = data.items.find((i) => i.key === openKey) ?? null;
   const selectable = shown.filter((i) => i.status === "awaiting");
@@ -447,6 +196,9 @@ export function ExpenseMatching({ data, initialView }: { data: Ready; initialVie
             {pending ? "Syncing…" : "Sync with Xero"}
           </button>
           <ImportCsv onDone={done} />
+          <Link href="/finances/match-expenses/settings" className="btn-ghost" data-settings-link>
+            Categories and rules
+          </Link>
         </div>
       </div>
       <p className="-mt-2 text-xs text-charcoal/70" data-from-note>
@@ -467,7 +219,7 @@ export function ExpenseMatching({ data, initialView }: { data: Ready; initialVie
       />
 
       <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Show">
-        {EXPENSE_VIEWS.map((v) => {
+        {views.map((v) => {
           const n = v.key === "all" ? data.items.length : filterExpenses(data.items, { view: v.key, payee: "", categoryId: "", search: "", from: "", to: "" }, null).length;
           return (
             <button key={v.key} type="button" role="tab" aria-selected={view === v.key} className={cn("rounded-full px-3 py-1.5 text-sm font-medium", view === v.key ? "bg-charcoal text-white" : "bg-charcoal/[0.06] text-charcoal")} onClick={() => setView(v.key)} data-view={v.key}>
@@ -477,7 +229,7 @@ export function ExpenseMatching({ data, initialView }: { data: Ready; initialVie
         })}
       </div>
 
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+      <div className={cn("grid grid-cols-1 gap-2", data.stage2Ready ? "sm:grid-cols-3 lg:grid-cols-5" : "sm:grid-cols-3")}>
         <label className="flex flex-col gap-1 text-sm">
           <span className="label">Payee</span>
           <select className="input" value={payee} onChange={(e) => setPayee(e.target.value)} data-payee>
@@ -494,7 +246,7 @@ export function ExpenseMatching({ data, initialView }: { data: Ready; initialVie
           <select className="input" value={categoryId} onChange={(e) => setCategoryId(e.target.value)} data-category-filter>
             <option value="">All categories</option>
             {data.categories
-              .filter((c) => c.parentId === null)
+              .filter((c) => c.parentId === null && !c.archived)
               .map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
@@ -502,6 +254,33 @@ export function ExpenseMatching({ data, initialView }: { data: Ready; initialVie
               ))}
           </select>
         </label>
+        {data.stage2Ready && (
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="label">Supplier</span>
+            <select className="input" value={supplierId} onChange={(e) => setSupplierId(e.target.value)} data-supplier-filter>
+              <option value="">All suppliers</option>
+              {usedSuppliers.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {data.stage2Ready && (
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="label">Room</span>
+            <select className="input" value={roomId} onChange={(e) => setRoomId(e.target.value)} data-room-filter>
+              <option value="">All rooms</option>
+              <option value={CENTRE}>Centre</option>
+              {data.rooms.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <label className="flex flex-col gap-1 text-sm">
           <span className="label">Search</span>
           <input className="input" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Payee, reference, amount" data-search />
@@ -612,6 +391,11 @@ export function ExpenseMatching({ data, initialView }: { data: Ready; initialVie
                     </td>
                     <td className="px-3 py-2.5">
                       <StatusOf i={i} />
+                      {i.missingReceipt && (
+                        <span className="mt-1 block text-[11px] font-medium text-status-action" data-missing-receipt>
+                          No receipt
+                        </span>
+                      )}
                     </td>
                     <td className="px-3 py-2.5 text-right">
                       <button type="button" className="btn-secondary px-3 py-1.5" onClick={() => setOpenKey(i.key)} data-open-review>
@@ -629,7 +413,19 @@ export function ExpenseMatching({ data, initialView }: { data: Ready; initialVie
         Read from Xero&apos;s bank feed (reconciled and coded transactions) and any bank statements you import. Amounts include GST as paid. Earlydesk never changes, codes or reconciles anything in Xero; approving here only affects Earlydesk&apos;s own reports.
       </p>
 
-      {open && <Review key={open.key} i={open} categories={data.categories} onClose={() => setOpenKey(null)} onDone={done} />}
+      {open && (
+        <Review
+          key={open.key}
+          i={open}
+          data={data}
+          onClose={() => setOpenKey(null)}
+          onDone={done}
+          onChanged={(msg) => {
+            setNotice(msg);
+            router.refresh();
+          }}
+        />
+      )}
     </div>
   );
 }
