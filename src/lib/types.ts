@@ -647,6 +647,11 @@ export type ChildWeeklyFee = {
   fee_status?: "ok" | "estimate" | "needs_checking";
   fee_problems?: string[];
   ece_status?: "not_verified" | "confirmed_allocation" | "confirmed_not_using";
+  /** This week's changes to the booking, day by day (planned absences, extra
+   * hours, booked hours charged): kept when the full calculation isn't sent. */
+  /** Hours the fee is worked out on (booked, plus any extra), when the full calculation isn't sent. */
+  fee_hours?: number;
+  day_notes?: Array<{ day: "mon" | "tue" | "wed" | "thu" | "fri"; kind: "absence_charge" | "absence_waive" | "attended" | "extra" | "booked_minimum" | "closed"; note: string }>;
   /** The full calculation (lib/fees/agreement.ts) for this week. */
   calc?: import("@/lib/fees/agreement").FeeCalc;
 };

@@ -413,6 +413,24 @@ export type FeeReviewData = {
   totals: { families: number; parentPays: number; winz: number; feeTotal: number; unlinkedParentPays: number };
 };
 
+/** The week's day-by-day changes to a child's booking, in words (for Fees and the ready check). */
+export function dayNotesOf(calc: ChildWeeklyFee["calc"]): NonNullable<ChildWeeklyFee["day_notes"]> {
+  const out: NonNullable<ChildWeeklyFee["day_notes"]> = [];
+  for (const d of calc?.days ?? []) {
+    const note = d.note ?? "";
+    const kind =
+      d.absenceCharge === "charge" ? "absence_charge"
+      : d.absenceCharge === "waive" ? "absence_waive"
+      : d.absenceCharge === "attended" ? "attended"
+      : /^Extra hours/.test(note) ? "extra"
+      : /^Booked hours charged/.test(note) ? "booked_minimum"
+      : /\(not charged\)$/.test(note) ? "closed"
+      : null;
+    if (kind && note) out.push({ day: d.day, kind, note });
+  }
+  return out;
+}
+
 export async function getFeeReview(weekStart: string): Promise<FeeReviewData> {
   const today = nzTodayDateString();
   // One load and calculation for both the per-child detail and the family
@@ -420,7 +438,7 @@ export async function getFeeReview(weekStart: string): Promise<FeeReviewData> {
   const [{ summary, byFamily }, invoices] = await Promise.all([getWeeklyFeesWithFamilies(weekStart), getInvoicesList({ weekStart })]);
   // The table shows each child's figures, not the full day-by-day working
   // (calc), so that isn't sent to the browser — it was most of the page.
-  const detailById = new Map(summary.children.map(({ calc: _calc, ...c }) => [c.child_id, c as ChildWeeklyFee]));
+  const detailById = new Map(summary.children.map(({ calc, ...c }) => [c.child_id, { ...c, day_notes: dayNotesOf(calc), ...(calc ? { fee_hours: calc.countedHours } : {}) } as ChildWeeklyFee]));
   const weekInvoices = invoices.filter((i) => i.week_start_date === weekStart && i.status !== "void");
   // Which families pay by automatic payment (0103) — none before that update.
   const prefRes = await (createClient().from("family_billing_preferences") as any).select("bill_payer_id, payment_method");

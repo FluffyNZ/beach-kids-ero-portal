@@ -7,6 +7,9 @@ import { fmtWeek, plural } from "@/lib/finance-format";
 import { addDays, formatCurrency, mondayOfDateString, nzTodayDateString } from "@/lib/utils";
 import { reducedHoursLabel } from "@/lib/centre-days";
 import { BOOKED_MINIMUM_FROM } from "@/lib/fees/agreement";
+import { readyCheckLines, readyCheckVisible } from "@/lib/fees/ready-check";
+import { getWeekMovers } from "@/lib/data/fee-ready-check";
+import { FeesReadyCheck } from "@/components/finances/fees-ready-check";
 
 export const metadata = { title: "Fees" };
 
@@ -19,7 +22,12 @@ const dayFmt = new Intl.DateTimeFormat("en-NZ", { weekday: "short", day: "numeri
 export default async function FeesPage({ searchParams }: { searchParams: { week?: string; status?: string } }) {
   const thisWeek = mondayOfDateString(nzTodayDateString());
   const weekStart = searchParams.week && /^\d{4}-\d{2}-\d{2}$/.test(searchParams.week) ? mondayOfDateString(searchParams.week) : thisWeek;
-  const data = await getFeeReview(weekStart);
+  const [data, movers] = await Promise.all([getFeeReview(weekStart), getWeekMovers(weekStart).catch(() => null)]);
+  // F3: the check before the drafts, from the Friday before until the drafts exist.
+  const showCheck = readyCheckVisible(data.today, weekStart, data.rows);
+  const checkLines = showCheck ? readyCheckLines({ weekStart, closures: data.closures, rows: data.rows, movers }) : [];
+  const nextWeek = addDays(thisWeek, 7);
+  const nextWeekSoon = weekStart === thisWeek && data.today >= addDays(nextWeek, -3);
   const initialFilter = FILTERS.find((f) => f === searchParams.status);
   const enteredFamilies = data.rows.filter((r) => r.billPayerId && !r.isEstimated).length;
   const closureNotes = WEEKDAYS.flatMap((key, i) => {
@@ -94,6 +102,15 @@ export default async function FeesPage({ searchParams }: { searchParams: { week?
             entered for the week, fixed weekly fees and invoices already drafted keep their amounts.
           </p>
         </div>
+      )}
+
+      {showCheck && <FeesReadyCheck lines={checkLines} weekLabel={fmtWeek(weekStart)} />}
+      {nextWeekSoon && (
+        <p className="text-sm" data-next-week-check>
+          <Link href={`/finances/fees?week=${nextWeek}`} className="font-medium text-lilac-700 underline-offset-4 hover:underline">
+            Check next week before its drafts ({fmtWeek(nextWeek)})
+          </Link>
+        </p>
       )}
 
       <FigureStrip

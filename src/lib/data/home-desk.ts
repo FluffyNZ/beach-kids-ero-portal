@@ -20,6 +20,7 @@ import { addDays, formatCurrency, formatShortDate, mondayOfDateString, nzTodayDa
 import type { StaffDocumentCategory } from "@/lib/supabase/database.types";
 import { centreShortDays, shortDaysText, childGaps, homeTaskOrder, rosterJobWeek, upToDate, draftsWaiting, nextWeekday, type AreaState, type ChildGapInput, type DraftInvoiceRow } from "@/lib/home/desk";
 import { getPayParityHome } from "@/lib/data/pay-parity-home";
+import { readyCheckCount, readyCheckLines, readyCheckVisible } from "@/lib/fees/ready-check";
 import { centreNeeds, daysBetween, dueWords, getTodayOverview, nzDateOf, plural, relativeDayLabel, timedShifts, type AttentionItem, type AttentionUrgency, type TodayOverview } from "@/lib/data/home-dashboard";
 
 // ---------------------------------------------------------------------------
@@ -491,6 +492,23 @@ export async function getNeedsYou(overview: TodayOverview, feeWeekP?: Promise<Fe
           sortKey: 8,
         });
       }
+    }
+    // Mondays: the Fees check before Tuesday's drafts (F3), when something isn't ready.
+    if (feeWeek.ok && new Date(`${today}T00:00:00Z`).getUTCDay() === 1 && readyCheckVisible(today, feeWeek.data.weekStart, feeWeek.data.rows)) {
+      const lines = readyCheckLines({ weekStart: feeWeek.data.weekStart, closures: feeWeek.data.closures, rows: feeWeek.data.rows, movers: [] });
+      const n = readyCheckCount(lines);
+      if (n > 0)
+        items.push({
+          id: "fees-ready-check",
+          category: "Fees",
+          title: `Fees check: ${plural(n, "thing", "things")} before Tuesday's drafts`,
+          context: lines.filter((l) => l.state === "look" || l.state === "failed").map((l) => l.label).join(" · "),
+          when: "Today",
+          urgency: "medium",
+          actionLabel: "Open the check",
+          href: `/finances/fees?week=${feeWeek.data.weekStart}`,
+          sortKey: 6,
+        });
     }
     // Drafts that have waited a day for approval (nothing is sent until they are).
     const draftsRes = (await invoiceDraftsP) as { data: DraftInvoiceRow[] | null; error: unknown };

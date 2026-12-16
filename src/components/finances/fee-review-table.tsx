@@ -229,8 +229,8 @@ function Breakdown({ row, weekStart, historical = false }: { row: FeeReviewRow; 
                   <span className="block text-xs font-normal text-charcoal/70">
                     {c.room_name ?? "No room"} · {c.is_estimated ? "booked hours" : "hours entered for the week"}
                   </span>
-                  {c.calc?.days.map((d) => (d.absenceCharge || /^(Extra hours|Booked hours charged)|\(not charged\)$/.test(d.note ?? "")) && (
-                    <span key={d.day} className="block text-xs font-normal text-charcoal/80">{DAY_SHORT[d.day]}: {d.note}</span>
+                  {(c.day_notes ?? []).map((d) => (
+                    <span key={d.day} className="block text-xs font-normal text-charcoal/80" data-day-note={d.kind}>{DAY_SHORT[d.day]}: {d.note}</span>
                   ))}
                   {c.fee_status === "estimate" && (
                     <Link href={`/children/${c.child_id}?tab=invoices`} className="mt-0.5 inline-block rounded-full bg-status-attentionBg px-2 py-0.5 text-xs font-medium text-charcoal underline-offset-4 hover:underline" data-estimate-child={c.child_id}>
@@ -238,7 +238,7 @@ function Breakdown({ row, weekStart, historical = false }: { row: FeeReviewRow; 
                     </Link>
                   )}
                 </th>
-                <td className="px-3 py-2 text-right tabular-nums">{hrs(c.calc?.countedHours ?? c.weekly_hours)}</td>
+                <td className="px-3 py-2 text-right tabular-nums">{hrs(c.fee_hours ?? c.calc?.countedHours ?? c.weekly_hours)}</td>
                 <td className="px-3 py-2 text-right tabular-nums">{c.ece_free_hours > 0 ? `−${hrs(c.ece_free_hours)}` : "—"}</td>
                 <td className="px-3 py-2 text-right tabular-nums">{hrs(c.chargeable_hours)}</td>
                 <td className="px-3 py-2 text-right tabular-nums">{formatCurrency(c.hourly_rate)}</td>
