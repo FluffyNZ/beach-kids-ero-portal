@@ -218,7 +218,7 @@ function DatesForm({ p, onDone }: { p: FundingPeriodView; onDone: (msg: string) 
       <label className="flex flex-col gap-1 text-sm">
         <span className="label">Verified opening balance (optional)</span>
         <input className="input tabular-nums" inputMode="decimal" placeholder="e.g. 12000.00" value={bal} onChange={(e) => setBal(e.target.value.replace(/[^0-9.\-]/g, ""))} />
-        <span className="text-xs text-charcoal/70">The bank balance, checked on a statement. Leave blank if not checked.</span>
+        <span className="text-xs text-charcoal/70">The bank balance at the end of that day, checked on a statement. Leave blank if not checked.</span>
       </label>
       <label className="flex flex-col gap-1 text-sm">
         <span className="label">Balance checked on</span>

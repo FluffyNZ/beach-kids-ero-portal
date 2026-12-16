@@ -109,6 +109,30 @@ function d10(v: any): string {
   return String(v).slice(0, 10);
 }
 
+/** Every row a query returns, a page at a time: the API stops at 1,000 rows,
+ * and a financial year of bank lines is more than that. */
+export async function allRows(make: () => any, page = 1000): Promise<{ data: any[]; error: any }> {
+  const out: any[] = [];
+  for (let at = 0; ; at += page) {
+    const { data, error } = await make().range(at, at + page - 1);
+    if (error) return { data: out, error };
+    out.push(...((data ?? []) as any[]));
+    if (!data || data.length < page) return { data: out, error: null };
+  }
+}
+
+/** Rows whose column is in a long list of ids, asked for in short batches
+ * (a long list doesn't fit in one request). */
+export async function rowsIn(make: () => any, column: string, ids: string[], batch = 300): Promise<{ data: any[]; error: any }> {
+  const out: any[] = [];
+  for (let i = 0; i < ids.length; i += batch) {
+    const { data, error } = await make().in(column, ids.slice(i, i + batch));
+    if (error) return { data: out, error };
+    out.push(...((data ?? []) as any[]));
+  }
+  return { data: out, error: null };
+}
+
 /** The period whose dates include today, else the latest that has started. */
 export function currentPeriod<T extends { periodStart: string; periodEnd: string }>(periods: T[], today: string): T | null {
   return periods.find((p) => p.periodStart <= today && p.periodEnd >= today) ?? periods.filter((p) => p.periodStart <= today).sort((a, b) => b.periodStart.localeCompare(a.periodStart))[0] ?? null;
@@ -168,17 +192,21 @@ export async function getMatchExpensesData(range: { from?: string; to?: string }
   const to = range.to && /^\d{4}-\d{2}-\d{2}$/.test(range.to) ? range.to : today;
 
   const conn = connRes.data as any;
-  let q = (supabase.from("fee_bank_receipts") as any)
-    .select("*")
-    .eq("source", "bank_transaction")
-    .eq("direction", "out")
-    .gte("txn_date", from)
-    .lte("txn_date", to)
-    .order("txn_date", { ascending: false });
-  if (conn?.bank_account_id) q = q.eq("bank_account_id", conn.bank_account_id);
+  const outgoing = () => {
+    let q = (supabase.from("fee_bank_receipts") as any)
+      .select("*")
+      .eq("source", "bank_transaction")
+      .eq("direction", "out")
+      .gte("txn_date", from)
+      .lte("txn_date", to)
+      .order("txn_date", { ascending: false })
+      .order("id");
+    if (conn?.bank_account_id) q = q.eq("bank_account_id", conn.bank_account_id);
+    return q;
+  };
   const [receiptsRes, linesRes] = await Promise.all([
-    q,
-    (supabase.from("bank_statement_lines") as any).select("*").eq("direction", "out").gte("txn_date", from).lte("txn_date", to).order("txn_date", { ascending: false }),
+    allRows(outgoing),
+    allRows(() => (supabase.from("bank_statement_lines") as any).select("*").eq("direction", "out").gte("txn_date", from).lte("txn_date", to).order("txn_date", { ascending: false }).order("id")),
   ]);
   const receipts = (receiptsRes.data ?? []) as any[];
   const csvLines = (linesRes.data ?? []) as any[];
@@ -197,8 +225,8 @@ export async function getMatchExpensesData(range: { from?: string; to?: string }
   // Stage 2 (0129): parts, receipts, suppliers, rooms, rules, stock orders.
   const reviewIds = reviews.map((r) => r.id);
   const [splitsRes, attRes, suppliersRes, roomsRes, rulesRes, ordersRes] = await Promise.all([
-    reviewIds.length ? (supabase.from("expense_splits") as any).select("*").in("review_id", reviewIds).order("sort_order") : (supabase.from("expense_splits") as any).select("id").limit(1),
-    reviewIds.length ? (supabase.from("expense_attachments") as any).select("*").in("review_id", reviewIds).is("removed_at", null).order("uploaded_at") : Promise.resolve({ data: [], error: null }),
+    reviewIds.length ? rowsIn(() => (supabase.from("expense_splits") as any).select("*").order("sort_order"), "review_id", reviewIds) : (supabase.from("expense_splits") as any).select("id").limit(1),
+    reviewIds.length ? rowsIn(() => (supabase.from("expense_attachments") as any).select("*").is("removed_at", null).order("uploaded_at"), "review_id", reviewIds) : Promise.resolve({ data: [], error: null }),
     (supabase.from("stock_suppliers") as any).select("*").order("name"),
     (supabase.from("roster_rooms") as any).select("id, name, sort_order").order("sort_order"),
     (supabase.from("expense_payee_rules") as any).select("*"),
