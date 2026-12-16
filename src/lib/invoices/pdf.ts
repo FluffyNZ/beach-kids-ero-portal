@@ -522,7 +522,9 @@ export function buildInvoicePdf(inv: InvoicePdfInput, pay: PaymentInfo, summary:
 }
 
 /** Pages drawn with `Page` (their content streams) as a PDF file, with DM Sans and the Beach Kids pictures. */
-export function assemblePdf(contents: string[], title: string, author: string): Uint8Array {
+export type ExtraImage = { name: string; width: number; height: number; jpegBase64: string };
+
+export function assemblePdf(contents: string[], title: string, author: string, extraImages: ExtraImage[] = []): Uint8Array {
   const objects: string[] = [];
   const add = (body: string) => objects.push(body);
   // 1 catalog, 2 pages, 3-4 fonts, 5-6 font descriptors, 7 info, then per
@@ -533,6 +535,8 @@ export function assemblePdf(contents: string[], title: string, author: string): 
   const pageIds = contents.map((_, i) => first + i * 2);
   const fileIds = [0, 1].map((i) => first + contents.length * 2 + i);
   const imageIds = [0, 1, 2].map((i) => first + contents.length * 2 + 2 + i);
+  const extraIds = extraImages.map((_, i) => first + contents.length * 2 + 5 + i);
+  const extraRes = extraImages.map((img, i) => ` /${img.name} ${extraIds[i]} 0 R`).join("");
   add(`<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${contents.length} >>`);
   const enc = `<< /Type /Encoding /BaseEncoding /WinAnsiEncoding /Differences [${DIFFERENCES}] >>`;
   const fonts: Array<[PdfFontData, string]> = [[DM_SANS_REGULAR, "EDSUBA"], [DM_SANS_BOLD, "EDSUBB"]];
@@ -543,7 +547,7 @@ export function assemblePdf(contents: string[], title: string, author: string): 
   add(`<< /Title ${pdfString(encodeText(title))} /Author ${pdfString(encodeText(author))} /Producer (Earlydesk) >>`);
   contents.forEach((c, i) => {
     add(
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /XObject << /ImLogo ${imageIds[0]} 0 R /ImArt ${imageIds[1]} 0 R /ImApp ${imageIds[2]} 0 R >> >> /Contents ${pageIds[i] + 1} 0 R >>`
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /XObject << /ImLogo ${imageIds[0]} 0 R /ImArt ${imageIds[1]} 0 R /ImApp ${imageIds[2]} 0 R${extraRes} >> >> /Contents ${pageIds[i] + 1} 0 R >>`
     );
     add(`<< /Length ${c.length} >>\nstream\n${c}\nendstream`);
   });
@@ -551,7 +555,7 @@ export function assemblePdf(contents: string[], title: string, author: string): 
     const data = fromBase64(font.deflatedBase64);
     add(`<< /Length ${data.length} /Length1 ${font.length1} /Filter /FlateDecode >>\nstream\n${data}\nendstream`);
   }
-  for (const img of [LOGO, ART, EARLYDESK]) {
+  for (const img of [LOGO, ART, EARLYDESK, ...extraImages]) {
     const data = fromBase64(img.jpegBase64);
     add(`<< /Type /XObject /Subtype /Image /Width ${img.width} /Height ${img.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${data.length} >>\nstream\n${data}\nendstream`);
   }

@@ -27,6 +27,8 @@ import { StaffGrowthSummary } from "@/components/staff/staff-growth-summary";
 import { StaffQualificationForm } from "@/components/staff/staff-qualification-form";
 import { CertificateAlerts } from "@/components/staff/certificate-renewals";
 import { RequiredDocumentsPanel } from "@/components/staff/required-documents-panel";
+import { SafetyCheckingPanel } from "@/components/staff/safety-checking-panel";
+import { getSafetyData } from "@/lib/data/safety-checks";
 import { StaffGrowthPanel } from "@/components/staff/staff-growth-panel";
 import { StaffNotesPanel } from "@/components/staff/staff-notes-panel";
 import { StaffRosterHistory } from "@/components/staff/staff-roster-history";
@@ -92,6 +94,9 @@ export default async function StaffDetailPage({
   const payParity = accessLevel === "full" ? await getPayParityView().catch(() => null) : null;
   const payParityTeacher = payParity?.ready ? payParity.teachers.find((t) => t.staffId === staff.id && t.tracked) ?? null : null;
   const payParityLetters = payParityTeacher ? await getStaffLetters(staff.id).catch(() => []) : [];
+  // Safety checking (0134): admin logins only.
+  const safety = accessLevel === "full" ? await getSafetyData(staff.id).catch(() => null) : null;
+  const safetyPerson = safety?.state === "ready" ? safety.people.find((p) => p.staffId === staff.id) ?? null : null;
 
   // Required vs other documents — the existing rules, split between the
   // Qualifications tab (qualification/registration, first aid) and the
@@ -269,6 +274,14 @@ export default async function StaffDetailPage({
       {accessLevel !== "full" && (
         <p className="rounded-xl border border-charcoal/10 bg-white px-4 py-3 text-sm text-charcoal/80">
           Contracts are restricted to authorised management, so any on file aren&apos;t listed for your account.
+        </p>
+      )}
+      {safetyPerson && safety?.state === "ready" && (
+        <SafetyCheckingPanel person={safetyPerson} meName={safety.meName} isDirector={staff.contract_type === "director"} today={safety.today} />
+      )}
+      {safety?.state === "needs_update" && (
+        <p className="rounded-xl border border-charcoal/10 bg-white px-4 py-3 text-sm text-charcoal/80" data-safety-needs-update>
+          Safety checking records need the latest database update (0134).
         </p>
       )}
       <Panel

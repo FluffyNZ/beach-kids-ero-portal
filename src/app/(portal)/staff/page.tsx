@@ -70,6 +70,9 @@ export default async function StaffPage({
           <span className="flex flex-wrap gap-2">
             {me?.role === "admin" && (
               <>
+                <Link href="/staff/safety-checking" className="btn-secondary" data-staff-safety>
+                  Safety checking
+                </Link>
                 <Link href="/staff/pay-parity" className="btn-secondary" data-staff-pay-parity>
                   Pay parity
                 </Link>

@@ -21,6 +21,8 @@ import type { StaffDocumentCategory } from "@/lib/supabase/database.types";
 import { centreShortDays, shortDaysText, childGaps, homeTaskOrder, rosterJobWeek, upToDate, draftsWaiting, nextWeekday, type AreaState, type ChildGapInput, type DraftInvoiceRow } from "@/lib/home/desk";
 import { getPayParityHome } from "@/lib/data/pay-parity-home";
 import { readyCheckCount, readyCheckLines, readyCheckVisible } from "@/lib/fees/ready-check";
+import { getSafetyData } from "@/lib/data/safety-checks";
+import { OVERSEAS_EXISTING_DEADLINE, reminderWords } from "@/lib/safety-checks/status";
 import { centreNeeds, daysBetween, dueWords, getTodayOverview, nzDateOf, plural, relativeDayLabel, timedShifts, type AttentionItem, type AttentionUrgency, type TodayOverview } from "@/lib/data/home-dashboard";
 
 // ---------------------------------------------------------------------------
@@ -103,10 +105,12 @@ export type NeedsYou = {
   failed: string[];
 };
 
-export async function getNeedsYou(overview: TodayOverview, feeWeekP?: Promise<FeeWeek>, opts: { payParity?: boolean } = {}): Promise<NeedsYou> {
+export async function getNeedsYou(overview: TodayOverview, feeWeekP?: Promise<FeeWeek>, opts: { payParity?: boolean; safety?: boolean } = {}): Promise<NeedsYou> {
   const supabase = createClient();
   // Pay parity (0119): admin logins only. Started now, read at the end.
   const payParityP = opts.payParity ? getPayParityHome().catch(() => null) : Promise.resolve(undefined);
+  // Safety checking (0134): admin only. Started now, read near the end.
+  const safetyP = opts.safety ? getSafetyData().catch(() => null) : Promise.resolve(undefined);
   const today = overview.today;
   const items: AttentionItem[] = [];
   const areas: AreaState[] = [];
@@ -716,6 +720,89 @@ export async function getNeedsYou(overview: TodayOverview, feeWeekP?: Promise<Fe
         items.push({ id: c.id, category: "Pay parity", title: c.title, context: c.context, when: null, urgency: "medium", actionLabel: c.action.label, href: c.action.href, sortKey: 2 }),
       );
       areas.push({ area: "pay parity", state: items.length > before ? "found" : "clear" });
+    }
+  }
+
+  // --- Safety checking (admin only) ---------------------------------------------
+  {
+    const before = items.length;
+    const safety = await safetyP;
+    if (safety === null || safety?.state === "error") areas.push({ area: "safety checks", state: "failed" });
+    else if (safety?.state === "ready") {
+      for (const p of safety.people) {
+        if (!p.reminder || p.daysLeft === null || !p.current) continue;
+        const overdue = p.reminder === "overdue";
+        items.push({
+          id: `safety-${p.staffId}`,
+          category: "Safety check",
+          title: `${p.name}'s safety check ${overdue ? "is overdue" : "is due"}`,
+          context: `Next check due ${formatShortDate(p.current.next_due)} · last done ${formatShortDate(p.current.completed_on)}`,
+          when: reminderWords(p.reminder, p.daysLeft),
+          urgency: overdue || p.reminder === 7 ? "high" : p.reminder === 30 ? "medium" : "low",
+          actionLabel: p.inProgress ? "Continue check" : "Start recheck",
+          href: p.inProgress ? `/staff/${p.staffId}/safety-check?check=${p.inProgress.id}` : `/staff/${p.staffId}?tab=documents#panel-safety-checking`,
+          sortKey: overdue ? 0 : p.daysLeft,
+        });
+      }
+      // Checks started in Earlydesk and not finished (when no reminder already points there).
+      for (const p of safety.people) {
+        if (!p.inProgress || (p.reminder && p.current)) continue;
+        items.push({
+          id: `safety-progress-${p.staffId}`,
+          category: "Safety check",
+          title: `${p.name}'s ${p.inProgress.kind === "initial" ? "safety check" : "safety recheck"} is in progress`,
+          context: `Started ${formatShortDate(nzDateOf(p.inProgress.created_at))} · not complete until it's signed`,
+          when: null,
+          urgency: "medium",
+          actionLabel: "Continue check",
+          href: `/staff/${p.staffId}/safety-check?check=${p.inProgress.id}`,
+          sortKey: 20,
+        });
+      }
+      for (const p of safety.people.filter((x) => x.notSuitable)) {
+        items.push({
+          id: `safety-not-suitable-${p.staffId}`,
+          category: "Safety check",
+          title: `${p.name}'s safety check recorded Not suitable`,
+          context: `Decided ${formatShortDate(p.current?.completed_on ?? null)} · needs management review`,
+          when: null,
+          urgency: "high",
+          actionLabel: "Open safety checking",
+          href: `/staff/${p.staffId}?tab=documents#panel-safety-checking`,
+          sortKey: 1,
+        });
+      }
+      const missing = safety.people.filter((p) => p.status === "missing" || (p.status === "needs_review" && !p.notSuitable));
+      if (missing.length > 0) {
+        const uploads = missing.filter((p) => p.status === "needs_review").length;
+        items.push({
+          id: "safety-missing",
+          category: "Safety check",
+          title: `${plural(missing.length, "staff member has", "staff members have")} no safety check recorded`,
+          context: uploads > 0 ? `${uploads} with a Safety Checking upload to record with its date` : "Record each check with its date",
+          when: null,
+          urgency: "high",
+          actionLabel: "Open safety checking",
+          href: "/staff/safety-checking?show=missing",
+          sortKey: 3,
+        });
+      }
+      const overseas = safety.people.filter((p) => p.overseasOutstanding).length;
+      if (overseas > 0) {
+        const left = daysBetween(today, OVERSEAS_EXISTING_DEADLINE);
+        items.push({
+          id: "safety-overseas",
+          category: "Safety check",
+          title: `${plural(overseas, "core worker's", "core workers'")} overseas convictions to consider`,
+          context: `Required for existing core workers by ${formatShortDate(OVERSEAS_EXISTING_DEADLINE)}`,
+          when: left < 0 ? `Overdue by ${-left} days` : `${left} days left`,
+          urgency: left <= 30 ? "high" : left <= 90 ? "medium" : "low",
+          actionLabel: "Show who",
+          href: "/staff/safety-checking?show=overseas",
+          sortKey: 30,
+        });
+      }
+      areas.push({ area: "safety checks", state: items.length > before ? "found" : "clear" });
     }
   }
 
