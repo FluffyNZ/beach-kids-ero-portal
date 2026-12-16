@@ -215,7 +215,7 @@ export async function scheduleDesignEmail(input: { leadId: string; approvedHash:
   // Pay parity (0122): figures and address checked again; held if anything changed since approval.
   const raw = await (createClient().from("email_messages") as any).select("*").in("id", rows.map((r) => r.id));
   if (raw.error || raw.data?.length !== rows.length) return { success: false, error: "Couldn’t verify the draft. Please try again." };
-  const renewal = await renewalProblem(raw.data);
+  const renewal = await renewalProblem(raw.data, undefined, input.date);
   if (renewal) return { success: false, error: renewal };
   const pp = await payParityCheck((raw.data ?? []) as any[], "send");
   if (!pp.ok) return { success: false, error: pp.error };

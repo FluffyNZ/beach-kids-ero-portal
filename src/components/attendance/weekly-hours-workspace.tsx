@@ -1,5 +1,7 @@
 "use client";
 
+import { AttendanceTabs } from "./attendance-tabs";
+
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -11,6 +13,8 @@ import { saveWeeklyHours } from "@/lib/actions/fees";
 import { getRoomColorClasses } from "@/lib/constants";
 import { addDays, cn, formatCurrency, mondayOfDateString } from "@/lib/utils";
 import type { WeekdayHours } from "@/lib/types";
+import type { AwayWeekday } from "@/lib/time-away";
+import type { AbsenceCharge } from "@/lib/planned-absences";
 import { reducedHoursLabel, type CentreWeek } from "@/lib/centre-days";
 
 export type HoursRow = {
@@ -28,6 +32,8 @@ export type HoursRow = {
   closedOut?: string[];
   /** Days ("mon"…"fri") of planned time away: shown as 0 hours until confirmed. */
   awayDays?: string[];
+  /** A fee choice affects billing only; it never adds to hours attended. */
+  awayCharges?: Partial<Record<AwayWeekday, AbsenceCharge>>;
   /** Hours saved (confirmed) for this week; null = not confirmed yet. */
   confirmed: WeekdayHours | null;
   /** Fee figures from Finance's existing calculation (estimated while unconfirmed). */
@@ -40,7 +46,8 @@ export type HoursRow = {
 
 type Room = { id: string; name: string; color: string | null };
 type DayKey = keyof WeekdayHours;
-type Draft = { hours: Record<DayKey, string>; confirmAsShown: boolean };
+// Only store edits. A refresh can change the absence or attendance on another day.
+type Draft = { hours: Partial<Record<DayKey, string>>; confirmAsShown: boolean };
 
 const DAYS: { key: DayKey; short: string; long: string }[] = [
   { key: "mon_hours", short: "Mon", long: "Monday" },
@@ -59,6 +66,19 @@ function d(date: string) {
 }
 function fmtHours(n: number) {
   return String(Math.round(n * 100) / 100);
+}
+function plannedAway(row: HoursRow, day: AwayWeekday) {
+  return Boolean(row.awayCharges?.[day] || row.awayDays?.includes(day));
+}
+function initialHours(row: HoursRow, key: DayKey) {
+  if (row.confirmed) return row.confirmed[key];
+  return plannedAway(row, key.slice(0, 3) as AwayWeekday) ? 0 : (row.booked?.[key] ?? 0);
+}
+function editedHours(row: HoursRow, draft: Draft) {
+  return DAYS.some(({ key }) => {
+    const value = draft.hours[key];
+    return value !== undefined && (!value.trim() || Number(value) !== initialHours(row, key));
+  });
 }
 function normalise(v: string) {
   return v.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
@@ -88,6 +108,7 @@ function rowStatus(row: HoursRow, weekState: string): { label: string; tone: Pil
  * "Confirm", are saved — untouched estimates are never confirmed silently,
  * and weeks that aren't over yet can't be confirmed. */
 export function WeeklyHoursWorkspace({
+  canPlan = false,
   weekStartDate,
   today,
   weekState,
@@ -98,6 +119,7 @@ export function WeeklyHoursWorkspace({
   closuresComplete = true,
   initial,
 }: {
+  canPlan?: boolean;
   weekStartDate: string;
   today: string;
   weekState: "future" | "in_progress" | "ready";
@@ -127,34 +149,21 @@ export function WeeklyHoursWorkspace({
 
   // ---- values -------------------------------------------------------------
   const shownValue = useCallback(
-    (row: HoursRow, day: DayKey): string => {
-      const draft = drafts[row.childId];
-      if (draft) return draft.hours[day];
-      if (row.confirmed) return fmtHours(row.confirmed[day]);
-      // Planned time away: not expected, so 0 until someone confirms the week.
-      if ((row.awayDays ?? []).includes(day.slice(0, 3))) return fmtHours(0);
-      return fmtHours(row.booked?.[day] ?? 0);
-    },
+    (row: HoursRow, day: DayKey): string => drafts[row.childId]?.hours[day] ?? fmtHours(initialHours(row, day)),
     [drafts]
   );
-
-  function rowValues(row: HoursRow): Record<DayKey, string> {
-    return Object.fromEntries(DAYS.map((dd) => [dd.key, shownValue(row, dd.key)])) as Record<DayKey, string>;
-  }
 
   /** Whether this row will be saved: an unconfirmed row only when edited or
    * ticked to confirm; a confirmed row only when its values have changed. */
   function willSave(row: HoursRow): boolean {
     const draft = drafts[row.childId];
     if (!draft) return false;
-    const before = (dd: (typeof DAYS)[number]) => ((row.awayDays ?? []).includes(dd.key.slice(0, 3)) ? fmtHours(0) : fmtHours(row.booked?.[dd.key] ?? 0));
-    if (!row.confirmed) return draft.confirmAsShown || DAYS.some((dd) => draft.hours[dd.key] !== before(dd));
-    return DAYS.some((dd) => Number(draft.hours[dd.key]) !== row.confirmed![dd.key] || draft.hours[dd.key].trim() === "");
+    return (!row.confirmed && draft.confirmAsShown) || editedHours(row, draft);
   }
 
   const toSave = rows.filter(willSave);
   const errorsFor = (row: HoursRow) =>
-    Object.fromEntries(DAYS.map((dd) => [dd.key, drafts[row.childId] ? validateCell(drafts[row.childId].hours[dd.key]) : null])) as Record<
+    Object.fromEntries(DAYS.map((dd) => [dd.key, drafts[row.childId] ? validateCell(shownValue(row, dd.key)) : null])) as Record<
       DayKey,
       string | null
     >;
@@ -165,8 +174,10 @@ export function WeeklyHoursWorkspace({
     setResult(null);
     save.markDirty();
     setDrafts((prev) => {
-      const base = prev[row.childId] ?? { hours: rowValues(row), confirmAsShown: false };
-      return { ...prev, [row.childId]: { ...base, hours: { ...base.hours, [day]: value } } };
+      const base = prev[row.childId] ?? { hours: {}, confirmAsShown: false };
+      const hours = { ...base.hours, [day]: value };
+      if (value === fmtHours(initialHours(row, day))) delete hours[day];
+      return { ...prev, [row.childId]: { ...base, hours } };
     });
   }
 
@@ -181,7 +192,7 @@ export function WeeklyHoursWorkspace({
         delete next[row.childId];
         return next;
       }
-      const base = prev[row.childId] ?? { hours: rowValues(row), confirmAsShown: false };
+      const base = prev[row.childId] ?? { hours: {} };
       return { ...prev, [row.childId]: { ...base, confirmAsShown: true } };
     });
   }
@@ -199,14 +210,17 @@ export function WeeklyHoursWorkspace({
       return;
     }
     const entries = toSave.map((row) => {
-      const v = drafts[row.childId].hours;
       return {
         childId: row.childId,
-        hours: Object.fromEntries(DAYS.map((dd) => [dd.key, Number(v[dd.key])])) as unknown as WeekdayHours,
+        hours: Object.fromEntries(DAYS.map((dd) => [dd.key, Number(shownValue(row, dd.key))])) as WeekdayHours,
+        snapshot: { confirmed: row.confirmed, awayDays: DAYS.map((dd) => dd.key.slice(0, 3) as AwayWeekday).filter((day) => plannedAway(row, day)) },
       };
     });
     const names = toSave.map((r) => r.name);
-    const ok = await save.run(() => saveWeeklyHours({ weekStartDate, entries }), "Couldn't save these hours. Nothing was changed — please try again.");
+    const ok = await save.run(async () => {
+      const result = await saveWeeklyHours({ weekStartDate, entries });
+      if (result.error) throw new Error(result.error);
+    }, "Couldn't save these hours. Nothing was changed — please try again.");
     if (ok) {
       setDrafts({});
       setShowSaveList(false);
@@ -305,9 +319,9 @@ export function WeeklyHoursWorkspace({
     setDrafts((prev) => {
       const next = { ...prev };
       for (const r of tickable) {
-        const base = next[r.childId] ?? { hours: rowValues(r), confirmAsShown: false };
+        const base = next[r.childId] ?? { hours: {}, confirmAsShown: false };
         if (checked) next[r.childId] = { ...base, confirmAsShown: true };
-        else if (!DAYS.some((dd) => base.hours[dd.key] !== fmtHours(r.booked?.[dd.key] ?? 0))) delete next[r.childId];
+        else if (!editedHours(r, base)) delete next[r.childId];
         else next[r.childId] = { ...base, confirmAsShown: false };
       }
       return next;
@@ -321,6 +335,7 @@ export function WeeklyHoursWorkspace({
 
   return (
     <div className="flex flex-col gap-4">
+      {canPlan && <AttendanceTabs week={weekStartDate} room={room} />}
       {/* Toolbar */}
       <div className="flex flex-col gap-3 rounded-2xl border border-charcoal/10 bg-white p-3 sm:p-4">
         <div className="flex flex-wrap items-center gap-2">
@@ -410,13 +425,18 @@ export function WeeklyHoursWorkspace({
         {weekState === "ready" ? (
           <p className="text-charcoal/80">
             {unconfirmedCount > 0
-              ? "Unconfirmed rows show booked hours. Edit the hours that differ, then tick All under Confirm (or tick children one by one)."
+              ? "Edit any hours that differ, then tick All under Confirm (or tick children one by one)."
               : "Every child's hours are confirmed for this week."}
           </p>
         ) : weekState === "in_progress" ? (
-          <p className="text-charcoal/80">This week isn&apos;t over yet — showing booked hours. Hours can be confirmed from Friday {dayFmt.format(d(friday))}.</p>
+          <p className="text-charcoal/80">Showing expected hours. Confirm from Friday {dayFmt.format(d(friday))}.</p>
         ) : (
-          <p className="text-charcoal/80">A future week — showing booked hours only. Nothing can be confirmed yet.</p>
+          <p className="text-charcoal/80">A future week — showing expected hours only. Nothing can be confirmed yet.</p>
+        )}
+        {visible.some((r) => r.awayDays?.length || Object.keys(r.awayCharges ?? {}).length) && (
+          <p className="text-charcoal/80">
+            Days away count as 0 hours, even when charged.{editable && " If a child attended, enter their actual hours instead."}
+          </p>
         )}
       </div>
 
@@ -457,7 +477,7 @@ export function WeeklyHoursWorkspace({
         >
           <table className="w-full min-w-[860px] border-separate border-spacing-0 text-sm">
             <caption className="sr-only">
-              Daily hours and weekly totals for each child, {weekLabel}. Unconfirmed rows show booked hours.
+              Daily hours and weekly totals for each child, {weekLabel}. Planned absences default to zero hours.
             </caption>
             <thead>
               <tr>
@@ -501,11 +521,12 @@ export function WeeklyHoursWorkspace({
                           type="checkbox"
                           className="h-4 w-4 accent-charcoal"
                           checked={allTicked}
+                          disabled={save.state === "saving"}
                           ref={(el) => {
                             if (el) el.indeterminate = tickedCount > 0 && !allTicked;
                           }}
                           onChange={(e) => toggleAll(e.target.checked)}
-                          aria-label={`Tick all ${tickable.length} children shown to confirm their hours as booked`}
+                          aria-label={`Tick all ${tickable.length} children shown to confirm their hours as displayed`}
                           data-tick-all
                         />
                         <span aria-hidden="true">All</span>
@@ -570,62 +591,67 @@ export function WeeklyHoursWorkspace({
                         {DAYS.map((dd) => {
                           const value = shownValue(row, dd.key);
                           const bookedH = row.booked?.[dd.key] ?? 0;
-                          const toCheck = (row.timesToCheck ?? []).includes(dd.key.slice(0, 3));
+                          const day = dd.key.slice(0, 3) as AwayWeekday;
+                          const toCheck = (row.timesToCheck ?? []).includes(day);
                           const centreClosed =
-                            centreDays[dd.key.slice(0, 3) as keyof CentreWeek]?.state === "closed" || (row.closedOut ?? []).includes(dd.key.slice(0, 3));
+                            centreDays[day]?.state === "closed" || (row.closedOut ?? []).includes(day);
                           const err = errors[dd.key];
                           const n = Number(value);
-                          const plannedAway = !row.confirmed && (row.awayDays ?? []).includes(dd.key.slice(0, 3));
-                          const caption =
-                            !err && value !== "" && !Number.isNaN(n)
-                              ? plannedAway && n === 0 && bookedH > 0
-                                ? "away (planned)"
-                                : n === 0 && bookedH > 0 && !estimatedLook
-                                ? "absent"
-                                : n === 0 && bookedH === 0
-                                  ? centreClosed
-                                    ? "centre closed"
-                                    : toCheck
-                                    ? "check booking times"
-                                    : "not booked"
-                                  : !estimatedLook && n !== bookedH
-                                    ? `booked ${fmtHours(bookedH)}`
-                                    : null
-                              : null;
+                          const away = plannedAway(row, day) && bookedH > 0 && !centreClosed;
+                          const charge = row.awayCharges?.[day];
+                          let caption: string | null = null;
+                          if (away && n === 0) {
+                            caption = charge === "charge" ? "Away · charged" : charge === "waive" ? "Away · no charge" : "Away (planned)";
+                          } else if (away && n > 0) {
+                            caption = "Attended";
+                          } else if (n === 0 && bookedH === 0) {
+                            caption = centreClosed ? "centre closed" : toCheck ? "check booking times" : "not booked";
+                          } else if (!estimatedLook && n !== bookedH) {
+                            caption = n === 0 ? "absent" : `booked ${fmtHours(bookedH)}`;
+                          }
                           const inputId = `h-${row.childId}-${dd.key}`;
                           return (
                             <td key={dd.key} className="border-b border-charcoal/10 px-1.5 py-2 text-center align-top">
                               {editable ? (
-                                <>
-                                  <input
-                                    id={inputId}
-                                    inputMode="decimal"
-                                    aria-label={`${row.name}, ${dd.long} hours`}
-                                    aria-invalid={err ? true : undefined}
-                                    aria-describedby={err ? `${inputId}-err` : undefined}
-                                    value={value}
-                                    onChange={(e) => editCell(row, dd.key, e.target.value)}
-                                    className={cn(
-                                      "w-16 rounded-lg border px-1.5 py-1.5 text-center text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-charcoal",
-                                      err
-                                        ? "border-status-action bg-status-actionBg text-charcoal"
-                                        : estimatedLook
-                                          ? "border-dashed border-charcoal/30 bg-canvas italic text-charcoal/70"
-                                          : "border-charcoal/30 bg-white text-charcoal"
-                                    )}
-                                  />
-                                  {err ? (
-                                    <span id={`${inputId}-err`} role="alert" className="mt-1 block max-w-[7rem] text-[0.6875rem] leading-tight text-charcoal">
-                                      {err}
-                                    </span>
-                                  ) : (
-                                    caption && <span data-to-check={toCheck || undefined} className={toCheck ? "mt-0.5 block rounded bg-status-attentionBg px-1 text-[0.6875rem] font-semibold text-charcoal" : "mt-0.5 block text-[0.6875rem] text-charcoal/70"}>{caption}</span>
+                                <input
+                                  id={inputId}
+                                  inputMode="decimal"
+                                  aria-label={`${row.name}, ${dd.long} hours`}
+                                  aria-invalid={err ? true : undefined}
+                                  aria-describedby={err || caption ? `${inputId}-note` : undefined}
+                                  value={value}
+                                  disabled={save.state === "saving"}
+                                  onChange={(e) => editCell(row, dd.key, e.target.value)}
+                                  className={cn(
+                                    "w-16 rounded-lg border px-1.5 py-1.5 text-center text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-charcoal",
+                                    err
+                                      ? "border-status-action bg-status-actionBg text-charcoal"
+                                      : estimatedLook
+                                        ? "border-dashed border-charcoal/30 bg-canvas italic text-charcoal/70"
+                                        : "border-charcoal/30 bg-white text-charcoal"
                                   )}
-                                </>
+                                />
                               ) : (
                                 <span className={cn("tabular-nums", estimatedLook ? "italic text-charcoal/70" : "text-charcoal")}>
-                                  {n === 0 ? "–" : value}
-                                  {caption && <span data-to-check={toCheck || undefined} className={toCheck ? "block rounded bg-status-attentionBg px-1 text-[0.6875rem] font-semibold not-italic text-charcoal" : "block text-[0.6875rem] not-italic text-charcoal/70"}>{caption}</span>}
+                                  {n === 0 && !away ? "–" : value}
+                                </span>
+                              )}
+                              {err ? (
+                                <span id={`${inputId}-note`} role="alert" className="mt-1 block max-w-[7rem] text-[0.6875rem] leading-tight text-charcoal">
+                                  {err}
+                                </span>
+                              ) : caption && (
+                                <span
+                                  id={`${inputId}-note`}
+                                  data-to-check={toCheck || undefined}
+                                  className={cn(
+                                    "mt-0.5 block text-[0.6875rem] leading-tight",
+                                    toCheck ? "rounded bg-status-attentionBg px-1 font-semibold text-charcoal"
+                                      : away && n === 0 ? "rounded bg-lilac-50 px-1 py-0.5 font-medium text-charcoal"
+                                      : "text-charcoal/70"
+                                  )}
+                                >
+                                  {caption}
                                 </span>
                               )}
                             </td>
@@ -633,7 +659,7 @@ export function WeeklyHoursWorkspace({
                         })}
                         <td className="border-b border-charcoal/10 px-2 py-2 text-center align-top font-semibold tabular-nums text-charcoal">
                           {fmtHours(total)}
-                          {estimatedLook && <span className="block text-[0.6875rem] font-normal text-charcoal/70">booked</span>}
+                          {estimatedLook && <span className="block text-[0.6875rem] font-normal text-charcoal/70">expected</span>}
                         </td>
                         <td className="border-b border-charcoal/10 px-3 py-2 align-top">
                           <StatusPill tone={status.tone}>{status.label}</StatusPill>
@@ -648,6 +674,7 @@ export function WeeklyHoursWorkspace({
                                   type="checkbox"
                                   className="h-4 w-4 accent-charcoal"
                                   checked={saving}
+                                  disabled={save.state === "saving"}
                                   onChange={(e) => toggleConfirm(row, e.target.checked)}
                                   aria-label={`Confirm ${row.name}'s hours as shown`}
                                 />
@@ -687,7 +714,7 @@ export function WeeklyHoursWorkspace({
               <tr>
                 <th scope="row" className="sticky bottom-0 left-0 z-20 border-r border-t border-charcoal/10 bg-canvas px-3 py-2.5 text-left text-xs font-semibold text-charcoal sm:px-4">
                   Total hours shown
-                  {visibleIncludesEstimates && <span className="block font-normal text-charcoal/70">includes booked estimates</span>}
+                  {visibleIncludesEstimates && <span className="block font-normal text-charcoal/70">includes expected hours</span>}
                 </th>
                 {dayTotals.map((t, i) => (
                   <td key={i} className="sticky bottom-0 z-10 border-t border-charcoal/10 bg-canvas px-2 py-2.5 text-center font-semibold tabular-nums text-charcoal">
@@ -707,7 +734,7 @@ export function WeeklyHoursWorkspace({
       {editable && allReviewableShown.length > 0 && dirtyCount === 0 && (
         <p className="text-sm text-charcoal/70">
           Tip: type the real hours for anyone who was absent, left early or came on an extra day (0 for a day they didn&apos;t attend), then tick{" "}
-          <span className="font-medium text-charcoal">All</span> under Confirm to confirm everyone else as booked.
+          <span className="font-medium text-charcoal">All</span> under Confirm to confirm everyone else as shown.
           {tickable.length < allReviewableShown.length && ` ${allReviewableShown.length - tickable.length} with no booking, TBC days or times to check need ticking one by one.`}
         </p>
       )}
@@ -731,11 +758,10 @@ export function WeeklyHoursWorkspace({
               {showSaveList && (
                 <ul className="mt-1 max-h-32 overflow-auto text-sm text-charcoal/80">
                   {toSave.map((r) => {
-                    const draft = drafts[r.childId];
-                    const edited = DAYS.some((dd) => draft.hours[dd.key] !== fmtHours((r.confirmed ?? r.booked)?.[dd.key] ?? 0));
+                    const edited = editedHours(r, drafts[r.childId]);
                     return (
                       <li key={r.childId}>
-                        {r.name} — {r.confirmed ? "changing confirmed hours" : edited ? "edited hours" : "confirming booked hours"}
+                        {r.name} — {r.confirmed ? "changing confirmed hours" : edited ? "edited hours" : "confirming hours as shown"}
                       </li>
                     );
                   })}
@@ -763,7 +789,7 @@ export function WeeklyHoursWorkspace({
       <p className="text-xs text-charcoal/70">
         Booked hours come from each child&apos;s regular schedule (edit it on the child&apos;s Bookings tab). Earlydesk doesn&apos;t
         record daily sign-in and sign-out — confirmed hours are the attendance record. Until a child&apos;s week is confirmed,
-        Finance estimates their fee from booked hours. Booked hours leave out days the centre is closed and, on
+        Finance estimates their fee from bookings and any absence fee choices. Booked hours leave out days the centre is closed and, on
         reduced-hours days, the time it&apos;s shut (from Calendar → Centre closure, the Christmas closure in Settings and
         public holidays).
       </p>

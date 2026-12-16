@@ -16,7 +16,8 @@
 //    against the signed agreement. A suggestion is never stored as signed.
 //    Unused funded hours are never moved to another day.
 //  • Closures and reduced-hours days come off booked hours (not a fixed
-//    fee). Confirmed attendance, when entered, is used as it is.
+//    fee). A planned absence can preserve the normal booked charge or
+//    waive that day only. Actual attendance above zero always wins.
 
 import { openIntervals, openSessionHours, type CentreWeek } from "@/lib/centre-days";
 import type { FeeSettings, WeekdayHours } from "@/lib/types";
@@ -84,6 +85,9 @@ export type FeeContext = {
   centre: CentreWeek;
   /** Confirmed attendance for the week, if entered. */
   actualHours: WeekdayHours | null;
+  /** Per-date choices for this week only. Never change the regular agreement. */
+  absenceCharges?: Partial<Record<Day, "charge" | "waive">>;
+  absenceChargesUnavailable?: boolean;
   siblingDiscountEligible: boolean;
   winzWeekly: number | null;
   /** Age in months at the end of the week; null = unknown. */
@@ -114,8 +118,10 @@ export type DayLine = {
   bookedEnd: string | null;
   /** Hours of the booked session. */
   bookedHours: number;
-  /** Hours counted this week (after closures, or confirmed attendance). */
+  /** Hours used for the fee, including any normally charged absence. */
   countedHours: number;
+  /** Applied choice, or an absence superseded by positive attendance. */
+  absenceCharge?: "charge" | "waive" | "attended";
   /** 20 Hours ECE recorded for this day here (agreement). */
   allocatedHere: number | null;
   allocatedOther: number | null;
@@ -162,6 +168,7 @@ export type FeeCalc = {
   baseFee: number;
   siblingDiscount: number;
   agreementDiscount: number;
+  fixedAbsenceDiscount?: number;
   waiverAmount: number;
   /** Booked (or counted) hours not covered by 20 Hours ECE. */
   remainingHours: number;
@@ -351,6 +358,7 @@ export function calculateFee(agreement: FeeAgreement | null, booking: BookingVer
   const week = mode === "week";
   const centre: CentreWeek = week ? ctx.centre : {};
   const actual = week ? ctx.actualHours : null;
+  const absences = week ? ctx.absenceCharges : undefined;
   const waiver = week ? ctx.waiver : null;
   const applies = eceApplies(ctx);
   const a = agreement;
@@ -381,29 +389,38 @@ export function calculateFee(agreement: FeeAgreement | null, booking: BookingVer
   const suggested = eceSource === "suggested" ? suggestAllocation(booking, eligible!, otherRecorded, settings) : null;
   const allocation = eceSource === "confirmed" && a ? a : null;
 
+  if (week && ctx.absenceChargesUnavailable) problems.push("Planned absences could not be checked. Reload before drafting fees.");
   if (!a) problems.push("No fee agreement is recorded for this child.");
   if (!booking) problems.push("No booked sessions are recorded.");
   else if (booking.tbc) problems.push("Booked times are marked “to be confirmed”.");
 
+  let openBookedDays = 0;
   const days: DayLine[] = DAYS.map((d, i) => {
     const bookedStart = hhmm(booking?.times[d].start);
     const bookedEnd = hhmm(booking?.times[d].end);
     const bookedHours = hoursOf(bookedStart, bookedEnd);
-    let counted = bookedHours;
+    const confirmed = actual ? Number(actual[`${d}_hours`]) || 0 : null;
+    const absence = absences?.[d];
+    const notStarted = week && Boolean(ctx.startsOn) && !hasStarted(ctx.startsOn, addDays(ctx.weekStart, i));
+    const openHours = notStarted ? 0 : centre[d] ? openSessionHours(centre[d], bookedStart, bookedEnd) : bookedHours;
+    if (openHours > 0) openBookedDays++;
+    const absenceCharge = absence && confirmed !== null && confirmed > 0 ? "attended" : openHours > 0 ? absence : undefined;
+    const useConfirmed = confirmed !== null && (!absence || confirmed > 0);
+    let counted = useConfirmed ? confirmed : openHours;
     let note: string | null = null;
-    // Before the child's start date nothing is booked, so nothing is charged
-    // (unless attendance was actually confirmed for that day).
-    const notStarted = week && !actual && Boolean(ctx.startsOn) && !hasStarted(ctx.startsOn, addDays(ctx.weekStart, i));
-    if (notStarted) {
-      counted = 0;
-      if (bookedHours > 0) note = notStartedNote(ctx.startsOn!);
-    } else if (actual) {
-      counted = Number(actual[`${d}_hours` as keyof WeekdayHours]) || 0;
+    if (absenceCharge === "attended") {
+      note = `Confirmed attendance of ${fmtHours(counted)} overrides the planned absence`;
+    } else if (useConfirmed) {
       if (Math.abs(counted - bookedHours) > 0.001) note = `Confirmed attendance: ${fmtHours(counted)}`;
-    } else if (week && centre[d]) {
-      counted = openSessionHours(centre[d], bookedStart, bookedEnd);
+    } else if (notStarted) {
+      if (bookedHours > 0) note = notStartedNote(ctx.startsOn!);
+    } else if (centre[d]) {
       const day = centre[d]!;
       if (bookedHours > 0) note = day.state === "closed" ? `Centre closed — ${day.reason}` : `Reduced hours — ${day.reason}`;
+    }
+    if (absenceCharge === "charge" || absenceCharge === "waive") {
+      if (absenceCharge === "waive") counted = 0;
+      note = `Planned absence — ${absenceCharge === "waive" ? "no charge" : "usual charge"}${note ? ` · ${note}` : ""}`;
     }
     const here = allocation ? allocation.here[d] ?? 0 : null;
     const other = allocation ? allocation.other[d] ?? 0 : suggested ? otherRecorded[d] || null : null;
@@ -411,11 +428,10 @@ export function calculateFee(agreement: FeeAgreement | null, booking: BookingVer
     const to = allocation ? hhmm(allocation.funded_to[d]) : null;
     let funded = 0;
     if (allocation && here) {
-      funded = from && to && !actual ? Math.min(here, fundedTimeHours(centre[d], from, to, bookedStart, bookedEnd)) : Math.min(here, counted);
+      funded = from && to && !useConfirmed ? Math.min(here, counted, fundedTimeHours(centre[d], from, to, bookedStart, bookedEnd)) : Math.min(here, counted);
     } else if (suggested && suggested[d]) {
       funded = Math.min(suggested[d], counted);
     }
-    if (notStarted) funded = 0;
     funded = r2h(funded);
     return {
       day: d,
@@ -423,6 +439,7 @@ export function calculateFee(agreement: FeeAgreement | null, booking: BookingVer
       bookedEnd,
       bookedHours: r2h(bookedHours),
       countedHours: r2h(counted),
+      ...(absenceCharge ? { absenceCharge } : {}),
       allocatedHere: here,
       allocatedOther: other,
       fundedFrom: from,
@@ -469,6 +486,11 @@ export function calculateFee(agreement: FeeAgreement | null, booking: BookingVer
   if (a?.discount_kind === "amount") agreementDiscount = round2(Math.min(Number(a.discount_value) || 0, fee));
   else if (a?.discount_kind === "percent") agreementDiscount = round2((fee * (Number(a.discount_value) || 0)) / 100);
   fee = round2(fee - agreementDiscount);
+  // Split a fixed weekly amount equally between open booked days, once,
+  // after agreed discounts but before the separate weekly waiver and WINZ.
+  const waivedDays = feeType === "fixed" ? days.filter((d) => d.absenceCharge === "waive").length : 0;
+  const fixedAbsenceDiscount = waivedDays ? round2(fee * waivedDays / openBookedDays) : 0;
+  fee = round2(fee - fixedAbsenceDiscount);
   const waiverAmount = waiver ? round2(waiver.kind === "full" ? fee : Math.min(Number(waiver.amount) || 0, fee)) : 0;
   fee = round2(fee - waiverAmount);
   const winz = round2(ctx.winzWeekly ?? 0);
@@ -478,13 +500,16 @@ export function calculateFee(agreement: FeeAgreement | null, booking: BookingVer
   const differences: string[] = [];
   if (week) {
     for (const l of days) {
-      if (l.note && Math.abs(l.countedHours - l.bookedHours) > 0.001) {
+      if (l.absenceCharge && l.note) {
+        differences.push(`${DAY_LABEL[l.day]}: ${l.note}.`);
+      } else if (l.note && Math.abs(l.countedHours - l.bookedHours) > 0.001) {
         const fewer = r2h(l.bookedHours - l.countedHours);
         differences.push(
           `${DAY_LABEL[l.day]}: ${l.note}${feeType === "fixed" ? " (the fixed weekly fee doesn't change)" : fewer > 0 ? ` — ${fmtHours(fewer)} fewer than booked` : ` — ${fmtHours(-fewer)} more than booked`}.`
         );
       }
     }
+    if (waivedDays) differences.push(`Fixed fee: ${waivedDays} of ${openBookedDays} open booked ${openBookedDays === 1 ? "day" : "days"} waived (−$${fixedAbsenceDiscount.toFixed(2)}).`);
     if (waiver) differences.push(`Fee ${waiver.kind === "full" ? "waived for this week" : `reduced by a ${waiver.amount !== null ? `$${Number(waiver.amount).toFixed(2)}` : ""} waiver`}: ${waiver.reason}.`);
   }
 
@@ -508,6 +533,7 @@ export function calculateFee(agreement: FeeAgreement | null, booking: BookingVer
     baseFee,
     siblingDiscount,
     agreementDiscount,
+    ...(waivedDays ? { fixedAbsenceDiscount } : {}),
     waiverAmount,
     feeTotal: ok ? fee : null,
     winz,

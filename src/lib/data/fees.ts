@@ -1,7 +1,7 @@
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import { getChildrenList } from "@/lib/data/children";
-import { calculateFee } from "@/lib/fees/agreement";
+import { calculateFee, round2 } from "@/lib/fees/agreement";
 import { loadFeeInputs } from "@/lib/data/fee-agreements";
 import { startsByWeekEnd } from "@/lib/attending";
 import { billedAsWeek, copiedFromWeek } from "@/lib/fee-week-copies";
@@ -72,14 +72,16 @@ async function weeklyFees(weekStartDate: string, client?: FeesReadClient) {
   const fees: ChildWeeklyFee[] = children.map((child) => {
     const input = inputs.byChild.get(child.id)!;
     const calc = calculateFee(input.agreement, input.booking, input.ctx, "week");
-    const hours = Object.fromEntries(calc.days.map((d) => [`${d.day}_hours`, d.countedHours])) as unknown as WeekdayHours;
+    // Attendance uses these hours to prefill the roll. Charging for a booked
+    // absence must never put the child back on that roll as present.
+    const hours = Object.fromEntries(calc.days.map((d) => [`${d.day}_hours`, d.absenceCharge === "charge" ? 0 : d.countedHours])) as unknown as WeekdayHours;
     return {
       child_id: child.id,
       full_name: child.full_name,
       room_name: child.room_name,
       room_color: child.room_color,
       hours,
-      weekly_hours: calc.countedHours,
+      weekly_hours: round2(Object.values(hours).reduce((sum, h) => sum + h, 0)),
       ece_free_hours: calc.fundedHours,
       chargeable_hours: calc.chargedHours,
       hourly_rate: calc.hourlyRate,
@@ -238,7 +240,7 @@ export function feeLineDetail(fee: ChildWeeklyFee): FeeLineDetail | null {
     hourly_rate: r2(c.hourlyRate),
     base_fee: r2(c.baseFee),
     sibling_discount: r2(c.siblingDiscount),
-    other_discounts: r2(c.agreementDiscount + c.waiverAmount),
+    other_discounts: r2(c.agreementDiscount + (c.fixedAbsenceDiscount ?? 0) + c.waiverAmount),
     fee_total: r2(c.feeTotal),
   };
 }
