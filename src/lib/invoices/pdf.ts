@@ -202,6 +202,15 @@ export class Page {
 /** Shortens text with "…" so it fits a column. */
 const hrs = (n: number) => `${Math.round(n * 100) / 100} h`;
 
+const DAY_SHORT = { mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri" } as const;
+
+/** "Booked hours: Mon 7.5 h, Wed 7.5 h", or null when the days weren't saved with the line. */
+export function bookedDaysText(days: Partial<Record<keyof typeof DAY_SHORT, number>> | undefined | null): string | null {
+  if (!days) return null;
+  const parts = (Object.keys(DAY_SHORT) as Array<keyof typeof DAY_SHORT>).filter((k) => (Number(days[k]) || 0) > 0).map((k) => `${DAY_SHORT[k]} ${hrs(Number(days[k]))}`);
+  return parts.length ? `Booked hours: ${parts.join(", ")}` : null;
+}
+
 /** "22.5 h booked · 20 h 20 Hours ECE · 2.5 h at $7.50 an hour · sibling
  * discount -$1.88": how a child's fee was worked out, from what was saved
  * with the line. Left out when nothing was saved (older invoices) or when
@@ -209,8 +218,10 @@ const hrs = (n: number) => `${Math.round(n * 100) / 100} h`;
  * the amount beside it. */
 export function feeDetailText(li: Pick<InvoiceLineItem, "fee_total" | "is_estimated" | "fee_detail">): string {
   const parts: string[] = [];
-  if (li.is_estimated) parts.push("Estimated from booked hours");
   const d = li.fee_detail;
+  // Charged on the child's booking (no hours were entered for the week).
+  const current = Boolean(d && d.v === 1 && cents(d.fee_total) === cents(li.fee_total));
+  if (li.is_estimated) parts.push((current ? bookedDaysText(d?.days) : null) ?? "Booked hours");
   if (d && d.v === 1 && cents(d.fee_total) === cents(li.fee_total)) {
     if (d.basis === "fixed") {
       parts.push("Fixed weekly fee");

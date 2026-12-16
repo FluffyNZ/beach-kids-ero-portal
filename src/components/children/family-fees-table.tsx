@@ -28,7 +28,7 @@ export function FamilyFeesTable({ data }: { data: WeeklyFeesByFamily }) {
             <div className="flex items-end gap-3">
               <div className="text-right">
                 <p className="text-xs uppercase tracking-wide text-charcoal/50">
-                  Owing this week{family.isEstimated ? " (estimated)" : ""}
+                  Owing this week
                 </p>
                 <p className="text-xl font-bold tracking-tight text-charcoal">{formatCurrency(family.totalParentPays)}</p>
               </div>
@@ -51,7 +51,7 @@ export function FamilyFeesTable({ data }: { data: WeeklyFeesByFamily }) {
                 <tr key={child.child_id} className="border-b border-sand-100 last:border-0">
                   <td className="py-1.5 pr-2 text-charcoal">
                     {child.full_name}
-                    {child.is_estimated && <span className="ml-1.5 text-xs text-charcoal/40">(est.)</span>}
+                    {child.is_estimated && <span className="ml-1.5 text-xs text-charcoal/60">(booked)</span>}
                   </td>
                   <td className="py-1.5 px-2 text-charcoal/60">{child.room_name ?? "—"}</td>
                   <td className="py-1.5 px-2 text-right text-charcoal/80">{formatCurrency(child.fee_total)}</td>
@@ -81,7 +81,7 @@ export function FamilyFeesTable({ data }: { data: WeeklyFeesByFamily }) {
                 <tr key={child.child_id} className="border-b border-sand-100 last:border-0">
                   <td className="py-1.5 pr-2 text-charcoal">
                     {child.full_name}
-                    {child.is_estimated && <span className="ml-1.5 text-xs text-charcoal/40">(est.)</span>}
+                    {child.is_estimated && <span className="ml-1.5 text-xs text-charcoal/60">(booked)</span>}
                   </td>
                   <td className="py-1.5 px-2 text-charcoal/60">{child.room_name ?? "—"}</td>
                   <td className="py-1.5 pl-2 text-right font-medium text-charcoal">{formatCurrency(child.parent_pays)}</td>

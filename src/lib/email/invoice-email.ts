@@ -46,7 +46,7 @@ function lineItemsTable(invoice: Invoice): string {
     .map(
       (li) => `
       <tr>
-        <td style="${TD}">${escapeHtml(li.child_name)}${li.is_estimated ? " (estimated)" : ""}</td>
+        <td style="${TD}">${escapeHtml(li.child_name)}${li.is_estimated ? " (booked hours)" : ""}</td>
         <td style="${TD} text-align: right;">${formatCurrency(li.parent_pays)}</td>
       </tr>`
     )

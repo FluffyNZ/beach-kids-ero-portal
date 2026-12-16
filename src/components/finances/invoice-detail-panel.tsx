@@ -169,7 +169,7 @@ export function InvoiceDetailPanel({ invoice, onClose }: { invoice: Invoice; onC
                 <p className="text-charcoal">{li.child_name}</p>
                 <p className="text-xs text-charcoal/50">
                   {li.room_name ?? "No room on file"}
-                  {li.is_estimated && " · estimated"}
+                  {li.is_estimated && " · booked hours"}
                   {li.winz_payment > 0 && ` · WINZ ${formatCurrency(li.winz_payment)} of ${formatCurrency(li.fee_total)}`}
                 </p>
               </div>

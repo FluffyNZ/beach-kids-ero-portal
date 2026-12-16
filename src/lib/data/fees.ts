@@ -242,5 +242,12 @@ export function feeLineDetail(fee: ChildWeeklyFee): FeeLineDetail | null {
     sibling_discount: r2(c.siblingDiscount),
     other_discounts: r2(c.agreementDiscount + (c.fixedAbsenceDiscount ?? 0) + c.waiverAmount),
     fee_total: r2(c.feeTotal),
+    ...(chargedDays(c) ? { days: chargedDays(c)! } : {}),
   };
+}
+
+/** The hours charged each weekday, for "Booked hours: Mon 7.5 h, …" on invoices. */
+function chargedDays(c: NonNullable<ChildWeeklyFee["calc"]>): FeeLineDetail["days"] | null {
+  const days = (c.days ?? []).filter((d) => (Number(d.countedHours) || 0) > 0);
+  return days.length ? Object.fromEntries(days.map((d) => [d.day, Math.round(Number(d.countedHours) * 100) / 100])) : null;
 }

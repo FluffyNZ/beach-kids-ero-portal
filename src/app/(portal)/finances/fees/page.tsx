@@ -11,7 +11,7 @@ export const metadata = { title: "Fees" };
 
 export const dynamic = "force-dynamic";
 
-const FILTERS = ["estimated", "ready", "invoiced", "changed", "unlinked", "on_hold"] as const;
+const FILTERS = ["ready", "invoiced", "changed", "unlinked", "on_hold"] as const;
 const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri"] as const;
 const dayFmt = new Intl.DateTimeFormat("en-NZ", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 
@@ -20,7 +20,7 @@ export default async function FeesPage({ searchParams }: { searchParams: { week?
   const weekStart = searchParams.week && /^\d{4}-\d{2}-\d{2}$/.test(searchParams.week) ? mondayOfDateString(searchParams.week) : thisWeek;
   const data = await getFeeReview(weekStart);
   const initialFilter = FILTERS.find((f) => f === searchParams.status);
-  const estimatedFamilies = data.rows.filter((r) => r.billPayerId && r.isEstimated).length;
+  const enteredFamilies = data.rows.filter((r) => r.billPayerId && !r.isEstimated).length;
   const closureNotes = WEEKDAYS.flatMap((key, i) => {
     const day = data.closures.days[key];
     if (!day) return [];
@@ -62,14 +62,13 @@ export default async function FeesPage({ searchParams }: { searchParams: { week?
       )}
 
       {!data.hoursConfirmed && (
-        <div role="note" className="rounded-xl border border-status-attention/40 bg-status-attentionBg px-4 py-3 text-sm text-charcoal">
-          <p className="font-medium">No hours have been confirmed for {fmtWeek(weekStart)}.</p>
+        <div role="note" className="rounded-xl border border-charcoal/10 bg-white px-4 py-3 text-sm text-charcoal" data-fees-booked-note>
+          <p className="font-medium">Fees for {fmtWeek(weekStart)} are charged on each child&apos;s booked hours.</p>
           <p className="mt-0.5">
-            These fees are estimated from each child&apos;s booked hours.{" "}
+            Absences don&apos;t change the fee. Only record hours for a child whose week was different, such as an extra day.{" "}
             <Link href={`/children/hours?week=${weekStart}`} className="font-medium text-lilac-700 underline-offset-4 hover:underline">
-              Confirm hours in Attendance
+              Change hours for this week
             </Link>
-            .
           </p>
         </div>
       )}
@@ -78,7 +77,7 @@ export default async function FeesPage({ searchParams }: { searchParams: { week?
         <div role="alert" className="rounded-xl border border-status-action/40 bg-status-actionBg px-4 py-3 text-sm text-charcoal">
           <p className="font-medium">Centre closures couldn&apos;t be loaded.</p>
           <p className="mt-0.5">
-            Estimates still leave out public holidays, but other closures and reduced-hours days may be charged. Refresh the page before drafting
+            Fees still leave out public holidays, but other closures and reduced-hours days may be charged. Refresh the page before drafting
             invoices.
           </p>
         </div>
@@ -86,11 +85,11 @@ export default async function FeesPage({ searchParams }: { searchParams: { week?
 
       {closureNotes.length > 0 && (
         <div role="note" className="rounded-xl border border-charcoal/10 bg-white px-4 py-3 text-sm text-charcoal">
-          <p className="font-medium">Closures this week aren&apos;t charged in estimated fees</p>
+          <p className="font-medium">Closures this week aren&apos;t charged</p>
           <p className="mt-0.5 text-charcoal/80">{closureNotes.join(" · ")}</p>
           <p className="mt-0.5 text-charcoal/70">
-            Closed days count as 0 booked hours; on reduced-hours days only the open part of each booked session is charged. Confirmed
-            hours, fixed weekly fees and invoices already drafted keep their amounts.
+            Closed days count as 0 booked hours; on reduced-hours days only the open part of each booked session is charged. Hours
+            entered for the week, fixed weekly fees and invoices already drafted keep their amounts.
           </p>
         </div>
       )}
@@ -101,7 +100,7 @@ export default async function FeesPage({ searchParams }: { searchParams: { week?
             label: "Family accounts",
             value: data.totals.families,
             scope: `With enrolled children, week of ${fmtWeek(weekStart)}`,
-            detail: estimatedFamilies > 0 ? `${plural(estimatedFamilies, "family", "families")} on estimated hours` : "All on confirmed hours",
+            detail: enteredFamilies > 0 ? `${plural(enteredFamilies, "family", "families")} with hours entered for the week` : "All charged on booked hours",
           },
           {
             label: "Families pay",

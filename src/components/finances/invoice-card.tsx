@@ -69,7 +69,7 @@ export function InvoiceCard({ invoice }: { invoice: Invoice }) {
             <tr key={li.id} className="border-b border-sand-100 last:border-0">
               <td className="py-1 pr-2 text-charcoal">
                 {li.child_name}
-                {li.is_estimated && <span className="ml-1 text-xs text-charcoal/40">(est.)</span>}
+                {li.is_estimated && <span className="ml-1 text-xs text-charcoal/60">(booked)</span>}
               </td>
               <td className="py-1 text-right text-charcoal/80">{formatCurrency(li.parent_pays)}</td>
             </tr>

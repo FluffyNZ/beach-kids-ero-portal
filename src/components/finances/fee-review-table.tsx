@@ -14,7 +14,6 @@ import { INVOICE_STATE_LABEL, fmtWeek, plural } from "@/lib/finance-format";
 import type { FeeReviewRow, FeeReviewStatus } from "@/lib/data/finance-hub";
 
 const STATUS: Record<FeeReviewStatus, { label: string; tone: PillTone }> = {
-  estimated: { label: "Estimated — hours not confirmed", tone: "attention" },
   ready: { label: "Ready to invoice", tone: "ready" },
   invoiced: { label: "Invoiced", tone: "neutral" },
   changed: { label: "Changed since invoiced", tone: "attention" },
@@ -228,7 +227,7 @@ function Breakdown({ row, weekStart, historical = false }: { row: FeeReviewRow; 
                     {c.full_name}
                   </Link>
                   <span className="block text-xs font-normal text-charcoal/70">
-                    {c.room_name ?? "No room"} · {c.is_estimated ? "booked hours (estimate)" : "confirmed hours"}
+                    {c.room_name ?? "No room"} · {c.is_estimated ? "booked hours" : "hours entered for the week"}
                   </span>
                   {c.calc?.days.map((d) => d.absenceCharge && (
                     <span key={d.day} className="block text-xs font-normal text-charcoal/80">{DAY_SHORT[d.day]}: {d.note}</span>
@@ -290,9 +289,9 @@ function Breakdown({ row, weekStart, historical = false }: { row: FeeReviewRow; 
             Open {row.invoice.number}
           </Link>
         )}
-        {row.isEstimated && !historical && (
+        {!row.invoice && !historical && (
           <Link href={`/children/hours?week=${weekStart}`} className="text-sm font-medium text-lilac-700 underline-offset-4 hover:underline">
-            Confirm hours for this week
+            Change hours for this week
           </Link>
         )}
         {row.billPayerId ? (
@@ -330,7 +329,7 @@ export function FeeReviewTable({
   const [showBar, setShowBar] = useState(false);
 
   const counts = useMemo(() => {
-    const c: Record<Filter, number> = { all: rows.length, estimated: 0, ready: 0, invoiced: 0, changed: 0, unlinked: 0, on_hold: 0 };
+    const c: Record<Filter, number> = { all: rows.length, ready: 0, invoiced: 0, changed: 0, unlinked: 0, on_hold: 0 };
     rows.forEach((r) => (c[r.status] += 1));
     return c;
   }, [rows]);
@@ -370,7 +369,6 @@ export function FeeReviewTable({
   const filterOptions: Array<{ value: Filter; label: string; count: number }> = [
     { value: "all", label: "All", count: counts.all },
     { value: "on_hold", label: "20 Hours ECE to confirm", count: counts.on_hold },
-    { value: "estimated", label: "Estimated", count: counts.estimated },
     { value: "ready", label: "Ready to invoice", count: counts.ready },
     { value: "invoiced", label: "Invoiced", count: counts.invoiced },
     { value: "changed", label: "Changed since invoiced", count: counts.changed },

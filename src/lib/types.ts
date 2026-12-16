@@ -701,6 +701,8 @@ export type FeeLineDetail = {
   sibling_discount: number;
   other_discounts: number;
   fee_total: number;
+  /** Hours charged each day (closed days and days with no booking left out). Added for F1; older lines don't have it. */
+  days?: Partial<Record<"mon" | "tue" | "wed" | "thu" | "fri", number>>;
 };
 
 // One family's (one bill payer's) weekly fee total — this is the number

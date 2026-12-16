@@ -227,7 +227,7 @@ export function InvoiceDetailBody({
                     {li.child_name}
                     <span className="block text-xs font-normal text-charcoal/70">
                       {li.room_name ?? "No room"}
-                      {li.is_estimated ? " · estimated from booked hours" : ""}
+                      {li.is_estimated ? " · booked hours" : ""}
                     </span>
                   </th>
                   <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{formatCurrency(li.fee_total)}</td>

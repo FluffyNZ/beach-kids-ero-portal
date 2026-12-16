@@ -99,7 +99,7 @@ function rowStatus(row: HoursRow, weekState: string): { label: string; tone: Pil
   if (!row.booked) return { label: "No booking on file", tone: "attention" };
   if (row.tbc) return { label: "Booking TBC", tone: "attention" };
   if (weekState === "ready") return { label: "Needs review", tone: "attention" };
-  return { label: "Estimated", tone: "neutral" };
+  return { label: "Booked hours", tone: "neutral" };
 }
 
 /** The Weekly Hours review-and-confirm workspace: toolbar (week, room,
@@ -225,7 +225,7 @@ export function WeeklyHoursWorkspace({
       setDrafts({});
       setShowSaveList(false);
       setResult(
-        `Confirmed hours saved for ${names.length} ${names.length === 1 ? "child" : "children"}. Fee estimates on Finance → Fees now use these hours.`
+        `Confirmed hours saved for ${names.length} ${names.length === 1 ? "child" : "children"}. Fees on Finance → Fees now use these hours.`
       );
       router.refresh();
     }
@@ -404,7 +404,7 @@ export function WeeklyHoursWorkspace({
           </button>
           <label className="inline-flex items-center gap-2 text-sm text-charcoal sm:ml-auto">
             <input type="checkbox" className="h-4 w-4 accent-charcoal" checked={showFees} onChange={(e) => setShowFees(e.target.checked)} />
-            Show fee estimates
+            Show fees
           </label>
         </div>
       </div>
@@ -443,7 +443,7 @@ export function WeeklyHoursWorkspace({
       {issuedInvoices > 0 && (
         <p className="rounded-2xl border border-charcoal/10 bg-white px-4 py-3 text-sm text-charcoal">
           {issuedInvoices} {issuedInvoices === 1 ? "invoice has" : "invoices have"} already been issued for this week. Confirming hours
-          updates the fee estimates on Finance → Fees but doesn&apos;t change invoices already sent.{" "}
+          updates the fees on Finance → Fees but doesn&apos;t change invoices already sent.{" "}
           <Link href={`/finances/fees?week=${weekStartDate}`} className="font-medium text-lilac-700 underline-offset-4 hover:underline">
             Open Finance → Fees
           </Link>
@@ -788,8 +788,8 @@ export function WeeklyHoursWorkspace({
 
       <p className="text-xs text-charcoal/70">
         Booked hours come from each child&apos;s regular schedule (edit it on the child&apos;s Bookings tab). Earlydesk doesn&apos;t
-        record daily sign-in and sign-out — confirmed hours are the attendance record. Until a child&apos;s week is confirmed,
-        Finance estimates their fee from bookings and any absence fee choices. Booked hours leave out days the centre is closed and, on
+        record daily sign-in and sign-out — confirmed hours are the attendance record. A child&apos;s fee is charged on their
+        bookings and any absence fee choices, unless different hours are entered for the week here. Booked hours leave out days the centre is closed and, on
         reduced-hours days, the time it&apos;s shut (from Calendar → Centre closure, the Christmas closure in Settings and
         public holidays).
       </p>

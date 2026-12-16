@@ -745,7 +745,6 @@ function feesJob(weekStart: string, feeWeek: FeeWeek): JobTile {
   const invoiced = count("invoiced") + count("changed");
   const changed = count("changed");
   const ready = count("ready");
-  const estimated = count("estimated");
   const onHold = count("on_hold");
   const unlinked = rows.find((r) => r.status === "unlinked");
   const unlinkedCount = unlinked?.children.length ?? 0;
@@ -764,7 +763,6 @@ function feesJob(weekStart: string, feeWeek: FeeWeek): JobTile {
   const detail = [
     `${formatCurrency(totals.parentPays)} for families to pay`,
     invoiced > 0 && !allInvoiced && ready > 0 ? `${ready} ready` : null,
-    estimated > 0 ? `${estimated} estimated from bookings` : null,
     onHold > 0 ? `${onHold} with 20 Hours ECE to confirm` : null,
     changed > 0 ? `${changed} changed since invoicing` : null,
   ]

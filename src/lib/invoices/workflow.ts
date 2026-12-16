@@ -207,7 +207,6 @@ export function canDraft(row: DraftCandidate): boolean {
 export function attentionReasons(row: DraftCandidate): string[] {
   const r: string[] = [];
   if (row.status === "on_hold") r.push("20 Hours ECE to confirm (draft is flagged)");
-  if (row.isEstimated) r.push("hours not confirmed (estimated)");
   if (!row.email) r.push("no email address");
   return r;
 }

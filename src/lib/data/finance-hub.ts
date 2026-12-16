@@ -381,7 +381,7 @@ export async function getFinanceOverviewData(key: FinancePeriodKey): Promise<Fin
 // Fees review
 // ---------------------------------------------------------------------------
 
-export type FeeReviewStatus = "estimated" | "ready" | "invoiced" | "changed" | "unlinked" | "on_hold";
+export type FeeReviewStatus = "ready" | "invoiced" | "changed" | "unlinked" | "on_hold";
 
 export type FeeReviewRow = {
   key: string;
@@ -442,7 +442,7 @@ export async function getFeeReview(weekStart: string): Promise<FeeReviewData> {
       isEstimated: f.isEstimated,
       invoice,
       automaticPayment: apPayers.has(f.bill_payer_id),
-      status: invoice ? (changed ? "changed" : "invoiced") : (f.heldChildren ?? []).length + (f.estimateChildren ?? []).length > 0 ? "on_hold" : f.isEstimated ? "estimated" : "ready",
+      status: invoice ? (changed ? "changed" : "invoiced") : (f.heldChildren ?? []).length + (f.estimateChildren ?? []).length > 0 ? "on_hold" : "ready",
     };
   });
 

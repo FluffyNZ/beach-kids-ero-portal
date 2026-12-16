@@ -128,9 +128,9 @@ export function WeeklyHoursGrid({
                         {c.is_estimated && (
                           <span
                             className="ml-2 rounded-full bg-sand-100 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-charcoal/50"
-                            title="From this child's enrolled schedule — not yet confirmed for this week"
+                            title="Charged on this child's booked hours for this week"
                           >
-                            Estimated
+                            Booked
                           </span>
                         )}
                       </td>
