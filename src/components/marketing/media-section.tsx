@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { Modal } from "@/components/ui/modal";
+import { PhotoPickerDialog } from "@/components/photos/photo-picker";
 import { IG_MAX_RATIO, IG_MIN_RATIO, mediaIssues, shapeLabel } from "@/lib/marketing/media-validation";
 import { fileSizeLabel } from "@/lib/marketing/format";
 import { cn } from "@/lib/utils";
@@ -89,6 +90,24 @@ async function prepareForInstagram(src: string, mode: PrepareMode, background: "
   return await new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("encode"))), "image/jpeg", 0.9));
 }
 
+/** A JPEG copy of a Photos photo (Instagram needs JPEG). */
+async function galleryJpeg(url: string): Promise<File> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error("That photo couldn't be opened. Try again.");
+  const bitmap = await createImageBitmap(await res.blob());
+  const canvas = document.createElement("canvas");
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("This browser can't prepare photos.");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(bitmap, 0, 0);
+  const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/jpeg", 0.9));
+  if (!blob) throw new Error("The photo couldn't be prepared.");
+  return new File([blob], `from-photos-${Date.now()}.jpg`, { type: "image/jpeg" });
+}
+
 export function MediaSection({
   media,
   platforms,
@@ -97,18 +116,27 @@ export function MediaSection({
   onUpload,
   onRemove,
   onInstagramOff,
+  photosAvailable = false,
 }: {
   media: MarketingPostMedia | null;
   platforms: MarketingPlatform[];
   editable: boolean;
   busy: boolean;
-  onUpload: (file: File, facts: { width: number | null; height: number | null; duration: number | null }) => Promise<boolean>;
+  onUpload: (file: File, facts: { width: number | null; height: number | null; duration: number | null }, photoId?: string | null) => Promise<boolean>;
   onRemove: () => Promise<void>;
   onInstagramOff: () => void;
+  /** Photos (stage 4): this login can choose from the Photos gallery. */
+  photosAvailable?: boolean;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [prepareOpen, setPrepareOpen] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const fromPhotos = photosAvailable && editable && (
+    <button type="button" className="btn-secondary px-3 py-1.5" disabled={busy} onClick={() => setPicking(true)} data-marketing-from-photos>
+      Choose from Photos
+    </button>
+  );
 
   const issues = media ? mediaIssues(media, platforms) : [];
   const fixable = issues.some((i) => i.fixableInBrowser);
@@ -133,7 +161,9 @@ export function MediaSection({
           <span className="text-sm font-medium text-charcoal">{busy ? "Uploading…" : "Add a photo or video"}</span>
           <span className="text-sm text-charcoal/70">JPEG or PNG photos, MP4 or MOV video. One per post.</span>
         </button>
-      ) : (
+      ) : null}
+      {!media && fromPhotos && <div className="flex justify-center">{fromPhotos}</div>}
+      {!media ? null : (
         <>
           <div className="flex justify-center overflow-hidden rounded-xl border border-charcoal/10 bg-lilac-50">
             {media.mediaType === "image" ? (
@@ -160,6 +190,7 @@ export function MediaSection({
                 <button type="button" className="btn-secondary px-3 py-1.5" disabled={busy} onClick={() => inputRef.current?.click()}>
                   {busy ? "Uploading…" : "Replace"}
                 </button>
+                {fromPhotos}
                 <button type="button" className="btn-ghost px-3 py-1.5" disabled={busy} onClick={() => setConfirmRemove(true)}>
                   Remove
                 </button>
@@ -206,9 +237,24 @@ export function MediaSection({
             const name = `instagram-ready-${Date.now()}.jpg`;
             const file = new File([blob], name, { type: "image/jpeg" });
             const facts = await measureFile(file);
-            const ok = await onUpload(file, facts);
+            // A copy of a Photos photo stays linked to it (and its tags).
+            const ok = await onUpload(file, facts, media.photoId ?? null);
             if (ok) setPrepareOpen(false);
             return ok;
+          }}
+        />
+      )}
+
+      {picking && (
+        <PhotoPickerDialog
+          uses={platforms.length ? platforms : ["facebook"]}
+          title="Choose from Photos"
+          onClose={() => setPicking(false)}
+          onChosen={async (chosen) => {
+            const file = await galleryJpeg(chosen.url);
+            const ok = await onUpload(file, await measureFile(file), chosen.photoId);
+            if (!ok) throw new Error("The photo couldn't be added. Check the message under the photo and try again.");
+            setPicking(false);
           }}
         />
       )}

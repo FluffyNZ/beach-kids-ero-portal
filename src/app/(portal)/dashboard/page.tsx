@@ -14,7 +14,8 @@ import { TasksCard } from "@/components/home/tasks-card";
 import { NewEmailsCard } from "@/components/home/new-emails-card";
 import { Panel } from "@/components/ui/panel";
 import { MomentsSection } from "@/components/home/moments";
-import { canManagePhotos, getMoments, type MomentsPage } from "@/lib/data/photos";
+import { getPhotoAccess } from "@/lib/data/photo-access";
+import { getFeed, getReviewQueue, type FeedPage } from "@/lib/data/moments";
 import { getBillingSettings } from "@/lib/invoices/billing-settings";
 import { mondayOfDateString } from "@/lib/utils";
 
@@ -56,12 +57,12 @@ export default async function DashboardPage() {
   // Pay parity reminders (0119+): admin (payroll) logins only; nothing is even read for anyone else.
   const payParityP = profileP.then((me) => (me?.role === "admin" && (me as { active?: boolean }).active !== false ? getPayParityHome().then((h) => h.comingUp) : [])).catch(() => []);
   const tasksP = getHomeTasks(5).catch((): HomeTasks => ({ items: [], total: 0, failed: true }));
-  // Moments (Photos stage 2): only for logins that can see photos; nothing is read for anyone else.
-  const momentsP: Promise<{ centreName: string; page: MomentsPage | null } | null> = canManagePhotos()
-    .then(async (ok) => {
-      if (!ok) return null;
-      const [settings, page] = await Promise.all([getBillingSettings().catch(() => null), getMoments(null, 3).catch(() => null)]);
-      return { centreName: settings?.centreName ?? "the centre", page };
+  // Moments (Photos stage 3): only for logins given photo access; nothing is read for anyone else.
+  const momentsP: Promise<{ centreName: string; page: FeedPage | null; review: number; canShare: boolean } | null> = getPhotoAccess()
+    .then(async (a) => {
+      if (!a.ready || !(a.view || a.manage)) return null;
+      const [settings, page, review] = await Promise.all([getBillingSettings().catch(() => null), getFeed({ limit: 3 }).catch(() => null), a.manage ? getReviewQueue().catch(() => []) : Promise.resolve([])]);
+      return { centreName: settings?.centreName ?? "the centre", page, review: review.length, canShare: a.upload };
     })
     .catch(() => null);
   const [profile, overview] = await Promise.all([profileP, overviewP]);
@@ -138,19 +139,19 @@ async function ComingUpSection({ data, payParity, today }: { data: Promise<Await
   return <ComingUp items={comingUp.items} centreEvents={comingUp.centreEvents} today={today} payParity={pp} />;
 }
 
-async function MomentsBlock({ data }: { data: Promise<{ centreName: string; page: MomentsPage | null } | null> }) {
+async function MomentsBlock({ data }: { data: Promise<{ centreName: string; page: FeedPage | null; review: number; canShare: boolean } | null> }) {
   const m = await data;
   if (!m) return null;
   if (!m.page) {
     return (
-      <Panel id="moments" title={`Moments at ${m.centreName}`} action={{ label: "View all photos", href: "/photos" }}>
+      <Panel id="moments" title={`Moments at ${m.centreName}`} action={{ label: "View all", href: "/photos?view=feed" }}>
         <p role="alert" className="border-t border-charcoal/10 bg-status-actionBg px-5 py-3 text-sm text-charcoal" data-moments-failed>
-          Recent photos couldn&apos;t be loaded. Open Photos to see them.
+          Moments couldn&apos;t be loaded. Open Photos to see them.
         </p>
       </Panel>
     );
   }
-  return <MomentsSection centreName={m.centreName} initial={m.page} />;
+  return <MomentsSection centreName={m.centreName} posts={m.page.posts} reviewCount={m.review} canShare={m.canShare} more={Boolean(m.page.next)} />;
 }
 
 async function TasksSection({ data }: { data: Promise<HomeTasks> }) {

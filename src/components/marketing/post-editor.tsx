@@ -83,6 +83,8 @@ export function PostEditor({
   titleSupported,
   suggestionKey,
   todayNz,
+  photosAvailable = false,
+  canConfirmPeople = false,
 }: {
   post: MarketingPost | null;
   connections: MarketingConnection[];
@@ -91,6 +93,10 @@ export function PostEditor({
   titleSupported: boolean;
   suggestionKey: string | null;
   todayNz: string;
+  /** Photos (stage 4): this login can choose from the Photos gallery. */
+  photosAvailable?: boolean;
+  /** Photos (stage 4): this login can confirm everyone pictured is accounted for. */
+  canConfirmPeople?: boolean;
 }) {
   const router = useRouter();
   const [id, setId] = useState<string | null>(post?.id ?? null);
@@ -242,7 +248,7 @@ export function PostEditor({
   const accountName = (p: MarketingPlatform) => connections.find((c) => c.platform === (p === "facebook" ? "facebook_page" : "instagram_business") && c.status === "connected")?.externalAccountName ?? null;
   const connStatus = (p: MarketingPlatform) => connections.find((c) => c.platform === (p === "facebook" ? "facebook_page" : "instagram_business"))?.status ?? "disconnected";
 
-  async function handleUpload(file: File, facts: { width: number | null; height: number | null; duration: number | null }) {
+  async function handleUpload(file: File, facts: { width: number | null; height: number | null; duration: number | null }, photoId: string | null = null) {
     setMediaError(null);
     setUploading(true);
     const wasNew = !id;
@@ -257,6 +263,7 @@ export function PostEditor({
     if (facts.width) fd.set("width", String(facts.width));
     if (facts.height) fd.set("height", String(facts.height));
     if (facts.duration) fd.set("durationSeconds", String(facts.duration));
+    if (photoId) fd.set("photoId", photoId);
     const res = await uploadPostMedia(postId, fd, fRef.current.platforms);
     setUploading(false);
     if (!res.success) {
@@ -416,6 +423,7 @@ export function PostEditor({
               onUpload={handleUpload}
               onRemove={handleRemove}
               onInstagramOff={() => update({ platforms: f.platforms.filter((p) => p !== "instagram") })}
+              photosAvailable={photosAvailable}
             />
             {mediaError && (
               <p role="alert" className="mx-5 mb-5 rounded-xl bg-status-actionBg px-3.5 py-2.5 text-sm text-charcoal">
@@ -426,7 +434,7 @@ export function PostEditor({
 
           {media && id && (
             <Panel title="Who's pictured" bodyClassName="">
-              <PeopleSection postId={id} media={media} reviewed={current.photoPermissionReviewed} editable={editable} onChanged={() => router.refresh()} />
+              <PeopleSection postId={id} media={media} reviewed={current.photoPermissionReviewed} editable={editable} onChanged={() => router.refresh()} canConfirm={canConfirmPeople} />
             </Panel>
           )}
 

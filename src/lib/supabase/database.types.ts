@@ -644,6 +644,11 @@ export type MarketingPostMediaRow = {
   sort_order: number;
   alt_text: string | null;
   created_at: string;
+  /** 0126: the Photos gallery photo it's a copy of. */
+  photo_id?: string | null;
+  /** 0126: someone confirmed every identifiable child is accounted for. */
+  people_confirmed_at?: string | null;
+  people_confirmed_by?: string | null;
 };
 
 export type MarketingPostMediaChildRow = {

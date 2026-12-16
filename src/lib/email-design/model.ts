@@ -98,6 +98,10 @@ export type Photo = {
   width: number | null;
   height: number | null;
   people: PhotoPeople;
+  /** The Photos gallery photo this is a copy of (stage 4), for its usage
+   * history and so the gallery's current tags are checked before sending.
+   * Left out (not null) when there isn't one, so older emails are unchanged. */
+  galleryId?: string;
 };
 
 /** A banner's background artwork: built in, or uploaded for this template.
@@ -130,7 +134,13 @@ export type BlockType = Block["type"];
  * white card on warm white, "Sent with Earlydesk" underneath). Designs
  * saved before it existed have no theme and keep their original look. */
 export type Theme = "earlydesk";
-export type Design = { version: 1; background: string; theme?: Theme; blocks: Block[] };
+/** Which photo permission the email is checked against: newsletters (the
+ * default) or centre notices. Stored only when it's notices, so emails
+ * made before this existed are unchanged. */
+export type DesignPhotoUse = "newsletter" | "notices";
+export type Design = { version: 1; background: string; theme?: Theme; blocks: Block[]; photoUse?: "notices" };
+
+export const designPhotoUse = (d: Pick<Design, "photoUse">): DesignPhotoUse => (d.photoUse === "notices" ? "notices" : "newsletter");
 
 export const EARLYDESK_BACKGROUND = "#faf9f6";
 export const isEarlydesk = (d: Pick<Design, "theme">) => d.theme === "earlydesk";
@@ -272,6 +282,7 @@ function normPhoto(p: any): Photo {
     width: typeof p?.width === "number" && p.width > 0 ? Math.round(p.width) : null,
     height: typeof p?.height === "number" && p.height > 0 ? Math.round(p.height) : null,
     people: people.status === "tagged" && people.childIds.length === 0 ? { status: "unknown" } : people,
+    ...(src && typeof p?.galleryId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(p.galleryId) ? { galleryId: p.galleryId.toLowerCase() } : {}),
   };
 }
 
@@ -363,8 +374,10 @@ export function normalizeDesign(raw: unknown): Design {
   }
   // Classic designs come back exactly as before (no theme key), so drafts
   // approved before themes existed keep their approval.
-  if (earlydesk) return { version: 1, background: colour(d?.background, EARLYDESK_BACKGROUND), theme: "earlydesk", blocks };
-  return { version: 1, background: colour(d?.background, "#ffffff"), blocks };
+  // photoUse only when it's centre notices (same reason).
+  const use = d?.photoUse === "notices" ? { photoUse: "notices" as const } : {};
+  if (earlydesk) return { version: 1, background: colour(d?.background, EARLYDESK_BACKGROUND), theme: "earlydesk", blocks, ...use };
+  return { version: 1, background: colour(d?.background, "#ffffff"), blocks, ...use };
 }
 
 /** Every photo in a design, with where it is. */

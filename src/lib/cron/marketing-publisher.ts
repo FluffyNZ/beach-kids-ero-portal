@@ -15,6 +15,8 @@ import {
   MetaGraphError,
 } from "@/lib/marketing/meta-graph";
 import { postChecks } from "@/lib/marketing/readiness";
+import { galleryFieldsFor } from "@/lib/marketing/gallery";
+import { syncMarketingPhotoUses } from "@/lib/photos/usage";
 import { captionFor } from "@/lib/marketing/post-state";
 import type { MarketingConnection, MarketingPlatform, MarketingPost } from "@/lib/types";
 import type {
@@ -75,6 +77,8 @@ async function loadPost(supabase: Admin, postId: string): Promise<{ post: Market
       );
     }
   }
+  // Photos (stage 4): a gallery photo is checked against Photos now.
+  const gallery = m ? (await galleryFieldsFor(supabase, [m])).get(m.id) ?? {} : {};
   const post: MarketingPost = {
     id: p.id,
     title: p.title ?? null,
@@ -108,6 +112,7 @@ async function loadPost(supabase: Admin, postId: string): Promise<{ post: Market
               consentSource: t.consent_source,
               currentConsent: t.child_id ? children.get(t.child_id)?.marketing_photo_consent ?? null : null,
             })),
+            ...gallery,
           },
         ]
       : [],
@@ -269,6 +274,8 @@ export async function publishMarketingPost(postId: string, onlyPlatforms?: Marke
     await supabase.from("marketing_posts").update({ status: "failed" } as any).eq("id", postId);
   }
   // Otherwise a destination is still in flight elsewhere; that run settles the status.
+  // Photos (stage 4): a gallery photo's use is now published (or not posted).
+  if (post.media[0]?.photoId) await syncMarketingPhotoUses(supabase, postId);
 }
 
 export type ProcessDueResult = { processed: number; succeeded: number; failed: number; skipped: number };

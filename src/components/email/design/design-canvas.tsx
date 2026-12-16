@@ -23,6 +23,7 @@ import {
   type Block,
   type BlockType,
   type Design,
+  type DesignPhotoUse,
   type Photo,
   type PhotoSlot,
   type TextStyle,
@@ -66,7 +67,17 @@ type Props = {
    * can be chosen. Null when the email isn't about one child. */
   photoChild: { id: string; name: string } | null;
   onChildPhoto: (blockId: string, side: PhotoSide) => void;
+  /** "Choose from Photos" (stage 4). Null when this login has no Photos access. */
+  onGalleryPhoto?: ((blockId: string, side: PhotoSide) => void) | null;
+  /** The permission this email's photos are checked against. */
+  photoUse?: DesignPhotoUse;
 };
+
+/** "Choose from Photos" for one photo spot, when this login has Photos. */
+function galleryFor(p: { onGalleryPhoto?: ((blockId: string, side: PhotoSide) => void) | null }, blockId: string, side: PhotoSide): (() => void) | undefined {
+  const fn = p.onGalleryPhoto;
+  return fn ? () => fn(blockId, side) : undefined;
+}
 
 /** The email as it will look, with everything clickable. */
 export function DesignCanvas(props: Props) {
@@ -222,6 +233,8 @@ function BlockFrame(p: FrameProps) {
             onPick={(f) => p.onPickPhoto(block.id, "main", f)}
             onCrop={() => p.onCrop(block.id, "main")}
             onChange={(photo) => p.update((b) => ({ ...(b as Extract<Block, { type: "photo" }>), photo }))}
+            onGallery={galleryFor(p, block.id, "main")}
+            use={p.photoUse}
           />
         </div>
       )}
@@ -242,6 +255,8 @@ function BlockFrame(p: FrameProps) {
             onPick={(f) => p.onPickPhoto(block.id, side, f)}
             onCrop={() => p.onCrop(block.id, side)}
             onChange={(photo) => p.update((b) => ({ ...(b as Extract<Block, { type: "photos2" }>), [side]: photo }))}
+            onGallery={galleryFor(p, block.id, side)}
+            use={p.photoUse}
           />
         </div>
       )}
@@ -306,6 +321,8 @@ function TrioSettings(p: FrameProps & { block: Extract<Block, { type: "photos3" 
         onPick={(f) => p.onPickPhoto(block.id, slot, f)}
         onCrop={() => p.onCrop(block.id, slot)}
         onChange={(next) => p.update((b) => ({ ...(b as Extract<Block, { type: "photos3" }>), [slot]: next }))}
+        onGallery={p.photoChild ? undefined : galleryFor(p, block.id, slot)}
+        use={p.photoUse}
         noCaption
         cropLabel="Reposition"
       />
@@ -462,7 +479,7 @@ function BlockBody(
     case "photo":
       return (
         <div className="py-2.5">
-          <PhotoView photo={block.photo} label="photo" busy={p.uploading.has(`${block.id}:main`)} onPick={(f) => p.onPickPhoto(block.id, "main", f)} />
+          <PhotoView photo={block.photo} label="photo" busy={p.uploading.has(`${block.id}:main`)} onPick={(f) => p.onPickPhoto(block.id, "main", f)} onGallery={galleryFor(p, block.id, "main")} />
         </div>
       );
     case "photos2":
@@ -470,7 +487,7 @@ function BlockBody(
         <div className="flex flex-col py-2.5 sm:flex-row">
           {(["left", "right"] as const).map((s) => (
             <div key={s} className="w-full sm:w-1/2" onClick={() => p.onPickSide(s)} data-photo-half={s}>
-              <PhotoView photo={block[s]} label={`${s} photo`} busy={p.uploading.has(`${block.id}:${s}`)} onPick={(f) => p.onPickPhoto(block.id, s, f)} ratio={0.75} />
+              <PhotoView photo={block[s]} label={`${s} photo`} busy={p.uploading.has(`${block.id}:${s}`)} onPick={(f) => p.onPickPhoto(block.id, s, f)} ratio={0.75} onGallery={galleryFor(p, block.id, s)} />
             </div>
           ))}
         </div>
@@ -539,7 +556,7 @@ function TrioPhoto(p: FrameProps & { slot: "main" | "top" | "bottom" }) {
     );
   return (
     <div className="relative">
-      <PhotoView photo={photo} label={SLOT_LABEL[p.slot].toLowerCase()} busy={busy} onPick={(f) => p.onPickPhoto(b.id, p.slot, f)} ratio={4 / 3} />
+      <PhotoView photo={photo} label={SLOT_LABEL[p.slot].toLowerCase()} busy={busy} onPick={(f) => p.onPickPhoto(b.id, p.slot, f)} ratio={4 / 3} onGallery={p.photoChild ? undefined : galleryFor(p, b.id, p.slot)} />
       {p.photoChild && (
         <button
           type="button"

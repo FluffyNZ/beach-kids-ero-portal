@@ -7,6 +7,8 @@ import { MyNav } from "@/components/my/my-nav";
 import { getMyContext } from "@/lib/data/my";
 import { ROLE_LABEL } from "@/lib/access";
 import { initials } from "@/lib/utils";
+import { getPhotoAccess } from "@/lib/data/photo-access";
+import { anyPhotoAccess } from "@/lib/photos/access";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +20,8 @@ export default async function MyLayout({ children }: { children: React.ReactNode
   const me = await getMyContext();
   if (!me) redirect("/login");
   const isManagement = me.role !== "kaiako";
+  // Moments (Photos stage 3): shown to logins given photo access.
+  const moments = me.state === "ok" && anyPhotoAccess(await getPhotoAccess().catch(() => ({ manage: false, view: false, upload: false }) as any));
 
   return (
     <div className="flex min-h-screen flex-col bg-neutral-50">
@@ -28,7 +32,7 @@ export default async function MyLayout({ children }: { children: React.ReactNode
               <Logo variant="full" height={22} decorative className="hidden min-[400px]:block" />
               <Logo variant="icon" height={30} decorative className="min-[400px]:hidden" />
             </Link>
-            {me.state === "ok" && <MyNav placement="top" />}
+            {me.state === "ok" && <MyNav placement="top" moments={moments} />}
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <div className="flex items-center gap-2 rounded-full bg-neutral-100 px-2 py-1 pr-3">
@@ -75,7 +79,7 @@ export default async function MyLayout({ children }: { children: React.ReactNode
         )}
       </main>
 
-      {me.state === "ok" && <MyNav placement="bottom" />}
+      {me.state === "ok" && <MyNav placement="bottom" moments={moments} />}
     </div>
   );
 }

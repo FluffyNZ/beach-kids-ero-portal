@@ -4,6 +4,7 @@ import { PostEditor } from "@/components/marketing/post-editor";
 import { getIdeaGuidance, getMarketingConnections, getMarketingPostById, getMarketingSchemaSupport, getPublishingSetup } from "@/lib/data/marketing";
 import { displayTitle, postState } from "@/lib/marketing/post-state";
 import { todayIso } from "@/lib/marketing/timezone";
+import { getPhotoAccess } from "@/lib/data/photo-access";
 
 export const metadata = { title: "Marketing post" };
 
@@ -12,7 +13,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 export default async function MarketingPostPage({ params }: { params: { id: string } }) {
-  const [post, connections, schema] = await Promise.all([getMarketingPostById(params.id), getMarketingConnections(), getMarketingSchemaSupport()]);
+  const [post, connections, schema, access] = await Promise.all([getMarketingPostById(params.id), getMarketingConnections(), getMarketingSchemaSupport(), getPhotoAccess()]);
   if (!post) notFound();
   const idea = await getIdeaGuidance(post.suggestionKey);
 
@@ -28,6 +29,8 @@ export default async function MarketingPostPage({ params }: { params: { id: stri
         titleSupported={schema.titles}
         suggestionKey={post.suggestionKey}
         todayNz={todayIso()}
+        photosAvailable={access.ready && (access.manage || access.view)}
+        canConfirmPeople={access.approveExternal}
       />
     </div>
   );

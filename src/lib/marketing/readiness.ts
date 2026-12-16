@@ -108,6 +108,29 @@ export function postChecks(post: MarketingPost, opts: CheckOptions = {}): PostCh
         message: "Children can be identified in this photo, and Beach Kids' enrolment form only asks permission for Facebook. Untick Instagram, or use a photo where no child can be identified.",
       });
     }
+    // Photos (stage 4): a photo from the gallery is checked against what's
+    // tagged there now, and someone must confirm every child who can be
+    // identified has been accounted for.
+    if (media.photoId && media.gallery) {
+      if (!media.gallery.checked) {
+        checks.push({ key: "gallery_check", group: "people", step: "Check Photos again", message: "This photo is from Photos and couldn't be checked against the gallery just now. Try again in a moment." });
+      } else if (media.gallery.deleted) {
+        checks.push({ key: "gallery_deleted", group: "people", step: "Choose another photo", message: "This photo has been deleted from Photos. Choose another photo." });
+      } else {
+        for (const c of media.gallery.children) {
+          if (!tags.some((t) => t.childId === c.id)) {
+            checks.push({ key: `gallery_child_${c.id}`, group: "people", step: "Tag everyone pictured", message: `${c.name} is tagged in this photo in Photos but not here. Tag them, or choose another photo.` });
+          }
+        }
+      }
+    }
+    if (tags.length > 0) {
+      if (media.peopleConfirmedAt === undefined) {
+        checks.push({ key: "people_confirmed", group: "people", step: "Run database update", message: "Confirming that everyone pictured is accounted for needs the latest database update (migration 0126) to be run first." });
+      } else if (!media.peopleConfirmedAt) {
+        checks.push({ key: "people_confirmed", group: "people", step: "Confirm everyone is accounted for", message: "Confirm that every child who can be identified in this photo or video is tagged." });
+      }
+    }
     for (const t of tags) {
       const name = t.childName ?? "A tagged child";
       if (t.currentConsent === false) {

@@ -1,4 +1,5 @@
 "use client";
+import { UsageList, type UsageItem } from "@/components/photos/usage-list";
 
 // A child's Photos tab (Photos stage 2): every photo they're tagged in, by
 // their tags (nothing is copied). Loads when the tab is opened. The latest
@@ -31,7 +32,7 @@ export function ChildPhotosTab({
   search: { room: string | null; from: string | null; to: string | null; album: string | null };
   uses: Record<string, UseCell> | null;
 }) {
-  const [state, setState] = useState<{ initial: { items: GridPhoto[]; next: PhotoCursor }; ctx: PhotoContext } | null>(null);
+  const [state, setState] = useState<{ initial: { items: GridPhoto[]; next: PhotoCursor }; ctx: PhotoContext; usage: UsageItem[] | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [viewing, setViewing] = useState<number | null>(null);
   const key = JSON.stringify(search);
@@ -42,7 +43,7 @@ export function ChildPhotosTab({
     for (const [k, v] of Object.entries(search)) if (v) q[k] = v;
     loadChildPhotoTab(childId, q).then((r) => {
       if (!live) return;
-      if (r.ok) setState({ initial: r.initial, ctx: r.ctx });
+      if (r.ok) setState({ initial: r.initial, ctx: r.ctx, usage: r.usage });
       else setError(r.error);
     });
     return () => {
@@ -78,6 +79,16 @@ export function ChildPhotosTab({
       </div>
 
       {uses && <ChildUseStrip uses={uses} name={firstName} />}
+
+      {state && (state.usage === null || state.usage.length > 0) && (
+        <section aria-labelledby="child-photo-usage" className="flex flex-col gap-2" data-child-usage>
+          <h3 id="child-photo-usage" className="text-sm font-semibold text-charcoal">
+            Where {firstName}&apos;s photos have been used
+            {state.usage && state.usage.some((u) => u.concerns.length) ? <span className="ml-2 rounded-full bg-status-actionBg px-2 py-0.5 text-xs text-status-action">{state.usage.filter((u) => u.concerns.length).length} affected by a permission change</span> : null}
+          </h3>
+          <UsageList items={state.usage} showThumbs />
+        </section>
+      )}
 
       {error && (
         <p role="alert" className="rounded-2xl bg-status-actionBg px-4 py-3 text-sm text-charcoal">

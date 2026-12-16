@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { ChildPicker } from "@/components/photos/child-picker";
 import { PhotoUsePanel } from "@/components/photos/photo-permissions";
+import { UsageList } from "@/components/photos/usage-list";
 import { CloseIcon } from "@/components/icons";
 import { addToAlbum, archivePhotos, deletePhotosForever, downloadPhoto, getPhotoForViewer, removeFromAlbum, restorePhotos, updatePhoto } from "@/lib/actions/photos";
 import { CENTRE_WIDE, RECENTLY_DELETED_DAYS } from "@/lib/photos/rules";
@@ -169,7 +170,11 @@ export function PhotoViewer({
               <dd data-viewer-children>
                 {detail.children.length ? (
                   <span className="flex flex-wrap gap-1.5">
-                    {detail.children.map((c) => (
+                    {detail.limited ? detail.children.map((c) => (
+                      <span key={c.id} className="rounded-full bg-lilac-100 px-2.5 py-0.5 text-sm font-medium text-lilac-700">
+                        {c.name}
+                      </span>
+                    )) : detail.children.map((c) => (
                       <Link key={c.id} href={`/children/${c.id}`} className="rounded-full bg-lilac-100 px-2.5 py-0.5 text-sm font-medium text-lilac-700 hover:underline" title={c.roomThen ? `In ${c.roomThen} when tagged` : undefined}>
                         {c.name}
                       </Link>
@@ -183,7 +188,9 @@ export function PhotoViewer({
               </dd>
               <dt className="text-charcoal/60">Room</dt>
               <dd>{[...roomNames, ...(detail.centreWide ? ["Centre-wide"] : [])].join(", ") || "Not set"}</dd>
-              <dt className="text-charcoal/60">Albums</dt>
+{!detail.limited && (
+                <>
+                              <dt className="text-charcoal/60">Albums</dt>
               <dd>
                 {detail.albums.length ? (
                   <span className="flex flex-wrap gap-x-2">
@@ -197,15 +204,34 @@ export function PhotoViewer({
                   "None"
                 )}
               </dd>
+                </>
+              )}
               <dt className="text-charcoal/60">Uploaded by</dt>
               <dd>
                 {detail.uploadedBy} · {new Intl.DateTimeFormat("en-NZ", { day: "numeric", month: "short", year: "numeric", timeZone: "Pacific/Auckland" }).format(new Date(detail.uploadedAt))}
               </dd>
             </dl>
-            {detail && <PhotoUsePanel noChildren={detail.noChildren} children={detail.uses ?? []} />}
+            {detail && !detail.limited && <PhotoUsePanel noChildren={detail.noChildren} children={detail.uses ?? []} />}
+            {detail && !detail.limited && detail.usage !== undefined && (
+              <section className="flex flex-col gap-2" aria-label="Where it's been used" data-viewer-usage>
+                <h3 className="text-sm font-semibold text-charcoal">Where it&apos;s been used</h3>
+                <UsageList items={detail.usage} empty="Not used in any email, newsletter, notice or post yet." />
+              </section>
+            )}
             {notice && <p className="rounded-lg bg-status-actionBg px-3 py-2 text-sm text-status-action">{notice}</p>}
             <div className="flex flex-wrap gap-2">
-              {!deleted && (
+              {!deleted && detail.limited && detail.canDownload && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={pending}
+                  onClick={() => run(() => downloadPhoto(detail.id).then((r) => { if (r.ok) window.location.assign(r.url); return r; }), () => {})}
+                  data-viewer-download
+                >
+                  Download
+                </button>
+              )}
+              {!deleted && !detail.limited && (
                 <>
                   <button type="button" className="btn-secondary" onClick={() => setEditing(true)} data-viewer-edit>
                     Edit
@@ -224,7 +250,7 @@ export function PhotoViewer({
                   </button>
                 </>
               )}
-              {deleted && (
+              {deleted && !detail.limited && (
                 <>
                   <button type="button" className="btn-primary" disabled={pending} onClick={() => run(() => restorePhotos([detail.id]), () => onRemoved(detail.id))} data-viewer-restore>
                     Restore
@@ -244,7 +270,7 @@ export function PhotoViewer({
                 </>
               )}
             </div>
-            {detail.history.length > 0 && (
+            {!detail.limited && detail.history.length > 0 && (
               <details className="text-sm">
                 <summary className="cursor-pointer text-charcoal/60">History</summary>
                 <ul className="mt-1 space-y-0.5 text-charcoal/70">

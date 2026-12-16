@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { searchMarketingChildren, setMediaChildConsentConfirmed, setNoChildrenPictured, tagChildOnMedia, untagChildFromMedia } from "@/lib/actions/marketing";
+import { confirmPeopleAccountedFor, searchMarketingChildren, setMediaChildConsentConfirmed, setNoChildrenPictured, tagChildOnMedia, untagChildFromMedia } from "@/lib/actions/marketing";
 import { cn } from "@/lib/utils";
 import type { MarketingPostMedia } from "@/lib/types";
 
@@ -27,12 +27,15 @@ export function PeopleSection({
   reviewed,
   editable,
   onChanged,
+  canConfirm = false,
 }: {
   postId: string;
   media: MarketingPostMedia;
   reviewed: boolean;
   editable: boolean;
   onChanged: () => void;
+  /** Can confirm "everyone pictured is accounted for" (Approve external sharing). */
+  canConfirm?: boolean;
 }) {
   const tags = media.taggedChildren;
   const noChildren = reviewed && tags.length === 0;
@@ -200,6 +203,55 @@ export function PeopleSection({
                 </li>
               ))}
             </ul>
+          )}
+        </div>
+      )}
+
+      {media.photoId && media.gallery && (
+        <div className="rounded-xl bg-lilac-50 px-3.5 py-2.5 text-sm text-charcoal" data-gallery-note>
+          {media.gallery.deleted ? (
+            <p>This photo has been deleted from Photos. Choose another photo.</p>
+          ) : (
+            <>
+              <p>From Photos{media.gallery.children.length ? `: tagged there as ${media.gallery.children.map((c) => c.name).join(", ")}` : ""}. Photos is checked again just before publishing, so a child tagged there later holds this post back.</p>
+              {media.gallery.children
+                .filter((c) => !tags.some((t) => t.childId === c.id))
+                .map((c) => (
+                  <p key={c.id} className="mt-1 flex flex-wrap items-center gap-2" data-gallery-untagged={c.id}>
+                    <span className="font-medium text-status-action">{c.name} is tagged in Photos but not here.</span>
+                    {editable && (
+                      <button type="button" className="btn-secondary px-2.5 py-1" disabled={busy} onClick={() => run(() => tagChildOnMedia(media.id, postId, c.id))}>
+                        Tag {c.name.split(" ")[0]}
+                      </button>
+                    )}
+                  </p>
+                ))}
+            </>
+          )}
+        </div>
+      )}
+
+      {tags.length > 0 && (
+        <div className="rounded-xl border border-charcoal/15 px-3.5 py-3" data-people-accounted={media.peopleConfirmedAt ? "yes" : "no"}>
+          {media.peopleConfirmedAt === undefined ? (
+            <p className="text-sm text-charcoal/80">Confirming that everyone pictured is accounted for needs the latest database update (migration 0126).</p>
+          ) : (
+            <label className="flex items-start gap-2 text-sm text-charcoal">
+              <input
+                type="checkbox"
+                className="mt-0.5 h-4 w-4 accent-charcoal"
+                disabled={!editable || busy || !canConfirm}
+                checked={Boolean(media.peopleConfirmedAt)}
+                onChange={(e) => run(() => confirmPeopleAccountedFor(postId, media.id, e.target.checked))}
+                data-confirm-accounted
+              />
+              <span>
+                <span className="block font-medium">Every child who can be identified is tagged above</span>
+                <span className="block text-charcoal/70">
+                  {canConfirm ? "Check the whole photo, including the background. Tagging a child again or untagging one means confirming again." : "Someone with “Approve external sharing” for photos needs to confirm this."}
+                </span>
+              </span>
+            </label>
           )}
         </div>
       )}

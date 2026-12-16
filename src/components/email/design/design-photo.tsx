@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Modal } from "@/components/ui/modal";
 import { photoPermissions, searchChildrenForPhoto, uploadEmailImage, type PhotoChild } from "@/lib/actions/email-design";
-import type { Photo, PhotoPeople } from "@/lib/email-design/model";
+import type { DesignPhotoUse, Photo, PhotoPeople } from "@/lib/email-design/model";
 import { cn } from "@/lib/utils";
 
 const MAX_WIDTH = 1200;
@@ -83,12 +83,15 @@ export function PhotoView({
   busy,
   onPick,
   ratio = 0.6,
+  onGallery,
 }: {
   photo: Photo;
   label: string;
   busy: boolean;
   onPick: (file: File) => void;
   ratio?: number;
+  /** "Choose from Photos" (stage 4), when this login has Photos. */
+  onGallery?: () => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
   return (
@@ -113,6 +116,19 @@ export function PhotoView({
             Add a photo
           </button>
           <span className="text-xs">From your computer or phone</span>
+          {onGallery && (
+            <button
+              type="button"
+              className="text-xs font-medium text-lilac-700 underline"
+              onClick={(e) => {
+                e.stopPropagation();
+                onGallery();
+              }}
+              data-add-from-photos
+            >
+              or choose from Photos
+            </button>
+          )}
         </div>
       )}
       {photo.caption && <figcaption className="px-3 pt-1.5 text-center text-[13px] leading-snug text-[#6b7280]">{photo.caption}</figcaption>}
@@ -147,6 +163,8 @@ export function PhotoSettings({
   onCrop,
   noCaption = false,
   cropLabel = "Crop",
+  onGallery,
+  use = "newsletter",
 }: {
   photo: Photo;
   label: string;
@@ -156,6 +174,10 @@ export function PhotoSettings({
   onCrop: () => void;
   noCaption?: boolean;
   cropLabel?: string;
+  /** "Choose from Photos" (stage 4), when this login has Photos. */
+  onGallery?: () => void;
+  /** The permission this email's photos are checked against. */
+  use?: DesignPhotoUse;
 }) {
   const input = useRef<HTMLInputElement>(null);
   return (
@@ -164,6 +186,11 @@ export function PhotoSettings({
         <button type="button" className="btn-secondary px-3 py-1.5" disabled={busy} onClick={() => input.current?.click()} data-replace-photo>
           {photo.src ? "Replace photo" : "Upload photo"}
         </button>
+        {onGallery && (
+          <button type="button" className="btn-secondary px-3 py-1.5" disabled={busy} onClick={onGallery} data-choose-from-photos>
+            Choose from Photos
+          </button>
+        )}
         <button type="button" className="btn-secondary px-3 py-1.5" disabled={busy || !photo.src} onClick={onCrop} data-crop-photo>
           {cropLabel}
         </button>
@@ -192,14 +219,19 @@ export function PhotoSettings({
           <input className="input" maxLength={300} value={photo.alt} onChange={(e) => onChange({ ...photo, alt: e.target.value })} placeholder="For screen readers, e.g. Tamariki planting seedlings" />
         </label>
       </div>
-      {photo.src && <PeoplePicker people={photo.people} onChange={(people) => onChange({ ...photo, people })} />}
+      {photo.src && photo.galleryId && (
+        <p className="rounded-lg bg-lilac-50 px-3 py-2 text-xs text-charcoal/80" data-from-photos>
+          From Photos. The children tagged there are checked again, with any added since, before this email can be sent.
+        </p>
+      )}
+      {photo.src && <PeoplePicker people={photo.people} use={use} onChange={(people) => onChange({ ...photo, people })} />}
     </div>
   );
 }
 
 /** "Who's in this photo?" — Earlydesk can't recognise faces, so the sender
  * says. Tagged children are checked against newsletter photo permission. */
-function PeoplePicker({ people, onChange }: { people: PhotoPeople; onChange: (p: PhotoPeople) => void }) {
+function PeoplePicker({ people, onChange, use = "newsletter" }: { people: PhotoPeople; onChange: (p: PhotoPeople) => void; use?: DesignPhotoUse }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Array<{ id: string; name: string; room: string | null }>>([]);
   const [perms, setPerms] = useState<PhotoChild[]>([]);
@@ -212,11 +244,12 @@ function PeoplePicker({ people, onChange }: { people: PhotoPeople; onChange: (p:
       setPerms([]);
       return;
     }
-    photoPermissions(taggedKey.split(",")).then((p) => live && setPerms(p));
+    photoPermissions(taggedKey.split(","), use).then((p) => live && setPerms(p));
     return () => {
       live = false;
     };
-  }, [taggedKey]);
+  }, [taggedKey, use]);
+  const word = use === "notices" ? "centre notice" : "newsletter";
 
   useEffect(() => {
     let live = true;
@@ -282,7 +315,7 @@ function PeoplePicker({ people, onChange }: { people: PhotoPeople; onChange: (p:
                 <li key={id} className={cn("flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium", p ? (p.newsletter ? "bg-status-readyBg text-status-ready" : "bg-status-actionBg text-status-action") : "bg-sand-100 text-charcoal")}>
                   <span>
                     {p?.name ?? "Checking…"}
-                    {p ? (p.newsletter ? " · newsletter OK" : " · no newsletter permission") : ""}
+                    {p ? (p.newsletter ? ` · ${word} OK` : ` · no ${word} permission`) : ""}
                   </span>
                   <button
                     type="button"
@@ -302,7 +335,7 @@ function PeoplePicker({ people, onChange }: { people: PhotoPeople; onChange: (p:
         )}
         {perms.some((p) => !p.newsletter) && (
           <p role="alert" className="mt-2 rounded-lg bg-status-actionBg px-3 py-2 text-xs text-charcoal">
-            A child in this photo doesn&apos;t have permission for images in whānau newsletters. Replace the photo before sending. You can still send yourself a test.
+            A child in this photo doesn&apos;t have permission for images in {use === "notices" ? "centre notices" : "whānau newsletters"}. Replace the photo before sending. You can still send yourself a test.
           </p>
         )}
       </div>

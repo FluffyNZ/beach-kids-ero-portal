@@ -17,6 +17,7 @@ import { renderDesignEmail, fillDesign, SAMPLE_VALUES } from "@/lib/email-design
 import { birthdayForSchedule, scheduleDesignEmail } from "@/lib/actions/email-schedule";
 import { ScheduleSendDialog } from "@/components/email/schedule-send";
 import { photosIn, type Design } from "@/lib/email-design/model";
+import { blockedText } from "@/lib/email-design/photo-words";
 import { richToText, sanitizeRichHtml } from "@/lib/email-design/sanitize";
 import { TEMPLATE_GROUPS, tokenLabel } from "@/lib/email-format";
 import type { EmailTemplateCategory } from "@/lib/types";
@@ -357,7 +358,7 @@ export function ReviewDialog({
   const missing = review?.recipients.filter((r) => r.missing.length) ?? [];
   const blockers = [
     ...(review?.problems ?? []),
-    ...(review?.photos.blocked.map((b) => `${b.child} doesn't have newsletter photo permission (photo ${b.photo}). Replace or remove that photo.`) ?? []),
+    ...(review?.photos.blocked.map((b) => blockedText(b, review.photos.use ?? "newsletter")) ?? []),
     ...(missing.length ? [`${missing.length === 1 ? "1 recipient is" : `${missing.length} recipients are`} missing details: ${missing.slice(0, 3).map((m) => `${m.name ?? m.email} (${m.missing.map(tokenLabel).join(", ").toLowerCase()})`).join("; ")}.`] : []),
   ];
   const needsPhotoCheck = (review?.photos.unknown.length ?? 0) > 0;
@@ -475,7 +476,7 @@ export function ReviewDialog({
               <label className="flex items-start gap-2 rounded-xl border border-status-attention/40 bg-status-attentionBg px-3 py-2.5" data-photo-confirm>
                 <input type="checkbox" className="mt-1 accent-charcoal" checked={confirmPhotos} onChange={(e) => setConfirmPhotos(e.target.checked)} />
                 <span>
-                  Earlydesk doesn&apos;t know who is in photo{review.photos.unknown.length === 1 ? "" : "s"} {review.photos.unknown.join(", ")}. I&apos;ve checked that every child who can be identified has permission for images in whānau newsletters.
+                  Earlydesk doesn&apos;t know who is in photo{review.photos.unknown.length === 1 ? "" : "s"} {review.photos.unknown.join(", ")}. I&apos;ve checked that every child who can be identified has permission for images in {review.photos.use === "notices" ? "centre notices" : "whānau newsletters"}.
                 </span>
               </label>
             )}

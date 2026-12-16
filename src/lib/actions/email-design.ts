@@ -11,7 +11,10 @@ import { getResendClient } from "@/lib/email/resend-client";
 import { buildFamilyEmail } from "@/lib/email/family-email";
 import { getAuthorisedTestAddresses } from "@/lib/email/test-addresses";
 import { explainTestSendError, normaliseAddress } from "@/lib/email/test-email";
-import { contentFingerprint, normalizeDesign, photosIn, templateSafe, type Design } from "@/lib/email-design/model";
+import { contentFingerprint, normalizeDesign, templateSafe, type Design, type DesignPhotoUse } from "@/lib/email-design/model";
+import { checkDesignPhotos, type PhotoCheck as SharedPhotoCheck } from "@/lib/email-design/photo-check";
+import { blockedText, PURPOSE_OF } from "@/lib/email-design/photo-words";
+import { hasGalleryPhotos, syncEmailPhotoUses } from "@/lib/photos/usage";
 import { designProblems, designToText, fillDesign, SAMPLE_VALUES } from "@/lib/email-design/render";
 import type { EmailReminderKind, EmailTemplateCategory } from "@/lib/types";
 import { getCurrentProfile, managementOnly } from "@/lib/data/profiles";
@@ -25,7 +28,6 @@ import { ensureStepLetter, letterAttachmentPath, remakeStepLetter } from "@/lib/
 // same sendEmail() as every other family email.
 
 const IMAGES_BUCKET = "email-images";
-const NEWSLETTER_PERMISSION = "image_newsletter";
 
 export type DesignRecipientInput = {
   email: string;
@@ -307,6 +309,9 @@ export async function saveDesignDraft(input: {
     await (supabase.from("email_messages") as any).update({ approved_at: null, approved_by: null, approved_hash: null }).in("id", ids).in("status", ["draft", "failed"]);
   }
 
+  // Photos (stage 4): where gallery photos are used.
+  await syncEmailPhotoUses(supabase, { created_at: createdAt, created_by: createdBy }, { hadGallery: existing.some((r) => hasGalleryPhotos(r.design)) });
+
   revalidate();
   return { success: true, rows: rowsOut, savedAt: new Date().toISOString(), approval };
 }
@@ -347,13 +352,13 @@ export type PhotoChild = { id: string; name: string; room: string | null; newsle
 
 /** Newsletter image permission for each child (from Child records →
  * Permissions, the latest decision for "Images in whānau newsletters"). */
-export async function photoPermissions(childIds: string[]): Promise<PhotoChild[]> {
+export async function photoPermissions(childIds: string[], use: DesignPhotoUse = "newsletter"): Promise<PhotoChild[]> {
   const ids = Array.from(new Set(childIds)).slice(0, 60);
   if (ids.length === 0) return [];
   const supabase = createClient();
   const [{ data: kids }, { data: perms }] = await Promise.all([
     supabase.from("children").select("id, full_name, preferred_name, room_id").in("id", ids),
-    (supabase.from("child_permissions_current") as any).select("child_id, decision").eq("purpose", NEWSLETTER_PERMISSION).in("child_id", ids),
+    (supabase.from("child_permissions_current") as any).select("child_id, decision").eq("purpose", PURPOSE_OF[use === "notices" ? "notices" : "newsletter"]).in("child_id", ids),
   ]);
   const roomIds = Array.from(new Set(((kids ?? []) as any[]).map((k) => k.room_id).filter(Boolean)));
   const { data: rooms } = roomIds.length ? await supabase.from("roster_rooms").select("id, name").in("id", roomIds) : { data: [] as any[] };
@@ -370,18 +375,14 @@ export async function searchChildrenForPhoto(query: string): Promise<Array<{ id:
   return list.filter((c) => c.status === "active").slice(0, 12).map((c) => ({ id: c.id, name: c.full_name, room: c.room_name ?? null }));
 }
 
-type PhotoCheck = { unknown: number[]; blocked: Array<{ photo: number; child: string }> };
+type PhotoCheck = SharedPhotoCheck;
 
-/** Photos of children need newsletter photo permission, except a child's
- * photos going only to that child's own family (a birthday email). */
+/** Photos of children need the email's photo permission (newsletters or
+ * centre notices), except a child's photos going only to that child's own
+ * family (a birthday email). Gallery photos are checked against what's
+ * tagged in Photos now (photo-check.ts). */
 async function checkPhotos(design: Design, recipientChildIds: Array<string | null> = []): Promise<PhotoCheck> {
-  const own = recipientChildIds.length > 0 && recipientChildIds.every((id) => id && id === recipientChildIds[0]) ? recipientChildIds[0] : null;
-  const photos = photosIn(design).filter((p) => p.photo.src);
-  const unknown = photos.filter((p) => p.photo.people.status === "unknown").map((p) => p.index);
-  const tagged = photos.flatMap((p) => (p.photo.people.status === "tagged" ? p.photo.people.childIds.filter((id) => id !== own).map((id) => ({ photo: p.index, id })) : []));
-  const perms = await photoPermissions(tagged.map((t) => t.id));
-  const blocked = tagged.filter((t) => !perms.find((p) => p.id === t.id)?.newsletter).map((t) => ({ photo: t.photo, child: perms.find((p) => p.id === t.id)?.name ?? "A child" }));
-  return { unknown, blocked };
+  return checkDesignPhotos(createClient(), design, recipientChildIds);
 }
 
 // ---------------------------------------------------------------------------
@@ -682,9 +683,7 @@ export async function sendDesignDraft(input: { leadId: string; ids: string[]; ap
   const problems = designProblems(design);
   if (problems.length) return { success: false, error: problems[0] };
   const photos = await checkPhotos(design, unsent.map((r) => r.child_id ?? null));
-  if (photos.blocked.length) {
-    return { success: false, error: `${photos.blocked[0].child} doesn't have newsletter photo permission (photo ${photos.blocked[0].photo}). Replace or remove that photo.` };
-  }
+  if (photos.blocked.length) return { success: false, error: blockedText(photos.blocked[0], photos.use) };
   if (photos.unknown.length && !input.photosConfirmed) return { success: false, error: "Confirm you've checked permission for everyone in the photos first." };
   // Pay parity: refreshed figures and the teacher's own address, right now.
   const pp = await payParityCheck(unsent, "send");
@@ -730,6 +729,8 @@ export async function sendDesignDraft(input: { leadId: string; ids: string[]; ap
     }
     if (i < rows.length - 1) await pause(600);
   }
+  // Photos (stage 4): the gallery photos in it are now sent (date, sender, audience).
+  if (sent.length && hasGalleryPhotos(unsent[0].design)) await syncEmailPhotoUses(supabase, { created_at: unsent[0].created_at, created_by: unsent[0].created_by ?? null }, { hadGallery: true });
   revalidate();
   return { success: true, sent, failed };
 }

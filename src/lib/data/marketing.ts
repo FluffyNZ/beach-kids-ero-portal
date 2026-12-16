@@ -1,4 +1,5 @@
 import "server-only";
+import { galleryFieldsFor } from "@/lib/marketing/gallery";
 import { createClient } from "@/lib/supabase/server";
 import { marketingConsentFor } from "@/lib/data/child-records";
 import { addDays } from "@/lib/utils";
@@ -112,6 +113,8 @@ async function mapPosts(postRows: MarketingPostRow[], opts: { measure?: boolean 
     tagsByMedia.set(t.media_id, list);
   }
 
+  // Photos (stage 4): media copied from the gallery, checked against it now.
+  const gallery = await galleryFieldsFor(supabase, media);
   const mediaByPost = new Map<string, MarketingPostMedia[]>();
   for (const m of media) {
     let width = m.width;
@@ -133,6 +136,7 @@ async function mapPosts(postRows: MarketingPostRow[], opts: { measure?: boolean 
       sortOrder: m.sort_order,
       altText: m.alt_text,
       taggedChildren: tagsByMedia.get(m.id) ?? [],
+      ...(gallery.get(m.id) ?? {}),
     });
     mediaByPost.set(m.post_id, list);
   }

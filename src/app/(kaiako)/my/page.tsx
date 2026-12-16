@@ -3,6 +3,9 @@ import { redirect } from "next/navigation";
 import { getMyContext, getMyDay } from "@/lib/data/my";
 import { ChildRow } from "@/components/my/child-row";
 import { cn, nzTodayDateString } from "@/lib/utils";
+import { getPhotoAccess } from "@/lib/data/photo-access";
+import { getFeed } from "@/lib/data/moments";
+import { MomentList } from "@/components/moments/moment-feed";
 
 export const metadata = { title: "My day" };
 export const dynamic = "force-dynamic";
@@ -23,6 +26,9 @@ export default async function MyDayPage({ searchParams }: { searchParams?: { roo
   const shown = rooms.reduce((n, r) => n + r.children.length, 0);
   const closed = data.status?.kind === "closed" || data.status?.kind === "holiday";
   const firstName = (me.staff?.name ?? me.name).split(" ")[0];
+  // Moments (Photos stage 3): for logins given photo access only.
+  const photoAccess = await getPhotoAccess().catch(() => null);
+  const moments = photoAccess?.ready && (photoAccess.view || photoAccess.upload) ? await getFeed({ limit: 2 }).catch(() => null) : null;
 
   return (
     <div className="flex flex-col gap-5">
@@ -62,6 +68,27 @@ export default async function MyDayPage({ searchParams }: { searchParams?: { roo
           <Link href="/my/roster" className="mt-2 inline-block text-sm font-medium text-lilac-700 underline-offset-4 hover:underline">
             See the whole week
           </Link>
+        </section>
+      )}
+
+      {moments && photoAccess && (
+        <section aria-labelledby="moments-title" className="flex flex-col gap-3" data-my-moments-card>
+          <div className="flex items-center justify-between gap-3">
+            <h2 id="moments-title" className="text-lg font-semibold text-charcoal">
+              Moments
+            </h2>
+            <div className="flex items-center gap-2">
+              {photoAccess.upload && (
+                <Link href="/my/moments/new" className="btn-primary px-3 py-1.5 text-sm" data-my-share>
+                  Share a moment
+                </Link>
+              )}
+              <Link href="/my/moments" className="text-sm font-medium text-lilac-700 underline-offset-4 hover:underline">
+                See all
+              </Link>
+            </div>
+          </div>
+          {moments.posts.length ? <MomentList posts={moments.posts} composeHref="/my/moments/new" compact /> : <p className="card p-4 text-sm text-charcoal/70">No moments shared yet.</p>}
         </section>
       )}
 

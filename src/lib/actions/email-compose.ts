@@ -3,6 +3,7 @@
 import { randomUUID } from "crypto";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { hasGalleryPhotos, syncEmailPhotoUses } from "@/lib/photos/usage";
 import { sendEmail } from "@/lib/actions/email";
 import { getDraftBatch, personalise, type MessageRow } from "@/lib/data/email-hub";
 import { isValidEmail } from "@/lib/email-format";
@@ -181,6 +182,9 @@ export async function deleteDraftBatch(ids: string[]): Promise<ActionResult> {
   const supabase = createClient();
   const { error: delError } = await supabase.from("email_messages").delete().in("id", ids).in("status", ["draft", "failed"]);
   if (delError) return { success: false, error: `Couldn't delete this draft: ${delError.message}` };
+  // Photos (stage 4): its unsent photo uses go with it.
+  const withGallery = rows.find((r: any) => hasGalleryPhotos(r.design));
+  if (withGallery) await syncEmailPhotoUses(supabase, { created_at: withGallery.created_at, created_by: withGallery.created_by ?? null }, { hadGallery: true });
   const paths = Array.from(new Set(rows.flatMap((r: any) => (r.attachments ?? []).map((a: EmailAttachment) => a.storage_path))));
   await removeUnreferenced(paths);
   revalidate();
@@ -379,7 +383,7 @@ export async function deleteSelectedDrafts(ids: string[]): Promise<BulkDeleteRes
   const unique = Array.from(new Set(ids)).slice(0, 300);
   if (unique.length === 0) return { success: false, error: "Tick at least one draft." };
   const supabase = createClient();
-  const { data: rows, error } = await supabase.from("email_messages").select("id, status, attachments").in("id", unique);
+  const { data: rows, error } = await supabase.from("email_messages").select("id, status, attachments, design, created_at, created_by").in("id", unique);
   if (error) return { success: false, error: `Couldn't load those drafts: ${error.message}` };
   const deletable = (rows ?? []).filter((r: any) => r.status === "draft" || r.status === "failed");
   if (deletable.length === 0) return { success: true, deleted: 0, skipped: unique.length };
@@ -393,6 +397,10 @@ export async function deleteSelectedDrafts(ids: string[]): Promise<BulkDeleteRes
   const paths: string[] = Array.from(new Set<string>(deletable.flatMap((r: any) => ((r.attachments as EmailAttachment[]) ?? []).map((a) => a.storage_path))));
   // Best effort: the drafts are already deleted even if a file can't be tidied away.
   await removeUnreferenced(paths).catch(() => undefined);
+  // Photos (stage 4): unsent photo uses of the deleted emails go with them.
+  const groups = new Map<string, any>();
+  for (const r of deletable as any[]) if (hasGalleryPhotos(r.design)) groups.set(`${r.created_by ?? ""}|${r.created_at}`, r);
+  for (const r of Array.from(groups.values())) await syncEmailPhotoUses(supabase, { created_at: r.created_at, created_by: r.created_by ?? null }, { hadGallery: true });
   revalidate();
   const deleted = (gone ?? []).length;
   return { success: true, deleted, skipped: unique.length - deleted };

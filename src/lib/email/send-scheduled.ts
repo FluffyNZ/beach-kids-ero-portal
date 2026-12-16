@@ -17,6 +17,8 @@ import { getResendClient } from "@/lib/email/resend-client";
 import { isValidEmail } from "@/lib/email-format";
 import { normalizeDesign } from "@/lib/email-design/model";
 import { checkDesignPhotos } from "@/lib/email-design/photo-check";
+import { blockedText } from "@/lib/email-design/photo-words";
+import { hasGalleryPhotos, syncEmailPhotoUses } from "@/lib/photos/usage";
 import type { ScheduledContent } from "@/lib/email/schedule";
 import type { EmailAttachment } from "@/lib/types";
 import { isPayParityKind, sameFigures } from "@/lib/pay-parity/email-values";
@@ -48,7 +50,7 @@ export async function recheckBeforeSending(supabase: any, row: any, groupChildId
   }
   if (c.design) {
     const photos = await checkDesignPhotos(supabase, normalizeDesign(c.design), groupChildIds);
-    if (photos.blocked.length) return `${photos.blocked[0].child} no longer has newsletter photo permission (photo ${photos.blocked[0].photo}).`;
+    if (photos.blocked.length) return blockedText(photos.blocked[0], photos.use, true);
   }
   // Pay parity (0122): the teacher's own address, and exactly the figures it
   // was approved with, worked out again now. Anything different: held.
@@ -162,6 +164,9 @@ export async function sendScheduledEmails(supabase: any, now: Date = new Date())
           .eq("id", row.id)
           .eq("status", "sending");
         run.sent.push(row.id);
+        // Photos (stage 4): gallery photos in it are recorded as sent, for
+        // the person who scheduled it.
+        if (c.design && hasGalleryPhotos(c.design)) await syncEmailPhotoUses(supabase, { created_at: row.created_at, created_by: row.created_by ?? null }, { hadGallery: true, actor: row.scheduled_by ?? null });
         // A pay parity step letter: when and to whom it went.
         if (isPayParityKind(row.reminder_kind)) {
           const { data: link } = await supabase.from("pay_parity_emails").select("letter_id").eq("email_id", row.id).maybeSingle();

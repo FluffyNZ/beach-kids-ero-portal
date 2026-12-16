@@ -1,122 +1,53 @@
 "use client";
 
-// Home (Photos stage 2): "Moments at <centre>" — the latest photo uploads,
-// one card per upload session, newest first. Only shown to logins that can
-// see photos (the page checks; the database does too). Photos open in the
-// existing viewer.
-import { useState } from "react";
+// Home: "Moments at <centre>" (Photos stage 3) — the latest moments staff
+// have shared, with "Share a moment". Internal only: shown to logins given
+// photo access (the page checks; the database does too).
 import Link from "next/link";
 import { Panel } from "@/components/ui/panel";
-import { StaffAvatar } from "@/components/staff/staff-avatar";
-import { Mosaic } from "@/components/photos/mosaic";
-import { LazyPhotoViewer } from "@/components/photos/lazy-viewer";
-import { loadMoments } from "@/lib/actions/photos";
-import { momentWhen } from "@/lib/photos/moments";
-import type { Moment, MomentsPage } from "@/lib/data/photos";
+import { MomentList } from "@/components/moments/moment-feed";
+import type { FeedPost } from "@/lib/data/moments";
 
-export function MomentsSection({ centreName, initial }: { centreName: string; initial: MomentsPage }) {
-  const [moments, setMoments] = useState<Moment[]>(initial.moments);
-  const [next, setNext] = useState<string | null>(initial.next);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [open, setOpen] = useState<{ moment: number; index: number } | null>(null);
-  const more = async () => {
-    if (!next || loading) return;
-    setLoading(true);
-    setError(null);
-    const r = await loadMoments(next);
-    setLoading(false);
-    if (!r.ok) return setError(r.error);
-    setMoments((m) => [...m, ...r.moments.filter((x) => !m.some((y) => y.key === x.key))]);
-    setNext(r.next);
-  };
-  const current = open ? moments[open.moment] : null;
-
+export function MomentsSection({ centreName, posts, reviewCount = 0, canShare, more }: { centreName: string; posts: FeedPost[]; reviewCount?: number; canShare: boolean; more: boolean }) {
   return (
     <Panel
       id="moments"
       title={`Moments at ${centreName}`}
-      description="Recent photos from around the centre. Private to the centre."
+      description="Shared by the team. Only staff can see these."
       headerAction={
         <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <Link href="/photos/upload" className="btn-primary px-3 py-1.5 text-sm" data-moments-upload>
-            Upload photos
-          </Link>
-          <Link href="/photos" className="btn-secondary px-3 py-1.5 text-sm" data-moments-all>
-            View all photos
+          {canShare && (
+            <Link href="/photos/new" className="btn-primary px-3 py-1.5 text-sm" data-moments-share>
+              Share a moment
+            </Link>
+          )}
+          <Link href="/photos?view=feed" className="btn-secondary px-3 py-1.5 text-sm" data-moments-all>
+            View all
           </Link>
         </div>
       }
       bodyClassName="border-t border-charcoal/10"
     >
-      <div data-moments>
-        {moments.length === 0 ? (
-          <p className="px-5 py-8 text-center text-sm text-charcoal/60" data-moments-empty>
-            No photos yet. Upload some and they&apos;ll appear here.
+      <div data-moments className="flex flex-col gap-4 px-4 py-4 sm:px-5">
+        {reviewCount > 0 && (
+          <Link href="/photos?view=feed#review-heading" className="flex items-center justify-between rounded-xl bg-status-attentionBg px-3 py-2 text-sm font-medium text-charcoal" data-moments-review>
+            {reviewCount} moment{reviewCount === 1 ? "" : "s"} waiting for review
+            <span aria-hidden="true">›</span>
+          </Link>
+        )}
+        {posts.length === 0 ? (
+          <p className="py-6 text-center text-sm text-charcoal/60" data-moments-empty>
+            No moments shared yet.{canShare ? " Share the first one." : ""}
           </p>
         ) : (
-          <ul className="divide-y divide-charcoal/10">
-            {moments.map((m, mi) => {
-              const title = m.activity ?? (m.count === 1 ? "A photo" : "Photos");
-              return (
-                <li key={m.key} className="flex flex-col gap-3 px-5 py-4" data-moment={m.key}>
-                  <div className="flex items-start gap-3">
-                    <StaffAvatar fullName={m.uploader.name} photoUrl={m.uploader.photoUrl} size="row" decorative />
-                    <div className="min-w-0 flex-1">
-                      <p className="flex flex-wrap items-baseline gap-x-2 text-sm">
-                        <span className="font-semibold text-charcoal" data-moment-uploader>
-                          {m.uploader.name}
-                        </span>
-                        <span className="text-charcoal/60" data-moment-when>
-                          {momentWhen(m.uploadedAt)}
-                        </span>
-                      </p>
-                      {m.rooms.length > 0 && (
-                        <p className="mt-0.5 flex flex-wrap gap-1" data-moment-rooms>
-                          {m.rooms.map((r) => (
-                            <span key={r} className="rounded-full bg-lilac-50 px-2 py-0.5 text-xs font-medium text-charcoal/80">
-                              {r}
-                            </span>
-                          ))}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                  <div>
-                    <h3 className="text-base font-semibold text-charcoal" data-moment-title>
-                      {title}
-                    </h3>
-                    {m.caption && (
-                      <p className="mt-0.5 line-clamp-3 whitespace-pre-line text-sm text-charcoal/80" data-moment-caption>
-                        {m.caption}
-                      </p>
-                    )}
-                  </div>
-                  <Mosaic photos={m.photos} label={title} onOpen={(index) => setOpen({ moment: mi, index })} />
-                  <p className="text-xs text-charcoal/60" data-moment-counts>
-                    {m.count} photo{m.count === 1 ? "" : "s"} · {m.childCount === 0 ? "No children tagged" : `${m.childCount} ${m.childCount === 1 ? "child" : "children"} tagged`}
-                  </p>
-                </li>
-              );
-            })}
-          </ul>
+          <MomentList posts={posts} composeHref="/photos/new" compact />
         )}
-        {error && (
-          <p role="alert" className="mx-5 mb-3 rounded-xl bg-status-actionBg px-3 py-2 text-sm text-status-action">
-            {error}
-          </p>
-        )}
-        {next && (
-          <div className="border-t border-charcoal/10 px-5 py-3 text-center">
-            <button type="button" className="btn-ghost text-sm" onClick={more} disabled={loading} data-moments-more>
-              {loading ? "Loading…" : "Show more moments"}
-            </button>
-          </div>
+        {more && (
+          <Link href="/photos?view=feed" className="self-center text-sm font-medium text-lilac-700 hover:underline" data-moments-more>
+            See all moments
+          </Link>
         )}
       </div>
-      {open && current && (
-        <LazyPhotoViewer photos={current.photos} index={open.index} onIndex={(index) => setOpen({ moment: open.moment, index })} onClose={() => setOpen(null)} />
-      )}
     </Panel>
   );
 }

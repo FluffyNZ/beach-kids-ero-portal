@@ -16,6 +16,8 @@ import { quickFingerprint, type ScheduledContent } from "@/lib/email/schedule";
 import { contentFingerprint, normalizeDesign } from "@/lib/email-design/model";
 import { designProblems, designToText, fillDesign } from "@/lib/email-design/render";
 import { checkDesignPhotos } from "@/lib/email-design/photo-check";
+import { blockedText } from "@/lib/email-design/photo-words";
+import { hasGalleryPhotos, syncEmailPhotoUses } from "@/lib/photos/usage";
 import { isValidEmail } from "@/lib/email-format";
 import { birthdayFacts } from "@/lib/data/email";
 import { looksLikeBirthdayEmail, occasionName } from "@/lib/email/birthday-occasion";
@@ -205,7 +207,7 @@ export async function scheduleDesignEmail(input: { leadId: string; approvedHash:
   const problems = designProblems(design);
   if (problems.length) return { success: false, error: problems[0] };
   const photos = await checkDesignPhotos(createClient(), design, rows.map((r) => r.childId));
-  if (photos.blocked.length) return { success: false, error: `${photos.blocked[0].child} doesn't have newsletter photo permission (photo ${photos.blocked[0].photo}). Replace or remove that photo.` };
+  if (photos.blocked.length) return { success: false, error: blockedText(photos.blocked[0], photos.use) };
   if (photos.unknown.length && !input.photosConfirmed) return { success: false, error: "Confirm you've checked permission for everyone in the photos first." };
   // Pay parity (0122): figures and address checked again; held if anything changed since approval.
   const raw = await (createClient().from("email_messages") as any).select("*").in("id", rows.map((r) => r.id));
@@ -224,6 +226,7 @@ export async function scheduleDesignEmail(input: { leadId: string; approvedHash:
   }
   const err = await writeSchedule(prepared, when.at, user.id, { hash: fp, keepApprovedAt: lead.approvedAt }, occasion);
   if (err) return { success: false, error: err };
+  if (hasGalleryPhotos(lead.design)) await syncEmailPhotoUses(createClient(), { created_at: lead.createdAt, created_by: lead.createdBy }, { hadGallery: true });
   revalidate();
   return { success: true, at: when.at.toISOString(), label: formatNzDateTime(when.at), count: rows.length };
 }
@@ -242,6 +245,7 @@ export async function cancelScheduledEmail(leadId: string): Promise<{ success: t
     .in("id", rows.map((r) => r.id))
     .in("status", ["draft", "failed"]);
   if (error) return { success: false, error: notReady(error.message) ? NOT_READY : `Couldn't cancel the schedule: ${error.message}` };
+  if (hasGalleryPhotos(rows[0].design)) await syncEmailPhotoUses(createClient(), { created_at: rows[0].createdAt, created_by: rows[0].createdBy }, { hadGallery: true });
   revalidate();
   return { success: true };
 }

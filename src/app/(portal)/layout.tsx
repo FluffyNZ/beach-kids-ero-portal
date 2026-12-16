@@ -1,4 +1,6 @@
 import { redirect } from "next/navigation";
+import { getPhotoAccess } from "@/lib/data/photo-access";
+import { anyPhotoAccess, NO_PHOTO_ACCESS } from "@/lib/photos/access";
 import { Sidebar } from "@/components/sidebar";
 import { Topbar } from "@/components/topbar";
 import { MobileNav } from "@/components/mobile-nav";
@@ -32,7 +34,8 @@ export default async function PortalLayout({ children }: { children: React.React
   if (profile && !isManagementRole(profile.role)) redirect(KAIAKO_HOME);
   const userName = profile?.full_name ?? "Manager";
   // Photos (0123): admin logins only, for now.
-  const photosAllowed = profile?.role === "admin" && (profile as { active?: boolean }).active !== false;
+  // Photos: admins, and logins given photo access (0125).
+  const photosAllowed = anyPhotoAccess(await getPhotoAccess().catch(() => NO_PHOTO_ACCESS));
 
   return (
     <InboxLiveProvider initial={inboxStatus}>

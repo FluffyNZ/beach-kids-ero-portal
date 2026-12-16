@@ -15,6 +15,10 @@ import { imageSizeFromBytes } from "@/lib/marketing/image-size";
 import type { MarketingPlatform, MarketingMediaConsentSource } from "@/lib/types";
 import type { MarketingOauthPendingPage } from "@/lib/supabase/database.types";
 import { managementOnly } from "@/lib/data/profiles";
+import { getPhotoAccess } from "@/lib/data/photo-access";
+import { loadChildUses } from "@/lib/data/photos";
+import { pickVerdict, type PickerUse } from "@/lib/photos/uses";
+import { syncMarketingPhotoUses } from "@/lib/photos/usage";
 
 const MEDIA_BUCKET = process.env.NEXT_PUBLIC_MARKETING_MEDIA_BUCKET || "marketing-media";
 const ALLOWED_MEDIA_TYPES = new Set(["image/png", "image/jpeg", "image/jpg", "image/webp", "video/mp4", "video/quicktime"]);
@@ -47,6 +51,25 @@ async function editableStatus(postId: string): Promise<{ ok: true } | { ok: fals
     return { ok: false, error: data.status === "scheduled" ? "This post is scheduled. Move it back to drafts to change it." : "This post can't be changed now." };
   }
   return { ok: true };
+}
+
+/** Photos (stage 4): records where a gallery photo is used, when the post
+ * has (or had) one. */
+async function syncGalleryUse(postId: string, hadGallery = false) {
+  const supabase = createClient();
+  if (!hadGallery) {
+    const { data } = await supabase.from("marketing_post_media").select("*").eq("post_id", postId);
+    if (!((data ?? []) as any[]).some((m) => m.photo_id)) return;
+  }
+  await syncMarketingPhotoUses(supabase, postId);
+}
+
+/** A change to who's tagged means "everyone accounted for" must be confirmed again. */
+async function clearPeopleConfirmed(postId: string) {
+  await (createClient().from("marketing_post_media") as any).update({ people_confirmed_at: null, people_confirmed_by: null }).eq("post_id", postId).then(
+    () => null,
+    () => null
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -153,10 +176,11 @@ export async function deleteDraftPost(postId: string): Promise<MarketingActionRe
   if (!EDITABLE.includes(post.status) || (results ?? []).some((r: any) => r.status === "published" || r.status === "publishing")) {
     return { ok: false, error: "Only drafts that haven't been published anywhere can be deleted." };
   }
-  const { data: mediaRows } = await supabase.from("marketing_post_media").select("storage_path").eq("post_id", postId);
+  const { data: mediaRows } = await supabase.from("marketing_post_media").select("*").eq("post_id", postId);
   const { error } = await supabase.from("marketing_posts").delete().eq("id", postId);
   if (error) return { ok: false, error: `Couldn't delete: ${error.message}` };
   if (mediaRows && mediaRows.length > 0) await supabase.storage.from(MEDIA_BUCKET).remove(mediaRows.map((m: any) => m.storage_path));
+  if (((mediaRows ?? []) as any[]).some((m) => m.photo_id)) await syncGalleryUse(postId, true);
   revalidateMarketingPaths();
   return { ok: true };
 }
@@ -195,6 +219,26 @@ export async function uploadPostMedia(postId: string, formData: FormData, platfo
   const { errors } = validateMediaForPlatforms({ mediaType, mimeType: file.type, fileSize: file.size, durationSeconds }, platforms);
   if (errors.length > 0) return { success: false, errors };
 
+  // Photos (stage 4): a copy of a gallery photo. Checked here again: every
+  // child tagged in it must have a recorded yes for these accounts.
+  const photoIdRaw = formData.get("photoId");
+  const photoId = typeof photoIdRaw === "string" && /^[0-9a-f-]{36}$/i.test(photoIdRaw) ? photoIdRaw : null;
+  let galleryTags: string[] = [];
+  if (photoIdRaw && !photoId) return { success: false, errors: ["That photo couldn't be found."] };
+  if (photoId) {
+    if (mediaType !== "image") return { success: false, errors: ["Only photos can come from Photos."] };
+    const access = await getPhotoAccess();
+    if (!(access.manage || access.view)) return { success: false, errors: ["Your login doesn't have access to Photos."] };
+    const sb = createClient();
+    const { data: gp } = await (sb.from("photos") as any).select("id, no_children, deleted_at").eq("id", photoId).maybeSingle();
+    if (!gp || gp.deleted_at) return { success: false, errors: ["That photo couldn't be found in Photos. It may have been deleted."] };
+    const { data: gt } = await (sb.from("photo_children") as any).select("child_id").eq("photo_id", photoId);
+    galleryTags = ((gt ?? []) as any[]).map((t) => t.child_id as string);
+    const uses: PickerUse[] = platforms.length ? platforms : ["facebook"];
+    const verdict = pickVerdict({ uses, noChildren: Boolean(gp.no_children), childIds: galleryTags, perms: await loadChildUses(galleryTags) });
+    if (verdict.state !== "allowed") return { success: false, errors: [`This photo can't be used for ${uses.map((u) => (u === "facebook" ? "Facebook" : "Instagram")).join(" or ")}: ${verdict.text}.`] };
+  }
+
   const bytes = new Uint8Array(await file.arrayBuffer());
   const measured = mediaType === "image" ? imageSizeFromBytes(bytes) : null;
   const width = measured?.width ?? (num("width") ? Math.round(num("width")!) : null);
@@ -207,21 +251,34 @@ export async function uploadPostMedia(postId: string, formData: FormData, platfo
 
   const { data: row, error: insertError } = await supabase
     .from("marketing_post_media")
-    .insert({ post_id: postId, storage_path: storagePath, media_type: mediaType, mime_type: file.type, file_size: file.size, width, height, duration_seconds: durationSeconds, sort_order: 0 } as any)
+    .insert({ post_id: postId, storage_path: storagePath, media_type: mediaType, mime_type: file.type, file_size: file.size, width, height, duration_seconds: durationSeconds, sort_order: 0, ...(photoId ? { photo_id: photoId } : {}) } as any)
     .select("id")
     .single<{ id: string }>();
   if (insertError || !row) {
     await supabase.storage.from(MEDIA_BUCKET).remove([storagePath]);
+    if (photoId && /photo_id/.test(insertError?.message ?? "")) return { success: false, errors: ["Choosing from Photos needs the latest database update (migration 0126) to be run in Supabase first."] };
     return { success: false, errors: [`Couldn't save the upload: ${insertError?.message}`] };
   }
 
   // One photo or video per post: remove whatever was there before.
-  const { data: others } = await supabase.from("marketing_post_media").select("id, storage_path").eq("post_id", postId).neq("id", row.id);
+  const { data: others } = await supabase.from("marketing_post_media").select("*").eq("post_id", postId).neq("id", row.id);
   if (others && others.length > 0) {
     await supabase.from("marketing_post_media").delete().in("id", others.map((o: any) => o.id));
     await supabase.storage.from(MEDIA_BUCKET).remove(others.map((o: any) => o.storage_path));
   }
   await (supabase.from("marketing_posts") as any).update({ photo_permission_reviewed: false }).eq("id", postId);
+  // The children tagged in Photos start tagged here too. Each one still has
+  // to be confirmed, and someone must confirm nobody else can be identified.
+  if (photoId && galleryTags.length) {
+    const consent = await marketingConsentFor(supabase, galleryTags);
+    for (const childId of galleryTags) {
+      const current = consent.get(childId) ?? null;
+      await supabase
+        .from("marketing_post_media_children")
+        .upsert({ media_id: row.id, child_id: childId, consent_source: current === true ? "on_file" : current === false ? "declined" : "unknown", consent_confirmed: false } as any, { onConflict: "media_id,child_id" });
+    }
+  }
+  if (photoId || ((others ?? []) as any[]).some((o) => o.photo_id)) await syncGalleryUse(postId, true);
 
   revalidateMarketingPaths(postId);
   return { success: true, mediaId: row.id, url: supabase.storage.from(MEDIA_BUCKET).getPublicUrl(storagePath).data.publicUrl, warnings: [] };
@@ -231,12 +288,13 @@ export async function removePostMedia(mediaId: string, postId: string): Promise<
   const check = await editableStatus(postId);
   if (!check.ok) return check;
   const supabase = createClient();
-  const { data: media } = await supabase.from("marketing_post_media").select("storage_path").eq("id", mediaId).eq("post_id", postId).maybeSingle();
+  const { data: media } = await supabase.from("marketing_post_media").select("*").eq("id", mediaId).eq("post_id", postId).maybeSingle();
   if (!media) return { ok: true };
   const { error } = await supabase.from("marketing_post_media").delete().eq("id", mediaId);
   if (error) return { ok: false, error: `Couldn't remove: ${error.message}` };
   await supabase.storage.from(MEDIA_BUCKET).remove([media.storage_path]);
   await (supabase.from("marketing_posts") as any).update({ photo_permission_reviewed: false }).eq("id", postId);
+  if ((media as any).photo_id) await syncGalleryUse(postId, true);
   revalidateMarketingPaths(postId);
   return { ok: true };
 }
@@ -277,6 +335,38 @@ export async function setNoChildrenPictured(postId: string, noChildren: boolean)
   }
   const { error } = await (supabase.from("marketing_posts") as any).update({ photo_permission_reviewed: noChildren }).eq("id", postId);
   if (error) return { ok: false, error: error.message };
+  await clearPeopleConfirmed(postId);
+  revalidateMarketingPaths(postId);
+  return { ok: true };
+}
+
+/** "Every child who can be identified is tagged." Needs a login that can
+ * approve external sharing of photos (admin, Manage all photos, or Approve
+ * external sharing). Refused while Photos tags a child who isn't tagged here. */
+export async function confirmPeopleAccountedFor(postId: string, mediaId: string, confirmed: boolean): Promise<MarketingActionResult> {
+  const check = await editableStatus(postId);
+  if (!check.ok) return check;
+  const access = await getPhotoAccess();
+  if (!(access.approveExternal)) return { ok: false, error: "Confirming this needs a login with “Approve external sharing” for photos. An admin can give it in Photos → Settings." };
+  const supabase = createClient();
+  if (confirmed) {
+    const post = await getMarketingPostById(postId);
+    const m = post?.media.find((x) => x.id === mediaId);
+    if (!post || !m) return { ok: false, error: "This photo or video couldn't be found." };
+    if (m.peopleConfirmedAt === undefined) return { ok: false, error: "This needs the latest database update (migration 0126) to be run in Supabase first." };
+    if (m.taggedChildren.length === 0) return { ok: false, error: "Tag the children who can be identified first, or choose “No children pictured”." };
+    const missing = m.gallery?.children.filter((c) => !m.taggedChildren.some((t) => t.childId === c.id)) ?? [];
+    if (m.gallery && (!m.gallery.checked || m.gallery.deleted)) return { ok: false, error: m.gallery.deleted ? "This photo has been deleted from Photos. Choose another." : "Photos couldn't be checked just now. Try again." };
+    if (missing.length) return { ok: false, error: `${missing[0].name} is tagged in this photo in Photos. Tag them here first.` };
+  }
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  const { error } = await (supabase.from("marketing_post_media") as any)
+    .update(confirmed ? { people_confirmed_at: new Date().toISOString(), people_confirmed_by: user?.id ?? null } : { people_confirmed_at: null, people_confirmed_by: null })
+    .eq("id", mediaId)
+    .eq("post_id", postId);
+  if (error) return { ok: false, error: /people_confirmed/.test(error.message) ? "This needs the latest database update (migration 0126) to be run in Supabase first." : `Couldn't save: ${error.message}` };
   revalidateMarketingPaths(postId);
   return { ok: true };
 }
@@ -292,6 +382,8 @@ export async function tagChildOnMedia(mediaId: string, postId: string, childId: 
     .upsert({ media_id: mediaId, child_id: childId, consent_source: consentSource, consent_confirmed: false } as any, { onConflict: "media_id,child_id" });
   if (error) return { ok: false, error: `Couldn't tag: ${error.message}` };
   await (supabase.from("marketing_posts") as any).update({ photo_permission_reviewed: false }).eq("id", postId);
+  await clearPeopleConfirmed(postId);
+  await syncGalleryUse(postId);
   revalidateMarketingPaths(postId);
   return { ok: true };
 }
@@ -301,7 +393,9 @@ export async function untagChildFromMedia(mediaId: string, childId: string, post
   if (!check.ok) return check;
   const supabase = createClient();
   await supabase.from("marketing_post_media_children").delete().eq("media_id", mediaId).eq("child_id", childId);
+  await clearPeopleConfirmed(postId);
   await recomputeReviewed(postId);
+  await syncGalleryUse(postId);
   revalidateMarketingPaths(postId);
   return { ok: true };
 }
@@ -368,6 +462,7 @@ export async function schedulePost(postId: string, scheduledAtIso?: string): Pro
   if (error) return { ok: false, error: error.message };
   if (!data || data.length === 0) return { ok: false, error: "This post changed while you were reviewing it. Reload and try again." };
   await ensureResultRows(postId, post.platforms);
+  if (post.media[0]?.photoId) await syncGalleryUse(postId, true);
   revalidateMarketingPaths(postId);
   return { ok: true, scheduledAt: post.scheduledAt! };
 }
@@ -401,6 +496,7 @@ export async function cancelScheduledPost(postId: string): Promise<MarketingActi
   if (error) return { ok: false, error: error.message };
   if (!data || data.length === 0) return { ok: false, error: "This post is no longer scheduled — it may already be publishing." };
   await supabase.from("marketing_post_platform_results").delete().eq("post_id", postId).eq("status", "pending");
+  await syncGalleryUse(postId);
   revalidateMarketingPaths(postId);
   return { ok: true };
 }

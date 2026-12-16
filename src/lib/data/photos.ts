@@ -6,6 +6,7 @@ import "server-only";
 import * as React from "react";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentProfile, getProfilesMap } from "@/lib/data/profiles";
+import { getPhotoAccess } from "@/lib/data/photo-access";
 import { shiftRooms } from "@/lib/roster-activity";
 import { PHOTO_BUCKET, PHOTO_PAGE_SIZE, SIGNED_URL_SECONDS, CENTRE_WIDE, nzDate, type ChildPermission, type InternalPermission, type PhotoFilters } from "@/lib/photos/rules";
 import { IMAGE_PURPOSES, childUses, latestDecisions, type ChildUses } from "@/lib/photos/permissions";
@@ -15,9 +16,9 @@ const perRequest: <F extends (...args: any[]) => any>(fn: F) => F = (React as an
 const CHILD_PHOTO_BUCKET = process.env.NEXT_PUBLIC_CHILD_PHOTOS_BUCKET || "child-photos";
 const STAFF_PHOTO_BUCKET = process.env.NEXT_PUBLIC_STAFF_PHOTOS_BUCKET || "staff-photos";
 
+/** Admin logins, and logins with "Manage all photos" (0125). */
 export const canManagePhotos = perRequest(async function canManagePhotos(): Promise<boolean> {
-  const me = await getCurrentProfile();
-  return me?.role === "admin" && (me as { active?: boolean }).active !== false;
+  return (await getPhotoAccess()).manage;
 });
 
 export type PhotoRow = {
@@ -203,6 +204,11 @@ export type PhotoDetail = {
   bytes: number;
   deletedAt: string | null;
   history: Array<{ action: string; at: string; who: string }>;
+  /** Staff view (stage 3): no editing, permissions, albums or history. */
+  limited?: boolean;
+  canDownload?: boolean;
+  /** Stage 4: where it's been used (null until 0126 is run). Managers only. */
+  usage?: Array<import("@/lib/photos/uses").PhotoUsage & { usedByName: string | null; createdByName: string | null }> | null;
 };
 
 export async function getPhotoDetail(id: string): Promise<PhotoDetail | null> {
@@ -255,6 +261,53 @@ export async function getPhotoDetail(id: string): Promise<PhotoDetail | null> {
     bytes: Number(p.original_bytes ?? 0) + Number(p.display_bytes ?? 0) + Number(p.thumb_bytes ?? 0),
     deletedAt: p.deleted_at ?? null,
     history: ((events ?? []) as any[]).map((e) => ({ action: e.action, at: e.at, who: e.actor ? profiles.get(e.actor)?.full_name ?? "Former login" : "Unknown" })),
+    limited: false,
+    canDownload: true,
+  };
+}
+
+/** A photo as staff see it (stage 3): only if the database lets this login
+ * see it, and only what they need — when, where, who, and the moment's words. */
+export async function getStaffPhotoDetail(id: string): Promise<PhotoDetail | null> {
+  const access = await getPhotoAccess();
+  if (!access.ready || !(access.view || access.upload)) return null;
+  const supabase = createClient();
+  const { data: p } = await (supabase.from("photos") as any).select("id, taken_at, taken_on, taken_at_source, width, height, display_path, uploaded_by, uploaded_at, centre_wide, no_children, activity_title, caption, deleted_at, post_id").eq("id", id).maybeSingle();
+  if (!p) return null;
+  const [{ data: rooms }, { data: kids }, { data: post }] = await Promise.all([
+    (supabase.from("photo_rooms") as any).select("room_id").eq("photo_id", id),
+    (supabase.from("photo_children") as any).select("child_id, room_id_then").eq("photo_id", id),
+    p.post_id ? (supabase.from("photo_posts") as any).select("title, caption, author_name").eq("id", p.post_id).maybeSingle() : Promise.resolve({ data: null }),
+  ]);
+  const childIds = ((kids ?? []) as any[]).map((k) => k.child_id as string);
+  const { data: names } = childIds.length ? await (supabase.from("children_daily") as any).select("id, full_name").in("id", childIds) : { data: [] };
+  const nameOf = new Map(((names ?? []) as any[]).map((c) => [c.id, c.full_name as string]));
+  const urls = await sign([p.display_path]);
+  const po = post as { title?: string | null; caption?: string | null; author_name?: string | null } | null;
+  return {
+    id: p.id,
+    takenAt: p.taken_at,
+    takenOn: p.taken_on,
+    takenAtSource: p.taken_at_source,
+    width: p.width,
+    height: p.height,
+    displayUrl: urls.get(p.display_path) ?? null,
+    uploadedBy: p.uploaded_by === access.profileId ? "You" : po?.author_name ?? "A staff member",
+    uploadedAt: p.uploaded_at,
+    rooms: ((rooms ?? []) as any[]).map((r) => r.room_id as string),
+    centreWide: Boolean(p.centre_wide),
+    noChildren: Boolean(p.no_children),
+    children: childIds.map((cid) => ({ id: cid, name: nameOf.get(cid) ?? "A child", roomThen: null })).sort((a, b) => a.name.localeCompare(b.name)),
+    permissions: [],
+    uses: [],
+    albums: [],
+    activity: po?.title ?? p.activity_title ?? null,
+    caption: po?.caption ?? p.caption ?? null,
+    bytes: 0,
+    deletedAt: p.deleted_at ?? null,
+    history: [],
+    limited: true,
+    canDownload: access.download || p.uploaded_by === access.profileId,
   };
 }
 
@@ -266,9 +319,16 @@ export async function getPhotoDetail(id: string): Promise<PhotoDetail | null> {
  * used, read from the child's own records (never copied). Missing is
  * "not recorded", never approval. */
 export async function getChildPhotoPermissions(childIds: string[]): Promise<ChildUses[]> {
-  const ids = Array.from(new Set(childIds)).slice(0, 200);
-  if (!ids.length || !(await canManagePhotos())) return [];
-  const supabase = createClient();
+  if (!(await canManagePhotos())) return [];
+  return loadChildUses(childIds);
+}
+
+/** Each child's state for every photo use, from their records. No access
+ * check here: callers check first (the records' own rules still apply). */
+export async function loadChildUses(childIds: string[], client?: any): Promise<ChildUses[]> {
+  const ids = Array.from(new Set(childIds.filter(Boolean))).slice(0, 200);
+  if (!ids.length) return [];
+  const supabase = client ?? createClient();
   const [{ data: kids }, { data: internal }, { data: events }] = await Promise.all([
     supabase.from("children").select("id, full_name, status, marketing_photo_consent").in("id", ids),
     (supabase.from("child_photo_permissions") as any).select("child_id, internal_storage").in("child_id", ids),

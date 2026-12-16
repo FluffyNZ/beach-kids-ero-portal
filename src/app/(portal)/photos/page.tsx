@@ -3,30 +3,40 @@ import { PhotosHeader } from "@/components/photos/photos-header";
 import { PhotoGallery } from "@/components/photos/photo-gallery";
 import { AlbumForm } from "@/components/photos/album-form";
 import { ChildDirectory } from "@/components/photos/child-directory";
-import { canManagePhotos, getPhotoContext, getPhotoSummary, listPhotos } from "@/lib/data/photos";
+import { getPhotoContext, getPhotoSummary, listPhotos } from "@/lib/data/photos";
+import { getPhotoAccess } from "@/lib/data/photo-access";
+import { getArchivedMoments, getFeed, getMyMoments, getReviewQueue } from "@/lib/data/moments";
+import { anyPhotoAccess, roomAllowed, type PhotoAccess } from "@/lib/photos/access";
+import { isUuid } from "@/lib/photos/rules";
+import { MomentFeed } from "@/components/moments/moment-feed";
+import { createClient } from "@/lib/supabase/server";
 import { CENTRE_WIDE, formatBytes, parseFilters } from "@/lib/photos/rules";
 
 export const metadata = { title: "Photos" };
 export const dynamic = "force-dynamic";
 
-/** Photos (0123): the centre's private photo gallery. Admin logins only. */
+/** Photos: the centre's private photo gallery (managers) and the Moments
+ * feed (staff given photo access, stage 3). Nothing here goes to families. */
 export default async function PhotosPage({ searchParams }: { searchParams: Record<string, string | undefined> }) {
-  if (!(await canManagePhotos())) {
+  const access = await getPhotoAccess();
+  if (!anyPhotoAccess(access)) {
     return (
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-4">
         <h1 className="text-2xl font-bold tracking-tight text-charcoal">Photos</h1>
         <p className="card p-5 text-sm text-charcoal/70" data-photos-refused>
-          Photos are only for admin logins for now.
+          Your login doesn&apos;t have photo access. An admin can switch it on in Photos → Settings.
         </p>
       </div>
     );
   }
   const f = parseFilters(searchParams);
+  // Staff without "Manage all photos" see the Moments feed only.
+  if (f.view === "feed" || !access.manage) return await feedPage(searchParams, access);
   const [ctx, summary] = await Promise.all([getPhotoContext(), getPhotoSummary()]);
   if (!ctx || !summary) {
     return (
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-4">
-        <PhotosHeader active={f.view} upload={false} />
+        <PhotosHeader active={f.view} upload={false} share={false} />
         <p className="card p-5 text-sm text-charcoal/70" data-photos-not-ready>
           Photos need the latest database update (migration 0123) to be run in Supabase first.
         </p>
@@ -146,11 +156,56 @@ export default async function PhotosPage({ searchParams }: { searchParams: Recor
 
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-5">
-      <PhotosHeader active={f.view === "all" && (f.child || f.room) ? null : f.view} counts={counts} />
+      <PhotosHeader active={f.view === "all" && (f.child || f.room) ? null : f.view} counts={counts} settings={access.isAdmin} usage />
       {body}
       <p className="text-xs text-charcoal/50" data-photo-storage>
-        {summary.active} photo{summary.active === 1 ? "" : "s"} · {formatBytes(summary.bytes)} stored, privately. Only admin logins can see them.
+        {summary.active} photo{summary.active === 1 ? "" : "s"} · {formatBytes(summary.bytes)} stored, privately. Only staff given photo access can see them.
       </p>
     </div>
   );
 }
+
+/** The Moments feed (stage 3). */
+async function feedPage(searchParams: Record<string, string | undefined>, access: PhotoAccess) {
+  if (!access.ready) {
+    return (
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-4">
+        <PhotosHeader active="feed" upload={false} share={false} tabs={access.manage} />
+        <p className="card p-5 text-sm text-charcoal/70" data-moments-not-ready>
+          Moments need the latest database update (migration 0125) to be run in Supabase first.
+        </p>
+      </div>
+    );
+  }
+  const room = isUuid(searchParams.room) ? searchParams.room : null;
+  const activity = isUuid(searchParams.activity) ? searchParams.activity : null;
+  const supabase = createClient();
+  const [feed, mine, review, archived, { data: rooms }, { data: acts }] = await Promise.all([
+    getFeed({ room, activity }).catch(() => ({ posts: [], next: null })),
+    getMyMoments(),
+    getReviewQueue(),
+    getArchivedMoments(),
+    supabase.from("roster_rooms").select("id, name, sort_order").order("sort_order"),
+    (supabase.from("photo_activities") as any).select("id, name, sort_order").eq("active", true).order("sort_order"),
+  ]);
+  const shared = searchParams.shared === "published" ? "Shared. Your moment is in the feed." : searchParams.shared === "submitted" ? "Sent for review. A manager will publish it." : null;
+  return (
+    <div className="mx-auto flex w-full max-w-2xl flex-col gap-5 lg:max-w-3xl">
+      <PhotosHeader active="feed" upload={access.manage} share={false} tabs={access.manage} settings={access.isAdmin} usage={access.manage} counts={{ untagged: 0, deleted: 0, review: review.length }} />
+      <MomentFeed
+        initial={feed}
+        composeHref="/photos/new"
+        basePath="/photos?view=feed"
+        rooms={((rooms ?? []) as any[]).filter((r) => roomAllowed(access, r.id) && String(r.name).toLowerCase() !== "float").map((r) => ({ id: r.id, name: r.name }))}
+        activities={((acts ?? []) as any[]).map((a) => ({ id: a.id, name: a.name }))}
+        filter={{ room, activity }}
+        mine={mine}
+        review={review}
+        archived={access.manage ? archived : null}
+        canShare={access.upload}
+        notice={shared}
+      />
+    </div>
+  );
+}
+

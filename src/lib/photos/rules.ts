@@ -12,10 +12,11 @@ export const RECENTLY_DELETED_DAYS = 30;
 /** Signed links last this long (seconds). */
 export const SIGNED_URL_SECONDS = 60 * 60;
 
-export const PHOTO_VIEWS = ["all", "albums", "rooms", "children", "untagged", "deleted"] as const;
+export const PHOTO_VIEWS = ["feed", "all", "albums", "rooms", "children", "untagged", "deleted"] as const;
 export type PhotoView = (typeof PHOTO_VIEWS)[number];
 export const PHOTO_VIEW_LABEL: Record<PhotoView, string> = {
-  all: "All photos",
+  feed: "Feed",
+  all: "Grid",
   albums: "Albums",
   rooms: "By room",
   children: "By child",

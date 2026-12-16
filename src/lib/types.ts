@@ -1532,6 +1532,13 @@ export type MarketingPostMedia = {
   sortOrder: number;
   altText: string | null;
   taggedChildren: MarketingPostMediaChildTag[];
+  /** Photos (stage 4): the gallery photo this is a copy of. */
+  photoId?: string | null;
+  /** When someone confirmed every child who can be identified is accounted
+   * for. Undefined: the database update (0126) hasn't been run. */
+  peopleConfirmedAt?: string | null;
+  /** What Photos says about the gallery photo NOW (checked again before publishing). */
+  gallery?: { checked: boolean; deleted: boolean; children: Array<{ id: string; name: string }> } | null;
 };
 
 export type MarketingPostPlatformResult = {

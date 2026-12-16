@@ -1,4 +1,5 @@
 "use server";
+import { getChildUsage, getPhotoUsage } from "@/lib/data/photo-usage";
 
 // Photos (0123): changes to photos and albums. Admin logins only (the
 // database refuses anyone else too). Every change is written to the photo's
@@ -6,7 +7,8 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentProfile } from "@/lib/data/profiles";
-import { canManagePhotos, getMoments, getPhotoContext, getPhotoDetail, listPhotos, type GridPhoto, type MomentsPage, type PhotoContext, type PhotoCursor, type PhotoDetail } from "@/lib/data/photos";
+import { getPhotoAccess } from "@/lib/data/photo-access";
+import { canManagePhotos, getMoments, getPhotoContext, getPhotoDetail, getStaffPhotoDetail, listPhotos, type GridPhoto, type MomentsPage, type PhotoContext, type PhotoCursor, type PhotoDetail } from "@/lib/data/photos";
 import { nzLocalToIso } from "@/lib/photos/exif";
 import { PHOTO_BUCKET, isDate, isUuid, nzDate, pathsMatch, parseFilters } from "@/lib/photos/rules";
 
@@ -158,15 +160,20 @@ export async function loadPhotoPage(search: Record<string, string>, cursor: Phot
 }
 
 export async function getPhotoForViewer(id: string): Promise<Result<{ photo: PhotoDetail }>> {
-  if (!(await me())) return { ok: false, error: NOT_ALLOWED };
   if (!isUuid(id)) return { ok: false, error: "Photo not found." };
-  const photo = await getPhotoDetail(id);
-  return photo ? { ok: true, photo } : { ok: false, error: "Photo not found. It may have been deleted." };
+  // Managers get everything; staff (stage 3) only photos they can see, with less detail.
+  const manager = await me();
+  const photo = manager ? await getPhotoDetail(id) : await getStaffPhotoDetail(id);
+  // Stage 4: where it's been used (managers only).
+  if (photo && manager) photo.usage = await getPhotoUsage(id);
+  return photo ? { ok: true, photo } : { ok: false, error: "Photo not found. It may have been deleted, or it isn't one you can see." };
 }
 
 /** A short-lived link to download the full-size photo (recorded in its history). */
 export async function downloadPhoto(id: string): Promise<Result<{ url: string }>> {
-  const actor = await me();
+  // Managers, or staff with "Download photos" (the database checks the file too).
+  const access = await getPhotoAccess();
+  const actor = (await me()) ?? (access.view && access.profileId ? access.profileId : null);
   if (!actor) return { ok: false, error: NOT_ALLOWED };
   const { data: p } = await (createClient().from("photos") as any).select("id, original_path, taken_on").eq("id", isUuid(id) ? id : "00000000-0000-0000-0000-000000000000").maybeSingle();
   if (!p) return { ok: false, error: "Photo not found." };
@@ -210,13 +217,20 @@ export async function loadMoments(before: string | null): Promise<Result<Moments
 
 /** Rooms, children and albums for the viewer, loaded when a photo is first opened. */
 export async function loadPhotoContext(): Promise<Result<{ ctx: PhotoContext }>> {
-  if (!(await me())) return { ok: false, error: NOT_ALLOWED };
+  if (!(await me())) {
+    // Staff (stage 3): just room names for the viewer; no children list, albums or uploaders.
+    const a = await getPhotoAccess();
+    if (!a.view && !a.upload) return { ok: false, error: NOT_ALLOWED };
+    const { data: rooms } = await createClient().from("roster_rooms").select("id, name, color, sort_order").order("sort_order");
+    const prof = await getCurrentProfile();
+    return { ok: true, ctx: { rooms: ((rooms ?? []) as any[]).map((r) => ({ id: r.id, name: r.name, color: r.color ?? null })), children: [], uploaders: [], albums: [], me: { id: prof?.id ?? "", name: prof?.full_name ?? "You" } } };
+  }
   const ctx = await getPhotoContext();
   return ctx ? { ok: true, ctx } : { ok: false, error: NOT_READY };
 }
 
 /** A child's Photos tab: the first page (with the tab's filters) and the context, loaded when the tab opens. */
-export async function loadChildPhotoTab(childId: string, search: Record<string, string>): Promise<Result<{ initial: { items: GridPhoto[]; next: PhotoCursor }; ctx: PhotoContext }>> {
+export async function loadChildPhotoTab(childId: string, search: Record<string, string>): Promise<Result<{ initial: { items: GridPhoto[]; next: PhotoCursor }; ctx: PhotoContext; usage: Awaited<ReturnType<typeof getChildUsage>> }>> {
   if (!(await me())) return { ok: false, error: NOT_ALLOWED };
   if (!isUuid(childId)) return { ok: false, error: "Child not found." };
   const ctx = await getPhotoContext();
@@ -224,7 +238,8 @@ export async function loadChildPhotoTab(childId: string, search: Record<string, 
   if (!ctx.children.some((c) => c.id === childId)) return { ok: false, error: "Child not found." };
   const f = { ...parseFilters(search ?? {}), view: "all" as const, child: childId, uploader: null };
   try {
-    return { ok: true, initial: await listPhotos(f), ctx };
+    const [initial, usage] = await Promise.all([listPhotos(f), getChildUsage(childId)]);
+    return { ok: true, initial, ctx, usage };
   } catch {
     return { ok: false, error: NOT_READY };
   }

@@ -8,11 +8,12 @@ import { RecipientPicker, type MissingEntry, type Recipient } from "@/components
 import { DesignCanvas, type PhotoSide } from "@/components/email/design/design-canvas";
 import { CropDialog, uploadPhotoFile } from "@/components/email/design/design-photo";
 import { PreviewDialog, ReviewDialog, SentPanel, TemplateDialog, TestDialog } from "@/components/email/design/design-dialogs";
-import { ChildPhotoDialog } from "@/components/email/design/child-photos";
+import { ChildPhotoDialog, ChildRecordPhotos } from "@/components/email/design/child-photos";
+import { PhotoPickerDialog } from "@/components/photos/photo-picker";
 import { ScheduledBar } from "@/components/email/schedule-send";
 import { cancelScheduledEmail } from "@/lib/actions/email-schedule";
 import { designPreviewValues, remakeDraftLetter, saveDesignDraft, updateDesignTemplate, type Approval, type DesignReminder, type PreviewTarget } from "@/lib/actions/email-design";
-import { clearPhotos, contentFingerprint, normalizeDesign, photoAt, photosIn, withPhoto, type Block, type Design, type Photo } from "@/lib/email-design/model";
+import { clearPhotos, contentFingerprint, designPhotoUse, normalizeDesign, photoAt, photosIn, withPhoto, type Block, type Design, type Photo } from "@/lib/email-design/model";
 import type { RecipientDirectory } from "@/lib/data/email-hub";
 import { cn } from "@/lib/utils";
 
@@ -38,6 +39,8 @@ export type DesignInitial = {
   lockRecipients?: string | null;
   /** Pay parity (0122): an attachment that goes with it (the step letter). */
   attachmentNote?: { name: string; href: string } | null;
+  /** Photos (stage 4): this login can choose from the Photos gallery. */
+  photosAvailable?: boolean;
 };
 
 const TRIO_ASPECT = 3 / 4;
@@ -89,6 +92,7 @@ export function DesignFlow({
   const templateMode = initial.mode === "template";
   const [crop, setCrop] = useState<{ blockId: string; side: PhotoSide; src: string; aspect: number | null } | null>(null);
   const [childPick, setChildPick] = useState<{ blockId: string; side: PhotoSide } | null>(null);
+  const [galleryPick, setGalleryPick] = useState<{ blockId: string; side: PhotoSide } | null>(null);
   const [panel, setPanel] = useState<null | "to" | "preview" | "test" | "template" | "review">(null);
   const [notice, setNotice] = useState<string | null>(
     initial.notice ??
@@ -300,12 +304,24 @@ export function DesignFlow({
       });
     }
   };
-  const onPickPhoto = (blockId: string, side: PhotoSide, file: Blob, people: Photo["people"] = { status: "unknown" }) =>
+  const onPickPhoto = (blockId: string, side: PhotoSide, file: Blob, people: Photo["people"] = { status: "unknown" }, galleryId: string | null = null) =>
     withUpload(`${blockId}:${side}`, async () => {
       const up = await uploadPhotoFile(file, "photo", aspectFor(blockId));
       // A new photo: who's in it hasn't been checked yet (unless we know).
-      patchPhoto(blockId, side, (p) => ({ ...p, ...up, people }));
+      // Only a copy of a Photos photo keeps its link to the gallery.
+      patchPhoto(blockId, side, (p) => {
+        const { galleryId: _old, ...rest } = p;
+        return galleryId ? { ...rest, ...up, people, galleryId } : { ...rest, ...up, people };
+      });
     });
+  /** A photo chosen from Photos: a resized copy goes into the email. */
+  const onGalleryChosen = async (pick: { blockId: string; side: PhotoSide }, chosen: { url: string; people: Photo["people"]; photoId: string }) => {
+    const res = await fetch(chosen.url);
+    if (!res.ok) throw new Error("That photo couldn't be opened. Try again.");
+    const blob = await res.blob();
+    setGalleryPick(null);
+    await onPickPhoto(pick.blockId, pick.side, blob, chosen.people, chosen.photoId);
+  };
   const onBannerArt = (blockId: string, file: File) =>
     withUpload(`${blockId}:art`, async () => {
       const up = await uploadPhotoFile(file, "banner");
@@ -514,6 +530,34 @@ export function DesignFlow({
             placeholder="Shown next to the subject in a parent's inbox"
           />
         </label>
+        {!photoChild && !initial.lockRecipients && (
+          <fieldset className="flex flex-wrap items-center gap-x-3 gap-y-1" data-photo-use={designPhotoUse(design)}>
+            <legend className="sr-only">What kind of email is this, for photo permission</legend>
+            <span className="w-24 shrink-0 text-sm font-medium text-charcoal">Photos as</span>
+            {(
+              [
+                ["newsletter", "Newsletter", "Images in whānau newsletters"],
+                ["notices", "Centre notice", "Images in centre notices"],
+              ] as const
+            ).map(([value, label, hint]) => (
+              <label key={value} className="flex items-center gap-1.5 text-sm" title={`Children in photos need: ${hint}`}>
+                <input
+                  type="radio"
+                  name="design-photo-use"
+                  className="accent-charcoal"
+                  checked={designPhotoUse(design) === value}
+                  onChange={() => {
+                    const { photoUse: _u, ...rest } = design;
+                    setDesign(value === "notices" ? { ...rest, photoUse: "notices" } : rest, true);
+                  }}
+                  data-photo-use-option={value}
+                />
+                {label}
+              </label>
+            ))}
+            <span className="text-xs text-charcoal/60">Children in its photos need a yes for {designPhotoUse(design) === "notices" ? "images in centre notices" : "images in whānau newsletters"}.</span>
+          </fieldset>
+        )}
       </section>
 
       {/* Action bar */}
@@ -602,7 +646,9 @@ export function DesignFlow({
             }}
             onBannerArt={(id, f) => void onBannerArt(id, f)}
             photoChild={photoChild}
-            onChildPhoto={(id, side) => setChildPick({ blockId: id, side })}
+            onChildPhoto={(id, side) => (initial.photosAvailable ? setGalleryPick({ blockId: id, side }) : setChildPick({ blockId: id, side }))}
+            onGalleryPhoto={initial.photosAvailable ? (id, side) => setGalleryPick({ blockId: id, side }) : null}
+            photoUse={photoChild ? "newsletter" : designPhotoUse(design)}
           />
         </div>
       </div>
@@ -707,6 +753,32 @@ export function DesignFlow({
             setPanel(null);
             setResult(r);
           }}
+        />
+      )}
+      {galleryPick && (
+        <PhotoPickerDialog
+          uses={photoChild ? ["birthday"] : [designPhotoUse(design)]}
+          child={photoChild}
+          title={photoChild ? `Choose from ${photoChild.name}'s photos` : "Choose from Photos"}
+          recordTab={
+            photoChild
+              ? {
+                  label: "Profile and learning stories",
+                  content: (
+                    <ChildRecordPhotos
+                      child={photoChild}
+                      onChosen={async (blob, people) => {
+                        const pick = galleryPick;
+                        setGalleryPick(null);
+                        await onPickPhoto(pick.blockId, pick.side, blob, people);
+                      }}
+                    />
+                  ),
+                }
+              : undefined
+          }
+          onClose={() => setGalleryPick(null)}
+          onChosen={(chosen) => onGalleryChosen(galleryPick, chosen)}
         />
       )}
       {childPick && photoChild && (

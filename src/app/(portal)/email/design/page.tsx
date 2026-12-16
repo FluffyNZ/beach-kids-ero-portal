@@ -12,6 +12,7 @@ import { birthdayFacts } from "@/lib/data/email";
 import { looksLikeBirthdayEmail } from "@/lib/email/birthday-occasion";
 import { PAY_PARITY_PROGRESS_TEMPLATE_KEY, PAY_PARITY_STEP_TEMPLATE_KEY, PAY_PARITY_TEMPLATES, STAFF_BIRTHDAY_PREVIEW, STAFF_BIRTHDAY_SUBJECT, STAFF_BIRTHDAY_TEMPLATE_KEY, STAFF_BIRTHDAY_TEMPLATE_LABEL, staffBirthdayDesign } from "@/lib/email-design/presets";
 import { getCurrentProfile } from "@/lib/data/profiles";
+import { getPhotoAccess } from "@/lib/data/photo-access";
 import { getPayParityEmailLinks, payParityEmailContext } from "@/lib/data/pay-parity-email";
 import { getPayParityHome } from "@/lib/data/pay-parity-home";
 import { PayParityEmailList } from "@/components/staff/pay-parity-emails";
@@ -69,7 +70,13 @@ export default async function DesignEmailPage({
     reminder: null,
     mode: "draft",
     notice: null,
+    photosAvailable: false,
   };
+  // Photos (stage 4): "Choose from Photos" for logins with Photos access.
+  {
+    const access = await getPhotoAccess();
+    initial.photosAvailable = access.ready && (access.manage || access.view);
+  }
 
   // Pay parity (0122): admin logins only, from Home. One teacher, their own
   // address, the figures worked out now; an existing draft is reopened.
