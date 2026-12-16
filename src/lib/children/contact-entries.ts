@@ -4,7 +4,7 @@
 // shown as able to collect and their phone number is never passed on.
 // Pure — no database access here.
 
-import { restrictionActive, restrictionFor, type RestrictionRow } from "@/lib/children/records";
+import { informationAnswer, informationRestrictionFor, limitsCollection, restrictionActive, restrictionFor, type RestrictionRow } from "@/lib/children/records";
 import type { ChildContactEntry } from "@/lib/staffroom/types";
 
 export type ContactEntryRow = {
@@ -70,7 +70,15 @@ export function contactEntriesByChild(contacts: ContactEntryRow[], restrictions:
   contacts.forEach((row) => {
     const list = byChild.get(row.child_id) ?? [];
     const entry = toContactEntry(row);
-    const restriction = restrictionFor({ id: row.id, child_id: row.child_id, full_name: row.full_name, person_id: row.person_id ?? null }, restrictions, today);
+    const who = { id: row.id, child_id: row.child_id, full_name: row.full_name, person_id: row.person_id ?? null };
+    const restriction = restrictionFor(who, restrictions, today);
+    // Information and photos: staff don't share updates with this person.
+    // An information-only restriction never changes who may collect.
+    const noInfo = informationRestrictionFor(who, restrictions, today);
+    if (noInfo) {
+      entry.noInformation = true;
+      if (!restriction) entry.notes = noInfo.staff_instructions;
+    }
     if (restriction) {
       // Never shown as able to collect while a restriction applies.
       entry.canPickUp = false;
@@ -89,9 +97,35 @@ export function contactEntriesByChild(contacts: ContactEntryRow[], restrictions:
   // Restricted people who aren't on the contact list still need a warning.
   restrictions
     .filter((r) => restrictionActive(r, today))
+    // Collection restrictions first, so a "don't share" entry never stands
+    // in for a do-not-release one for the same person.
+    .sort((a, b) => Number(!limitsCollection(a.kind)) - Number(!limitsCollection(b.kind)))
     .forEach((r) => {
       const list = byChild.get(r.child_id) ?? [];
-      if (list.some((e) => e.name.toLowerCase().trim() === r.person_name.toLowerCase().trim())) return;
+      const same = list.find((e) => e.name.toLowerCase().trim() === r.person_name.toLowerCase().trim());
+      if (same) {
+        if (informationAnswer(r) === "yes") same.noInformation = true;
+        return;
+      }
+      if (!limitsCollection(r.kind)) {
+        // Not a contact and not a collection ban: just the "don't share" warning.
+        list.push({
+          id: `restriction-${r.id}`,
+          name: r.person_name.trim(),
+          relationship: null,
+          phone: null,
+          altPhone: null,
+          isPrimaryCaregiver: false,
+          isEmergency: false,
+          canPickUp: false,
+          conditionalAccess: false,
+          forbidden: false,
+          noInformation: true,
+          notes: r.staff_instructions,
+        });
+        byChild.set(r.child_id, list);
+        return;
+      }
       list.push({
         id: `restriction-${r.id}`,
         name: r.person_name.trim(),
@@ -103,6 +137,7 @@ export function contactEntriesByChild(contacts: ContactEntryRow[], restrictions:
         canPickUp: false,
         conditionalAccess: r.kind === "conditional_only",
         forbidden: r.kind !== "conditional_only",
+        ...(informationAnswer(r) === "yes" ? { noInformation: true } : {}),
         notes: r.staff_instructions,
       });
       byChild.set(r.child_id, list);

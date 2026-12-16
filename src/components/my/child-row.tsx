@@ -24,10 +24,11 @@ export function ChildRow({ child, photoUrl }: { child: DayChild; photoUrl: strin
         <span className="min-w-0 flex-1">
           <span className="block truncate text-base font-semibold text-charcoal">{child.name}</span>
           <span className="block text-sm text-charcoal/70">{child.hours}</span>
-          {(child.allergy.text || child.restricted || child.dietary || child.ownSunblock) && (
+          {(child.allergy.text || child.restricted || child.noInformation || child.dietary || child.ownSunblock) && (
             <span className="mt-1.5 flex flex-wrap gap-1.5">
               {child.allergy.text && <Flag tone={child.allergy.tone === "alert" ? "action" : "attention"}>{child.allergy.text}</Flag>}
               {child.restricted && <Flag tone="action">Collection restriction</Flag>}
+              {child.noInformation && <Flag tone="action">Information restriction</Flag>}
               {child.dietary && <Flag tone="neutral">Diet: {child.dietary}</Flag>}
               {child.ownSunblock && <Flag tone="neutral">Own sunblock</Flag>}
             </span>

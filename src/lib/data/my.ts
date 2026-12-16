@@ -9,7 +9,7 @@ import { getCurrentProfile } from "@/lib/data/profiles";
 import { getDayStatuses } from "@/lib/data/day-status";
 import { accessRole, type AccessRole } from "@/lib/access";
 import { contactEntriesByChild, type ContactEntryRow } from "@/lib/children/contact-entries";
-import { currentPermissions, type AllergyRow, type PermissionEvent, type PurposeRow, type RestrictionRow } from "@/lib/children/records";
+import { currentPermissions, isFamilyAppPurpose, type AllergyRow, type PermissionEvent, type PurposeRow, type RestrictionRow } from "@/lib/children/records";
 import {
   buildMyDay,
   buildRosterWeek,
@@ -121,7 +121,7 @@ export async function getMyDay(date: string, myStaffId: string | null): Promise<
     supabase.from("child_allergies").select("child_id, allergen"),
     supabase
       .from("child_access_restrictions")
-      .select("id, child_id, person_name, contact_id, person_id, kind, restriction_text, staff_instructions, starts_on, ends_on, archived_at")
+      .select("*")
       .is("archived_at", null),
     getDayStatuses(date, date, supabase),
     getRosterWeek(weekStart, myStaffId, date),
@@ -285,7 +285,7 @@ export async function getMyChild(id: string): Promise<MyChild | null> {
       .eq("child_id", id),
     supabase
       .from("child_access_restrictions")
-      .select("id, child_id, person_name, contact_id, person_id, kind, restriction_text, staff_instructions, starts_on, ends_on, archived_at")
+      .select("*")
       .eq("child_id", id)
       .is("archived_at", null),
     supabase.from("child_permission_purposes").select("key, label, is_image_use, sort_order").order("sort_order", { ascending: true }),
@@ -319,7 +319,8 @@ export async function getMyChild(id: string): Promise<MyChild | null> {
     bookingNotConfirmed: Boolean(s?.tbc),
     contacts: entries,
     restrictions: restrictionRows.map((r) => ({ id: r.id, person: r.person_name, kind: r.kind, instructions: r.staff_instructions })),
-    permissions: ((purposes.data ?? []) as Array<Pick<PurposeRow, "key" | "label" | "is_image_use">>).map((p) => ({
+    // Family app permissions stay off the kaiako card until the app exists.
+    permissions: ((purposes.data ?? []) as Array<Pick<PurposeRow, "key" | "label" | "is_image_use">>).filter((p) => !isFamilyAppPurpose(p.key)).map((p) => ({
       key: p.key,
       label: p.label,
       state: current.get(`${id}|${p.key}`)?.decision ?? "not_recorded",

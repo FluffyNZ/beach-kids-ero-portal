@@ -180,6 +180,7 @@ export default async function MyChildPage({ params }: { params: { id: string } }
                       <Flag tone="attention">Not recorded as able to collect</Flag>
                     )}
                     {c.conditionalAccess && !c.forbidden && <Flag tone="attention">Conditions apply</Flag>}
+                    {c.noInformation && <Flag tone="action">Don&apos;t share information or photos</Flag>}
                     {c.isPrimaryCaregiver && <Flag tone="neutral">Primary caregiver</Flag>}
                     {c.isEmergency && <Flag tone="neutral">Emergency contact</Flag>}
                   </span>

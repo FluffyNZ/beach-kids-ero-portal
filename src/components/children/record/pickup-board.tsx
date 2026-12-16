@@ -40,6 +40,16 @@ export function PickupBoard({ children }: { children: PickupBoardChild[] }) {
                 ))}
               </ul>
             )}
+            {c.noInformation.length > 0 && (
+              <ul className="mt-2 flex flex-col gap-1.5" aria-label="No information or photos" data-no-information>
+                {c.noInformation.map((d, i) => (
+                  <li key={i} className="rounded-xl bg-status-attentionBg px-3 py-2 text-sm text-charcoal">
+                    <p className="font-semibold">{d.name} — no information or photos</p>
+                    <p>{d.instructions}</p>
+                  </li>
+                ))}
+              </ul>
+            )}
             <p className="mt-2 text-xs font-medium uppercase tracking-wide text-charcoal/60">Cleared to collect</p>
             {c.cleared.length === 0 ? (
               <p className="text-sm font-medium text-status-action">Nobody recorded — check with the office.</p>

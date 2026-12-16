@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { Fragment, useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { recordPermissions, savePurposeWording } from "@/lib/actions/child-records";
 import {
   ANSWER_LABEL,
   PURPOSE_KEYS,
   answerOf,
+  isFamilyAppPurpose,
   permissionFlag,
   questionFor,
   type ContactRow,
@@ -54,7 +55,8 @@ type Answers = Record<string, PermissionAnswer | null>;
 export function PermissionChecklist({ rows, answers, onAnswer, idPrefix = "perm" }: { rows: ChecklistRow[]; answers: Answers; onAnswer: (key: string, a: PermissionAnswer | null) => void; idPrefix?: string }) {
   return (
     <ul className="flex flex-col divide-y divide-charcoal/10 rounded-xl border border-charcoal/10" aria-label="Permissions" data-permission-checklist>
-      {rows.map((r) => {
+      {rows.map((r, i) => {
+        const familyStart = isFamilyAppPurpose(r.key) && !rows.slice(0, i).some((x) => isFamilyAppPurpose(x.key));
         const saved = answerOf(r.state);
         const chosen = answers[r.key] ?? null;
         const changed = chosen !== saved && chosen !== null;
@@ -66,7 +68,14 @@ export function PermissionChecklist({ rows, answers, onAnswer, idPrefix = "perm"
           else onAnswer(r.key, a);
         };
         return (
-          <li key={r.key} className={cn("flex flex-col gap-2.5 px-3 py-3 sm:flex-row sm:items-center sm:gap-4 sm:px-4", flag && !changed && "bg-status-actionBg/40")} data-permission={r.key} data-state={r.state}>
+          <Fragment key={r.key}>
+          {familyStart && (
+            <li className="bg-canvas px-3 py-2 sm:px-4" data-permission-group="family-app">
+              <p className="text-sm font-semibold text-charcoal">Family app</p>
+              <p className="text-xs text-charcoal/70">For the parent app, which isn&apos;t switched on yet. You can record answers now; nothing is shared with families.</p>
+            </li>
+          )}
+          <li className={cn("flex flex-col gap-2.5 px-3 py-3 sm:flex-row sm:items-center sm:gap-4 sm:px-4", flag && !changed && "bg-status-actionBg/40")} data-permission={r.key} data-state={r.state}>
             <div className="min-w-0 flex-1">
               <p className="text-[15px] font-medium text-charcoal" id={`${name}-q`}>
                 {r.question}
@@ -124,6 +133,7 @@ export function PermissionChecklist({ rows, answers, onAnswer, idPrefix = "perm"
               ))}
             </div>
           </li>
+          </Fragment>
         );
       })}
     </ul>

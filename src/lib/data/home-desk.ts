@@ -236,7 +236,7 @@ export async function getNeedsYou(overview: TodayOverview, feeWeekP?: Promise<Fe
       const ids = kids.map((k) => k.id);
       const [contactsResult, restrictionsResult] = await Promise.all([
         supabase.from("child_contacts").select("id, child_id, person_id, full_name, can_pick_up, forbidden_access").in("child_id", ids),
-        supabase.from("child_access_restrictions").select("id, child_id, person_name, contact_id, person_id, kind, restriction_text, staff_instructions, starts_on, ends_on, archived_at").in("child_id", ids).is("archived_at", null),
+        supabase.from("child_access_restrictions").select("*").in("child_id", ids).is("archived_at", null),
       ]);
       // Without the contacts (or the restrictions on them) nobody can be said
       // to be cleared, so that half isn't guessed.

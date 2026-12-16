@@ -3,7 +3,7 @@
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { archiveRestriction, restrictionDocumentLink, saveRestriction, uploadRestrictionDocument, type RestrictionInput } from "@/lib/actions/child-records";
-import { RESTRICTION_KIND_LABEL, restrictionActive, type ContactRow, type PickupEntry, type RestrictionKind, type RestrictionRow } from "@/lib/children/records";
+import { RESTRICTION_KINDS, RESTRICTION_KIND_LABEL, informationAnswer, limitsCollection, restrictionActive, type ContactRow, type PickupEntry, type RestrictionRow } from "@/lib/children/records";
 import type { RestrictionPrivate } from "@/lib/data/child-records";
 import { Field, Notice, RecordSection, fmtDate } from "./shared";
 
@@ -61,17 +61,40 @@ function RestrictionForm({
       </div>
       <fieldset className="flex flex-col gap-1.5 text-sm">
         <legend className="label">Restriction</legend>
-        {(Object.keys(RESTRICTION_KIND_LABEL) as RestrictionKind[]).map((k) => (
+        {RESTRICTION_KINDS.map((k) => (
           <label key={k} className="flex items-center gap-2">
             <input type="radio" name={`${idPrefix}-kind`} value={k} checked={r.kind === k} onChange={() => set("kind", k)} />
             {RESTRICTION_KIND_LABEL[k]}
           </label>
         ))}
       </fieldset>
+      {r.kind === "information_only" ? (
+        <p className="rounded-lg bg-canvas px-3 py-2 text-xs text-charcoal/80" data-information-note>
+          This person may still collect if the contact list allows it. Staff must not share information or photos about the child with them.
+        </p>
+      ) : (
+        <fieldset className="flex flex-col gap-1.5 text-sm" data-information-question>
+          <legend className="label">Does this also cover information and photos about the child?</legend>
+          <p className="-mt-1 text-xs text-charcoal/70">Check the order or agreement. A yes means staff don&apos;t share updates or photos with this person, and keeps them out of the family app when it comes.</p>
+          {([
+            [true, "Yes — no information or photos"],
+            [false, "No — collection only"],
+          ] as const).map(([v, label]) => (
+            <label key={String(v)} className="flex items-center gap-2">
+              <input type="radio" name={`${idPrefix}-info`} value={String(v)} checked={r.covers_information === v} onChange={() => set("covers_information", v)} />
+              {label}
+            </label>
+          ))}
+        </fieldset>
+      )}
       <Field label="The restriction, exactly" htmlFor={`${idPrefix}-text`} hint="e.g. “Must not collect. Supervised contact only at the family centre.” Use the wording of the order or agreement.">
         <textarea id={`${idPrefix}-text`} name="restriction_text" rows={2} className="input" required value={r.restriction_text} onChange={(e) => set("restriction_text", e.target.value)} />
       </Field>
-      <Field label="What staff must do at pickup" htmlFor={`${idPrefix}-instructions`} hint="Shown to staff at pickup. Keep it practical — background goes in private notes.">
+      <Field
+        label={r.kind === "information_only" ? "What staff must do" : "What staff must do at pickup"}
+        htmlFor={`${idPrefix}-instructions`}
+        hint={r.kind === "information_only" ? "Shown to staff with this person's name, e.g. “Don't give updates or photos. Refer questions to the office.”" : "Shown to staff at pickup. Keep it practical — background goes in private notes."}
+      >
         <textarea id={`${idPrefix}-instructions`} name="staff_instructions" rows={2} className="input" required value={r.staff_instructions} onChange={(e) => set("staff_instructions", e.target.value)} />
       </Field>
       <div className="grid grid-cols-2 gap-3 sm:max-w-md">
@@ -93,7 +116,7 @@ function RestrictionForm({
         <button type="button" className="btn-ghost" onClick={onCancel} disabled={pending}>
           Cancel
         </button>
-        <button type="submit" className="btn-primary" disabled={pending || !r.person_name.trim() || !r.restriction_text.trim() || !r.staff_instructions.trim()} data-save="restriction">
+        <button type="submit" className="btn-primary" disabled={pending || !r.person_name.trim() || !r.restriction_text.trim() || !r.staff_instructions.trim() || (r.kind !== "information_only" && r.covers_information == null)} data-save="restriction">
           {pending ? "Saving…" : "Save restriction"}
         </button>
       </div>
@@ -141,13 +164,13 @@ export function RestrictionsSection({
   const current = restrictions.filter((r) => !r.archived_at);
   const ended = restrictions.filter((r) => r.archived_at);
   const conflicts = pickup.filter((p) => p.conflict);
-  const legacy = contacts.filter((c) => c.forbidden_access && !current.some((r) => r.contact_id === c.id || (r.person_id && r.person_id === c.person_id) || r.person_name.toLowerCase().trim() === c.full_name.toLowerCase().trim()));
+  const legacy = contacts.filter((c) => c.forbidden_access && !current.some((r) => limitsCollection(r.kind) && (r.contact_id === c.id || (r.person_id && r.person_id === c.person_id) || r.person_name.toLowerCase().trim() === c.full_name.toLowerCase().trim())));
 
   return (
     <RecordSection
       id="restrictions"
       title="4. Access and collection restrictions"
-      description="Anyone who must not collect, or may only have contact under stated conditions. Staff see the instruction at pickup; private notes and documents stay with admins."
+      description="Anyone who must not collect, may only have contact under stated conditions, or must not be given information or photos. Staff see the instruction; private notes and documents stay with admins."
     >
       <div className="flex flex-col gap-3">
         {conflicts.map((p) => (
@@ -195,6 +218,18 @@ export function RestrictionsSection({
                     <p className="text-charcoal">
                       <span className="font-medium">Staff instruction:</span> {r.staff_instructions}
                     </p>
+                    {r.covers_information !== undefined && (
+                      <p className="text-charcoal" data-information={informationAnswer(r)}>
+                        <span className="font-medium">Information and photos:</span>{" "}
+                        {informationAnswer(r) === "yes" ? (
+                          "not to be shared with this person"
+                        ) : informationAnswer(r) === "no" ? (
+                          "not covered"
+                        ) : (
+                          <span className="rounded-full bg-status-action px-2 py-0.5 text-xs font-semibold text-white">Not answered yet — use Edit</span>
+                        )}
+                      </p>
+                    )}
                     {(r.starts_on || r.ends_on) && (
                       <p className="text-xs text-charcoal/70">
                         {r.starts_on ? `From ${fmtDate(r.starts_on)}` : ""}
@@ -258,7 +293,7 @@ export function RestrictionsSection({
             return (
               <RestrictionForm
                 idPrefix="new-restriction"
-                initial={{ person_name: legacyContact?.full_name ?? "", contact_id: legacyContact?.id ?? null, kind: "must_not_collect", restriction_text: "", staff_instructions: "", starts_on: null, ends_on: null, background_notes: "" }}
+                initial={{ person_name: legacyContact?.full_name ?? "", contact_id: legacyContact?.id ?? null, kind: "must_not_collect", covers_information: null, restriction_text: "", staff_instructions: "", starts_on: null, ends_on: null, background_notes: "" }}
                 contacts={contacts}
                 isAdmin={isAdmin}
                 pending={pending}

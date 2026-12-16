@@ -69,6 +69,9 @@ export default async function ChildrenPage({
             <Link href="/children/sunblock" className="btn-secondary hidden sm:inline-flex">
               Sunblock charts
             </Link>
+            <Link href="/children/family-access" className="btn-secondary hidden sm:inline-flex">
+              Family access
+            </Link>
             <NewChildButton rooms={rooms} billPayerOptions={billPayerOptions} />
           </>
         }
@@ -83,6 +86,9 @@ export default async function ChildrenPage({
         </Link>
         <Link href="/children/sunblock" className="font-medium text-lilac-700 underline-offset-4 hover:underline">
           Sunblock charts
+        </Link>
+        <Link href="/children/family-access" className="font-medium text-lilac-700 underline-offset-4 hover:underline">
+          Family access
         </Link>
       </nav>
 

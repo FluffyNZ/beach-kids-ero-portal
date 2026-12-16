@@ -83,7 +83,7 @@ export async function getStaffroomDirectory(): Promise<StaffroomDirectory> {
   if (childRows.length > 0) {
     const r = await admin
       .from("child_access_restrictions")
-      .select("id, child_id, person_name, contact_id, person_id, kind, restriction_text, staff_instructions, starts_on, ends_on, archived_at")
+      .select("*")
       .in("child_id", childRows.map((c) => c.id))
       .is("archived_at", null);
     if (!r.error) restrictionRows = (r.data ?? []) as RestrictionRow[];

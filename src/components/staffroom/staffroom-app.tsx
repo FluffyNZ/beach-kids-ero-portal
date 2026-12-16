@@ -95,6 +95,7 @@ function ContactRow({ contact }: { contact: ChildContactEntry }) {
           {contact.conditionalAccess && (
             <span className="badge bg-status-attentionBg text-charcoal">Conditional access — check with manager</span>
           )}
+          {contact.noInformation && <span className="badge bg-status-actionBg text-charcoal" data-no-information>Don&apos;t share information or photos</span>}
           {contact.isPrimaryCaregiver && <span className="badge bg-lilac-100 text-charcoal">Primary caregiver</span>}
           {contact.isEmergency && <span className="badge bg-status-attentionBg text-charcoal">Emergency contact</span>}
         </div>

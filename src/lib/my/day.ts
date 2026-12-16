@@ -4,7 +4,7 @@
 
 import { hasStarted } from "@/lib/attending";
 import { bookingOverlapsOpenHours, timeToMinutes } from "@/lib/expected-roll";
-import { restrictionActive, type AllergyStatus, type RestrictionRow } from "@/lib/children/records";
+import { informationAnswer, limitsCollection, restrictionActive, type AllergyStatus, type RestrictionRow } from "@/lib/children/records";
 import type { CentreDay } from "@/lib/centre-days";
 import { addDays, formatShortDate, formatTime } from "@/lib/utils";
 
@@ -38,6 +38,8 @@ export type DayChild = {
   allergy: { tone: "alert" | "check" | "none"; text: string | null };
   /** A current access or collection restriction is on file. */
   restricted: boolean;
+  /** A current restriction on sharing information or photos (0127). */
+  noInformation?: boolean;
   ownSunblock: boolean;
   dietary: string | null;
   photoPath: string | null;
@@ -88,7 +90,9 @@ export function buildMyDay(input: {
   const scheduleByChild = new Map(input.schedules.map((s): [string, DayScheduleRow] => [s.child_id, s]));
   const allergensByChild = new Map<string, string[]>();
   input.allergies.forEach((a) => allergensByChild.set(a.child_id, [...(allergensByChild.get(a.child_id) ?? []), a.allergen]));
-  const restrictedChildren = new Set(input.restrictions.filter((r) => restrictionActive(r, input.date)).map((r) => r.child_id));
+  const live = input.restrictions.filter((r) => restrictionActive(r, input.date));
+  const restrictedChildren = new Set(live.filter((r) => limitsCollection(r.kind)).map((r) => r.child_id));
+  const noInfoChildren = new Set(live.filter((r) => informationAnswer(r) === "yes").map((r) => r.child_id));
 
   const byRoom = new Map<string, DayChild[]>();
   for (const c of input.children) {
@@ -107,6 +111,7 @@ export function buildMyDay(input: {
       startMin,
       allergy: allergyNote(c.allergy_status, allergensByChild.get(c.id) ?? []),
       restricted: restrictedChildren.has(c.id),
+      ...(noInfoChildren.has(c.id) ? { noInformation: true } : {}),
       ownSunblock: Boolean(c.uses_own_sunblock),
       dietary: c.dietary_preferences?.trim() || null,
       photoPath: c.photo_storage_path ?? null,

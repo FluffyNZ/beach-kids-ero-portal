@@ -19,6 +19,7 @@ import {
   isIsoDate,
   nextDecisions,
   PURPOSE_KEYS,
+  RESTRICTION_KINDS,
   type AllergyStatus,
   type PermissionAnswer,
   type PermissionDecision,
@@ -583,6 +584,8 @@ export type RestrictionInput = {
   person_name: string;
   contact_id?: string | null;
   kind: RestrictionKind;
+  /** Also covers information and photos? Required unless information-only (migration 0127). */
+  covers_information?: boolean | null;
   restriction_text: string;
   staff_instructions: string;
   starts_on?: string | null;
@@ -591,6 +594,12 @@ export type RestrictionInput = {
   background_notes?: string | null;
 };
 
+/** Plain words when database update 0127 hasn't been applied yet. */
+function restrictionSaveError(message: string | undefined): string {
+  if (/covers_information|information_only|kind_check/i.test(message ?? "")) return "This needs database update 0127 (family access records) before it can be saved. Nothing was changed.";
+  return `Couldn't save: ${message ?? "unknown error"}`;
+}
+
 export async function saveRestriction(childId: string, restrictionId: string | null, input: RestrictionInput): Promise<Result<{ restrictionId: string }>> {
   if (!(await childExists(childId))) return { ok: false, error: "Child not found." };
   const { userId, isAdmin } = await who();
@@ -598,7 +607,9 @@ export async function saveRestriction(childId: string, restrictionId: string | n
   const restriction_text = text(input.restriction_text, 1000);
   const staff_instructions = text(input.staff_instructions, 1000);
   if (!person_name) return { ok: false, error: "Enter the person's name." };
-  if (!["must_not_collect", "no_contact_or_collection", "conditional_only"].includes(input.kind)) return { ok: false, error: "Choose the type of restriction." };
+  if (!(RESTRICTION_KINDS as string[]).includes(input.kind)) return { ok: false, error: "Choose the type of restriction." };
+  const covers_information = input.kind === "information_only" ? true : typeof input.covers_information === "boolean" ? input.covers_information : null;
+  if (covers_information === null) return { ok: false, error: "Answer whether this also covers information and photos about the child." };
   if (!restriction_text) return { ok: false, error: "Describe the restriction exactly." };
   if (!staff_instructions) return { ok: false, error: "Add what staff should do at pickup." };
   const starts = text(input.starts_on);
@@ -614,16 +625,16 @@ export async function saveRestriction(childId: string, restrictionId: string | n
     if (!c || (c as any).child_id !== childId) return { ok: false, error: "That contact isn't on this child's record." };
     personId = (c as any).person_id;
   }
-  const row = { person_name, contact_id: contactId, person_id: personId, kind: input.kind, restriction_text, staff_instructions, starts_on: starts, ends_on: ends, updated_by: userId };
+  const row = { person_name, contact_id: contactId, person_id: personId, kind: input.kind, covers_information, restriction_text, staff_instructions, starts_on: starts, ends_on: ends, updated_by: userId };
 
   let id = restrictionId;
   if (id) {
     const { data, error } = await (supabase.from("child_access_restrictions") as any).update(row).eq("id", id).eq("child_id", childId).select("id");
-    if (error) return { ok: false, error: `Couldn't save: ${error.message}` };
+    if (error) return { ok: false, error: restrictionSaveError(error.message) };
     if (!data?.length) return { ok: false, error: "Restriction not found." };
   } else {
     const { data, error } = await supabase.from("child_access_restrictions").insert({ ...row, child_id: childId, created_by: userId } as any).select("id").single();
-    if (error || !data) return { ok: false, error: `Couldn't save: ${error?.message ?? "unknown error"}` };
+    if (error || !data) return { ok: false, error: restrictionSaveError(error?.message) };
     id = data.id;
   }
   if (isAdmin && input.background_notes !== undefined) {
@@ -804,7 +815,10 @@ async function savePermissionAnswers(childId: string, v: CheckedChecklist, userI
   if (rows.length === 0) return { ok: true, changed: 0 };
   // One insert: all of this child's changes are saved together, or none are.
   const { error } = await supabase.from("child_permission_events").insert(rows as any);
-  if (error) return { ok: false, error: `Couldn't save the permissions: ${error.message}` };
+  if (error) {
+    if (/purpose_fkey/i.test(error.message)) return { ok: false, error: "The family app permissions need database update 0127 before they can be saved. Nothing was saved." };
+    return { ok: false, error: `Couldn't save the permissions: ${error.message}` };
+  }
   return { ok: true, changed: rows.length };
 }
 

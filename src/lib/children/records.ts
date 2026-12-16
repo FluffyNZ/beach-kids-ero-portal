@@ -108,13 +108,21 @@ export type ContactRow = {
   postal_address?: string | null;
 };
 
-export type RestrictionKind = "must_not_collect" | "no_contact_or_collection" | "conditional_only";
+export type RestrictionKind = "must_not_collect" | "no_contact_or_collection" | "conditional_only" | "information_only";
 
 export const RESTRICTION_KIND_LABEL: Record<RestrictionKind, string> = {
   must_not_collect: "Must not collect",
   no_contact_or_collection: "No contact and must not collect",
   conditional_only: "Contact or collection only under stated conditions",
+  information_only: "No information or photos (collection not affected)",
 };
+
+export const RESTRICTION_KINDS = Object.keys(RESTRICTION_KIND_LABEL) as RestrictionKind[];
+
+/** Restrictions that limit who can collect. An information-only one never does. */
+export function limitsCollection(kind: RestrictionKind): boolean {
+  return kind !== "information_only";
+}
 
 export type RestrictionRow = {
   id: string;
@@ -128,7 +136,17 @@ export type RestrictionRow = {
   starts_on: string | null;
   ends_on: string | null;
   archived_at: string | null;
+  /** Migration 0127. Does it also cover information and photos about the
+   * child? null = not answered yet; undefined = 0127 not applied. */
+  covers_information?: boolean | null;
 };
+
+/** Yes, no, or not answered yet — for the information question. */
+export function informationAnswer(r: Pick<RestrictionRow, "kind" | "covers_information">): "yes" | "no" | "unanswered" {
+  if (r.kind === "information_only" || r.covers_information === true) return "yes";
+  if (r.covers_information === false) return "no";
+  return "unanswered";
+}
 
 export function normName(n: string | null | undefined): string {
   return String(n ?? "").toLowerCase().replace(/\s+/g, " ").trim();
@@ -142,19 +160,25 @@ export function restrictionActive(r: RestrictionRow, today: string): boolean {
   return true;
 }
 
-const KIND_RANK: Record<RestrictionKind, number> = { no_contact_or_collection: 0, must_not_collect: 1, conditional_only: 2 };
+const KIND_RANK: Record<RestrictionKind, number> = { no_contact_or_collection: 0, must_not_collect: 1, conditional_only: 2, information_only: 3 };
 
-/** The strongest current restriction that matches a contact: linked to
- * that contact, to the same shared person, or with the same name. */
+function matches(c: Pick<ContactRow, "id" | "child_id" | "full_name" | "person_id">, r: RestrictionRow): boolean {
+  return r.child_id === c.child_id && (r.contact_id === c.id || (r.person_id !== null && r.person_id === c.person_id) || (normName(r.person_name) !== "" && normName(r.person_name) === normName(c.full_name)));
+}
+
+/** The strongest current collection restriction that matches a contact:
+ * linked to that contact, to the same shared person, or with the same
+ * name. Information-only restrictions never count here. */
 export function restrictionFor(c: Pick<ContactRow, "id" | "child_id" | "full_name" | "person_id">, restrictions: RestrictionRow[], today: string): RestrictionRow | null {
-  const hits = restrictions.filter(
-    (r) =>
-      r.child_id === c.child_id &&
-      restrictionActive(r, today) &&
-      (r.contact_id === c.id || (r.person_id !== null && r.person_id === c.person_id) || (normName(r.person_name) !== "" && normName(r.person_name) === normName(c.full_name)))
-  );
+  const hits = restrictions.filter((r) => limitsCollection(r.kind) && restrictionActive(r, today) && matches(c, r));
   hits.sort((a, b) => KIND_RANK[a.kind] - KIND_RANK[b.kind]);
   return hits[0] ?? null;
+}
+
+/** A current restriction that says staff must not share information or
+ * photos with this person (answered yes, or information-only). */
+export function informationRestrictionFor(c: Pick<ContactRow, "id" | "child_id" | "full_name" | "person_id">, restrictions: RestrictionRow[], today: string): RestrictionRow | null {
+  return restrictions.find((r) => restrictionActive(r, today) && informationAnswer(r) === "yes" && matches(c, r)) ?? null;
 }
 
 export type PickupEntry = {
@@ -241,6 +265,10 @@ export const PURPOSE_KEYS = [
   "image_centre_notices",
   "image_programme_planning",
   "image_study_training",
+  // Migration 0127 — for the family app (not switched on yet).
+  "image_family_app",
+  "image_family_group",
+  "image_family_group_save",
 ] as const;
 export type PurposeKey = (typeof PURPOSE_KEYS)[number];
 
@@ -305,6 +333,9 @@ export const PERMISSION_QUESTION: Record<PurposeKey, string> = {
   image_centre_notices: "Use the child\u2019s image in centre notices",
   image_programme_planning: "Use the child\u2019s image for programme planning",
   image_study_training: "Use the child\u2019s image for study purposes",
+  image_family_app: "Share the child\u2019s photos with their own wh\u0101nau in the family app",
+  image_family_group: "Include the child in group photos shared with other families",
+  image_family_group_save: "Let other families save group photos that include the child",
 };
 
 /** Short name for flags, e.g. "Facebook photos: No". */
@@ -317,7 +348,17 @@ export const PERMISSION_SHORT: Record<PurposeKey, string> = {
   image_centre_notices: "Centre notice photos",
   image_programme_planning: "Planning photos",
   image_study_training: "Study photos",
+  image_family_app: "Family app",
+  image_family_group: "Group photos",
+  image_family_group_save: "Group downloads",
 };
+
+/** Purposes for the family app, which isn't switched on yet. */
+export const FAMILY_APP_PURPOSES = ["image_family_app", "image_family_group", "image_family_group_save"] as const;
+
+export function isFamilyAppPurpose(key: string): boolean {
+  return (FAMILY_APP_PURPOSES as readonly string[]).includes(key);
+}
 
 export type PermissionAnswer = "yes" | "no";
 
@@ -390,8 +431,13 @@ export function stillToConfirm(r: {
   if (conflicts.length) out.push({ key: "conflict", section: "restrictions", text: `Collection conflict: ${conflicts.map((p) => p.contact.full_name).join(", ")} is marked “may collect” but has a restriction` });
   const legacy = r.contacts.filter((x) => x.forbidden_access && !restrictionFor(x, r.restrictions, r.today));
   if (legacy.length) out.push({ key: "legacy_forbidden", section: "restrictions", text: `Add staff instructions for ${legacy.map((x) => x.full_name).join(", ")} (marked “no access”)` });
+  const unanswered = r.restrictions.filter((x) => !x.archived_at && x.covers_information !== undefined && informationAnswer(x) === "unanswered");
+  if (unanswered.length) out.push({ key: "restriction_information", section: "restrictions", text: `Say whether the restriction for ${unanswered.map((x) => x.person_name).join(", ")} covers information and photos` });
   if (c.allergy_status === "not_confirmed") out.push({ key: "allergy", section: "health", text: "Allergies not yet confirmed" });
-  const missing = r.permissionStates.filter((p) => p.state === "not_recorded");
-  if (missing.length) out.push({ key: "permissions", section: "permissions", text: `${missing.length} of ${r.permissionStates.length} permissions not recorded` });
+  // The family app isn't switched on yet: its permissions are tracked on
+  // Children → Family access, not counted here.
+  const counted = r.permissionStates.filter((p) => !isFamilyAppPurpose(p.key));
+  const missing = counted.filter((p) => p.state === "not_recorded");
+  if (missing.length) out.push({ key: "permissions", section: "permissions", text: `${missing.length} of ${counted.length} permissions not recorded` });
   return out;
 }

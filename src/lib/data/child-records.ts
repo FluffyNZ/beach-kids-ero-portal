@@ -4,6 +4,7 @@ import { getCurrentProfile } from "@/lib/data/profiles";
 import { nzTodayDateString } from "@/lib/utils";
 import {
   currentPermissions,
+  limitsCollection,
   pickupStatus,
   sortContacts,
   stillToConfirm,
@@ -106,7 +107,7 @@ export async function getChildRecord(childId: string): Promise<ChildRecordResult
   const [contactsRes, allergiesRes, restrictionsRes, purposesRes, eventsRes, billPayerRes] = await Promise.all([
     supabase.from("child_contacts").select(CONTACT_COLUMNS).eq("child_id", childId),
     supabase.from("child_allergies").select("id, child_id, allergen, known_reaction, instructions, instructions_source, plan_location, medication_location").eq("child_id", childId).order("created_at", { ascending: true }),
-    supabase.from("child_access_restrictions").select("id, child_id, person_name, contact_id, person_id, kind, restriction_text, staff_instructions, starts_on, ends_on, archived_at").eq("child_id", childId).order("created_at", { ascending: true }),
+    supabase.from("child_access_restrictions").select("*").eq("child_id", childId).order("created_at", { ascending: true }),
     supabase.from("child_permission_purposes").select("key, label, enrolment_wording, who_sees, staff_guidance, is_image_use, wording_confirmed, sort_order").order("sort_order", { ascending: true }),
     supabase.from("child_permission_events").select("*").eq("child_id", childId).order("seq", { ascending: true }),
     c.bill_payer_id ? supabase.from("bill_payers").select("id, full_name, phone, email").eq("id", c.bill_payer_id).maybeSingle() : Promise.resolve({ data: null, error: null } as any),
@@ -242,6 +243,8 @@ export type PickupBoardChild = {
   room_name: string | null;
   cleared: Array<{ name: string; relationship: string | null; phone: string | null }>;
   doNotRelease: Array<{ name: string; kind: string; instructions: string; until: string | null; conflict: boolean }>;
+  /** Information-only restrictions (0127): may collect, but no updates or photos. */
+  noInformation: Array<{ name: string; instructions: string; until: string | null }>;
   allergyAlert: boolean;
 };
 
@@ -254,7 +257,7 @@ export async function getPickupBoard(): Promise<{ ok: true; children: PickupBoar
   if (ids.length === 0) return { ok: true, children: [] };
   const [{ data: contacts }, { data: restrictions }, { data: rooms }] = await Promise.all([
     supabase.from("child_contacts").select(CONTACT_COLUMNS).in("child_id", ids),
-    supabase.from("child_access_restrictions").select("id, child_id, person_name, contact_id, person_id, kind, restriction_text, staff_instructions, starts_on, ends_on, archived_at").in("child_id", ids).is("archived_at", null),
+    supabase.from("child_access_restrictions").select("*").in("child_id", ids).is("archived_at", null),
     supabase.from("roster_rooms").select("id, name"),
   ]);
   const roomName = new Map<string, string>(((rooms ?? []) as any[]).map((r) => [r.id, r.name]));
@@ -272,11 +275,12 @@ export async function getPickupBoard(): Promise<{ ok: true; children: PickupBoar
       room_name: k.room_id ? roomName.get(k.room_id) ?? null : null,
       cleared: sortContacts(status.filter((s) => s.cleared).map((s) => s.contact)).map((c) => ({ name: c.full_name, relationship: c.relationship, phone: c.phone })),
       doNotRelease: [
-        ...rs.map((r) => ({ name: r.person_name, kind: r.kind, instructions: r.staff_instructions, until: r.ends_on, conflict: conflictNames.has(r.id) })),
+        ...rs.filter((r) => limitsCollection(r.kind)).map((r) => ({ name: r.person_name, kind: r.kind, instructions: r.staff_instructions, until: r.ends_on, conflict: conflictNames.has(r.id) })),
         ...mine
-          .filter((c) => c.forbidden_access && !rs.some((r) => r.contact_id === c.id || (r.person_id && r.person_id === c.person_id) || r.person_name.toLowerCase().trim() === c.full_name.toLowerCase().trim()))
+          .filter((c) => c.forbidden_access && !rs.some((r) => limitsCollection(r.kind) && (r.contact_id === c.id || (r.person_id && r.person_id === c.person_id) || r.person_name.toLowerCase().trim() === c.full_name.toLowerCase().trim())))
           .map((c) => ({ name: c.full_name, kind: "must_not_collect", instructions: c.notes?.trim() || "Marked “no access” on this child's contacts. Do not release the child — check with the office.", until: null, conflict: false })),
       ],
+      noInformation: rs.filter((r) => r.kind === "information_only").map((r) => ({ name: r.person_name, instructions: r.staff_instructions, until: r.ends_on })),
       allergyAlert: k.allergy_status === "recorded",
     };
   });

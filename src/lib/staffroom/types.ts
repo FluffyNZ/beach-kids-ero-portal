@@ -17,6 +17,9 @@ export type ChildContactEntry = {
   conditionalAccess: boolean;
   /** Must NOT be given access to this child. */
   forbidden: boolean;
+  /** A current restriction says: don't share information or photos about
+   * the child with this person (migration 0127). */
+  noInformation?: boolean;
   notes: string | null;
 };
 
