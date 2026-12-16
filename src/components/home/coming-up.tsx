@@ -94,7 +94,7 @@ function PayParityRows({ items }: { items: PpComingUpItem[] }) {
 
 const LINK = "inline-block rounded text-sm font-medium text-lilac-700 underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lilac-700";
 
-export function ComingUp({ items, today, centreEvents, payParity = [] }: { items: ComingUpItem[]; today: string; centreEvents: CentreEventsState; payParity?: PpComingUpItem[] }) {
+export function ComingUp({ items, today, centreEvents, payParity = [], certificates }: { items: ComingUpItem[]; today: string; centreEvents: CentreEventsState; payParity?: PpComingUpItem[]; certificates?: React.ReactNode }) {
   const weeks: { label: string; days: { date: string; items: ComingUpItem[] }[] }[] = [];
   for (const item of items) {
     const label = weekHeading(item.date, today);
@@ -112,13 +112,14 @@ export function ComingUp({ items, today, centreEvents, payParity = [] }: { items
     <Panel
       id="coming-up"
       title="Coming up"
-      description={`Next 14 days, to ${formatShortDate(addDays(today, 14))}`}
+      description={`Calendar: next 14 days, to ${formatShortDate(addDays(today, 14))}`}
       action={{ label: "View calendar", href: "/calendar" }}
     >
+      {certificates}
       {payParity.length > 0 && <PayParityRows items={payParity} />}
       {weeks.length === 0 ? (
         <EmptyState
-          title="Nothing in the next two weeks"
+          title="No calendar events in the next two weeks"
           description="Centre events, birthdays, starters, leavers, staff leave and public holidays will show here."
           className="border-t border-charcoal/10"
         />

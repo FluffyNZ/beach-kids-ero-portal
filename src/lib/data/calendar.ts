@@ -12,6 +12,7 @@ import { STAFF_DOCUMENT_CATEGORY_LABEL, STAFF_LEAVE_TYPE_LABEL } from "@/lib/con
 import { PUBLIC_SUGGESTION_CATEGORIES, categoryOfCentreEvent } from "@/lib/calendar/categories";
 import type { CalendarItem, CentreEvent, CentreNote } from "@/lib/calendar/types";
 import { shortDate } from "@/lib/calendar/dates";
+import { certificateRecords, CERTIFICATE_DOC_SELECT, CERTIFICATE_QUAL_SELECT } from "@/lib/certificates/records";
 import type { CalendarDay, CalendarEvent, StaffLeave } from "@/lib/types";
 import type { StaffLeaveType, StaffLeaveStatus } from "@/lib/supabase/database.types";
 import { displayName, possessiveName } from "@/lib/name-format";
@@ -409,8 +410,8 @@ export async function getCalendarItems(start: string, endExclusive: string, toda
     supabase.from("staff").select("id, full_name, status, date_of_birth"),
     supabase.from("children").select("id, full_name, status, date_of_birth, start_date, leaving_date"),
     supabase.from("policies").select("id, title, status, next_review_date").gte("next_review_date", start).lt("next_review_date", endExclusive),
-    supabase.from("staff_documents").select("id, staff_id, category, expiry_date").not("expiry_date", "is", null),
-    supabase.from("staff_qualifications").select("id, staff_id, next_review_date").gte("next_review_date", start).lt("next_review_date", endExclusive),
+    supabase.from("staff_documents").select(CERTIFICATE_DOC_SELECT).not("expiry_date", "is", null),
+    supabase.from("staff_qualifications").select(`id, next_review_date, ${CERTIFICATE_QUAL_SELECT}` as const),
     supabase.from("staff_growth_cycles").select("id, staff_id, title, status, review_date").gte("review_date", start).lt("review_date", endExclusive),
     supabase.from("marketing_settings").select("christmas_closure_start, christmas_reopening_date").eq("id", "default").maybeSingle(),
     getProfilesMap(),
@@ -667,13 +668,37 @@ export async function getCalendarItems(start: string, endExclusive: string, toda
       editable: null,
     });
   }
+  const docs = docRes.data ?? [];
+  const qualifications = qualRes.data ?? [];
+  const { certificates, documentIds } = certificateRecords(docs, qualifications);
+  for (const { staffId, expiry } of Array.from(certificates.values())) {
+    if (!activeStaff(staffId) || expiry < start || expiry >= endExclusive) continue;
+    items.push({
+      key: `certificate:${staffId}`,
+      category: "review",
+      title: `Practising certificate expires: ${staffName(staffId)}`,
+      startDate: expiry,
+      endDate: expiry,
+      allDay: true,
+      startTime: null,
+      endTime: null,
+      location: null,
+      notes: null,
+      detail: "Teaching Council practising certificate",
+      source: "Staff qualifications",
+      sourceHref: `/staff/${staffId}?tab=qualifications`,
+      sourceLinkLabel: "Open qualifications",
+      editable: null,
+    });
+  }
   // Staff documents: only the latest expiry per person and document type,
   // so an old, replaced certificate doesn't show as a renewal.
   const latestDoc = new Map<string, { id: string; staff_id: string; category: string; expiry_date: string }>();
-  for (const d of (docRes.data ?? []) as { id: string; staff_id: string; category: string; expiry_date: string }[]) {
+  for (const d of docs) {
+    if (!d.expiry_date || documentIds.has(d.id)) continue;
     const k = `${d.staff_id}:${d.category}`;
     const cur = latestDoc.get(k);
-    if (!cur || d.expiry_date > cur.expiry_date) latestDoc.set(k, d);
+    if (!cur || d.expiry_date > cur.expiry_date) latestDoc.set(k, { ...d, expiry_date: d.expiry_date });
   }
   for (const d of Array.from(latestDoc.values())) {
     if (!activeStaff(d.staff_id) || d.expiry_date < start || d.expiry_date >= endExclusive) continue;
@@ -696,8 +721,9 @@ export async function getCalendarItems(start: string, endExclusive: string, toda
       editable: null,
     });
   }
-  for (const q of (qualRes.data ?? []) as { id: string; staff_id: string; next_review_date: string }[]) {
-    if (!activeStaff(q.staff_id)) continue;
+  for (const q of qualifications) {
+    if (!activeStaff(q.staff_id) || !q.next_review_date || q.next_review_date < start || q.next_review_date >= endExclusive) continue;
+    if (certificates.get(q.staff_id)?.expiry === q.next_review_date) continue;
     items.push({
       key: `qual:${q.id}`,
       category: "review",

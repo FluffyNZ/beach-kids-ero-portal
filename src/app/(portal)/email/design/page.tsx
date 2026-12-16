@@ -1,4 +1,9 @@
 import Link from "next/link";
+import { CertificateRenewals } from "@/components/staff/certificate-renewals";
+import { PrepareRenewal } from "@/components/staff/prepare-renewal";
+import { CERTIFICATE_KEY } from "@/lib/certificates/constants";
+import { certificateAdmin, certificateDirectory, certificateDraftId, getCertificateRenewals } from "@/lib/data/certificate-renewals";
+import { normaliseAddress } from "@/lib/email/test-email";
 import { redirect } from "next/navigation";
 import { EmailPage } from "@/components/email/email-page";
 import { DesignFlow, type DesignInitial } from "@/components/email/design/design-flow";
@@ -42,8 +47,27 @@ function NotFound({ title, text }: { title: string; text: string }) {
 export default async function DesignEmailPage({
   searchParams,
 }: {
-  searchParams: { draftId?: string; template?: string; editTemplate?: string; childId?: string; staffId?: string; reminderKind?: string; reminderDate?: string; payParity?: string; stepChangeId?: string };
+  searchParams: { draftId?: string; template?: string; editTemplate?: string; childId?: string; staffId?: string; reminderKind?: string; reminderDate?: string; payParity?: string; stepChangeId?: string; endorserId?: string };
 }) {
+  if (searchParams.template === CERTIFICATE_KEY && !searchParams.draftId) {
+    if (!(await certificateAdmin())) return <NotFound title="Admin only" text="Certificate reminders are for admin logins." />;
+    const page = (content: React.ReactNode) => <EmailPage title="Practising certificates" description="Prepare one teacher’s renewal email at a time.">{content}</EmailPage>;
+    if (!searchParams.staffId) return page(<CertificateRenewals {...await getCertificateRenewals()} />);
+    const teachers = await certificateDirectory().catch(() => null);
+    if (!teachers) return page(<NotFound title="Couldn’t load certificates" text="Please try again." />);
+    const staff = teachers.find(t => t.staffId === searchParams.staffId);
+    if (!staff) return page(<NotFound title="Check qualifications" text="No current certificate date was found for that teacher." />);
+    const id = certificateDraftId(staff.staffId, staff.expiry);
+    const { data, error } = await createClient().from("email_messages").select("id").eq("id", id).maybeSingle();
+    if (error) return page(<NotFound title="Couldn’t check for an existing draft" text="Please try again." />);
+    if (data) redirect("/email/design?draftId=" + id);
+    const today = nzTodayDateString();
+    const options = teachers.filter(t => t.staffId !== staff.staffId && t.expiry >= today)
+      .map(t => ({ staffId: t.staffId, name: t.registeredName || t.name, registration: t.registration ?? "", email: t.email }));
+    const { staffId, name, email, expiry, category } = staff;
+    return page(<PrepareRenewal key={staffId} teacher={{ staffId, name, email, expiry, category }} options={options} selectedId={searchParams.endorserId} />);
+  }
+
   const [directory, templates, testAddresses] = await Promise.all([getRecipientDirectory(), getTemplatesForCompose(), getAuthorisedTestAddresses().catch(() => [] as string[])]);
   const sender = getSenderIdentity();
   const editing = Boolean(searchParams.editTemplate && !searchParams.draftId);
@@ -163,10 +187,17 @@ export default async function DesignEmailPage({
       const letter = lead.attachments.find((a) => a.storage_path.startsWith("pay-parity-letter:"));
       if (letter) initial.attachmentNote = { name: letter.name, href: `/staff/pay-parity/letter/${letter.storage_path.split(":")[1]}` };
     }
+    if (lead.templateKey === CERTIFICATE_KEY) {
+      const admin = await certificateAdmin();
+      if (!admin || !lead.staffId || batch.length !== 1) return frame(<NotFound title="Unavailable" text="An admin can open one teacher’s certificate email at a time." />);
+      initial.lockRecipients = "Only the teacher’s own address";
+      initial.notice = "This reminder is email only. Choose Preview to print or save a PDF for your records.";
+      initial.photosAvailable = false;
+    }
     initial.scheduled = await scheduledInfo(batch);
+    initial.templateLabel = lead.templateLabel;
     initial.design = normalizeDesign(lead.design);
     initial.templateKey = lead.templateKey;
-    initial.templateLabel = lead.templateLabel;
     initial.savedAt = batch.map((r) => r.updatedAt ?? r.createdAt).sort().reverse()[0];
     const fp = contentFingerprint({ subject: lead.subject, previewText: lead.previewText ?? "", design: initial.design, recipients: batch.map((r) => r.recipientEmail) });
     if (batch.every((r) => r.approvedAt && r.approvedHash === fp)) {
@@ -288,5 +319,10 @@ export default async function DesignEmailPage({
     initial.notice = notes.join(" ") || null;
   }
 
+  if (initial.templateKey === CERTIFICATE_KEY) {
+    const admin = await certificateAdmin();
+    const own = testAddresses.filter(a => a === normaliseAddress(admin?.email) && a !== initial.recipients[0]?.key);
+    return frame(<DesignFlow key={initial.batchIds[0]} directory={directory} sender={sender} testAddresses={own} initial={initial} />);
+  }
   return frame(<DesignFlow directory={directory} sender={sender} testAddresses={testAddresses} initial={initial} />);
 }

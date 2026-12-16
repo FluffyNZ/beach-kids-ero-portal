@@ -67,7 +67,11 @@ export function bannerRow(b: Extract<Block, { type: "banner" }>, assetBase: stri
   const art = b.art ? escapeHtml(artUrl(b.art, assetBase)) : null;
   const size = bannerTitleSize(visibleLength(title));
   const kickSmall = visibleLength(kicker) > 26;
-  const text = `${kicker ? `<p class="ed-kick${kickSmall ? " ed-kick-s" : ""}" style="margin:0 0 4px;${F}font-size:${kickSmall ? 18 : 21}px;line-height:${kickSmall ? 24 : 28}px;letter-spacing:-.3px;font-weight:bold;color:${C.lilacInk};">${kicker}</p>` : ""}${
+  const sunrise = b.art?.builtin === "sunrise";
+  const kickStyle = sunrise
+    ? "font-size:12px;line-height:17px;letter-spacing:1px;text-transform:uppercase;font-weight:bold;color:#163f49;"
+    : `font-size:${kickSmall ? 18 : 21}px;line-height:${kickSmall ? 24 : 28}px;letter-spacing:-.3px;font-weight:bold;color:${C.lilacInk};`;
+  const text = `${kicker ? `<p class="${sunrise ? "ed-sunrise" : kickSmall ? "ed-kick ed-kick-s" : "ed-kick"}" style="margin:0 0 4px;${F}${kickStyle}">${kicker}</p>` : ""}${
     title
       ? `<h1 class="ed-title ed-t${size.step}" style="margin:0;${F}font-size:${size.desktop}px;line-height:${Math.round(size.desktop * 1.12)}px;letter-spacing:-1.2px;font-weight:bold;color:${C.charcoal};overflow-wrap:anywhere;word-break:break-word;">${title}</h1>`
       : ""
@@ -183,7 +187,9 @@ function block(b: Block, assetBase: string): string {
       let html = sanitizeRichHtml(b.html);
       if (!html) return "";
       if (!/^<(p|ul|ol)>/.test(html)) html = `<p>${html}</p>`;
-      return row(`<div style="${textCss(b.style, Math.round(b.style.size * 1.5))}overflow-wrap:anywhere;">${styleText(html)}</div>`, "padding:4px 0 0;");
+      const content = `<div style="${textCss(b.style, Math.round(b.style.size * 1.5))}overflow-wrap:anywhere;">${styleText(html)}</div>`;
+      if (b.panel === "sea") return row(`${tb("background:#eaf5f3;border-radius:12px;", 'bgcolor="#eaf5f3"')}${row(content, "padding:14px 18px 2px;")}</table>`, "padding:2px 0 16px;");
+      return row(content, "padding:4px 0 0;");
     }
     case "photo":
       return row(b.photo.src ? `${img(b.photo, CONTENT_WIDTH, heightFor(b.photo, CONTENT_WIDTH))}${caption(b.photo)}` : placeholder(Math.round(CONTENT_WIDTH * 0.6)), "padding:12px 0 8px;");
@@ -226,6 +232,10 @@ const MEDIA = `
 .ed-p3m{display:block!important;width:100%!important;padding:0 0 ${GAP}px 0!important}.ed-p3s{display:block!important;width:100%!important}
 .ed-p3a,.ed-p3b{display:inline-block!important;width:50%!important;box-sizing:border-box;vertical-align:top}.ed-p3a{padding:0 ${GAP / 2}px 0 0!important}.ed-p3b{padding:0 0 0 ${GAP / 2}px!important}
 .ed-img{max-width:100%!important}
+}
+@media only screen and (max-width:374px){
+.ed-sunrise{font-size:10px!important;letter-spacing:.4px!important;line-height:14px!important}
+.ed-sunrise+.ed-title{font-size:21px!important;line-height:24px!important}
 }`;
 
 /** The complete HTML email in the Earlydesk look. */

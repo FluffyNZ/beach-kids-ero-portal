@@ -16,6 +16,7 @@ import { designPreviewValues, remakeDraftLetter, saveDesignDraft, updateDesignTe
 import { clearPhotos, contentFingerprint, designPhotoUse, normalizeDesign, photoAt, photosIn, withPhoto, type Block, type Design, type Photo } from "@/lib/email-design/model";
 import type { RecipientDirectory } from "@/lib/data/email-hub";
 import { cn } from "@/lib/utils";
+import { CERTIFICATE_KEY } from "@/lib/certificates/constants";
 
 export type DesignInitial = {
   batchIds: string[];
@@ -35,7 +36,7 @@ export type DesignInitial = {
   notice?: string | null;
   /** Already scheduled to send (0110). */
   scheduled?: { at: string; byName: string | null } | null;
-  /** Pay parity (0122): only the teacher's own address; recipients can't be changed. */
+  /** Teacher-specific emails: only their own address, with no recipient picker. */
   lockRecipients?: string | null;
   /** Pay parity (0122): an attachment that goes with it (the step letter). */
   attachmentNote?: { name: string; href: string } | null;
@@ -63,6 +64,8 @@ export function DesignFlow({
   initial: DesignInitial;
 }) {
   const router = useRouter();
+  const certificate = initial.templateKey === CERTIFICATE_KEY;
+  const lockRecipients = certificate ? "Only the teacher’s own address" : initial.lockRecipients;
   const [recipients, setRecipients] = useState<Recipient[]>(initial.recipients);
   const [missing, setMissing] = useState<MissingEntry[]>([]);
   const [subject, setSubject] = useState(initial.subject);
@@ -104,7 +107,7 @@ export function DesignFlow({
   );
   const [reminder] = useState<DesignReminder | null>(initial.reminder ?? null);
   // Preview and Send test: sample names, or one recipient's own details.
-  const [previewAs, setPreviewAs] = useState<string>("sample");
+  const [previewAs, setPreviewAs] = useState<string>(certificate ? initial.recipients[0]?.key ?? "" : "sample");
   const [previewValues, setPreviewValues] = useState<Record<string, string | null> | null>(null);
   // Scheduled send (0110). Any change takes it off the schedule.
   const [scheduled, setScheduled] = useState<{ at: string; byName: string | null } | null>(initial.scheduled ?? null);
@@ -369,7 +372,7 @@ export function DesignFlow({
       recipientName: r.name,
       birthdayOn: reminder?.kind === "birthday" && reminder.childId === child ? reminder.date : null,
       staffId: r.staffId,
-      reminderKind: reminder && !child && reminder.staffId === r.staffId ? reminder.kind : null,
+      reminderKind: certificate ? "certificate_renewal" : reminder && !child && reminder.staffId === r.staffId ? reminder.kind : null,
     };
   };
   useEffect(() => {
@@ -379,13 +382,19 @@ export function DesignFlow({
       setPreviewValues(null);
       return;
     }
-    designPreviewValues(t).then((res) => live && setPreviewValues(res.success ? res.values : null));
+    // Renewals already contain the teacher's details. Never substitute sample
+    // fields if a preview lookup fails; any extra fields stay visibly unfilled.
+    designPreviewValues(t).then(
+      (res) => live && setPreviewValues(res.success ? res.values : certificate ? {} : null),
+      () => live && setPreviewValues(certificate ? {} : null)
+    );
     return () => {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [previewAs]);
-  const previewChoices = [{ key: "sample", label: "Sample names" }, ...recipients.slice(0, 20).map((r) => ({ key: r.key, label: r.childNames.length === 1 ? `${r.name} (${r.childNames[0]})` : r.name }))];
+  }, [previewAs, certificate]);
+  const previewChoices = recipients.slice(0, 20).map((r) => ({ key: r.key, label: r.childNames.length === 1 ? `${r.name} (${r.childNames[0]})` : r.name }));
+  if (!certificate) previewChoices.unshift({ key: "sample", label: "Sample names" });
 
   // A change (wording, design, photos, recipients) takes it off the
   // schedule; the database does the same when it's saved.
@@ -449,9 +458,9 @@ export function DesignFlow({
           <span className="min-w-0 flex-1 truncate text-sm text-charcoal" data-to-summary>
             {recipients.length === 0 ? <span className="text-charcoal/60">Nobody yet</span> : recipients.length <= 3 ? recipients.map((r) => r.name).join(", ") : `${recipients.length} recipients`}
           </span>
-          {initial.lockRecipients ? (
+          {lockRecipients ? (
             <span className="text-xs text-charcoal/70" data-recipients-locked>
-              {initial.lockRecipients}
+              {lockRecipients}
             </span>
           ) : (
             <button type="button" className="btn-secondary px-3 py-1.5 text-sm" onClick={() => setPanel("to")} data-choose-recipients>
@@ -460,7 +469,7 @@ export function DesignFlow({
           )}
         </div>
         )}
-        {attachment && (
+        {!certificate && attachment && (
           <div className="flex flex-col gap-1" data-attachment-note>
             <div className="flex flex-wrap items-center gap-2">
               <span className="w-24 shrink-0 text-sm font-medium text-charcoal">Attached</span>
@@ -527,10 +536,10 @@ export function DesignFlow({
               setPreviewText(e.target.value);
               touch();
             }}
-            placeholder="Shown next to the subject in a parent's inbox"
+            placeholder={certificate ? "Shown next to the subject in the teacher's inbox" : "Shown next to the subject in a parent's inbox"}
           />
         </label>
-        {!photoChild && !initial.lockRecipients && (
+        {!photoChild && !lockRecipients && (
           <fieldset className="flex flex-wrap items-center gap-x-3 gap-y-1" data-photo-use={designPhotoUse(design)}>
             <legend className="sr-only">What kind of email is this, for photo permission</legend>
             <span className="w-24 shrink-0 text-sm font-medium text-charcoal">Photos as</span>
@@ -589,10 +598,10 @@ export function DesignFlow({
           <button type="button" className="btn-secondary px-3 py-1.5 text-sm" onClick={() => setPanel("preview")} data-open-preview>
             Preview
           </button>
-          <button type="button" className="btn-secondary px-3 py-1.5 text-sm" onClick={() => setPanel("test")} data-open-test>
+          <button type="button" className="btn-secondary px-3 py-1.5 text-sm" disabled={certificate && !targetFor(previewAs)?.staffId} onClick={() => setPanel("test")} data-open-test>
             Send test
           </button>
-          {!initial.lockRecipients && (
+          {!lockRecipients && (
             <button type="button" className="btn-secondary px-3 py-1.5 text-sm" onClick={() => setPanel("template")} data-open-template>
               {templateMode ? "Save a copy as a new template" : "Save as template"}
             </button>
@@ -653,7 +662,8 @@ export function DesignFlow({
         </div>
       </div>
       <p className="text-center text-xs text-charcoal/60">
-        Families see this from {sender.from.replace(/<.*>/, "").trim() || "Beach Kids"}. Use Preview to check it on a phone.{" "}
+        {certificate ? "The teacher sees this from" : "Families see this from"} {sender.from.replace(/<.*>/, "").trim() || "Beach Kids"}.{" "}
+        {certificate ? "Use Preview to print or save a PDF for your records. No PDF is attached." : "Use Preview to check it on a phone."}{" "}
         <Link href="/email/templates" className="underline">
           Templates
         </Link>
@@ -683,6 +693,7 @@ export function DesignFlow({
 
       {panel === "preview" && (
         <PreviewDialog
+          certificate={certificate}
           design={normalized}
           subject={subject}
           previewText={previewText}

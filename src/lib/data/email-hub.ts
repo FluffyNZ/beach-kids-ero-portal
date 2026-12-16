@@ -1,4 +1,5 @@
 import "server-only";
+import { CERTIFICATE_KEY } from "@/lib/certificates/constants";
 import { isPayParityKind } from "@/lib/pay-parity/email-values";
 import { payParityEmailContext, senderValues } from "@/lib/data/pay-parity-email";
 import { createClient } from "@/lib/supabase/server";
@@ -176,6 +177,7 @@ async function mapRows(rows: any[]): Promise<MessageRow[]> {
   const payerName = name(p);
   const enqName = new Map((e ?? []).map((x: any) => [x.id, `${x.parent_full_name} (enquiry for ${x.child_full_name})`]));
   const tplLabel = new Map((t ?? []).map((x: any) => [x.key, x.label]));
+  tplLabel.set(CERTIFICATE_KEY, "Practising certificate renewal");
   const statementLabel = (k: string | null) => (k === "statement" ? "Statement" : null);
 
   return rows.map((r) => ({

@@ -9,6 +9,8 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getDraftBatch, personalise, tokenValuesFor, type MessageRow } from "@/lib/data/email-hub";
+import { renewalProblem } from "@/lib/data/certificate-renewals";
+import { CERTIFICATE_KEY } from "@/lib/certificates/constants";
 import { payParityCheck } from "@/lib/data/pay-parity-email";
 import { managementOnly } from "@/lib/data/profiles";
 import { checkScheduleTime, formatNzDateTime } from "@/lib/nz-time";
@@ -70,6 +72,7 @@ async function findOccasion(rows: MessageRow[], today = nzTodayDateString()): Pr
   if (!who || !personId) return null;
   const supabase = createClient();
   let reminderDefault: string | null = null;
+  if (r.templateKey === CERTIFICATE_KEY) return null;
   if (r.templateKey && !r.reminderKind) {
     const { data, error } = await (supabase.from("email_templates") as any).select("reminder_default").eq("key", r.templateKey).maybeSingle();
     if (!error) reminderDefault = (data as { reminder_default?: string | null } | null)?.reminder_default ?? null;
@@ -211,6 +214,9 @@ export async function scheduleDesignEmail(input: { leadId: string; approvedHash:
   if (photos.unknown.length && !input.photosConfirmed) return { success: false, error: "Confirm you've checked permission for everyone in the photos first." };
   // Pay parity (0122): figures and address checked again; held if anything changed since approval.
   const raw = await (createClient().from("email_messages") as any).select("*").in("id", rows.map((r) => r.id));
+  if (raw.error || raw.data?.length !== rows.length) return { success: false, error: "Couldn’t verify the draft. Please try again." };
+  const renewal = await renewalProblem(raw.data);
+  if (renewal) return { success: false, error: renewal };
   const pp = await payParityCheck((raw.data ?? []) as any[], "send");
   if (!pp.ok) return { success: false, error: pp.error };
   const occasion = await findOccasion(rows);
