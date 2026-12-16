@@ -4,7 +4,8 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentProfile } from "@/lib/data/profiles";
 import { ensureValidXeroAccessToken } from "@/lib/data/xero";
-import { getXeroBankTransactionsSince, getXeroInvoicePaymentsSince, type XeroFeeTransaction } from "@/lib/xero/client";
+import { getXeroAccountNames, getXeroBankTransactionsSince, getXeroInvoicePaymentsSince, type XeroFeeTransaction } from "@/lib/xero/client";
+import { autoLinkStatementLines } from "@/lib/expenses/link";
 import { nzTodayDateString } from "@/lib/utils";
 import {
   WINZ_REASON,
@@ -60,7 +61,7 @@ async function requireApprover(): Promise<{ id: string } | null> {
 }
 
 function refresh() {
-  for (const p of ["/finances/payments", "/finances/fees", "/finances/clients", "/finances/invoices", "/finances/statements", "/finances"])
+  for (const p of ["/finances/payments", "/finances/fees", "/finances/clients", "/finances/invoices", "/finances/statements", "/finances", "/finances/match-expenses", "/finances/funding"])
     revalidatePath(p, "layout");
 }
 
@@ -70,7 +71,10 @@ function addDays(isoDate: string, days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-function toRow(t: XeroFeeTransaction, bankAccountId: string, seenAt: string) {
+/** Xero's own line detail (migration 0128): account, GST type, amounts. */
+const LINE_COLUMNS = ["xero_lines", "line_amount_types", "sub_total", "total_tax"] as const;
+
+function toRow(t: XeroFeeTransaction, bankAccountId: string, seenAt: string, accountNames?: Map<string, string>) {
   const cls = t.source === "invoice_payment" ? { direction: "in" as const, isTransfer: false } : classifyBankTransactionType(t.xeroType);
   const text = [t.payerName, t.reference, t.details].filter(Boolean).join(" ");
   const isTransfer = cls.isTransfer || (cls.direction === "in" && looksLikeInternalTransfer(text));
@@ -93,7 +97,21 @@ function toRow(t: XeroFeeTransaction, bankAccountId: string, seenAt: string) {
     xero_updated_at: t.updatedAt,
     fingerprint: receiptFingerprint({ date: t.date, amount, status: t.status, reference: t.reference, payerName: t.payerName, direction: cls.direction }),
     last_seen_at: seenAt,
+    ...(t.source === "bank_transaction"
+      ? {
+          xero_lines: (t.lines ?? []).map((l) => ({ ...l, account_name: l.account_code ? accountNames?.get(l.account_code) ?? null : null })),
+          line_amount_types: t.lineAmountTypes ?? null,
+          sub_total: t.subTotal ?? null,
+          total_tax: t.totalTax ?? null,
+        }
+      : {}),
   };
+}
+
+function withoutLineColumns<T extends Record<string, unknown>>(row: T): T {
+  const copy: Record<string, unknown> = { ...row };
+  for (const c of LINE_COLUMNS) delete copy[c];
+  return copy as T;
 }
 
 export type SyncSummary = {
@@ -105,6 +123,8 @@ export type SyncSummary = {
   transfers: number;
   added: number;
   flagged: number;
+  /** Decided expenses flagged because Xero changed (0128). */
+  expenseFlagged?: number;
   invoicePaymentsRead: boolean;
   truncated: boolean;
   note: string | null;
@@ -156,8 +176,11 @@ export async function syncFeePayments(): Promise<FeeResult<{ summary: SyncSummar
       } else throw e;
     }
 
+    // Account names for the expense review (settings.read). Not essential:
+    // without them the codes still show.
+    const accountNames = await getXeroAccountNames(token.accessToken, token.tenantId).catch(() => new Map<string, string>());
     const seenAt = new Date().toISOString();
-    const rows = [...bank.rows, ...payments.rows].map((t) => toRow(t, bankAccountId, seenAt));
+    let rows: any[] = [...bank.rows, ...payments.rows].map((t) => toRow(t, bankAccountId, seenAt, accountNames));
 
     // Which of these are new? (for the summary only)
     const existing = new Set<string>();
@@ -169,7 +192,12 @@ export async function syncFeePayments(): Promise<FeeResult<{ summary: SyncSummar
     for (let i = 0; i < rows.length; i += 200) {
       // Only Xero's own fields are written: state, decisions and approvals
       // are never touched by a sync.
-      const { error } = await (supabase.from("fee_bank_receipts") as any).upsert(rows.slice(i, i + 200), { onConflict: "source,xero_id" });
+      let { error } = await (supabase.from("fee_bank_receipts") as any).upsert(rows.slice(i, i + 200), { onConflict: "source,xero_id" });
+      if (error && /xero_lines|line_amount_types|sub_total|total_tax/i.test(error.message)) {
+        // Before database update 0128: store what the table has room for.
+        rows = rows.map(withoutLineColumns);
+        ({ error } = await (supabase.from("fee_bank_receipts") as any).upsert(rows.slice(i, i + 200), { onConflict: "source,xero_id" }));
+      }
       if (error) return await fail(friendly(error.message));
     }
 
@@ -194,6 +222,30 @@ export async function syncFeePayments(): Promise<FeeResult<{ summary: SyncSummar
       }
     }
 
+    // Expenses (0128): flag decided expenses whose bank record changed or
+    // vanished, and link bank statement lines now in Xero. Skipped quietly
+    // before that update.
+    let expenseFlagged = 0;
+    try {
+      let missing: string[] = [];
+      if (!bank.truncated) {
+        const seen = new Set(bank.rows.map((r) => r.xeroId));
+        const { data: inRange } = await (supabase.from("fee_bank_receipts") as any)
+          .select("id, xero_id")
+          .eq("source", "bank_transaction")
+          .eq("bank_account_id", bankAccountId)
+          .eq("direction", "out")
+          .gte("txn_date", from)
+          .lte("txn_date", to);
+        missing = ((inRange ?? []) as any[]).filter((r) => !seen.has(r.xero_id)).map((r) => r.id);
+      }
+      const { data: n, error: flagError } = await (supabase as any).rpc("expense_reviews_flag_changes", { p_missing: missing });
+      if (!flagError) expenseFlagged = Number(n ?? 0);
+      await autoLinkStatementLines(supabase, bankAccountId);
+    } catch {
+      /* expenses not set up yet */
+    }
+
     const summary: SyncSummary = {
       from,
       to,
@@ -203,6 +255,7 @@ export async function syncFeePayments(): Promise<FeeResult<{ summary: SyncSummar
       transfers: rows.filter((r) => r.is_transfer).length,
       added: rows.filter((r) => !existing.has(`${r.source}:${r.xero_id}`)).length,
       flagged,
+      expenseFlagged,
       invoicePaymentsRead,
       truncated: bank.truncated || payments.truncated,
       note: bank.truncated || payments.truncated ? "Xero had more records than one sync reads; the oldest were read first — sync again to continue." : note,

@@ -201,7 +201,34 @@ export type XeroFeeTransaction = {
   status: string | null;
   isReconciled: boolean | null;
   updatedAt: string | null;
+  /** Xero's own line items (bank transactions only). Read-only copy. */
+  lines?: XeroLine[];
+  lineAmountTypes?: string | null;
+  subTotal?: number | null;
+  totalTax?: number | null;
 };
+
+export type XeroLine = {
+  account_code: string | null;
+  account_name: string | null;
+  description: string | null;
+  line_amount: number;
+  tax_type: string | null;
+  tax_amount: number;
+};
+
+function num(v: unknown): number {
+  const n = typeof v === "number" ? v : Number(v ?? 0);
+  return Number.isFinite(n) ? n : 0;
+}
+
+/** Code → name for every account in the chart of accounts (settings.read). */
+export async function getXeroAccountNames(accessToken: string, tenantId: string): Promise<Map<string, string>> {
+  const data = await xeroApiGet(`/Accounts`, accessToken, tenantId);
+  const out = new Map<string, string>();
+  for (const a of data.Accounts ?? []) if (a?.Code && a?.Name) out.set(String(a.Code), String(a.Name));
+  return out;
+}
 
 function parseXeroTimestamp(value: string | null | undefined): string | null {
   if (!value) return null;
@@ -253,6 +280,17 @@ export async function getXeroBankTransactionsSince(
         status: t.Status ?? null,
         isReconciled: typeof t.IsReconciled === "boolean" ? t.IsReconciled : null,
         updatedAt: parseXeroTimestamp(t.UpdatedDateUTC),
+        lines: (t.LineItems ?? []).map((li: any) => ({
+          account_code: li?.AccountCode ? String(li.AccountCode) : null,
+          account_name: null,
+          description: li?.Description ? String(li.Description).slice(0, 500) : null,
+          line_amount: num(li?.LineAmount),
+          tax_type: li?.TaxType ? String(li.TaxType) : null,
+          tax_amount: num(li?.TaxAmount),
+        })),
+        lineAmountTypes: t.LineAmountTypes ?? null,
+        subTotal: t.SubTotal === undefined || t.SubTotal === null ? null : num(t.SubTotal),
+        totalTax: t.TotalTax === undefined || t.TotalTax === null ? null : num(t.TotalTax),
       });
     }
     if (list.length < 100) return { rows, truncated: false };
