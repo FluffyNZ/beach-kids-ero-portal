@@ -1,7 +1,10 @@
 import { Suspense } from "react";
 import { getCurrentProfile } from "@/lib/data/profiles";
 import { getHeaderInfo, getTodayOverview, getComingUp } from "@/lib/data/home-dashboard";
-import { getHomeTasks, getJobs, getNeedsYou, jobsUnreadable, loadFeeWeek, needsYouUnreadable, type HomeTasks, type JobTile, type NeedsYou } from "@/lib/data/home-desk";
+import { getEndOfDay, getHomeTasks, getJobs, getNeedsYou, jobsUnreadable, loadFeeWeek, needsYouUnreadable, type EndOfDay, type HomeTasks, type JobTile, type NeedsYou } from "@/lib/data/home-desk";
+import { BeforeYouGo } from "@/components/home/before-you-go";
+import { isEndOfDay } from "@/lib/home/desk";
+import { nzParts } from "@/lib/nz-time";
 import { DashboardHeader } from "@/components/home/dashboard-header";
 import { HomeSearch } from "@/components/home/home-search";
 import { JobsStrip, JobsStripLoading } from "@/components/home/jobs-strip";
@@ -68,6 +71,8 @@ export default async function DashboardPage() {
     .catch(() => null);
   const [profile, overview] = await Promise.all([profileP, overviewP]);
   const header = getHeaderInfo(profile?.full_name);
+  // From 3pm on a day the centre is open: Before you go (unfinished today, and the next day).
+  const eodP = isEndOfDay(nzParts(new Date()), Boolean(overview.closedReason)) ? getEndOfDay(overview).catch(() => null) : null;
 
   return (
     <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-6">
@@ -82,6 +87,13 @@ export default async function DashboardPage() {
           Needs you, Today, Coming up, Tasks, email. */}
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-3">
         <div className="contents lg:col-span-2 lg:flex lg:min-w-0 lg:flex-col lg:gap-6">
+          {eodP && (
+            <div className="order-1 min-w-0 empty:hidden lg:order-none">
+              <Suspense fallback={<SectionLoading id="before-you-go" title="Before you go" />}>
+                <BeforeYouGoSection data={eodP} />
+              </Suspense>
+            </div>
+          )}
           <div className="order-1 min-w-0 lg:order-none">
             <Suspense fallback={<SectionLoading id="needs-you" title="Needs you" />}>
               <NeedsYouSection data={needsYouP} />
@@ -119,6 +131,20 @@ export default async function DashboardPage() {
 
 async function JobsSection({ jobs }: { jobs: Promise<JobTile[]> }) {
   return <JobsStrip jobs={await jobs} />;
+}
+
+async function BeforeYouGoSection({ data }: { data: Promise<EndOfDay | null> }) {
+  const eod = await data;
+  if (!eod) {
+    return (
+      <Panel id="before-you-go" title="Before you go">
+        <p role="alert" data-eod-failed className="border-t border-charcoal/10 bg-status-actionBg px-5 py-3 text-sm text-charcoal">
+          Before you go couldn&apos;t be loaded. Refresh the page to try again.
+        </p>
+      </Panel>
+    );
+  }
+  return <BeforeYouGo data={eod} />;
 }
 
 async function NeedsYouSection({ data }: { data: Promise<NeedsYou> }) {

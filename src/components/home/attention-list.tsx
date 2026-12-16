@@ -9,9 +9,11 @@ const URGENCY_WORD: Record<AttentionUrgency, string> = { high: "Urgent", medium:
 
 const VISIBLE = 6;
 
-function Row({ item }: { item: AttentionItem }) {
+/** One line: what it is, its context and urgency, and one button to fix it. */
+export function AttentionRow({ item, kind = "needs" }: { item: AttentionItem; kind?: "needs" | "eod" }) {
+  const attr = kind === "needs" ? { "data-needs-item": item.id } : { "data-eod-item": item.id };
   return (
-    <li data-needs-item={item.id} className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+    <li {...attr} className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
       <div className="flex min-w-0 gap-3">
         <span
           aria-hidden="true"
@@ -44,7 +46,7 @@ function Row({ item }: { item: AttentionItem }) {
   );
 }
 
-function sentenceList(parts: string[]): string {
+export function sentenceList(parts: string[]): string {
   if (parts.length <= 1) return parts[0] ?? "";
   return `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
 }
@@ -75,7 +77,7 @@ export function AttentionList({ items, clear, failed }: { items: AttentionItem[]
         <>
           <ul className="divide-y divide-charcoal/10 border-t border-charcoal/10">
             {shown.map((item) => (
-              <Row key={item.id} item={item} />
+              <AttentionRow key={item.id} item={item} />
             ))}
           </ul>
           {rest.length > 0 && (
@@ -86,7 +88,7 @@ export function AttentionList({ items, clear, failed }: { items: AttentionItem[]
               </summary>
               <ul className="divide-y divide-charcoal/10 border-t border-charcoal/10">
                 {rest.map((item) => (
-                  <Row key={item.id} item={item} />
+                  <AttentionRow key={item.id} item={item} />
                 ))}
               </ul>
             </details>

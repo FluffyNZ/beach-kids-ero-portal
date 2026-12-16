@@ -11,6 +11,7 @@ export const FINANCE_SECTIONS = [
   { label: "Overview", href: "/finances" },
   { label: "Funding", href: "/finances/funding" },
   { label: "Match expenses", href: "/finances/match-expenses" },
+  { label: "Budgets", href: "/finances/budgets" },
   { label: "Income", href: "/finances/income" },
   { label: "Connections", href: "/finances/xero" },
 ] as const;

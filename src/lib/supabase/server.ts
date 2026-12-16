@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
+import { scopedClient } from "@/lib/supabase/service-scope";
 
 // Server client for use in Server Components, Route Handlers and Server
 // Actions. Runs with the caller's own session (anon key + auth cookie), so
@@ -14,6 +15,9 @@ import { cookies } from "next/headers";
 // couldn't be caught without a real build. Column typos are still caught in
 // review and at runtime by Postgres/RLS.
 export function createClient() {
+  // Inside a scheduled job's read scope (lib/supabase/service-scope.ts).
+  const scoped = scopedClient<ReturnType<typeof createServerClient>>();
+  if (scoped) return scoped;
   const cookieStore = cookies();
 
   return createServerClient(

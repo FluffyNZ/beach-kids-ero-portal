@@ -38,7 +38,7 @@ const KAIAKO_PATHS = ["/my"];
 
 /** Pages that never need a role (sign-in, password reset, the PIN contacts
  * page, scheduled jobs with their own secret, and the install details). */
-const ROLE_FREE_PATHS = ["/login", "/forgot-password", "/reset-password", "/auth/", "/staffroom", "/api/cron", "/api/stripe/webhook", "/manifest.webmanifest", "/pay/"];
+const ROLE_FREE_PATHS = ["/login", "/forgot-password", "/reset-password", "/auth/", "/staffroom", "/api/cron", "/api/stripe/webhook", "/manifest.webmanifest", "/pay/", "/whanau/accept"];
 
 function covers(prefix: string, pathname: string): boolean {
   return pathname === prefix || pathname.startsWith(prefix.endsWith("/") ? prefix : `${prefix}/`);
@@ -56,4 +56,33 @@ export function kaiakoCanOpen(pathname: string): boolean {
 export function redirectForRole(role: AccessRole, pathname: string): string | null {
   if (role !== "kaiako") return null;
   return kaiakoCanOpen(pathname) ? null : KAIAKO_HOME;
+}
+
+// ---------------------------------------------------------------------------
+// Family logins (whānau access, stage B). A family login is a fourth kind
+// of login that isn't staff at all: it opens only /whanau, and staff pages
+// are never shown to it. It is kept out of AccessRole on purpose, so nothing
+// that manages staff logins (Settings → Users & access) can offer it.
+
+export type LoginKind = AccessRole | "whanau";
+
+/** Like accessRole, but recognises a family login. */
+export function loginKind(value: unknown): LoginKind {
+  return value === "whanau" ? "whanau" : accessRole(value);
+}
+
+/** Where a family login lands. */
+export const WHANAU_HOME = "/whanau";
+
+/** The invitation page: opened signed out, from the link in an invitation. */
+export const WHANAU_ACCEPT = "/whanau/accept";
+
+/** Where to send this login instead, or null when the page is theirs to open.
+ * Family logins are kept to /whanau; staff logins are kept out of it (they
+ * go to their own home), except the invitation page, which anyone may open. */
+export function redirectForLogin(kind: LoginKind, pathname: string): string | null {
+  if (covers(WHANAU_ACCEPT, pathname)) return null;
+  if (kind === "whanau") return isRoleFreePath(pathname) || covers(WHANAU_HOME, pathname) ? null : WHANAU_HOME;
+  if (covers(WHANAU_HOME, pathname)) return kind === "kaiako" ? KAIAKO_HOME : "/dashboard";
+  return redirectForRole(kind, pathname);
 }

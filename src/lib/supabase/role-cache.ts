@@ -8,7 +8,7 @@
 // expiry, so it can't be edited or reused by someone else; without the
 // secret nothing is cached and the gate simply asks the database each time.
 
-import { accessRole, type AccessRole } from "@/lib/access";
+import { loginKind, type LoginKind } from "@/lib/access";
 
 export const ROLE_COOKIE = "ed-role";
 /** How long a cached role is trusted before the gate asks again. Short, so
@@ -40,7 +40,7 @@ function sameText(a: string, b: string): boolean {
 }
 
 /** The cookie value for this person and role, or null when there's no secret to sign with. */
-export async function makeRoleCookie(userId: string, role: AccessRole, nowMs: number = Date.now()): Promise<string | null> {
+export async function makeRoleCookie(userId: string, role: LoginKind, nowMs: number = Date.now()): Promise<string | null> {
   const key = secret();
   if (!key) return null;
   const expires = Math.floor(nowMs / 1000) + ROLE_TTL_SECONDS;
@@ -49,16 +49,16 @@ export async function makeRoleCookie(userId: string, role: AccessRole, nowMs: nu
 }
 
 /** The cached role, only if the note is intact, belongs to this person and hasn't expired. */
-export async function readRoleCookie(value: string | undefined | null, userId: string, nowMs: number = Date.now()): Promise<AccessRole | null> {
+export async function readRoleCookie(value: string | undefined | null, userId: string, nowMs: number = Date.now()): Promise<LoginKind | null> {
   const key = secret();
   if (!key || !value) return null;
   const parts = value.split(".");
   if (parts.length !== 4) return null;
   const [uid, role, expires, mac] = parts;
   if (uid !== userId) return null;
-  if (role !== "admin" && role !== "manager" && role !== "kaiako") return null;
+  if (role !== "admin" && role !== "manager" && role !== "kaiako" && role !== "whanau") return null;
   const exp = Number(expires);
   if (!Number.isFinite(exp) || exp * 1000 <= nowMs) return null;
   if (!sameText(mac, await sign(`${uid}.${role}.${expires}`, key))) return null;
-  return accessRole(role);
+  return loginKind(role);
 }

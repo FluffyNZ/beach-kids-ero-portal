@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { getSettingsData, type InvoiceJobStatus, type SenderInfo } from "@/lib/data/settings";
+import { getSettingsData, type InvoiceJobStatus, type JobRun, type JobRunStatus, type SenderInfo } from "@/lib/data/settings";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatusPill } from "@/components/ui/status-pill";
 import { ChevronRightIcon } from "@/components/icons";
 import { UnsavedGuard } from "@/components/checklist/unsaved-guard";
 import { ChangePasswordForm } from "@/components/settings/change-password-form";
+import { MorningEmailPanel } from "@/components/settings/morning-email";
 import { CentreClosureForm, CentreHoursForm, FeeDefaultsForm, MyNameForm } from "@/components/settings/settings-forms";
 import { getCentreUsualHours } from "@/lib/data/staff-availability";
 import { getAccountsData } from "@/lib/data/accounts";
@@ -192,6 +193,77 @@ function InvoiceJobFacts({ job }: { job: InvoiceJobStatus }) {
   );
 }
 
+
+/** One scheduled job's latest recorded run (0133). `describe` turns a run's
+ * counts into words; runs where nothing was due aren't recorded. */
+function JobRunFacts({ id, schedule, scheduleNote, status, describe, emptyNote }: { id: string; schedule: string; scheduleNote: string; status: JobRunStatus; describe: (r: JobRun) => string; emptyNote: string }) {
+  const latest = status.latest;
+  const problem = latest && !latest.succeeded ? latest : null;
+  const ok = status.lastSuccess;
+  return (
+    <Facts
+      rows={[
+        {
+          label: "Scheduled for",
+          value: (
+            <span data-job-run={`${id}-schedule`}>
+              <span className="font-medium">{schedule}</span>
+              <span className="mt-0.5 block text-charcoal/70">{scheduleNote}</span>
+            </span>
+          ),
+        },
+        {
+          label: "Last successful run",
+          value: (
+            <span data-job-run={`${id}-last-success`}>
+              {ok ? (
+                <>
+                  <span className="font-medium">{nzDateTime(ok.at)}</span>
+                  <span className="mt-0.5 block text-charcoal/70">{describe(ok)}</span>
+                </>
+              ) : (
+                <>
+                  <span className="font-medium">None recorded yet</span>
+                  <span className="mt-0.5 block text-charcoal/70">{emptyNote}</span>
+                </>
+              )}
+            </span>
+          ),
+        },
+        ...(problem
+          ? [
+              {
+                label: "Last run",
+                value: (
+                  <span data-job-run={`${id}-last-problem`}>
+                    <StatusPill tone="attention">Needs checking</StatusPill>
+                    <span className="mt-1 block font-medium">{nzDateTime(problem.at)}</span>
+                    <span className="mt-0.5 block text-charcoal/70">{describe(problem)}</span>
+                    {problem.error && <span className="mt-0.5 block break-words text-charcoal/70">{problem.error}</span>}
+                  </span>
+                ),
+              },
+            ]
+          : []),
+      ]}
+    />
+  );
+}
+
+function sendRunWords(r: JobRun): string {
+  return [
+    `${plural(r.done, "invoice", "invoices")} sent`,
+    r.failed > 0 ? `${r.failed} not sent` : null,
+    r.left > 0 ? `${r.left} left for the next run` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function morningRunWords(r: JobRun): string {
+  return [`Sent to ${plural(r.done, "person", "people")}`, r.failed > 0 ? `${r.failed} not sent` : null].filter(Boolean).join(" · ");
+}
+
 export default async function SettingsPage() {
   const stripe = stripeConfig();
   const [me, billing, cardPayments, data, centreHours, accounts, aiSettings, aiUsage, signatures] = await Promise.all([
@@ -235,6 +307,21 @@ export default async function SettingsPage() {
           </Card>
           <Card title="Password" description="If more than one person signs in with this account, they'll all need the new password.">
             <ChangePasswordForm />
+          </Card>
+          <Card title="Morning email" description="Home, in your inbox before the day starts.">
+            <MorningEmailPanel on={data.morningEmail.on} available={data.morningEmail.available} canUse={data.me.role === "admin"} email={data.me.email} />
+            {data.me.role === "admin" && (
+              <div className="mt-4 border-t border-charcoal/10 pt-4">
+                <JobRunFacts
+                  id="morning"
+                  schedule="Weekdays at 7am"
+                  scheduleNote="Sent to admin logins that turned it on. Nothing is sent to families or staff."
+                  status={data.morningJob}
+                  describe={morningRunWords}
+                  emptyNote="Recorded here after the first morning it's sent."
+                />
+              </div>
+            )}
           </Card>
         </Section>
 
@@ -291,6 +378,16 @@ export default async function SettingsPage() {
               Review invoices <ChevronRightIcon className="h-3.5 w-3.5" />
             </Link>
           </Card>
+          <Card title="Scheduled invoice sending" description="Sends approved invoices at the time you scheduled them.">
+            <JobRunFacts
+              id="send"
+              schedule="Every 5 minutes, when a scheduled invoice is due"
+              scheduleNote="Only approved invoices with a send time are sent. Drafts are never sent."
+              status={data.sendJob}
+              describe={sendRunWords}
+              emptyNote="Recorded here after a run that had something to send. Runs need the latest database update to be recorded."
+            />
+          </Card>
           <Card title="Invoices & payments" description="Shown on every invoice email, PDF and payment page.">
             <BillingSettingsForm settings={billing} canEdit={me?.role === "admin"} stripe={{ mode: stripe.mode, ready: stripe.ready, problems: stripe.problems }} />
             <CardPaymentsList rows={cardPayments} />
@@ -305,6 +402,14 @@ export default async function SettingsPage() {
             <AccountsPanel accounts={accounts.accounts} staff={accounts.staff} canManage={accounts.canManage} state={accounts.state} />
           ) : (
             <p className="card p-4 text-sm text-charcoal/70">The list of logins couldn&apos;t be loaded. Refresh the page.</p>
+          )}
+          {data.me.role === "admin" && (
+            <p className="mt-3 text-sm text-charcoal/80">
+              Family logins for the family app are managed separately.{" "}
+              <Link href="/settings/families" className="font-medium text-lilac-700 underline-offset-4 hover:underline" data-families-link>
+                Settings → Families
+              </Link>
+            </p>
           )}
         </Section>
 

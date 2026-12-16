@@ -18,9 +18,9 @@ import { timeLabel } from "@/lib/calendar/dates";
 import { displayName } from "@/lib/name-format";
 import { addDays, formatCurrency, formatShortDate, mondayOfDateString, nzTodayDateString } from "@/lib/utils";
 import type { StaffDocumentCategory } from "@/lib/supabase/database.types";
-import { centreShortDays, shortDaysText, childGaps, homeTaskOrder, rosterJobWeek, upToDate, type AreaState, type ChildGapInput } from "@/lib/home/desk";
+import { centreShortDays, shortDaysText, childGaps, homeTaskOrder, rosterJobWeek, upToDate, draftsWaiting, nextWeekday, type AreaState, type ChildGapInput, type DraftInvoiceRow } from "@/lib/home/desk";
 import { getPayParityHome } from "@/lib/data/pay-parity-home";
-import { centreNeeds, daysBetween, dueWords, nzDateOf, plural, relativeDayLabel, timedShifts, type AttentionItem, type AttentionUrgency, type TodayOverview } from "@/lib/data/home-dashboard";
+import { centreNeeds, daysBetween, dueWords, getTodayOverview, nzDateOf, plural, relativeDayLabel, timedShifts, type AttentionItem, type AttentionUrgency, type TodayOverview } from "@/lib/data/home-dashboard";
 
 // ---------------------------------------------------------------------------
 // Home, the management "working desk": this week's jobs, Needs you and the
@@ -116,6 +116,10 @@ export async function getNeedsYou(overview: TodayOverview, feeWeekP?: Promise<Fe
   // FamilyBoost (5d): only around a quarter's end, a few small counts.
   const season = seasonOn(today);
   const seasonCountsP = season ? getSeasonCounts(season.quarter, supabase).catch(() => null) : Promise.resolve(null);
+  // Draft invoices not yet approved (the weekly job's drafts, or any made by hand).
+  const invoiceDraftsP = Promise.resolve(
+    supabase.from("invoices").select("id, week_start_date, created_at, approved_at, status, hold_reason").eq("status", "draft").is("approved_at", null),
+  ).catch((e) => ({ data: null, error: e }));
   const [
     weeksResult,
     childrenResult,
@@ -488,7 +492,31 @@ export async function getNeedsYou(overview: TodayOverview, feeWeekP?: Promise<Fe
         });
       }
     }
-    mark("fees", !feeWeek.ok, before);
+    // Drafts that have waited a day for approval (nothing is sent until they are).
+    const draftsRes = (await invoiceDraftsP) as { data: DraftInvoiceRow[] | null; error: unknown };
+    const waiting = draftsRes.error ? null : draftsWaiting(draftsRes.data ?? [], new Date());
+    if (waiting) {
+      const weeks = waiting.weeks.map((w) => formatShortDate(w));
+      const ready = waiting.count - waiting.held;
+      items.push({
+        id: "invoice-drafts",
+        category: "Fees",
+        title: `${plural(waiting.count, "draft invoice is", "draft invoices are")} waiting for approval`,
+        context: [
+          weeks.length === 1 ? `Week of ${weeks[0]}` : `Weeks of ${weeks.join(", ")}`,
+          waiting.held > 0 ? (ready > 0 ? `${ready} ready, ${waiting.held} on hold` : `all ${waiting.held} on hold`) : null,
+          `drafted ${formatShortDate(nzDateOf(waiting.oldestCreatedAt))}`,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        when: waiting.days >= 1 ? `Waiting ${plural(waiting.days, "day", "days")}` : "Since yesterday",
+        urgency: waiting.days >= 3 ? "high" : "medium",
+        actionLabel: "Review drafts",
+        href: "/finances/invoices?status=drafts",
+        sortKey: 7,
+      });
+    }
+    mark("fees", !feeWeek.ok || Boolean(draftsRes.error), before);
   }
 
   // --- FamilyBoost statements (5d) ------------------------------------------------------------
@@ -910,4 +938,125 @@ export async function getHomeTasks(limit = 5): Promise<HomeTasks> {
     total: rows.length,
     failed: false,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Before you go (the end-of-day view, from 3pm on a day the centre is open)
+// ---------------------------------------------------------------------------
+
+export type EndOfDayTomorrow = {
+  date: string;
+  closedReason: string | null;
+  childrenExpected: number | null;
+  staffRostered: number | null;
+  /** Names of staff on approved leave; null when leave couldn't be read. */
+  away: string[] | null;
+};
+
+export type EndOfDay = {
+  items: AttentionItem[];
+  tomorrow: EndOfDayTomorrow | null;
+  /** What was checked and had nothing. */
+  clear: string[];
+  /** What couldn't be checked: never counted as fine. */
+  failed: string[];
+};
+
+export async function getEndOfDay(overview: TodayOverview): Promise<EndOfDay> {
+  const supabase = createClient();
+  const today = overview.today;
+  const tomorrowDate = nextWeekday(today);
+  const items: AttentionItem[] = [];
+  const clear: string[] = [];
+  const failed: string[] = [];
+
+  const [accidents, tomorrow] = await Promise.all([
+    Promise.resolve(supabase.from("accident_illness_records").select("id").eq("incident_date", today).eq("parent_signed", false)).catch((e) => ({ data: null, error: e })),
+    getTodayOverview(tomorrowDate).catch(() => null),
+  ]);
+
+  // Today's daily hazard checks.
+  if (overview.dailyChecks && overview.dailyChecks.total > 0) {
+    const left = overview.dailyChecks.total - overview.dailyChecks.signedOff;
+    if (left > 0)
+      items.push({
+        id: "eod-checks",
+        category: "Health & safety",
+        title: `${plural(left, "room's daily hazard check isn't", "rooms' daily hazard checks aren't")} signed off`,
+        context: `${overview.dailyChecks.signedOff} of ${overview.dailyChecks.total} signed off today`,
+        when: "Today",
+        urgency: "medium",
+        actionLabel: "Open daily checks",
+        href: "/records/hazards",
+        sortKey: 1,
+      });
+    else clear.push("daily checks");
+  }
+
+  // Accident and illness records from today still waiting on a parent.
+  if ((accidents as { error: unknown }).error) failed.push("today's accident records");
+  else {
+    const n = (((accidents as { data: unknown[] | null }).data) ?? []).length;
+    if (n > 0)
+      items.push({
+        id: "eod-accidents",
+        category: "Accident record",
+        title: `${plural(n, "accident record from today needs", "accident records from today need")} a parent's signature`,
+        context: "Best done at pick-up",
+        when: "Today",
+        urgency: "high",
+        actionLabel: "Open records",
+        href: "/records/accidents-illness",
+        sortKey: 0,
+      });
+    else clear.push("today's accident records");
+  }
+
+  // Tomorrow: already-known gaps.
+  let summary: EndOfDayTomorrow | null = null;
+  if (!tomorrow) failed.push("tomorrow's roster");
+  else {
+    summary = {
+      date: tomorrowDate,
+      closedReason: tomorrow.closedReason,
+      childrenExpected: tomorrow.childrenExpected,
+      staffRostered: tomorrow.rosterEntered ? tomorrow.staffRosteredToday : null,
+      away: tomorrow.away ? tomorrow.away.map((a) => a.name) : null,
+    };
+    const day = daysBetween(today, tomorrowDate) === 1 ? "Tomorrow" : new Intl.DateTimeFormat("en-NZ", { weekday: "long", timeZone: "UTC" }).format(new Date(`${tomorrowDate}T00:00:00Z`));
+    const rosterHref = `/roster?week=${mondayOfDateString(tomorrowDate)}`;
+    if (!tomorrow.closedReason) {
+      if (tomorrow.rosterFailed) failed.push("tomorrow's roster");
+      else if (!tomorrow.rosterEntered)
+        items.push({
+          id: "eod-roster",
+          category: "Roster",
+          title: `${day}'s roster hasn't been entered`,
+          context: `Week of ${formatShortDate(mondayOfDateString(tomorrowDate))}`,
+          when: day,
+          urgency: "high",
+          actionLabel: "Open roster",
+          href: rosterHref,
+          sortKey: 2,
+        });
+      else if (tomorrow.shortNow) {
+        const short = tomorrow.shortNow;
+        items.push({
+          id: "eod-short",
+          category: "Roster",
+          title: `${day}, on bookings the centre is ${plural(short.short, "adult", "adults")} short at ${short.times.map(timeLabel).join(", ")}`,
+          context: `${short.needed} needed · ${short.rostered} rostered, floats included`,
+          when: day,
+          urgency: "high",
+          actionLabel: "Open roster",
+          href: rosterHref,
+          sortKey: 3,
+        });
+      } else clear.push(`${day === "Tomorrow" ? "tomorrow" : day}'s roster`);
+    }
+  }
+
+  const urgencyRank: Record<AttentionUrgency, number> = { high: 0, medium: 1, low: 2 };
+  items.sort((a, b) => urgencyRank[a.urgency] - urgencyRank[b.urgency] || a.sortKey - b.sortKey);
+  return { items, tomorrow: summary, clear, failed };
 }

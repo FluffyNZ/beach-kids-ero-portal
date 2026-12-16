@@ -236,3 +236,59 @@ export function homeTaskOrder<T extends { due: string | null; createdAt: string 
   const rank = (t: T) => (t.due === null ? 2 : t.due <= today ? 0 : 1);
   return tasks.slice().sort((a, b) => rank(a) - rank(b) || (a.due && b.due ? a.due.localeCompare(b.due) : 0) || b.createdAt.localeCompare(a.createdAt));
 }
+
+// ---------------------------------------------------------------------------
+// Draft invoices waiting for approval
+// ---------------------------------------------------------------------------
+//
+// The weekly job drafts invoices on Tuesday morning; nothing reaches a family
+// until someone approves them. A draft that has sat unapproved for a day is
+// worth a reminder on Home (and in the morning email). Drafts held for a
+// reason (20 Hours ECE to confirm, a fee to check) are counted separately:
+// they can't be approved until that's sorted, so the reminder says so.
+
+/** A draft is mentioned once it has waited this long. */
+export const DRAFT_REMINDER_HOURS = 24;
+
+export type DraftInvoiceRow = { id: string; week_start_date: string; created_at: string; approved_at: string | null; status: string; hold_reason: string | null };
+export type DraftsWaiting = { count: number; held: number; oldestCreatedAt: string; weeks: string[]; days: number };
+
+export function draftsWaiting(rows: DraftInvoiceRow[], now: Date, hours = DRAFT_REMINDER_HOURS): DraftsWaiting | null {
+  const cutoff = now.getTime() - hours * 3_600_000;
+  const waiting = rows.filter((r) => r.status === "draft" && !r.approved_at && new Date(r.created_at).getTime() <= cutoff);
+  if (waiting.length === 0) return null;
+  const oldest = waiting.map((r) => r.created_at).sort()[0];
+  return {
+    count: waiting.length,
+    held: waiting.filter((r) => Boolean(r.hold_reason?.trim())).length,
+    oldestCreatedAt: oldest,
+    weeks: Array.from(new Set(waiting.map((r) => r.week_start_date))).sort(),
+    days: Math.floor((now.getTime() - new Date(oldest).getTime()) / 86_400_000),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// End of the day
+// ---------------------------------------------------------------------------
+//
+// From 3pm on a day the centre is open, Home adds "Before you go": what's
+// unfinished today and anything already wrong with tomorrow.
+
+export const END_OF_DAY_FROM = "15:00";
+
+/** The next weekday after `date` (Friday → Monday). Closures are checked separately. */
+export function nextWeekday(date: string): string {
+  let d = addDays(date, 1);
+  for (let i = 0; i < 3; i++) {
+    const wd = new Date(`${d}T00:00:00Z`).getUTCDay();
+    if (wd !== 0 && wd !== 6) return d;
+    d = addDays(d, 1);
+  }
+  return d;
+}
+
+/** True from 3pm (NZ) on a weekday the centre is open. */
+export function isEndOfDay(nz: { date: string; time: string }, closedToday: boolean): boolean {
+  const wd = new Date(`${nz.date}T00:00:00Z`).getUTCDay();
+  return !closedToday && wd >= 1 && wd <= 5 && nz.time >= END_OF_DAY_FROM;
+}

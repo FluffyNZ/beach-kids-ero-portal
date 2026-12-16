@@ -174,9 +174,10 @@ export function timedShifts(shifts: RosterShift[], floatRoomId: string | null): 
   });
 }
 
-export async function getTodayOverview(): Promise<TodayOverview> {
+/** Today at the centre, or another day (the end-of-day view reads tomorrow). */
+export async function getTodayOverview(date?: string): Promise<TodayOverview> {
   const supabase = createClient();
-  const today = nzTodayDateString();
+  const today = date ?? nzTodayDateString();
   const weekStart = mondayOfDateString(today);
   const weekdayKey = weekdayKeyOfDateString(today);
 

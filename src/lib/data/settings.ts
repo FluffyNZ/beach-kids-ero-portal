@@ -31,7 +31,41 @@ export type SettingsData = {
   centre: { familyEmailsFrom: SenderInfo; invoicesFrom: SenderInfo; paymentAccountName: string; paymentAccountNumber: string; phone: string };
   connections: ConnectionRow[];
   invoiceJob: InvoiceJobStatus;
+  /** The every-5-minutes invoice sender and the 7am Home email (0133). */
+  sendJob: JobRunStatus;
+  morningJob: JobRunStatus;
+  /** Whether the signed-in person gets the 7am email; available=false until 0133. */
+  morningEmail: { on: boolean; available: boolean };
 };
+
+/** The latest recorded run of a scheduled job, and the latest one that
+ * went without a problem. Runs where nothing was due aren't recorded. */
+export type JobRun = { at: string; succeeded: boolean; done: number; skipped: number; left: number; failed: number; error: string | null };
+export type JobRunStatus = { recordsAvailable: boolean; latest: JobRun | null; lastSuccess: JobRun | null };
+
+const NO_RUNS: JobRunStatus = { recordsAvailable: false, latest: null, lastSuccess: null };
+
+async function getJobRuns(supabase: ReturnType<typeof createClient>, job: string): Promise<JobRunStatus> {
+  const { data, error } = await supabase
+    .from("scheduled_job_runs")
+    .select("started_at, finished_at, succeeded, created_count, already_existed_count, skipped_no_fee_count, failed_count, error")
+    .eq("job", job)
+    .order("started_at", { ascending: false })
+    .limit(20);
+  if (error || !data) return NO_RUNS;
+  const run = (r: any): JobRun => ({
+    at: r.finished_at ?? r.started_at,
+    succeeded: Boolean(r.succeeded),
+    done: Number(r.created_count) || 0,
+    skipped: Number(r.already_existed_count) || 0,
+    left: Number(r.skipped_no_fee_count) || 0,
+    failed: Number(r.failed_count) || 0,
+    error: r.error ?? null,
+  });
+  const rows = data as any[];
+  const ok = rows.find((r) => r.succeeded);
+  return { recordsAvailable: true, latest: rows[0] ? run(rows[0]) : null, lastSuccess: ok ? run(ok) : null };
+}
 
 export type SenderInfo = { address: string; testOnly: boolean };
 
@@ -108,7 +142,7 @@ export async function getSettingsData(): Promise<SettingsData | null> {
   if (!profile) return null;
   const supabase = createClient();
 
-  const [{ data: profiles }, fees, marketing, connections, xero, invoiceJob, inbox] = await Promise.all([
+  const [{ data: profiles }, fees, marketing, connections, xero, invoiceJob, inbox, sendJob, morningJob, morningRow] = await Promise.all([
     supabase.from("profiles").select("id, full_name, email, role").order("full_name", { ascending: true }),
     getFeeSettings(),
     getMarketingSettings(),
@@ -118,6 +152,9 @@ export async function getSettingsData(): Promise<SettingsData | null> {
       (): InvoiceJobStatus => ({ scheduleAccepted: Boolean(process.env.CRON_SECRET), recordsAvailable: false, lastSuccess: null, lastProblem: null })
     ),
     getInboxStatus({ profile }).catch(() => null),
+    getJobRuns(supabase, "send-scheduled-invoices").catch(() => NO_RUNS),
+    getJobRuns(supabase, "morning-email").catch(() => NO_RUNS),
+    Promise.resolve(supabase.from("morning_email_recipients").select("profile_id").eq("profile_id", profile.id)).catch((e) => ({ data: null, error: e })),
   ]);
 
   const accounts: AccountRow[] = ((profiles ?? []) as any[]).map((p) => ({
@@ -212,5 +249,8 @@ export async function getSettingsData(): Promise<SettingsData | null> {
     },
     connections: [inboxRow, xeroRow, meta("facebook_page", "Facebook Page"), meta("instagram_business", "Instagram"), emailRow],
     invoiceJob,
+    sendJob,
+    morningJob,
+    morningEmail: { on: !morningRow.error && ((morningRow.data ?? []) as unknown[]).length > 0, available: !morningRow.error },
   };
 }

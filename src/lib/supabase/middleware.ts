@@ -1,6 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
-import { accessRole, isRoleFreePath, redirectForRole, type AccessRole } from "@/lib/access";
+import { isRoleFreePath, loginKind, redirectForLogin, type LoginKind } from "@/lib/access";
 import { ROLE_COOKIE, ROLE_TTL_SECONDS, makeRoleCookie, readRoleCookie } from "@/lib/supabase/role-cache";
 
 // "/api/cron" is here deliberately: a Vercel Cron invocation carries no
@@ -33,7 +33,10 @@ import { ROLE_COOKIE, ROLE_TTL_SECONDS, makeRoleCookie, readRoleCookie } from "@
 // about the centre, and the phone asks for it without a session.
 // "/pay/" is a family's payment page, opened from the signed link in an
 // invoice email with nobody signed in. The page itself checks the link.
-const PUBLIC_PATHS = ["/login", "/api/cron", "/staffroom", "/forgot-password", "/auth/confirm", "/reset-password", "/manifest.webmanifest", "/pay/", "/api/stripe/webhook"];
+// "/whanau/accept" is the page a family opens from their invitation, before
+// they have a login. It checks the invitation itself and creates nothing
+// until the family presses Accept.
+const PUBLIC_PATHS = ["/login", "/api/cron", "/staffroom", "/forgot-password", "/auth/confirm", "/reset-password", "/manifest.webmanifest", "/pay/", "/api/stripe/webhook", "/whanau/accept"];
 
 // "/" (exactly — not every path, which a prefix match on "/" would be) is
 // the public homepage. Signed-out visitors see it; signed-in staff are sent
@@ -104,9 +107,10 @@ export async function updateSession(request: NextRequest) {
   // (/my…) and sent there from anywhere else — including when a page's
   // form or button posts back, since those requests come through here too.
   // The records themselves are protected separately, by the database.
+  // A family login (whānau) is kept to /whanau, and staff logins out of it.
   if (user && !isRoleFreePath(pathname)) {
     const role = await roleOf(supabase, user.id, request, supabaseResponse);
-    const target = role ? redirectForRole(role, pathname) : null;
+    const target = role ? redirectForLogin(role, pathname) : null;
     if (target) {
       const redirectUrl = request.nextUrl.clone();
       redirectUrl.pathname = target;
@@ -126,15 +130,15 @@ export async function updateSession(request: NextRequest) {
  * which is then noted for the next minute. Null when it couldn't be
  * read — the page then opens as normal and the database's own rules decide
  * what it can show. */
-async function roleOf(supabase: any, userId: string, request: NextRequest, response: InstanceType<typeof NextResponse>): Promise<AccessRole | null> {
+async function roleOf(supabase: any, userId: string, request: NextRequest, response: InstanceType<typeof NextResponse>): Promise<LoginKind | null> {
   const cached = await readRoleCookie(request.cookies.get(ROLE_COOKIE)?.value, userId).catch(() => null);
   if (cached) return cached;
-  let role: AccessRole;
+  let role: LoginKind;
   try {
     const { data, error } = await supabase.from("profiles").select("role").eq("id", userId).maybeSingle();
     if (error) return null;
     // No account record yet = the most limited login.
-    role = accessRole((data as { role?: unknown } | null)?.role);
+    role = loginKind((data as { role?: unknown } | null)?.role);
   } catch {
     return null;
   }

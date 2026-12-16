@@ -39,7 +39,9 @@ export async function getAccountsData(): Promise<AccountsData | null> {
 
   const full = await supabase.from("profiles").select("id, full_name, email, role, staff_id, active").order("full_name", { ascending: true });
   const updated = !missing(full.error);
-  const rows = updated ? full.data : (await supabase.from("profiles").select("id, full_name, email, role").order("full_name", { ascending: true })).data;
+  const allRows = updated ? full.data : (await supabase.from("profiles").select("id, full_name, email, role").order("full_name", { ascending: true })).data;
+  // Family logins (whānau) are managed in Settings → Families, never here.
+  const rows = ((allRows ?? []) as any[]).filter((p) => p.role !== "whanau");
 
   const { data: staffRows } = await supabase.from("staff").select("id, full_name, email, status").order("full_name", { ascending: true });
   const staff: StaffOption[] = ((staffRows ?? []) as Array<{ id: string; full_name: string; email: string | null; status: string }>).map((s) => ({
