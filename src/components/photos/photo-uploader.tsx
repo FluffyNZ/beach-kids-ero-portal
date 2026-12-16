@@ -26,10 +26,12 @@ const STATUS_LABEL: Record<Status, string> = {
   unreadable: "Can't read this file",
 };
 
-export function PhotoUploader({ ctx }: { ctx: PhotoContext }) {
+export function PhotoUploader({ ctx, suggest = null }: { ctx: PhotoContext; suggest?: { childId: string; name: string; returnHref: string } | null }) {
   const [items, setItems] = useState<Item[]>([]);
   const [rooms, setRooms] = useState<string[]>([]);
-  const [shared, setShared] = useState<string[]>([]);
+  // From a child's profile, that child is suggested: tagged in each photo
+  // added, and easy to take off any photo they're not in.
+  const [shared, setShared] = useState<string[]>(suggest ? [suggest.childId] : []);
   const [activity, setActivity] = useState("");
   const [caption, setCaption] = useState("");
   const [album, setAlbum] = useState("");
@@ -237,6 +239,11 @@ export function PhotoUploader({ ctx }: { ctx: PhotoContext }) {
               </div>
             </fieldset>
             <div>
+              {suggest && shared.includes(suggest.childId) && (
+                <p className="mb-2 rounded-lg bg-lilac-50 px-3 py-2 text-xs text-charcoal" data-upload-suggested>
+                  Suggested from {suggest.name}&apos;s profile: they&apos;re tagged in each photo you add. Take them off any photo they&apos;re not in with &ldquo;change&rdquo;.
+                </p>
+              )}
               <ChildPicker children={ctx.children} rooms={ctx.rooms} value={shared} onChange={setShared} label="Children pictured" id="upload-children" />
               <button
                 type="button"
@@ -285,6 +292,11 @@ export function PhotoUploader({ ctx }: { ctx: PhotoContext }) {
             </button>
             {counts.done > 0 && !busy && (
               <div className="flex flex-wrap gap-3 text-sm">
+                {suggest && (
+                  <Link href={suggest.returnHref} className="font-medium text-lilac-700 hover:underline" data-upload-back-child>
+                    Back to {suggest.name}&apos;s photos
+                  </Link>
+                )}
                 <Link href="/photos" className="font-medium text-lilac-700 hover:underline">
                   See them in the gallery
                 </Link>

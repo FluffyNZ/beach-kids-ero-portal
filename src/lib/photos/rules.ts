@@ -62,6 +62,7 @@ export function filtersQuery(f: Partial<PhotoFilters>, extra: Record<string, str
   if (f.from) p.set("from", f.from);
   if (f.to) p.set("to", f.to);
   if (f.uploader) p.set("by", f.uploader);
+  if (f.album) p.set("album", f.album);
   for (const [k, v] of Object.entries(extra)) if (v) p.set(k, v);
   const s = p.toString();
   return s ? `?${s}` : "";

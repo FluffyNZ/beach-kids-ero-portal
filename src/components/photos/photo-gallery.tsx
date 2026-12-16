@@ -9,7 +9,7 @@ import { useRouter } from "next/navigation";
 import { ChildPicker } from "@/components/photos/child-picker";
 import { PhotoViewer } from "@/components/photos/photo-viewer";
 import { CloseIcon } from "@/components/icons";
-import { addToAlbum, archivePhotos, bulkUpdatePhotos, deletePhotosForever, loadPhotoPage, removeFromAlbum, restorePhotos, setAlbumCover } from "@/lib/actions/photos";
+import { addToAlbum, archivePhotos, bulkUpdatePhotos, deletePhotosForever, downloadPhotos, loadPhotoPage, removeFromAlbum, restorePhotos, setAlbumCover } from "@/lib/actions/photos";
 import { CENTRE_WIDE, dayHeading, filtersQuery, groupByDay, nzDate, type PhotoFilters } from "@/lib/photos/rules";
 import type { GridPhoto, PhotoContext, PhotoCursor } from "@/lib/data/photos";
 
@@ -29,6 +29,7 @@ export function PhotoGallery({
   basePath = "/photos",
   albumId = null,
   emptyText,
+  childMode = null,
 }: {
   initial: { items: GridPhoto[]; next: PhotoCursor };
   filters: PhotoFilters;
@@ -37,6 +38,8 @@ export function PhotoGallery({
   /** Inside an album: "Remove from album" is offered. */
   albumId?: string | null;
   emptyText: string;
+  /** On a child's profile: filters by month, room and album (the child is fixed). */
+  childMode?: ChildMode | null;
 }) {
   const router = useRouter();
   const [items, setItems] = useState(initial.items);
@@ -91,7 +94,28 @@ export function PhotoGallery({
     });
   };
 
-  const go = (f: Partial<PhotoFilters>) => router.push(`${basePath}${filtersQuery({ ...filters, ...f })}`);
+  const go = (f: Partial<PhotoFilters>) => router.push(`${basePath}${filtersQuery({ ...filters, ...f }, childMode?.extraQuery ?? {})}`);
+  const [downloading, setDownloading] = useState(false);
+  const download = async () => {
+    if (!selectedIds.length || downloading) return;
+    setDownloading(true);
+    const ids = selectedIds.slice(0, 50);
+    const r = await downloadPhotos(ids);
+    setDownloading(false);
+    if (!r.ok) return setMessage(r.error);
+    // One file at a time, so the browser doesn't block them.
+    for (const f of r.files) {
+      const a = document.createElement("a");
+      a.href = f.url;
+      a.download = f.name;
+      a.rel = "noopener";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      await new Promise((res) => setTimeout(res, 350));
+    }
+    setMessage(`Downloading ${r.files.length} photo${r.files.length === 1 ? "" : "s"}${selectedIds.length > 50 ? " (the first 50 selected; download the rest next)" : ""}.`);
+  };
   const groups = groupByDay(items);
   const today = nzDate(new Date().toISOString());
   const toggle = (id: string) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
@@ -104,7 +128,7 @@ export function PhotoGallery({
     router.refresh();
   };
   const indexById = new Map(items.map((p, i) => [p.id, i]));
-  const hasFilters = Boolean(filters.child || filters.room || filters.from || filters.to || filters.uploader);
+  const hasFilters = childMode ? Boolean(filters.room || filters.from || filters.to || filters.album) : Boolean(filters.child || filters.room || filters.from || filters.to || filters.uploader);
   const [showFilters, setShowFilters] = useState(hasFilters);
 
   return (
@@ -115,6 +139,9 @@ export function PhotoGallery({
           Filters{hasFilters ? " (on)" : ""}
           <span aria-hidden="true">{showFilters ? "▴" : "▾"}</span>
         </button>
+        {childMode ? (
+          <ChildFilters childMode={childMode} filters={filters} show={showFilters} go={go} hasFilters={hasFilters} />
+        ) : (
         <div className={`${showFilters ? "flex" : "hidden md:flex"} flex-wrap items-end gap-3 px-4 py-3`}>
           <div className="w-full sm:w-60">
             <label className="label" htmlFor="f-child">
@@ -175,6 +202,7 @@ export function PhotoGallery({
             </button>
           )}
         </div>
+        )}
       </div>
 
       {/* Toolbar */}
@@ -278,6 +306,7 @@ export function PhotoGallery({
                 <button type="button" className="btn-secondary px-3 py-1.5 text-sm" onClick={() => setBulk(bulk === "tag" ? null : "tag")} data-bulk="tag">Tag children</button>
                 <button type="button" className="btn-secondary px-3 py-1.5 text-sm" onClick={() => setBulk(bulk === "room" ? null : "room")} data-bulk="room">Room</button>
                 <button type="button" className="btn-secondary px-3 py-1.5 text-sm" onClick={() => setBulk(bulk === "album" ? null : "album")} data-bulk="album">Add to album</button>
+                <button type="button" className="btn-secondary px-3 py-1.5 text-sm" disabled={downloading} onClick={download} data-bulk="download">{downloading ? "Preparing…" : "Download"}</button>
                 <button type="button" className="btn-secondary px-3 py-1.5 text-sm" disabled={pending} onClick={() => start(async () => { const r = await bulkUpdatePhotos(selectedIds, { noChildren: true }); if (r.ok) afterChange("Marked as having no children in them (photos with children tagged weren't changed)."); else setMessage(r.error); })} data-bulk="nochildren">No children</button>
                 {albumId && selected.size === 1 && (
                   <button type="button" className="btn-secondary px-3 py-1.5 text-sm" disabled={pending} onClick={() => start(async () => { const r = await setAlbumCover(albumId, selectedIds[0]); if (r.ok) afterChange("Album cover set."); else setMessage(r.error); })} data-bulk="cover">Use as cover</button>
@@ -318,6 +347,97 @@ export function PhotoGallery({
           onTagged={(id, count) => setItems((x) => (filters.view === "untagged" && count > 0 ? x : x.map((p) => (p.id === id ? { ...p, tagged: count } : p))))}
         />
       )}
+    </div>
+  );
+}
+
+export type ChildMode = {
+  /** False until 0124: the month, room and album lists aren't available yet. */
+  ready: boolean;
+  months: Array<{ month: string; count: number }>;
+  rooms: Array<{ id: string; name: string; count: number }>;
+  albums: Array<{ id: string; title: string; count: number }>;
+  extraQuery: Record<string, string>;
+};
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const lastDay = (ym: string) => {
+  const [y, m] = ym.split("-").map(Number);
+  return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+};
+/** "2027" or "2027-03" for the current From and To, when they cover exactly that. */
+function whenValue(f: PhotoFilters): string {
+  if (!f.from || !f.to) return "";
+  if (/-01-01$/.test(f.from) && f.to === `${f.from.slice(0, 4)}-12-31`) return f.from.slice(0, 4);
+  if (/-01$/.test(f.from) && f.to === lastDay(f.from.slice(0, 7))) return f.from.slice(0, 7);
+  return "custom";
+}
+
+function ChildFilters({ childMode, filters, show, go, hasFilters }: { childMode: ChildMode; filters: PhotoFilters; show: boolean; go: (f: Partial<PhotoFilters>) => void; hasFilters: boolean }) {
+  const years = Array.from(new Set(childMode.months.map((m) => m.month.slice(0, 4)))).sort().reverse();
+  const value = whenValue(filters);
+  const setWhen = (v: string) => {
+    if (!v) return go({ from: null, to: null });
+    if (/^\d{4}$/.test(v)) return go({ from: `${v}-01-01`, to: `${v}-12-31` });
+    go({ from: `${v}-01`, to: lastDay(v) });
+  };
+  return (
+    <div className={`${show ? "flex" : "hidden md:flex"} flex-wrap items-end gap-3 px-4 py-3`} data-child-filters>
+      <div className="w-full sm:w-52">
+        <label className="label" htmlFor="f-when">
+          When
+        </label>
+        <select id="f-when" className="input" value={value} onChange={(e) => setWhen(e.target.value)} data-filter-when disabled={!childMode.ready}>
+          <option value="">Any time</option>
+          {value === "custom" && <option value="custom">Chosen dates</option>}
+          {years.map((y) => (
+            <optgroup key={y} label={y}>
+              <option value={y}>All of {y} ({childMode.months.filter((m) => m.month.startsWith(y)).reduce((n, m) => n + m.count, 0)})</option>
+              {childMode.months
+                .filter((m) => m.month.startsWith(y))
+                .map((m) => (
+                  <option key={m.month} value={m.month}>
+                    {MONTHS[Number(m.month.slice(5, 7)) - 1]} {y} ({m.count})
+                  </option>
+                ))}
+            </optgroup>
+          ))}
+        </select>
+      </div>
+      <div className="w-[calc(50%-0.375rem)] sm:w-44">
+        <label className="label" htmlFor="f-room">
+          Room
+        </label>
+        <select id="f-room" className="input" value={filters.room ?? ""} onChange={(e) => go({ room: e.target.value || null })} data-filter-room>
+          <option value="">All rooms</option>
+          {childMode.rooms.map((r) => (
+            <option key={r.id} value={r.id}>
+              {r.name}
+              {childMode.ready ? ` (${r.count})` : ""}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="w-[calc(50%-0.375rem)] sm:w-48">
+        <label className="label" htmlFor="f-album">
+          Album
+        </label>
+        <select id="f-album" className="input" value={filters.album ?? ""} onChange={(e) => go({ album: e.target.value || null })} data-filter-album>
+          <option value="">Any album</option>
+          {childMode.albums.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.title}
+              {childMode.ready ? ` (${a.count})` : ""}
+            </option>
+          ))}
+        </select>
+      </div>
+      {hasFilters && (
+        <button type="button" className="btn-ghost text-sm" onClick={() => go({ room: null, from: null, to: null, album: null })} data-clear-filters>
+          Clear filters
+        </button>
+      )}
+      {!childMode.ready && <p className="w-full text-xs text-charcoal/60">Filtering by month needs the latest database update (migration 0124).</p>}
     </div>
   );
 }

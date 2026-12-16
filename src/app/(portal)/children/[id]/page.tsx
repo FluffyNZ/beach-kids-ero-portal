@@ -42,6 +42,10 @@ import { mondayOfDateString, nzTodayDateString } from "@/lib/utils";
 import { CHILD_TAB_TITLES, tabTitle } from "@/lib/page-titles";
 import { TimeAwayPanel } from "@/components/children/time-away-panel";
 import { getChildTimeAway } from "@/lib/data/time-away";
+import { canManagePhotos, getAlbumTitles, getChildPhotoFacets, getChildPhotoPermissions, listPhotos } from "@/lib/data/photos";
+import { parseFilters } from "@/lib/photos/rules";
+import { ChildPhotosTab, RecentPhotosCard } from "@/components/photos/child-photos-tab";
+import { TabLink } from "@/components/children/child-profile-shell";
 
 // The browser tab names the section shown, never the child.
 export async function generateMetadata({ searchParams }: { searchParams: { tab?: string } }) {
@@ -57,7 +61,7 @@ export default async function ChildDetailPage({
   searchParams,
 }: {
   params: { id: string };
-  searchParams: { tab?: string; feeWeek?: string };
+  searchParams: { tab?: string; feeWeek?: string; room?: string; from?: string; to?: string; album?: string };
 }) {
   const [child, rooms, billPayerOptions] = await Promise.all([
     getChildById(params.id),
@@ -76,6 +80,8 @@ export default async function ChildDetailPage({
     getChildTimeAway(child.id).catch(() => ({ ready: false, items: [] })),
   ]);
   const record = recordRes.ok ? recordRes.record : null;
+  // Photos (stage 2): only for logins that can see photos; nothing is read for anyone else.
+  const photos = (await canManagePhotos()) ? await loadChildPhotos(child.id, searchParams, rooms) : null;
   const recordHref = `/children/${child.id}/record`;
   const recordProblem = recordRes.ok ? null : (
     <p className="rounded-2xl bg-status-attentionBg px-4 py-3 text-sm text-charcoal">{recordRes.error}</p>
@@ -134,6 +140,15 @@ export default async function ChildDetailPage({
             restrictedContactIds={record ? record.pickup.filter((p) => p.restriction).map((p) => p.contact.id) : []}
             nsn={nsn}
           />
+          {photos && (
+            <RecentPhotosCard
+              total={photos.total}
+              items={photos.recent}
+              viewAll={
+                <TabLink tab="photos">View all</TabLink>
+              }
+            />
+          )}
         </div>
       ),
     },
@@ -331,6 +346,26 @@ export default async function ChildDetailPage({
         </div>
       ),
     },
+    ...(photos
+      ? [
+          {
+            key: "photos",
+            label: "Photos",
+            count: photos.total,
+            content: (
+              <ChildPhotosTab
+                childId={child.id}
+                firstName={child.full_name.split(" ")[0]}
+                left={child.status !== "active"}
+                total={photos.total}
+                childMode={photos.childMode}
+                search={photos.search}
+                uses={photos.uses}
+              />
+            ),
+          },
+        ]
+      : []),
     {
       key: "notes",
       label: "Notes",
@@ -340,7 +375,7 @@ export default async function ChildDetailPage({
   ];
 
   return (
-    <ChildProfileShell initialTab={searchParams.tab ?? "overview"} tabKeys={TAB_KEYS} tabTitles={CHILD_TAB_TITLES}>
+    <ChildProfileShell initialTab={searchParams.tab ?? "overview"} tabKeys={photos ? [...TAB_KEYS, "photos"] : TAB_KEYS} tabTitles={CHILD_TAB_TITLES}>
       <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
         <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-sm text-charcoal/70">
           <Link href="/children" className="rounded hover:text-charcoal hover:underline">
@@ -428,4 +463,35 @@ export default async function ChildDetailPage({
       />
     </ChildProfileShell>
   );
+}
+
+/** The child's photos: count, latest, permissions and filter lists. The
+ * gallery itself loads when the Photos tab is opened. */
+async function loadChildPhotos(childId: string, sp: Record<string, string | undefined>, rooms: Array<{ id: string; name: string }>) {
+  try {
+    const [facets, recent, uses] = await Promise.all([
+      getChildPhotoFacets(childId),
+      listPhotos({ view: "all", child: childId, room: null, from: null, to: null, uploader: null, album: null }, null, 6),
+      getChildPhotoPermissions([childId]),
+    ]);
+    if (!facets) return null;
+    const albums = await getAlbumTitles(facets.albums.map((a) => a.albumId));
+    const f = parseFilters(sp);
+    return {
+      total: facets.total,
+      recent: recent.items,
+      uses: uses[0]?.uses ?? null,
+      search: { room: f.room, from: f.from, to: f.to, album: f.album },
+      childMode: {
+        ready: facets.ready,
+        months: facets.months,
+        rooms: facets.ready
+          ? facets.rooms.map((r) => ({ id: r.roomId, name: rooms.find((x) => x.id === r.roomId)?.name ?? "A room", count: r.count }))
+          : rooms.map((r) => ({ id: r.id, name: r.name, count: 0 })),
+        albums: albums.map((a) => ({ id: a.id, title: a.title, count: facets.albums.find((x) => x.albumId === a.id)?.count ?? 0 })),
+      },
+    };
+  } catch {
+    return null;
+  }
 }

@@ -6,9 +6,10 @@
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { ChildPicker } from "@/components/photos/child-picker";
-import { CloseIcon, LockIcon } from "@/components/icons";
+import { PhotoUsePanel } from "@/components/photos/photo-permissions";
+import { CloseIcon } from "@/components/icons";
 import { addToAlbum, archivePhotos, deletePhotosForever, downloadPhoto, getPhotoForViewer, removeFromAlbum, restorePhotos, updatePhoto } from "@/lib/actions/photos";
-import { CENTRE_WIDE, RECENTLY_DELETED_DAYS, sharingStatus } from "@/lib/photos/rules";
+import { CENTRE_WIDE, RECENTLY_DELETED_DAYS } from "@/lib/photos/rules";
 import type { GridPhoto, PhotoContext, PhotoDetail } from "@/lib/data/photos";
 
 const fmtDate = (iso: string) => new Intl.DateTimeFormat("en-NZ", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "Pacific/Auckland" }).format(new Date(iso));
@@ -76,7 +77,6 @@ export function PhotoViewer({
   if (!current) return null;
   const deleted = Boolean(current.deletedAt);
   const roomNames = (detail?.rooms ?? []).map((id) => ctx.rooms.find((r) => r.id === id)?.name ?? "A room");
-  const status = detail ? sharingStatus({ noChildren: detail.noChildren, children: detail.permissions }) : null;
   const fullScreen = () => {
     const el = shell.current;
     if (!el) return;
@@ -202,18 +202,7 @@ export function PhotoViewer({
                 {detail.uploadedBy} · {new Intl.DateTimeFormat("en-NZ", { day: "numeric", month: "short", year: "numeric", timeZone: "Pacific/Auckland" }).format(new Date(detail.uploadedAt))}
               </dd>
             </dl>
-            {status && (
-              <section className={`rounded-xl px-3 py-2.5 text-sm ${status.storage === "refused" ? "bg-status-actionBg" : status.marketing === "ok" ? "bg-status-readyBg" : "bg-sand-100"}`} data-viewer-permissions={`${status.storage}/${status.marketing}`}>
-                <p className="flex items-center gap-1.5 font-semibold text-charcoal">
-                  <LockIcon className="h-3.5 w-3.5" /> Private to the centre{status.marketing === "ok" ? "" : " · not cleared for sharing"}
-                </p>
-                <ul className="mt-1 list-disc space-y-0.5 pl-4 text-charcoal/80">
-                  {status.lines.map((l, i) => (
-                    <li key={i}>{l}</li>
-                  ))}
-                </ul>
-              </section>
-            )}
+            {detail && <PhotoUsePanel noChildren={detail.noChildren} children={detail.uses ?? []} />}
             {notice && <p className="rounded-lg bg-status-actionBg px-3 py-2 text-sm text-status-action">{notice}</p>}
             <div className="flex flex-wrap gap-2">
               {!deleted && (

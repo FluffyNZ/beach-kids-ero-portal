@@ -13,6 +13,9 @@ import type { PpComingUpItem } from "@/lib/pay-parity/home";
 import { TasksCard } from "@/components/home/tasks-card";
 import { NewEmailsCard } from "@/components/home/new-emails-card";
 import { Panel } from "@/components/ui/panel";
+import { MomentsSection } from "@/components/home/moments";
+import { canManagePhotos, getMoments, type MomentsPage } from "@/lib/data/photos";
+import { getBillingSettings } from "@/lib/invoices/billing-settings";
 import { mondayOfDateString } from "@/lib/utils";
 
 export const metadata = { title: "Home" };
@@ -53,6 +56,14 @@ export default async function DashboardPage() {
   // Pay parity reminders (0119+): admin (payroll) logins only; nothing is even read for anyone else.
   const payParityP = profileP.then((me) => (me?.role === "admin" && (me as { active?: boolean }).active !== false ? getPayParityHome().then((h) => h.comingUp) : [])).catch(() => []);
   const tasksP = getHomeTasks(5).catch((): HomeTasks => ({ items: [], total: 0, failed: true }));
+  // Moments (Photos stage 2): only for logins that can see photos; nothing is read for anyone else.
+  const momentsP: Promise<{ centreName: string; page: MomentsPage | null } | null> = canManagePhotos()
+    .then(async (ok) => {
+      if (!ok) return null;
+      const [settings, page] = await Promise.all([getBillingSettings().catch(() => null), getMoments(null, 3).catch(() => null)]);
+      return { centreName: settings?.centreName ?? "the centre", page };
+    })
+    .catch(() => null);
   const [profile, overview] = await Promise.all([profileP, overviewP]);
   const header = getHeaderInfo(profile?.full_name);
 
@@ -72,6 +83,11 @@ export default async function DashboardPage() {
           <div className="order-1 min-w-0 lg:order-none">
             <Suspense fallback={<SectionLoading id="needs-you" title="Needs you" />}>
               <NeedsYouSection data={needsYouP} />
+            </Suspense>
+          </div>
+          <div className="order-3 min-w-0 empty:hidden lg:order-none">
+            <Suspense fallback={null}>
+              <MomentsBlock data={momentsP} />
             </Suspense>
           </div>
           <div className="order-3 min-w-0 lg:order-none">
@@ -120,6 +136,21 @@ async function ComingUpSection({ data, payParity, today }: { data: Promise<Await
     );
   }
   return <ComingUp items={comingUp.items} centreEvents={comingUp.centreEvents} today={today} payParity={pp} />;
+}
+
+async function MomentsBlock({ data }: { data: Promise<{ centreName: string; page: MomentsPage | null } | null> }) {
+  const m = await data;
+  if (!m) return null;
+  if (!m.page) {
+    return (
+      <Panel id="moments" title={`Moments at ${m.centreName}`} action={{ label: "View all photos", href: "/photos" }}>
+        <p role="alert" className="border-t border-charcoal/10 bg-status-actionBg px-5 py-3 text-sm text-charcoal" data-moments-failed>
+          Recent photos couldn&apos;t be loaded. Open Photos to see them.
+        </p>
+      </Panel>
+    );
+  }
+  return <MomentsSection centreName={m.centreName} initial={m.page} />;
 }
 
 async function TasksSection({ data }: { data: Promise<HomeTasks> }) {

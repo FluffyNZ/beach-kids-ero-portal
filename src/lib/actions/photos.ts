@@ -6,7 +6,7 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentProfile } from "@/lib/data/profiles";
-import { canManagePhotos, getPhotoDetail, listPhotos, type GridPhoto, type PhotoCursor, type PhotoDetail } from "@/lib/data/photos";
+import { canManagePhotos, getMoments, getPhotoContext, getPhotoDetail, listPhotos, type GridPhoto, type MomentsPage, type PhotoContext, type PhotoCursor, type PhotoDetail } from "@/lib/data/photos";
 import { nzLocalToIso } from "@/lib/photos/exif";
 import { PHOTO_BUCKET, isDate, isUuid, nzDate, pathsMatch, parseFilters } from "@/lib/photos/rules";
 
@@ -17,6 +17,8 @@ const NOT_READY = "Photos need the latest database update (migration 0123) to be
 function refresh() {
   revalidatePath("/photos");
   revalidatePath("/photos/upload");
+  revalidatePath("/dashboard");
+  revalidatePath("/children/[id]", "page");
 }
 
 async function me(): Promise<string | null> {
@@ -172,6 +174,60 @@ export async function downloadPhoto(id: string): Promise<Result<{ url: string }>
   if (error || !data?.signedUrl) return { ok: false, error: "Couldn't make a download link. Try again." };
   await log([{ photo_id: p.id, action: "download" }], actor);
   return { ok: true, url: data.signedUrl };
+}
+
+/** Short-lived download links for several photos at once (each recorded in
+ * its history). Up to 50 at a time. */
+export async function downloadPhotos(photoIds: string[]): Promise<Result<{ files: Array<{ id: string; url: string; name: string }> }>> {
+  const actor = await me();
+  if (!actor) return { ok: false, error: NOT_ALLOWED };
+  const list = ids(photoIds, 50);
+  if (!list.length) return { ok: false, error: "Choose some photos first." };
+  const { data } = await (createClient().from("photos") as any).select("id, original_path, taken_on, deleted_at").in("id", list);
+  const rows = ((data ?? []) as any[]).filter((p) => !p.deleted_at);
+  const files: Array<{ id: string; url: string; name: string }> = [];
+  for (const p of rows) {
+    const name = `beach-kids-${p.taken_on}-${String(p.id).slice(0, 8)}.jpg`;
+    const { data: link } = await createClient().storage.from(PHOTO_BUCKET).createSignedUrl(p.original_path, 120, { download: name });
+    if (link?.signedUrl) files.push({ id: p.id, url: link.signedUrl, name });
+  }
+  if (!files.length) return { ok: false, error: "Couldn't make download links. Try again." };
+  await log(files.map((f) => ({ photo_id: f.id, action: "download" })), actor);
+  return { ok: true, files };
+}
+
+// ---- Stage 2: Home and children's profiles ---------------------------------------------
+
+/** More moments for Home (older than `before`). */
+export async function loadMoments(before: string | null): Promise<Result<MomentsPage>> {
+  if (!(await me())) return { ok: false, error: NOT_ALLOWED };
+  try {
+    return { ok: true, ...(await getMoments(before && !Number.isNaN(Date.parse(before)) ? before : null, 3)) };
+  } catch {
+    return { ok: false, error: "Couldn't load more photos. Try again." };
+  }
+}
+
+/** Rooms, children and albums for the viewer, loaded when a photo is first opened. */
+export async function loadPhotoContext(): Promise<Result<{ ctx: PhotoContext }>> {
+  if (!(await me())) return { ok: false, error: NOT_ALLOWED };
+  const ctx = await getPhotoContext();
+  return ctx ? { ok: true, ctx } : { ok: false, error: NOT_READY };
+}
+
+/** A child's Photos tab: the first page (with the tab's filters) and the context, loaded when the tab opens. */
+export async function loadChildPhotoTab(childId: string, search: Record<string, string>): Promise<Result<{ initial: { items: GridPhoto[]; next: PhotoCursor }; ctx: PhotoContext }>> {
+  if (!(await me())) return { ok: false, error: NOT_ALLOWED };
+  if (!isUuid(childId)) return { ok: false, error: "Child not found." };
+  const ctx = await getPhotoContext();
+  if (!ctx) return { ok: false, error: NOT_READY };
+  if (!ctx.children.some((c) => c.id === childId)) return { ok: false, error: "Child not found." };
+  const f = { ...parseFilters(search ?? {}), view: "all" as const, child: childId, uploader: null };
+  try {
+    return { ok: true, initial: await listPhotos(f), ctx };
+  } catch {
+    return { ok: false, error: NOT_READY };
+  }
 }
 
 // ---- Editing -------------------------------------------------------------------------

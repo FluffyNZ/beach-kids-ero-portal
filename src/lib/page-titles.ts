@@ -9,6 +9,7 @@ export const CHILD_TAB_TITLES: Record<string, string> = {
   bookings: "Child bookings",
   health: "Child health",
   permissions: "Child permissions",
+  photos: "Child photos",
   invoices: "Fee settings",
   notes: "Child notes",
 };
