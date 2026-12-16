@@ -25,20 +25,26 @@ export function Drawer({
   const headingId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
 
+  // Editors can pass a new close handler on every keystroke. Only move
+  // focus when the drawer actually opens or closes.
   useEffect(() => {
     if (!open) return;
     const previouslyFocused = document.activeElement as HTMLElement | null;
+    document.body.style.overflow = "hidden";
+    panelRef.current?.focus();
+    return () => {
+      document.body.style.overflow = "";
+      previouslyFocused?.focus?.();
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onRequestClose();
     };
     document.addEventListener("keydown", onKey);
-    document.body.style.overflow = "hidden";
-    panelRef.current?.focus();
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.body.style.overflow = "";
-      previouslyFocused?.focus?.();
-    };
+    return () => document.removeEventListener("keydown", onKey);
   }, [open, onRequestClose]);
 
   if (!open) return null;
