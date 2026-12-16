@@ -60,8 +60,8 @@ function blank(r: string[]): boolean {
 const COLS: Record<string, string[]> = {
   date: ["date", "transaction date", "processed date", "posted date", "date processed"],
   amount: ["amount", "amount (nzd)", "transaction amount"],
-  debit: ["debit", "debit amount", "withdrawals", "withdrawal", "money out"],
-  credit: ["credit", "credit amount", "deposits", "deposit", "money in"],
+  debit: ["debit", "debit amount", "withdrawals", "withdrawal", "money out", "spent", "paid out"],
+  credit: ["credit", "credit amount", "deposits", "deposit", "money in", "received", "paid in"],
   payee: ["payee", "other party", "payee name", "name", "other party name"],
   particulars: ["particulars"],
   code: ["code", "analysis code"],
@@ -138,6 +138,9 @@ export function parseStatementCsv(text: string): ParsedStatement {
   const header = rows[headerAt].map(norm);
   const col = (k: string) => header.findIndex((h) => COLS[k].includes(h));
   const at = { date: col("date"), amount: col("amount"), debit: col("debit"), credit: col("credit"), payee: col("payee"), particulars: col("particulars"), code: col("code"), reference: col("reference"), description: col("description"), balance: col("balance") };
+  // Some exports (Xero's own bank statement report among them) put the
+  // payee in a "Description" column and have no Payee column.
+  const payeeFromDescription = at.payee < 0 && at.description >= 0 && ["description", "details", "transaction details"].includes(header[at.description]);
   const seen = new Map<string, number>();
   const lines: StatementLine[] = [];
   rows.slice(headerAt + 1).forEach((r, i) => {
@@ -162,7 +165,7 @@ export function parseStatementCsv(text: string): ParsedStatement {
       txn_date: date,
       direction: signed < 0 ? ("out" as const) : ("in" as const),
       amount: Math.abs(signed),
-      payee: get("payee"),
+      payee: payeeFromDescription ? get("description") : get("payee"),
       particulars: get("particulars"),
       code: get("code"),
       reference: get("reference"),

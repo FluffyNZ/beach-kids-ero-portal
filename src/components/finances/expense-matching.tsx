@@ -210,7 +210,7 @@ export function ExpenseMatching({ data, initialView }: { data: Ready; initialVie
       {noBankPayee > 0 && (
         <p className="rounded-xl border border-charcoal/10 bg-charcoal/[0.03] px-3 py-2 text-sm text-charcoal" data-bank-payee-hint>
           <span>
-            {noBankPayee} payment{noBankPayee === 1 ? " shows" : "s show"} only Xero&apos;s contact (for example &ldquo;Drawings&rdquo;). Xero doesn&apos;t share the bank&apos;s own payee through its connection, so import a bank statement (CSV from BNZ internet banking) covering these dates: each line is linked to its Xero payment and the payee the bank recorded is shown instead.
+            {noBankPayee} payment{noBankPayee === 1 ? " shows" : "s show"} only Xero&apos;s contact (for example &ldquo;Drawings&rdquo;). Xero doesn&apos;t share the bank&apos;s own payee through its connection, so import a bank statement covering these dates (Xero&apos;s Bank Statement report saved as CSV, or a CSV from BNZ internet banking): each line is linked to its Xero payment and the payee the bank recorded is shown instead.
           </span>
         </p>
       )}
