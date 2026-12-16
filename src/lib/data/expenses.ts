@@ -6,7 +6,13 @@ import { fmtDate } from "@/lib/finance-format";
 import { candidatesFor } from "@/lib/expenses/statement-csv";
 import { gstOf, suggestFor, xeroAccountText, type Suggestion } from "@/lib/expenses/suggest";
 import type { XeroLine } from "@/lib/xero/client";
-import { ruleFor, supplierFor, type PayeeRule } from "@/lib/expenses/rules";
+import { payeeKey, ruleFor, supplierFor, type PayeeRule } from "@/lib/expenses/rules";
+
+/** Bank text with its padding and repeated spaces taken out. */
+function clean(v: unknown): string | null {
+  const s = String(v ?? "").replace(/\s+/g, " ").trim();
+  return s || null;
+}
 
 // Finance → Match expenses. Reads the bank feed the Fees sync already
 // stores (fee_bank_receipts, money out only) plus any bank statement CSV
@@ -21,7 +27,13 @@ export type ExpenseItem = {
   receiptId: string | null;
   lineId: string | null;
   date: string;
+  /** Who was paid, as the bank wrote it when a bank statement line is
+   * linked (e.g. "MITRE 10 MEGA TAUPO"), else Xero's contact. */
   payee: string | null;
+  /** Xero's contact on the transaction (e.g. "Drawings"); null for CSV lines. */
+  xeroContact: string | null;
+  /** The bank statement line's own details, when one is linked or this is one. */
+  bank: { payee: string | null; particulars: string | null; code: string | null; reference: string | null; description: string | null } | null;
   reference: string | null;
   description: string | null;
   amount: number;
@@ -277,8 +289,14 @@ export async function getMatchExpensesData(range: { from?: string; to?: string }
 
   const byReceipt = new Map(reviews.filter((r) => r.receipt_id).map((r) => [r.receipt_id, r]));
   const byLine = new Map(reviews.filter((r) => r.statement_line_id).map((r) => [r.statement_line_id, r]));
-  const { data: linkedRows } = ids.length ? await (supabase.from("bank_statement_lines") as any).select("matched_receipt_id").in("matched_receipt_id", ids) : { data: [] as any[] };
+  // Bank statement lines linked to these Xero transactions: the bank's own
+  // payee and particulars, which Xero's API doesn't give for coded payments.
+  const { data: linkedRows } = ids.length
+    ? await rowsIn(() => (supabase.from("bank_statement_lines") as any).select("matched_receipt_id, payee, particulars, code, reference, description"), "matched_receipt_id", ids)
+    : { data: [] as any[] };
   const inStatement = new Set(((linkedRows ?? []) as any[]).map((l) => l.matched_receipt_id));
+  const bankOf = (l: any) => (l ? { payee: clean(l.payee), particulars: clean(l.particulars), code: clean(l.code), reference: clean(l.reference), description: clean(l.description) } : null);
+  const linkedBank = new Map(((linkedRows ?? []) as any[]).map((l) => [l.matched_receipt_id, bankOf(l)]));
   const names = await getProfilesMap().catch(() => new Map<string, { full_name: string }>());
 
   const reviewPart = (rv: any) => ({
@@ -295,13 +313,17 @@ export async function getMatchExpensesData(range: { from?: string; to?: string }
 
   const items: ExpenseItem[] = receipts.map((r) => {
     const lines = (Array.isArray(r.xero_lines) ? r.xero_lines : []) as XeroLine[];
+    const bank = linkedBank.get(r.id) ?? null;
+    const shown = bank?.payee ?? r.payer_name ?? null;
     return {
       key: `x:${r.id}`,
       source: "xero",
       receiptId: r.id,
       lineId: null,
       date: d10(r.txn_date),
-      payee: r.payer_name ?? null,
+      payee: shown,
+      xeroContact: r.payer_name ?? null,
+      bank,
       reference: r.reference ?? null,
       description: r.details ?? null,
       amount: Number(r.amount),
@@ -312,9 +334,9 @@ export async function getMatchExpensesData(range: { from?: string; to?: string }
       lines,
       lineAmountTypes: r.line_amount_types ?? null,
       gst: gstOf({ totalTax: r.total_tax === null || r.total_tax === undefined ? null : Number(r.total_tax), lines }),
-      suggestion: r.is_transfer ? { kind: "exclude", type: "transfer", from: "Xero marks it as a bank transfer" } : withRule(r.payer_name ?? null, suggestFor({ lines, payee: r.payer_name })),
+      suggestion: r.is_transfer ? { kind: "exclude", type: "transfer", from: "Xero marks it as a bank transfer" } : withRule(ruleFor(shown, rules) ? shown : r.payer_name ?? null, suggestFor({ lines, payee: r.payer_name })),
       ...reviewPart(byReceipt.get(r.id)),
-      ...(stage2Part(byReceipt.get(r.id), r.payer_name ?? null, byReceipt.get(r.id)?.status ?? "awaiting") as any),
+      ...(stage2Part(byReceipt.get(r.id), ruleFor(shown, rules) || (shown && suppliers.some((x) => payeeKey(x.name) === payeeKey(shown))) ? shown : r.payer_name ?? null, byReceipt.get(r.id)?.status ?? "awaiting") as any),
       inStatement: inStatement.has(r.id),
       candidates: [],
     } as ExpenseItem;
@@ -326,9 +348,11 @@ export async function getMatchExpensesData(range: { from?: string; to?: string }
     const lo = free.map((l) => d10(l.txn_date)).sort()[0];
     const hi = free.map((l) => d10(l.txn_date)).sort().slice(-1)[0];
     const shift = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
-    let cq = (supabase.from("fee_bank_receipts") as any).select("id, txn_date, amount, direction, payer_name").eq("source", "bank_transaction").eq("direction", "out").gte("txn_date", shift(lo, -3)).lte("txn_date", shift(hi, 3));
-    if (conn?.bank_account_id) cq = cq.eq("bank_account_id", conn.bank_account_id);
-    const { data: near } = await cq;
+    const { data: near } = await allRows(() => {
+      let cq = (supabase.from("fee_bank_receipts") as any).select("id, txn_date, amount, direction, payer_name").eq("source", "bank_transaction").eq("direction", "out").gte("txn_date", shift(lo, -3)).lte("txn_date", shift(hi, 3)).order("txn_date").order("id");
+      if (conn?.bank_account_id) cq = cq.eq("bank_account_id", conn.bank_account_id);
+      return cq;
+    });
     const nearRows = ((near ?? []) as any[]).map((r) => ({ id: r.id, date: d10(r.txn_date), amount: Number(r.amount), direction: r.direction, linked: inStatement.has(r.id), payee: r.payer_name ?? null }));
     for (const l of free) {
       const line = { id: l.id, date: d10(l.txn_date), amount: Number(l.amount), direction: l.direction as "out", linked: false };
@@ -342,7 +366,9 @@ export async function getMatchExpensesData(range: { from?: string; to?: string }
         receiptId: null,
         lineId: l.id,
         date: d10(l.txn_date),
-        payee: l.payee ?? null,
+        payee: clean(l.payee),
+        xeroContact: null,
+        bank: bankOf(l),
         reference: [l.particulars, l.code, l.reference].filter(Boolean).join(" ") || null,
         description: l.description ?? null,
         amount: Number(l.amount),

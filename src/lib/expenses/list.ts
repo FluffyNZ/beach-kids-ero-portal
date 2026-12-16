@@ -54,7 +54,7 @@ export function filterExpenses(items: ExpenseItem[], f: ExpenseFilters, category
       (!f.roomId || (i.status === "approved" && (i.splits ?? []).some((p) => (f.roomId === CENTRE ? !p.roomId : p.roomId === f.roomId)))) &&
       (!f.from || i.date >= f.from) &&
       (!f.to || i.date <= f.to) &&
-      (!q || [i.payee, i.reference, i.description, i.xeroAccount, i.explanation, String(i.amount)].some((x) => (x ?? "").toLowerCase().includes(q)))
+      (!q || [i.payee, i.xeroContact, i.bank?.particulars, i.bank?.code, i.bank?.reference, i.reference, i.description, i.xeroAccount, i.explanation, String(i.amount)].some((x) => (x ?? "").toLowerCase().includes(q)))
   );
 }
 

@@ -121,6 +121,7 @@ export function ExpenseMatching({ data, initialView }: { data: Ready; initialVie
   const usedSuppliers = useMemo(() => data.suppliers.filter((s) => data.items.some((i) => i.supplierId === s.id)), [data.items, data.suppliers]);
   const payees = useMemo(() => Array.from(new Set(data.items.map((i) => i.payee ?? "").filter(Boolean))).sort((a, b) => a.localeCompare(b)), [data.items]);
   const open = data.items.find((i) => i.key === openKey) ?? null;
+  const noBankPayee = data.items.filter((i) => i.source === "xero" && !i.bank && i.status === "awaiting").length;
   const selectable = shown.filter((i) => i.status === "awaiting");
   const selectedItems = data.items.filter((i) => selected.has(i.key) && i.status === "awaiting");
 
@@ -206,6 +207,13 @@ export function ExpenseMatching({ data, initialView }: { data: Ready; initialVie
         {data.lastSync ? ` · last synced ${fmtDateTime(data.lastSync.at)}` : " · not synced yet"}.
       </p>
 
+      {noBankPayee > 0 && (
+        <p className="rounded-xl border border-charcoal/10 bg-charcoal/[0.03] px-3 py-2 text-sm text-charcoal" data-bank-payee-hint>
+          <span>
+            {noBankPayee} payment{noBankPayee === 1 ? " shows" : "s show"} only Xero&apos;s contact (for example &ldquo;Drawings&rdquo;). Xero doesn&apos;t share the bank&apos;s own payee through its connection, so import a bank statement (CSV from BNZ internet banking) covering these dates: each line is linked to its Xero payment and the payee the bank recorded is shown instead.
+          </span>
+        </p>
+      )}
       {notice && <Note tone="ok">{notice}</Note>}
       {error && <Note tone="error">{error}</Note>}
 
@@ -378,6 +386,11 @@ export function ExpenseMatching({ data, initialView }: { data: Ready; initialVie
                     <td className="px-3 py-2.5 font-medium text-charcoal">
                       {i.payee ?? "—"}
                       {i.source === "csv" && <span className="ml-1.5 rounded bg-charcoal/[0.06] px-1.5 py-0.5 text-[11px] font-normal">Bank CSV</span>}
+                      {i.xeroContact && i.bank?.payee && i.xeroContact !== i.bank.payee && (
+                        <span className="mt-0.5 block text-xs font-normal text-charcoal/70" data-xero-contact>
+                          In Xero: {i.xeroContact}
+                        </span>
+                      )}
                     </td>
                     <td className="px-3 py-2.5 text-charcoal/80">{i.reference ?? "—"}</td>
                     <td className="max-w-[14rem] px-3 py-2.5 text-charcoal/80">{i.description ?? "—"}</td>

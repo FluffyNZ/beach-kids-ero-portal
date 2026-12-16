@@ -45,9 +45,10 @@ function Facts({ i }: { i: ExpenseItem }) {
       <dl className="grid grid-cols-[7.5rem_1fr] gap-x-3 gap-y-1.5 rounded-xl border border-charcoal/10 bg-charcoal/[0.02] px-4 py-3 text-sm" data-facts>
         {row("Amount", <span className="text-base font-semibold tabular-nums">{money(i.amount)}</span>)}
         {row("Date", fmtDate(i.date))}
-        {row("Payee", i.payee ?? "—")}
-        {row("Bank reference", i.reference ?? "—")}
-        {row("Description", i.description ?? "—")}
+        {i.bank ? row("Paid to (bank)", <span data-bank-payee>{i.bank.payee ?? "—"}</span>) : row("Payee", i.payee ?? "—")}
+        {i.bank && (i.bank.particulars || i.bank.code || i.bank.reference) ? row("Particulars, code, reference", [i.bank.particulars, i.bank.code, i.bank.reference].filter(Boolean).join(" · ")) : row("Bank reference", i.reference ?? "—")}
+        {i.source === "xero" && i.bank && row("Xero contact", i.xeroContact ?? "—")}
+        {row("Description", i.bank?.description ?? i.description ?? "—")}
         {i.source === "xero" && row("GST", i.gst === null ? "Not stated in Xero" : `${money(i.gst)}${i.lineAmountTypes ? ` (amounts ${i.lineAmountTypes.toLowerCase()})` : ""}`)}
         {i.source === "xero" && row("In Xero", [i.xeroType === "SPEND" ? "Spend money" : i.xeroType ?? "—", i.xeroStatus?.toLowerCase(), i.isReconciled ? "reconciled" : i.isReconciled === false ? "not reconciled" : null].filter(Boolean).join(" · "))}
         {i.inStatement && row("Also in", "A bank statement import (counted once)")}
