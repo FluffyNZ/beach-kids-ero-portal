@@ -317,7 +317,8 @@ export async function savePayeeRule(input: RuleInput): Promise<ExpenseResult> {
   const label = input.payeeLabel.replace(/\s+/g, " ").trim().slice(0, 200);
   const key = payeeKey(label);
   if (!key) return { ok: false, error: "Type the payee exactly as it shows on the transaction." };
-  if (!input.supplierId && !input.categoryId && !input.roomId && !input.roomIsCentre) return { ok: false, error: "Choose at least a supplier, a category or a room to suggest." };
+  // A room is only suggested alongside a supplier or category (0129's check).
+  if (!input.supplierId && !input.categoryId) return { ok: false, error: "Choose at least a supplier or a category to suggest." };
   if (input.subcategoryId && !input.categoryId) return { ok: false, error: "Choose the category for that subcategory." };
   const supabase = createClient() as any;
   const row = {
