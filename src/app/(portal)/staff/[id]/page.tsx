@@ -108,6 +108,7 @@ export default async function StaffDetailPage({
     policeVetOnFile().catch(() => null),
   ]);
   const vetProtected = vetOnFile !== null;
+  const vetNotNeeded = staff.qualification.qualification_status === "qualified" && staff.contract_type !== "director";
   // Teaching Council registration (0140): management logins; nothing shown before 0140.
   const registration = await getRegistrationPanel(staff.id).catch(() => null);
   const protectedSlots = vetProtected
@@ -311,7 +312,10 @@ export default async function StaffDetailPage({
       {safetyPerson && safety?.state === "ready" && (
         <SafetyCheckingPanel person={safetyPerson} meName={safety.meName} isDirector={staff.contract_type === "director"} today={safety.today} />
       )}
-      {policeVets?.state === "ready" && <PoliceVetPanel staffId={staff.id} name={staff.full_name} data={policeVets} notNeeded={staff.qualification.qualification_status === "qualified" && staff.contract_type !== "director"} />}
+      {/* Qualified teachers are Police vetted by the Teaching Council: no panel unless something is already on file. */}
+      {policeVets?.state === "ready" && !(vetNotNeeded && policeVets.results.length === 0 && policeVets.legacy.length === 0) && (
+        <PoliceVetPanel staffId={staff.id} name={staff.full_name} data={policeVets} notNeeded={vetNotNeeded} />
+      )}
       {safety?.state === "needs_update" && (
         <p className="rounded-xl border border-charcoal/10 bg-white px-4 py-3 text-sm text-charcoal/80" data-safety-needs-update>
           Safety checking records need the latest database update (0134).
