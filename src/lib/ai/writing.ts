@@ -18,7 +18,7 @@ import { createClient } from "@/lib/supabase/server";
 import { askClaudeWithTool, type AiTool } from "@/lib/ai/claude";
 import { managementOnly } from "@/lib/data/profiles";
 import { getAiUsageThisMonth, getAiWritingSettings, getSignatureFor } from "@/lib/data/ai-writing";
-import { buildSystemPrompt, checkDraft, estimateCostUsd, formatUsd, LIMITS, wrapUntrusted, type DraftFlag } from "@/lib/ai/writing-rules";
+import { buildSystemPrompt, checkDraft, stripTrailingSignOff, estimateCostUsd, formatUsd, LIMITS, wrapUntrusted, type DraftFlag } from "@/lib/ai/writing-rules";
 
 export type AiFeature = "settings_test" | "inbox_reply" | "write_email";
 
@@ -35,6 +35,10 @@ export type WriteRequest = {
   recipientFirstName?: string | null;
   /** Whose signature goes at the bottom (falls back to the centre's sign-off). */
   staffId?: string | null;
+  /** A formatted email signature is added under the draft (Business Inbox): write no sign-off. */
+  signatureAdded?: boolean;
+  /** The signature's own greeting and name, so a copy of them at the end of the draft is recognised. */
+  signatureWords?: string[];
   /** The current draft, when refining it. */
   previous?: { subject: string; body: string } | null;
 };
@@ -109,8 +113,8 @@ export async function writeEmailDraft(req: WriteRequest): Promise<WriteResult> {
     };
   }
 
-  const signature = await getSignatureFor(req.staffId);
-  const system = buildSystemPrompt(settings, settings.knowledge, signature);
+  const signature = req.signatureAdded ? null : await getSignatureFor(req.staffId);
+  const system = buildSystemPrompt(settings, settings.knowledge, signature, { signatureAdded: req.signatureAdded });
   const { text, given } = requestText(req);
   const res = await askClaudeWithTool({ feature: "AI writing", speed: "careful", model: settings.model, system, content: [{ type: "text", text }], tool: TOOL, maxTokens: 1500, timeoutMs: 45_000 });
   const input = res.usage?.inputTokens ?? 0;
@@ -124,6 +128,13 @@ export async function writeEmailDraft(req: WriteRequest): Promise<WriteResult> {
   const d = res.data as Record<string, unknown>;
   const status = d.status === "needs_info" ? "needs_info" : "draft";
   const draft = { subject: str(d.subject, 250), body: str(d.body, 8000) };
+  let signOffNote: DraftFlag | null = null;
+  if (req.signatureAdded && draft.body) {
+    // The signature supplies the sign-off: take off one the AI added anyway.
+    const stripped = stripTrailingSignOff(draft.body, [settings.signOff.split("\n")[0] ?? "", ...(req.signatureWords ?? [])]);
+    draft.body = stripped.body;
+    if (stripped.unsure) signOffNote = { kind: "signoff", text: "The draft may end with its own sign-off as well as your signature. Check the last lines." };
+  }
   const questions = list(d.questions, 8);
   const notes = list(d.notes, 6);
   await record({ feature: req.feature, model: settings.model, input, output, cost, outcome: status });
@@ -132,6 +143,7 @@ export async function writeEmailDraft(req: WriteRequest): Promise<WriteResult> {
   // Everything it was given except the incoming email and the knowledge counts as "given" for money/dates/commitments;
   // knowledge facts (fees, hours) are fine to repeat.
   const flags = checkDraft(draft, `${given}\n${settings.knowledge.map((k) => `${k.title}\n${k.text}`).join("\n")}`);
+  if (signOffNote) flags.push(signOffNote);
   if (req.untrusted && notes.some((n) => /instruction|ignore|rules|pretend/i.test(n))) {
     flags.unshift({ kind: "untrusted", text: "The email it replied to seemed to contain instructions for the AI. They were ignored; check the draft carefully." });
   }

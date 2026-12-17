@@ -48,6 +48,10 @@ export async function aiReplyDraft(input: {
   previous?: string | null;
   /** Whose sign-off to use (a staff member with one saved), or null for the centre's. */
   signAs: string | null;
+  /** A formatted signature is chosen in the composer: write no sign-off (it would be there twice). */
+  signatureAdded?: boolean;
+  /** That signature's greeting and name, to recognise a copy at the end of the draft. */
+  signatureWords?: string[];
 }): Promise<AiReplyResult> {
   const result = await getInboxThread(input.threadId);
   if (result.kind === "no_access") return { ok: false, reason: "refused", error: "You don't have access to the Business Inbox." };
@@ -83,7 +87,9 @@ export async function aiReplyDraft(input: {
     details: fromFamily.length ? [{ label: fromFamily.length === 1 ? "Their child at the centre (first name)" : "Their children at the centre (first names)", value: fromFamily.join(", ") }] : [],
     untrusted: { label: "email conversation", text: convo.text },
     recipientFirstName: name,
-    staffId: input.signAs,
+    staffId: input.signatureAdded ? null : input.signAs,
+    signatureAdded: Boolean(input.signatureAdded),
+    signatureWords: (input.signatureWords ?? []).filter((w) => typeof w === "string").map((w) => w.slice(0, 120)).slice(0, 4),
     previous: input.previous ? { subject: result.thread.subject, body: input.previous } : null,
   });
   return res.ok ? { ...res, shared } : res;

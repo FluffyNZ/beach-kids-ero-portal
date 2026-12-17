@@ -5,6 +5,7 @@ import { getInboxAccess, getComposeSetup } from "@/lib/data/inbox";
 import { getBillingSettings } from "@/lib/invoices/billing-settings";
 import { getAiWritingSettings } from "@/lib/data/ai-writing";
 import { normaliseFields, type CentreProfile, type SignatureDesign, type SignatureScope, type SignatureUse, type StaffProfile } from "@/lib/signatures/design";
+import type { SignatureSetup } from "@/lib/signatures/compose";
 
 // Email signatures (0136). The table is closed to browsers, like the
 // inbox's own tables: this server code checks who is asking first, then
@@ -99,5 +100,39 @@ export async function getSignaturesPage(): Promise<SignaturesPageData> {
     designs,
     mailboxes,
     mailboxNote,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Stage 2: the Business Inbox composer
+// ---------------------------------------------------------------------------
+
+/**
+ * The signatures this login may use in the Business Inbox, and what fills
+ * them in. Null when signatures can't be used (0136 not applied, or no
+ * inbox access): the composer then sends without one, as before.
+ */
+export async function getSignatureSetup(): Promise<SignatureSetup | null> {
+  const me = (await getCurrentProfile()) as { id: string; role?: string | null; active?: boolean | null; staff_id?: string | null } | null;
+  if (!me || me.active === false) return null;
+  const access = await getInboxAccess(me as any);
+  if (!access.allowed) return null;
+  const admin = createAdminClient() as any;
+  const res = await admin.from("email_signature_designs").select(DESIGN_COLS).is("archived_at", null);
+  if (res.error) return null;
+  const myStaffId = me.staff_id ?? null;
+  const designs = ((res.data ?? []) as DesignRow[]).map(designFromRow).filter((d) => d.scope !== "staff" || d.staffId === myStaffId || d.othersMayUse);
+  const staffIds = Array.from(new Set(designs.map((d) => d.staffId).filter((x): x is string => Boolean(x))));
+  const [staffRes, billing, ai] = await Promise.all([
+    staffIds.length ? admin.from("staff").select("id, full_name, role, mobile_phone, email").in("id", staffIds) : Promise.resolve({ data: [] }),
+    getBillingSettings(admin).catch(() => null),
+    getAiWritingSettings(admin).catch(() => null),
+  ]);
+  return {
+    myStaffId,
+    centre: { centreName: billing?.centreName ?? "Beach Kids Waihi", phone: billing?.phone ?? null, email: billing?.email ?? null, address: billing?.address ?? null },
+    aiSignOff: ai?.signOff ?? null,
+    designs,
+    staff: ((staffRes.data ?? []) as Array<{ id: string; full_name: string; role: string | null; mobile_phone: string | null; email: string | null }>).map((s) => ({ id: s.id, name: s.full_name, role: s.role, mobile: s.mobile_phone, email: s.email })),
   };
 }

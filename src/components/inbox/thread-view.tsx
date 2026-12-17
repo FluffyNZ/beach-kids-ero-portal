@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { EmailHtml } from "@/components/inbox/email-html";
 import { Composer } from "@/components/inbox/composer";
 import type { AiReplySetup } from "@/lib/data/ai-writing";
+import type { SignatureSetup } from "@/lib/signatures/compose";
 import { useInboxUpdate } from "@/components/inbox/inbox-live";
 import { ExternalLinkIcon } from "@/components/icons";
 import { archiveThread, markThreadRead, markThreadUnread, trashThread } from "@/lib/actions/inbox";
@@ -25,7 +26,7 @@ type Reply = { kind: "reply" | "reply_all" | "forward"; messageId: string };
  * to Trash, Mark unread) and Reply / Reply all / Forward. Opening it here
  * marks it read in Gmail — but only once it's actually on screen, so a
  * glance at Home (or a link being prefetched) leaves it unread. */
-export function ThreadView({ thread, justSent, ai = null }: { thread: InboxThread; justSent: boolean; ai?: AiReplySetup | null }) {
+export function ThreadView({ thread, justSent, ai = null, signatures = null }: { thread: InboxThread; justSent: boolean; ai?: AiReplySetup | null; signatures?: SignatureSetup | null }) {
   const router = useRouter();
   const updateInbox = useInboxUpdate();
   const [reply, setReply] = useState<Reply | null>(null);
@@ -223,6 +224,7 @@ export function ThreadView({ thread, justSent, ai = null }: { thread: InboxThrea
           messageId={target.id}
           attachmentCount={target.attachments.length}
           ai={ai}
+          signatures={signatures}
           onClose={() => setReply(null)}
         />
       )}

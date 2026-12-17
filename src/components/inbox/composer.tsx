@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition } from "react";
+import Link from "next/link";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { useInboxUpdate } from "@/components/inbox/inbox-live";
 import { sendInboxMessage, type SendInput } from "@/lib/actions/inbox";
 import type { ComposeDraft, SendSetup } from "@/lib/data/inbox";
 import type { AiReplySetup } from "@/lib/data/ai-writing";
 import { AiReplyBar, type AiReviewState } from "@/components/inbox/ai-reply";
+import { defaultSignatureKey, renderChoice, signatureChoices, type SignatureSetup } from "@/lib/signatures/compose";
 import { cn } from "@/lib/utils";
 
 const KIND_LABEL = { send: "New email", reply: "Reply", reply_all: "Reply all", forward: "Forward" } as const;
@@ -29,6 +31,7 @@ export function Composer({
   messageId,
   attachmentCount = 0,
   ai = null,
+  signatures = null,
   onClose,
 }: {
   kind: SendInput["kind"];
@@ -39,6 +42,8 @@ export function Composer({
   attachmentCount?: number;
   /** AI Reply, when AI writing is on and this login may use it (replies only). */
   ai?: AiReplySetup | null;
+  /** Email signatures this login may use (null: signatures aren't set up, so none is added). */
+  signatures?: SignatureSetup | null;
   onClose?: () => void;
 }) {
   const router = useRouter();
@@ -49,13 +54,15 @@ export function Composer({
   const [bcc, setBcc] = useState("");
   const [showCcBcc, setShowCcBcc] = useState(Boolean(draft.cc));
   const [subject, setSubject] = useState(draft.subject);
-  const quoteTail = draft.quote ? `\n\n${draft.quote}` : "";
-  const [body, setBody] = useState(quoteTail);
+  // The message only: the signature and the quoted email are shown under it and added when sending.
+  const [body, setBody] = useState("");
   // An AI draft with points to check: Send waits for "I've checked these".
   const [review, setReview] = useState<AiReviewState>(null);
   const [checked, setChecked] = useState(false);
-  const aboveQuote = () => (quoteTail && body.endsWith(quoteTail) ? body.slice(0, body.length - quoteTail.length) : body);
-  const putDraft = (text: string) => setBody((prev) => (quoteTail && prev.endsWith(quoteTail) ? `${text.trim()}${quoteTail}` : text.trim()));
+  const bodyRef = useRef(body);
+  bodyRef.current = body;
+  const currentReply = () => bodyRef.current;
+  const putDraft = (text: string) => setBody(text.trim());
   const aiOn = Boolean(ai?.available) && (kind === "reply" || kind === "reply_all") && Boolean(threadId && messageId);
   const [withAttachments, setWithAttachments] = useState(true);
   const [key, setKey] = useState(newKey);
@@ -74,6 +81,17 @@ export function Composer({
       box.current?.setSelectionRange(0, 0);
     } else toBox.current?.focus();
   }, [kind]);
+
+  // Signatures: the ones this person may use from this address; the first is chosen unless they pick another.
+  const [origin, setOrigin] = useState<string | null>(null);
+  useEffect(() => setOrigin(window.location.origin), []);
+  const choices = useMemo(() => (signatures ? signatureChoices(signatures, from, kind) : []), [signatures, from, kind]);
+  const [picked, setPicked] = useState<string | null>(null);
+  const sigKey = picked === "none" ? "none" : picked && choices.some((c) => c.key === picked) ? picked : defaultSignatureKey(choices);
+  const chosen = choices.find((c) => c.key === sigKey) ?? null;
+  const drawn = useMemo(() => (signatures && chosen ? renderChoice(signatures, chosen.design, from, kind, origin ? `${origin}/email` : null) : null), [signatures, chosen, from, kind, origin]);
+  const signingRef = useRef({ signatureAdded: false, words: [] as string[], signAs: ai?.defaultSigner ?? null });
+  signingRef.current = { signatureAdded: Boolean(drawn?.html), words: [drawn?.resolved.signOff, drawn?.resolved.name].filter((w): w is string => Boolean(w)), signAs: ai?.defaultSigner ?? null };
 
   const fromChoice = send.choices.find((c) => c.email === from);
   const fromLabel = fromChoice ? (fromChoice.name ? `${fromChoice.name} <${fromChoice.email}>` : fromChoice.email) : "";
@@ -107,6 +125,8 @@ export function Composer({
         bcc: showCcBcc ? bcc : "",
         subject,
         body,
+        quote: draft.quote,
+        signatureId: drawn?.html ? chosen?.design.id ?? null : null,
         includeAttachments: kind === "forward" && withAttachments,
       });
       if (!res.success) {
@@ -198,8 +218,9 @@ export function Composer({
           setup={ai}
           threadId={threadId!}
           messageId={messageId!}
-          currentReply={aboveQuote}
+          currentReply={currentReply}
           onDraft={putDraft}
+          signing={signatures ? () => signingRef.current : undefined}
           onReview={(r) => {
             setReview(r);
             setChecked(false);
@@ -216,6 +237,35 @@ export function Composer({
         value={body}
         onChange={(e) => setBody(e.target.value)}
       />
+
+      {signatures && (
+        <div className="flex flex-col gap-2" data-composer-signature>
+          {drawn?.html ? <SignaturePreview html={drawn.html} /> : null}
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <label className="flex items-center gap-2 text-charcoal">
+              <span className="font-medium">Signature</span>
+              <select className="input min-h-[36px] py-1 text-sm" value={sigKey} onChange={(e) => setPicked(e.target.value)} disabled={pending} data-composer-signature-select>
+                {choices.map((c) => (
+                  <option key={c.key} value={c.key}>
+                    {c.label}
+                  </option>
+                ))}
+                <option value="none">No signature</option>
+              </select>
+            </label>
+            <Link href="/settings/email-signatures" className="text-xs font-medium text-lilac-700 underline-offset-4 hover:underline">
+              {choices.length ? "Edit signatures" : "Set up a signature"}
+            </Link>
+          </div>
+        </div>
+      )}
+
+      {draft.quote && kind !== "send" && (
+        <details className="rounded-lg border border-charcoal/10 bg-canvas px-3 py-2 text-sm text-charcoal" open={kind === "forward"} data-composer-quote>
+          <summary className="cursor-pointer select-none text-xs font-medium text-charcoal/70">{kind === "forward" ? "Forwarded message (sent under your signature)" : "Quoted email (sent under your signature)"}</summary>
+          <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap font-sans text-xs leading-relaxed text-charcoal/80">{draft.quote}</pre>
+        </details>
+      )}
 
       {kind === "forward" && attachmentCount > 0 && (
         <label className="flex items-center gap-2 text-sm text-charcoal">
@@ -260,5 +310,27 @@ export function Composer({
         </button>
       </div>
     </form>
+  );
+}
+
+/** The signature as it will arrive: the same HTML, drawn in a box that the app's own styles can't reach. */
+function SignaturePreview({ html }: { html: string }) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [height, setHeight] = useState(150);
+  const doc = `<!doctype html><html><head><meta charset="utf-8"><base target="_blank"></head><body style="margin:0;padding:0 2px 4px;background:#fff;">${html}</body></html>`;
+  return (
+    <iframe
+      ref={frame}
+      title="Your signature, as it will be sent"
+      srcDoc={doc}
+      sandbox="allow-same-origin allow-popups"
+      className="block w-full rounded-lg border border-dashed border-charcoal/15 bg-white"
+      style={{ height }}
+      onLoad={() => {
+        const h = frame.current?.contentDocument?.body?.scrollHeight;
+        if (h) setHeight(Math.min(400, h + 4));
+      }}
+      data-composer-signature-preview
+    />
   );
 }

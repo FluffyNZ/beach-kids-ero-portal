@@ -148,12 +148,21 @@ export function profileValues(o: {
   scope: SignatureScope;
   staff?: StaffProfile | null;
   centre: CentreProfile;
+  /** The centre signature to take shared details from; others listed after it fill any detail it doesn't have. */
   centreDesign?: SignatureDesign | null;
+  otherCentreDesigns?: SignatureDesign[];
   from?: string | null;
   aiSignOff?: string | null;
 }): ProfileValues {
-  const cf = o.centreDesign?.fields ?? {};
-  const centreTyped = (k: Exclude<FieldKey, "social">) => clean((cf[k] as FieldSetting | undefined)?.value);
+  const sources = [o.centreDesign, ...(o.otherCentreDesigns ?? [])].filter((d): d is SignatureDesign => Boolean(d));
+  const centreTyped = (k: Exclude<FieldKey, "social">) => {
+    for (const d of sources) {
+      const v = clean((d.fields[k] as FieldSetting | undefined)?.value);
+      if (v) return v;
+    }
+    return null;
+  };
+  const centreLinks = sources.map((d) => d.fields.social?.links).find((l) => l && l.length) ?? [];
   const aiLines = (o.aiSignOff ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
   const greeting = aiLines[0] && /[,!.]$/.test(aiLines[0]) ? aiLines[0] : null;
   const shared = {
@@ -163,7 +172,7 @@ export function profileValues(o: {
     email: clean(o.from) ?? (o.scope === "staff" ? clean(o.staff?.email) : null) ?? clean(o.centre.email),
     website: centreTyped("website"),
     address: (o.scope !== "centre" ? centreTyped("address") : null) ?? clean(o.centre.address, LIMITS.address),
-    social: (o.scope !== "centre" ? cf.social?.links ?? [] : []) as SocialLink[],
+    social: (o.scope !== "centre" ? centreLinks : []) as SocialLink[],
   };
   if (o.scope === "staff") {
     return { ...shared, name: clean(o.staff?.name), position: clean(o.staff?.role), mobile: clean(o.staff?.mobile) };
@@ -222,13 +231,14 @@ export function signatureHtml(s: ResolvedSignature, opts: { assetBase?: string |
   if (isEmptySignature(s)) return "";
   const base = assetBaseOf(opts.assetBase ?? DEFAULT_ASSET_BASE);
   const text = (css: string, html: string) => `<p style="margin:0;${F}${css}">${html}</p>`;
-  const sep = `<span style="color:${BRAND.line};">&nbsp;|&nbsp;</span>`;
-  const a = (href: string, label: string) => `<a href="${esc(href)}" style="color:${BRAND.lilacInk};text-decoration:none;">${esc(label)}</a>`;
+  const sep = `<span style="color:${BRAND.line};"> | </span>`;
+  // Each item stays whole on a narrow phone screen; only the gaps between them wrap.
+  const a = (href: string, label: string) => `<a href="${esc(href)}" style="color:${BRAND.lilacInk};text-decoration:none;white-space:nowrap;">${esc(label)}</a>`;
   const lines: string[] = [];
   if (s.name) lines.push(text(`font-size:15px;line-height:21px;font-weight:bold;color:${BRAND.charcoal};`, esc(s.name)));
   const role = [s.position, s.centreName].filter(Boolean).map((v) => esc(v as string)).join(", ");
   if (role) lines.push(text(`font-size:13px;line-height:19px;color:${BRAND.muted};`, role));
-  const phones = [s.mobile ? `<span style="color:${BRAND.muted};">M</span>&nbsp;${a(telLink(s.mobile), s.mobile)}` : null, s.phone ? `<span style="color:${BRAND.muted};">P</span>&nbsp;${a(telLink(s.phone), s.phone)}` : null].filter(Boolean);
+  const phones = [s.mobile ? `<span style="white-space:nowrap;"><span style="color:${BRAND.muted};">M</span>&nbsp;${a(telLink(s.mobile), s.mobile)}</span>` : null, s.phone ? `<span style="white-space:nowrap;"><span style="color:${BRAND.muted};">P</span>&nbsp;${a(telLink(s.phone), s.phone)}</span>` : null].filter(Boolean);
   const web = [s.email ? a(`mailto:${s.email}`, s.email) : null, s.website ? a(safeUrl(s.website)!, displayUrl(s.website)) : null].filter(Boolean);
   const contact = [phones.join(sep), web.join(sep)].filter(Boolean);
   if (contact.length) lines.push(text(`font-size:13px;line-height:19px;color:${BRAND.charcoal};padding-top:6px;`, contact.join("<br>")));

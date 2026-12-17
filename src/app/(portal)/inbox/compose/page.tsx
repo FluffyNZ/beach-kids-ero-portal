@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getComposeSetup } from "@/lib/data/inbox";
+import { getSignatureSetup } from "@/lib/data/email-signatures";
 import { PageHeader } from "@/components/ui/page-header";
 import { InboxNotice } from "@/components/inbox/inbox-notice";
 import { Composer } from "@/components/inbox/composer";
@@ -12,7 +13,7 @@ export const dynamic = "force-dynamic";
 // Business Inbox → New email. Sent through the connected Gmail mailbox (so
 // it's in Gmail's Sent), from the centre's address.
 export default async function InboxComposePage() {
-  const setup = await getComposeSetup();
+  const [setup, signatures] = await Promise.all([getComposeSetup(), getSignatureSetup().catch(() => null)]);
   if (!setup) notFound();
   const { status, send, error } = setup;
   return (
@@ -30,7 +31,7 @@ export default async function InboxComposePage() {
           {error ?? "Couldn't check the mailbox."} Try again in a minute.
         </p>
       ) : (
-        <Composer kind="send" send={send} draft={{ to: "", cc: "", subject: "", quote: "" }} />
+        <Composer kind="send" send={send} draft={{ to: "", cc: "", subject: "", quote: "" }} signatures={signatures} />
       )}
     </div>
   );

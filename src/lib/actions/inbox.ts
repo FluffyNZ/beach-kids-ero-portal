@@ -19,7 +19,10 @@ import {
 } from "@/lib/data/inbox";
 import { decryptToken } from "@/lib/inbox/token-crypto";
 import { GmailError, GoogleReconnectNeeded, gmailGet, gmailPost, revokeGoogleToken, scopesAllowChanges } from "@/lib/inbox/google";
-import { buildMime, formatAddress, parseRecipients, toBase64Url, type MimeAttachment } from "@/lib/inbox/mime";
+import { buildMime, composeEmailParts, formatAddress, parseRecipients, toBase64Url, type MimeAttachment } from "@/lib/inbox/mime";
+import { getSignatureSetup } from "@/lib/data/email-signatures";
+import { maySendWith } from "@/lib/signatures/access";
+import { renderChoice } from "@/lib/signatures/compose";
 import { headerMap, isThreadId, normaliseAddress, viewDescription, type GmailPart, type InboxStatus, type InboxSummaryItem, type InboxView } from "@/lib/inbox/view";
 
 /** The twice-a-minute check made by every open Earlydesk page for people
@@ -329,7 +332,12 @@ export type SendInput = {
   cc: string;
   bcc: string;
   subject: string;
+  /** What was typed (the message only). */
   body: string;
+  /** The quoted email (reply) or forwarded message, as Earlydesk drafted it. Goes under the signature. */
+  quote?: string;
+  /** The signature chosen in the composer, or null for none. Checked again here before sending. */
+  signatureId?: string | null;
   /** Forward: include the original's attachments. */
   includeAttachments?: boolean;
 };
@@ -354,7 +362,8 @@ export async function sendInboxMessage(input: SendInput): Promise<ActionResult<{
   if (to.ok.length + cc.ok.length + bcc.ok.length > 50) return { success: false, error: "That's more than 50 recipients — send it from Gmail instead." };
   const subject = (input.subject ?? "").trim();
   if (!subject) return { success: false, error: "Add a subject." };
-  if (subject.length > 500 || (input.body ?? "").length > 200_000) return { success: false, error: "That email is too long to send from here." };
+  if (subject.length > 500 || (input.body ?? "").length + (input.quote ?? "").length > 200_000) return { success: false, error: "That email is too long to send from here." };
+  if (input.signatureId != null && !/^[0-9a-f-]{36}$/i.test(input.signatureId)) return { success: false, error: "Choose a signature, or No signature." };
   const replying = input.kind !== "send";
   if (replying && (!input.threadId || !isThreadId(input.threadId) || !input.messageId || !/^[0-9a-z]{1,64}$/i.test(input.messageId))) {
     return { success: false, error: "Couldn't find the email you're replying to." };
@@ -385,6 +394,7 @@ export async function sendInboxMessage(input: SendInput): Promise<ActionResult<{
   }
 
   let handedToGmail = false;
+  let signatureId: string | null = null;
   try {
     const sent = await withGmail(row, async (token) => {
       const setup = await sendSetupFor(token, row, view);
@@ -416,13 +426,29 @@ export async function sendInboxMessage(input: SendInput): Promise<ActionResult<{
         }
       }
 
+      // The signature is worked out again here from the saved signatures,
+      // and only one this person may use from this address is accepted.
+      let signature: { html: string; text: string } | null = null;
+      if (input.signatureId) {
+        const sigs = await getSignatureSetup();
+        const design = sigs?.designs.find((d) => d.id === input.signatureId) ?? null;
+        if (!sigs || !design || !maySendWith(design, { staffId: sigs.myStaffId }, fromChoice.email)) throw new Error("That signature can't be used from this address. Choose another one, or No signature.");
+        const drawn = renderChoice(sigs, design, fromChoice.email, input.kind);
+        if (drawn.html) {
+          signature = { html: drawn.html, text: drawn.text };
+          signatureId = design.id;
+        }
+      }
+      const parts = composeEmailParts({ body: input.body ?? "", signature, quote: input.quote ?? "", kind: input.kind });
+
       const raw = buildMime({
         from: formatAddress(fromChoice.email, fromChoice.name),
         to: to.ok,
         cc: cc.ok,
         bcc: bcc.ok,
         subject,
-        text: input.body ?? "",
+        text: parts.text,
+        html: parts.html,
         inReplyTo,
         references,
         attachments,
@@ -440,7 +466,7 @@ export async function sendInboxMessage(input: SendInput): Promise<ActionResult<{
     });
     await admin
       .from("inbox_activity")
-      .update({ status: "done", thread_id: sent.threadId, message_ids: [sent.id], updated_at: new Date().toISOString() })
+      .update({ status: "done", thread_id: sent.threadId, message_ids: [sent.id], updated_at: new Date().toISOString(), ...(signatureId ? { signature_id: signatureId } : {}) })
       .eq("request_key", input.requestKey);
     return { success: true, threadId: sent.threadId, messageId: sent.id, status: await freshStatus(row) };
   } catch (err) {

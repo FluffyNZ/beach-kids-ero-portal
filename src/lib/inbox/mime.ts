@@ -3,6 +3,7 @@
 // tested on their own.
 
 import { addressesIn, parseFrom } from "@/lib/inbox/view";
+import { BRAND, FONT_STACK, esc } from "@/lib/email/brand";
 
 /** Header values can't contain line breaks (that would let text in a
  * subject add extra headers). */
@@ -45,6 +46,8 @@ export type MimeInput = {
   bcc: string[];
   subject: string;
   text: string;
+  /** The HTML version. When given, the email carries both (multipart/alternative), so every app shows the best one it can. */
+  html?: string | null;
   inReplyTo?: string | null;
   references?: string | null;
   attachments?: MimeAttachment[];
@@ -64,10 +67,22 @@ export function buildMime(m: MimeInput): string {
     ...(m.references ? [`References: ${oneLine(m.references)}`] : []),
     "MIME-Version: 1.0",
   ];
-  const textPart = ['Content-Type: text/plain; charset="UTF-8"', "Content-Transfer-Encoding: base64", "", wrap76(utf8ToBase64(m.text.replace(/\r?\n/g, "\r\n")))].join("\r\n");
+  const plainPart = ['Content-Type: text/plain; charset="UTF-8"', "Content-Transfer-Encoding: base64", "", wrap76(utf8ToBase64(m.text.replace(/\r?\n/g, "\r\n")))].join("\r\n");
+  const b = m.boundary ?? `earlydesk-${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+  // Text and HTML together: plain text first, HTML last (the one apps prefer).
+  const textPart = m.html
+    ? [
+        `Content-Type: multipart/alternative; boundary="alt-${b}"`,
+        "",
+        `--alt-${b}`,
+        plainPart,
+        `--alt-${b}`,
+        ['Content-Type: text/html; charset="UTF-8"', "Content-Transfer-Encoding: base64", "", wrap76(utf8ToBase64(m.html.replace(/\r?\n/g, "\r\n")))].join("\r\n"),
+        `--alt-${b}--`,
+      ].join("\r\n")
+    : plainPart;
   const atts = m.attachments ?? [];
   if (!atts.length) return [...headers, textPart].join("\r\n");
-  const b = m.boundary ?? `earlydesk-${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
   const parts = [
     `--${b}\r\n${textPart}`,
     ...atts.map((a) => {
@@ -173,4 +188,107 @@ export function htmlToText(html: string): string {
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+// ---------------------------------------------------------------------------
+// HTML emails from the Business Inbox (signatures stage 2)
+// ---------------------------------------------------------------------------
+
+const LINKABLE = /(https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]'])|([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/g;
+
+/** A line of typed text as HTML: escaped, with web and email addresses made into links. */
+function lineToHtml(line: string): string {
+  let out = "";
+  let last = 0;
+  for (const m of Array.from(line.matchAll(LINKABLE))) {
+    const at = m.index ?? 0;
+    out += esc(line.slice(last, at));
+    const t = m[0];
+    const href = m[1] ? t : `mailto:${t}`;
+    out += `<a href="${esc(href)}" style="color:${BRAND.lilacInk};">${esc(t)}</a>`;
+    last = at + t.length;
+  }
+  return out + esc(line.slice(last));
+}
+
+/** Typed text as email HTML: a paragraph per blank-line break, line breaks kept, links made clickable. */
+export function textToHtml(text: string, css = ""): string {
+  const paras = (text ?? "").replace(/\r\n/g, "\n").replace(/\s+$/, "").split(/\n{2,}/).filter((p) => p.trim() !== "");
+  return paras.map((p) => `<p style="margin:0 0 14px;${css}">${p.split("\n").map(lineToHtml).join("<br>")}</p>`).join("");
+}
+
+const QUOTE_BOX = "margin:0 0 0 .8ex;border-left:1px solid #ccc;padding-left:1ex;";
+const ATTR = `font-size:13px;line-height:19px;color:${BRAND.muted};`;
+const QUOTE_FONT = `font-family:${FONT_STACK};font-size:14px;line-height:21px;color:${BRAND.charcoal};`;
+
+/**
+ * The quoted email (reply) or forwarded message, in the shape Gmail and
+ * Outlook recognise (class "gmail_quote"), so they can fold it away.
+ * `quote` is the plain text Earlydesk drafted: "On …, … wrote:" then "> "
+ * lines, or the "Forwarded message" block.
+ */
+export function quoteToHtml(quote: string, kind: "reply" | "reply_all" | "forward" | "send"): string {
+  const q = (quote ?? "").replace(/\r\n/g, "\n").trim();
+  if (!q || kind === "send") return "";
+  const lines = q.split("\n");
+  if (kind === "forward") {
+    const blank = lines.findIndex((l) => l.trim() === "");
+    const head = blank === -1 ? lines : lines.slice(0, blank);
+    const body = blank === -1 ? "" : lines.slice(blank + 1).join("\n");
+    return `<div class="gmail_quote" style="margin:20px 0 0;${QUOTE_FONT}"><div class="gmail_attr" style="${ATTR}">${head.map((l) => esc(l)).join("<br>")}</div><div style="padding-top:12px;">${textToHtml(body)}</div></div>`;
+  }
+  const header = /wrote:\s*$/.test(lines[0] ?? "") ? lines.shift()! : null;
+  const body = lines.map((l) => l.replace(/^> ?/, "")).join("\n");
+  return `<div class="gmail_quote" style="margin:20px 0 0;${QUOTE_FONT}">${header ? `<div class="gmail_attr" style="${ATTR}margin:0 0 6px;">${esc(header)}</div>` : ""}<blockquote class="gmail_quote" style="${QUOTE_BOX}">${quotedToHtml(body)}</blockquote></div>`;
+}
+
+/** Earlier replies quoted inside the quote ("> " lines) become nested quote boxes. */
+function quotedToHtml(text: string): string {
+  const lines = text.split("\n");
+  const out: string[] = [];
+  let buf: string[] = [];
+  let inner: string[] = [];
+  const flush = () => {
+    if (buf.length) out.push(textToHtml(buf.join("\n")));
+    buf = [];
+  };
+  const flushInner = () => {
+    if (inner.length) out.push(`<blockquote style="${QUOTE_BOX}">${quotedToHtml(inner.join("\n"))}</blockquote>`);
+    inner = [];
+  };
+  for (const l of lines) {
+    if (/^>/.test(l)) {
+      flush();
+      inner.push(l.replace(/^> ?/, ""));
+    } else {
+      flushInner();
+      buf.push(l);
+    }
+  }
+  flush();
+  flushInner();
+  return out.join("");
+}
+
+export type EmailParts = { text: string; html: string };
+
+/**
+ * The email as sent: the message, then the signature, then the quoted email
+ * or forwarded message, as plain text and as HTML. Branded family emails
+ * (invoices, statements, newsletters…) are built elsewhere and never pass
+ * through here, so they can't gain a signature.
+ */
+export function composeEmailParts(o: { body: string; signature: { html: string; text: string } | null; quote: string; kind: "send" | "reply" | "reply_all" | "forward" }): EmailParts {
+  const body = (o.body ?? "").replace(/\r\n/g, "\n").replace(/\s+$/, "");
+  const quote = o.kind === "send" ? "" : (o.quote ?? "").replace(/\r\n/g, "\n").trim();
+  const sigText = o.signature?.text?.trim() ? o.signature.text.trim() : "";
+  const text = [body, sigText, quote].filter(Boolean).join("\n\n");
+  const html = [
+    `<div dir="ltr" style="font-family:${FONT_STACK};font-size:15px;line-height:22px;color:${BRAND.charcoal};">`,
+    textToHtml(body),
+    o.signature?.html ?? "",
+    "</div>",
+    quoteToHtml(quote, o.kind),
+  ].join("");
+  return { text, html };
 }

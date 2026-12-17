@@ -23,6 +23,7 @@ export function AiReplyBar({
   onDraft,
   onReview,
   disabled,
+  signing,
 }: {
   setup: AiReplySetup;
   threadId: string;
@@ -34,6 +35,8 @@ export function AiReplyBar({
   /** Points to check before sending (null: nothing to check). */
   onReview: (state: AiReviewState) => void;
   disabled?: boolean;
+  /** The composer's signature, when it has the signature selector: read at each request, so rewriting keeps what's chosen. */
+  signing?: () => { signatureAdded: boolean; words: string[]; signAs: string | null };
 }) {
   const [open, setOpen] = useState(false);
   const [instructions, setInstructions] = useState("");
@@ -58,7 +61,12 @@ export function AiReplyBar({
         messageId,
         instructions: mode === "refine" ? refine : instructions,
         previous: mode === "refine" ? currentReply() : null,
-        signAs: signAs || null,
+        ...(signing
+          ? (() => {
+              const sg = signing();
+              return { signAs: sg.signAs, signatureAdded: sg.signatureAdded, signatureWords: sg.words };
+            })()
+          : { signAs: signAs || null }),
       });
       setRes(r);
       if (!r.ok) return;
@@ -98,7 +106,7 @@ export function AiReplyBar({
             data-ai-reply-instructions
           />
         </label>
-        {setup.signers.length > 0 && (
+        {!signing && setup.signers.length > 0 && (
           <label className="flex flex-col gap-1">
             <span className="font-medium">Sign as</span>
             <select className="input" value={signAs} onChange={(e) => setSignAs(e.target.value)} disabled={pending} data-ai-reply-sign-as>

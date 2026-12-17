@@ -201,8 +201,8 @@ function Designer({
 
   const centreDesign = target.scope === "centre" ? null : versionFor(centreDesigns, useFor === "replies" ? "replies" : "new");
   const profile = useMemo(
-    () => profileValues({ scope: target.scope, staff, centre: data.centre, centreDesign, from: from || null, aiSignOff: data.aiSignOff }),
-    [target.scope, staff, data.centre, centreDesign, from, data.aiSignOff]
+    () => profileValues({ scope: target.scope, staff, centre: data.centre, centreDesign, otherCentreDesigns: centreDesigns.filter((x) => x !== centreDesign), from: from || null, aiSignOff: data.aiSignOff }),
+    [target.scope, staff, data.centre, centreDesign, centreDesigns, from, data.aiSignOff]
   );
   const resolved = resolveSignature(fields, profile);
   const title = target.scope === "centre" ? "Centre signature" : target.scope === "mailbox" ? `${target.mailbox} default` : `${staff?.name ?? "Staff"}'s signature`;
