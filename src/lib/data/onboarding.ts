@@ -4,7 +4,10 @@ import { getCurrentProfile, isManagementLogin } from "@/lib/data/profiles";
 import { loadFeeInputs, type FeeChildInfo } from "@/lib/data/fee-agreements";
 import { calculateFee, inEffect } from "@/lib/fees/agreement";
 import { normalizeDesign, type Design } from "@/lib/email-design/model";
-import { WELCOME_PREVIEW, WELCOME_SUBJECT, WELCOME_TEMPLATE_KEY, welcomeDesign } from "@/lib/email-design/presets";
+import { WELCOME_PREVIEW, WELCOME_PREVIEW_V1, WELCOME_SUBJECT, WELCOME_TEMPLATE_KEY, welcomeDesign, welcomeDesignV1 } from "@/lib/email-design/presets";
+import { getBillingSettings } from "@/lib/invoices/billing-settings";
+import { bankReferenceOf } from "@/lib/billing/bank-reference";
+import { preferencesFromRow } from "@/lib/billing/preferences";
 import { emailLogoUrl } from "@/lib/email/template-email";
 import { CENTRE_NAME } from "@/lib/stock/format";
 import { nzTodayDateString } from "@/lib/utils";
@@ -13,25 +16,49 @@ import {
   childFeeFrom,
   firstName,
   mondayOf,
+  normOptions,
+  normVisits,
+  normWelcomePhones,
+  type Centre,
   type ChildDetails,
   type ContactIn,
+  type DraftOptions,
+  type FamilyBilling,
   type FamilyChild,
   type OnboardingStep,
   type Room,
+  type RoomTeam,
   type Teacher,
+  type Visit,
 } from "@/lib/onboarding/welcome";
 
-// Family onboarding emails (0141): everything the welcome email's prepare
-// screen needs for one family account. Management logins only. Photos are
-// short-lived links for the preview; nothing is sent from here.
+// Family onboarding emails (0141, 0142): everything the welcome email's
+// prepare screen needs for one family account, read fresh from the child,
+// family, booking, fee, staff and centre records each time. Management logins
+// only. Photos are short-lived links for the preview; nothing is sent from
+// here, and a sign-in code is never read or stored here.
 
 const CHILD_PHOTOS = process.env.NEXT_PUBLIC_CHILD_PHOTOS_BUCKET || "child-photos";
 const STAFF_PHOTOS = process.env.NEXT_PUBLIC_STAFF_PHOTOS_BUCKET || "staff-photos";
 const PREVIEW_SECONDS = 60 * 60;
 
 export const onboardingNotReady = (m: string | undefined) => /family_onboarding|show_in_family_emails|onboarding_email_id/.test(m ?? "") && /does not exist|schema cache|not find/i.test(m ?? "");
+/** The parts added by 0142 (room teams, the personal line) aren't there yet. */
+export const onboarding0142Missing = (m: string | undefined) => /family_email_room_staff|family_email_settings|family_email_phones_set|personal_note|p_personal_note|p_options|family_email_room_staff_set/.test(m ?? "") && /does not exist|schema cache|not find/i.test(m ?? "");
 
-export type OnboardingEmailRow = { id: string; step: OnboardingStep; status: string; childIds: string[]; recipients: Array<{ key: string; name: string; email: string; childIds: string[]; billing: boolean }>; sectionsOff: string[]; settling: Record<string, string[]>; includeFees: boolean; version: number; updatedAt: string };
+export type OnboardingEmailRow = {
+  id: string; step: OnboardingStep; status: string; childIds: string[];
+  recipients: Array<{ key: string; name: string; email: string; childIds: string[]; billing: boolean }>;
+  sectionsOff: string[]; visits: Record<string, Visit[]>; includeFees: boolean; version: number; updatedAt: string;
+  note: string; options: DraftOptions;
+};
+
+/** Where the stored "Welcome to Beach Kids (design)" template stands against the built-in wording. */
+export type WelcomeTemplateState =
+  /** The built-in wording (or the first version, untouched): nothing to offer. */
+  | "current"
+  /** Someone has edited the stored template: theirs is used, and the updated wording is offered, never forced. */
+  | "customised";
 
 export type WelcomePrepareData =
   | { state: "not_authorised" }
@@ -41,12 +68,22 @@ export type WelcomePrepareData =
   | {
       state: "ready";
       today: string;
-      family: { id: string; name: string; email: string | null; reference: string | null; arrangement: string | null };
+      family: { id: string; name: string; email: string | null };
+      billing: FamilyBilling;
+      centre: Centre;
+      /** Every active staff member with a room (only those ticked for family emails can be shown). */
       children: FamilyChild[];
       details: Record<string, ChildDetails>;
       contacts: ContactIn[];
       teachers: Teacher[];
+      rooms: Room[];
+      team: RoomTeam;
+      /** False until 0142: room teams and the personal line can't be saved yet. */
+      extrasReady: boolean;
       template: Design;
+      templateState: WelcomeTemplateState;
+      /** The built-in wording, for "Preview updated welcome" when the stored one has been edited. */
+      updatedTemplate: { design: Design; subject: string; previewText: string } | null;
       subject: string;
       previewText: string;
       logoUrl: string;
@@ -58,18 +95,15 @@ export type WelcomePrepareData =
       fromChildId: string | null;
     };
 
-function arrangementText(p: { payment_method?: string | null; payment_frequency?: string | null } | null): string | null {
-  if (!p) return null;
-  const method = p.payment_method === "automatic_payment" ? "Automatic payment" : p.payment_method === "card" ? "Card" : p.payment_method === "bank_transfer" ? "Bank transfer" : null;
-  const freq = p.payment_frequency === "weekly" ? "weekly" : p.payment_frequency === "fortnightly" ? "fortnightly" : p.payment_frequency === "monthly" ? "monthly" : null;
-  return method ? `${method}${freq ? `, ${freq}` : ""}` : null;
-}
-
 const toRow = (e: any, kids: Array<{ onboarding_email_id: string; child_id: string; active: boolean }>): OnboardingEmailRow => ({
   id: e.id, step: e.step, status: e.status, childIds: kids.filter((k) => k.onboarding_email_id === e.id && (k.active || e.status === "sent")).map((k) => k.child_id),
-  recipients: Array.isArray(e.recipients) ? e.recipients : [], sectionsOff: Array.isArray(e.sections_off) ? e.sections_off : [], settling: e.settling && typeof e.settling === "object" ? e.settling : {},
+  recipients: Array.isArray(e.recipients) ? e.recipients : [], sectionsOff: Array.isArray(e.sections_off) ? e.sections_off : [],
+  visits: Object.fromEntries(Object.entries(e.settling && typeof e.settling === "object" ? (e.settling as Record<string, unknown>) : {}).map(([k, v]) => [k, normVisits(v)])),
   includeFees: e.include_fees !== false, version: e.version, updatedAt: e.updated_at,
+  note: typeof e.personal_note === "string" ? e.personal_note : "", options: normOptions(e.options),
 });
+
+const sameDesign = (a: Design, b: Design) => JSON.stringify(a) === JSON.stringify(b);
 
 export async function getWelcomePrepare(input: { familyId?: string | null; childId?: string | null; emailId?: string | null }): Promise<WelcomePrepareData> {
   if (!(await isManagementLogin())) return { state: "not_authorised" };
@@ -88,26 +122,30 @@ export async function getWelcomePrepare(input: { familyId?: string | null; child
   }
   if (!familyId) return { state: "no_family", childName: null };
 
-  const [family, prefs, kidsRes, emailsRes, roomsRes, me] = await Promise.all([
-    db.from("bill_payers").select("id, full_name, email, payment_reference").eq("id", familyId).maybeSingle(),
-    db.from("family_billing_preferences").select("payment_method, payment_frequency").eq("bill_payer_id", familyId).maybeSingle(),
+  const [family, prefs, kidsRes, emailsRes, roomsRes, me, settings] = await Promise.all([
+    db.from("bill_payers").select("*").eq("id", familyId).maybeSingle(),
+    db.from("family_billing_preferences").select("*").eq("bill_payer_id", familyId).maybeSingle(),
     db.from("children").select("id, full_name, preferred_name, status, start_date, room_id, photo_storage_path, date_of_birth, age_years, age_months, age_as_of, hourly_rate, special_weekly_override").eq("bill_payer_id", familyId).is("archived_at", null).order("start_date", { ascending: true }),
-    db.from("family_onboarding_emails").select("id, step, status, recipients, sections_off, settling, include_fees, version, updated_at").eq("bill_payer_id", familyId).neq("status", "cancelled").order("created_at", { ascending: false }),
+    // Every column, so the page works before and after 0142 adds the personal line and options.
+    db.from("family_onboarding_emails").select("*").eq("bill_payer_id", familyId).neq("status", "cancelled").order("created_at", { ascending: false }),
     db.from("roster_rooms").select("id, name, color"),
     getCurrentProfile(),
+    getBillingSettings(db),
   ]);
   if (emailsRes.error) return onboardingNotReady(emailsRes.error.message) ? { state: "needs_update" } : { state: "error", message: emailsRes.error.message };
   if (!family.data) return { state: "no_family", childName: null };
   const kids = (kidsRes.data ?? []) as any[];
   const ids = kids.map((k) => k.id);
   const emailIds = ((emailsRes.data ?? []) as any[]).map((e) => e.id);
-  const [linkRes, contactsRes, restrictionsRes, staffRes, permRes, waiverRes] = await Promise.all([
+  const [linkRes, contactsRes, restrictionsRes, staffRes, permRes, waiverRes, teamRes, phonesRes] = await Promise.all([
     emailIds.length ? db.from("family_onboarding_email_children").select("onboarding_email_id, child_id, active").in("onboarding_email_id", emailIds) : Promise.resolve({ data: [] }),
-    ids.length ? db.from("child_contacts").select("id, child_id, full_name, email, is_parent_guardian, forbidden_access").in("child_id", ids) : Promise.resolve({ data: [] }),
+    ids.length ? db.from("child_contacts").select("id, child_id, full_name, email, is_parent_guardian, forbidden_access, can_pick_up, conditional_access, is_primary_caregiver").in("child_id", ids) : Promise.resolve({ data: [] }),
     ids.length ? db.from("child_access_restrictions").select("child_id, contact_id, covers_information, archived_at, ends_on").in("child_id", ids).is("archived_at", null) : Promise.resolve({ data: [] }),
-    db.from("staff").select("id, full_name, role, room_id, photo_storage_path, status, show_in_family_emails").eq("status", "active").eq("show_in_family_emails", true),
+    db.from("staff").select("id, full_name, room_id, photo_storage_path, status, show_in_family_emails").eq("status", "active").not("room_id", "is", null),
     ids.length ? db.from("child_permissions_current").select("child_id, purpose, decision").in("child_id", ids).eq("purpose", "image_family_app") : Promise.resolve({ data: [] }),
     ids.length ? db.from("child_fee_waivers").select("child_id, week_start, kind, revoked_at").in("child_id", ids).is("revoked_at", null).eq("kind", "full") : Promise.resolve({ data: [] }),
+    db.from("family_email_room_staff").select("room_id, staff_id, position").order("position", { ascending: true }),
+    db.from("family_email_settings").select("phones").maybeSingle(),
   ]);
   if (staffRes.error && onboardingNotReady(staffRes.error.message)) return { state: "needs_update" };
   const links = (linkRes.data ?? []) as Array<{ onboarding_email_id: string; child_id: string; active: boolean }>;
@@ -171,28 +209,56 @@ export async function getWelcomePrepare(input: { familyId?: string | null; child
   );
   const contacts: ContactIn[] = ((contactsRes.data ?? []) as any[]).map((c) => ({
     childId: c.child_id, fullName: c.full_name, email: c.email, isParentGuardian: Boolean(c.is_parent_guardian), forbiddenAccess: Boolean(c.forbidden_access), restricted: restricted.has(`${c.child_id}:${c.id}`),
+    canPickUp: Boolean(c.can_pick_up), conditionalAccess: Boolean(c.conditional_access), primaryCaregiver: Boolean(c.is_primary_caregiver),
   }));
 
+  // Staff: active, with a room. Only the rooms of this family's children need photo links.
+  const childRooms = new Set(kids.map((k) => k.room_id).filter(Boolean));
   const teachers: Teacher[] = [];
   for (const s of ((staffRes.data ?? []) as any[]).sort((a, b) => String(a.full_name).localeCompare(String(b.full_name)))) {
     if (!s.room_id) continue;
-    teachers.push({ roomId: s.room_id, name: String(s.full_name).replace(/\s*\(.*?\)\s*/g, " ").trim(), role: s.role ?? "", photo: await sign(STAFF_PHOTOS, s.photo_storage_path) });
+    const shown = s.show_in_family_emails === true;
+    teachers.push({
+      id: s.id, roomId: s.room_id, name: String(s.full_name).replace(/\s*\(.*?\)\s*/g, " ").trim(), shown, hasPhoto: Boolean(s.photo_storage_path),
+      photo: shown && childRooms.has(s.room_id) ? await sign(STAFF_PHOTOS, s.photo_storage_path) : null,
+    });
   }
+  // The people chosen for each room, in order (0142). Before that update: everyone ticked, by name.
+  const team: RoomTeam = {};
+  for (const r of ((teamRes.data ?? []) as Array<{ room_id: string; staff_id: string }>)) (team[r.room_id] ??= []).push(r.staff_id);
+  const extrasReady = !teamRes.error;
 
+  // The stored template wins over the built-in wording. One that's still
+  // exactly the first version (0141) hasn't been touched, so the current
+  // wording is used straight away; an edited one is kept and the update offered.
   const { data: tpl } = await db.from("email_templates").select("subject, preview_text, design").eq("key", WELCOME_TEMPLATE_KEY).maybeSingle();
-  const template = normalizeDesign(tpl?.design ?? welcomeDesign());
+  const builtin = normalizeDesign(welcomeDesign());
+  const stored = tpl?.design ? normalizeDesign(tpl.design) : null;
+  const untouched = !stored || sameDesign(stored, builtin) || sameDesign(stored, normalizeDesign(welcomeDesignV1()));
+  const template = untouched ? builtin : stored!;
+  const firstVersion = Boolean(stored && !sameDesign(stored, builtin) && untouched);
+  const bp = family.data as any;
+  const p = prefs.data ? preferencesFromRow(prefs.data) : null;
+  const method = (p?.paymentMethod ?? (bp.pays_by_automatic_payment ? "automatic_payment" : "bank_transfer")) as FamilyBilling["method"];
 
   return {
     state: "ready",
     today,
-    family: { id: family.data.id, name: family.data.full_name ?? "Family", email: family.data.email ?? null, reference: family.data.payment_reference ?? null, arrangement: arrangementText(prefs.data ?? null) },
+    family: { id: bp.id, name: bp.full_name ?? "Family", email: bp.email ?? null },
+    billing: { reference: bankReferenceOf(bp), method: ["bank_transfer", "automatic_payment", "card", "other"].includes(method) ? method : "other", invoiceEmails: (p?.invoiceEmails ?? "every_invoice") !== "none", frequency: (p?.paymentFrequency as FamilyBilling["frequency"]) ?? null },
+    centre: { name: CENTRE_NAME, phone: settings.phone || null, email: settings.email, address: settings.address, phones: normWelcomePhones(phonesRes.data?.phones) },
     children: kids.map((k) => ({ id: k.id, fullName: k.full_name, preferredName: k.preferred_name, status: k.status, startDate: k.start_date, roomId: k.room_id, welcome: welcomeOf(k.id) })),
     details,
     contacts,
     teachers,
+    rooms: Array.from(rooms.values()),
+    team,
+    extrasReady,
     template,
+    templateState: untouched ? "current" : "customised",
+    updatedTemplate: untouched ? null : { design: builtin, subject: WELCOME_SUBJECT, previewText: WELCOME_PREVIEW },
     subject: tpl?.subject ?? WELCOME_SUBJECT,
-    previewText: tpl?.preview_text ?? WELCOME_PREVIEW,
+    previewText: firstVersion && tpl?.preview_text === WELCOME_PREVIEW_V1 ? WELCOME_PREVIEW : tpl?.preview_text ?? WELCOME_PREVIEW,
     logoUrl: emailLogoUrl(),
     centreName: CENTRE_NAME,
     meName: (me as { full_name?: string | null } | null)?.full_name ?? "",

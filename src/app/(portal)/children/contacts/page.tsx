@@ -30,6 +30,9 @@ export default async function ContactNumbersPage() {
           <Link href="/children" className="btn-ghost">
             ← Children
           </Link>
+          <Link href="/children/contacts/parents" className="btn-secondary" data-guardians-link>
+            Parents and guardians
+          </Link>
           <a href="/staffroom" target="_blank" rel="noreferrer" className="btn-secondary">
             Open staff room page ↗
           </a>

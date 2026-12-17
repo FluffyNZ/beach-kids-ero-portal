@@ -27,6 +27,7 @@ export const TEXT_SIZES = [
 ] as const;
 export const HEADING_SIZES = [
   { value: 18, label: "Small heading" },
+  { value: 21, label: "Section heading" },
   { value: 24, label: "Medium heading" },
   { value: 30, label: "Large heading" },
 ] as const;
@@ -70,6 +71,8 @@ export const BANNER_TINTS = [
   { value: "#f4eee4", label: "Sand" },
   { value: "#e2eff0", label: "Sea" },
   { value: "#f7e7e3", label: "Blush" },
+  // The paper colour of the welcome artwork, so the banner reads the same with images blocked.
+  { value: "#fde8c2", label: "Cream" },
 ] as const;
 
 /** Artwork that ships with Earlydesk (public/email/…), so a template can
@@ -79,6 +82,10 @@ export const BUILTIN_ART = {
   /** Native silver fern and koru (pay parity emails). Decorative only. */
   fern: { file: "banner-fern.jpg", label: "Silver fern and koru", width: 1092, height: 320 },
   sunrise: { file: "banner-sunrise.jpg", label: "Coastal sunrise", width: 1092, height: 320 },
+  /** Two dotterels off to the beach (welcome emails only). No words in it:
+   * the two lines are live text over the pale left side. Phones get the
+   * squarer crop under the words, so names never cover the birds. */
+  welcome: { file: "banner-welcome.jpg", label: "Beach walk (welcome)", width: 1092, height: 320, phone: { file: "banner-welcome-phone.jpg", width: 750, height: 440 } },
 } as const;
 export type BuiltinArtKey = keyof typeof BUILTIN_ART;
 
@@ -112,15 +119,15 @@ export type BannerArt = { builtin: BuiltinArtKey } | { builtin: null; src: strin
 export type Block =
   | { id: string; type: "logo"; width: number; align: Align }
   | { id: string; type: "banner"; art: BannerArt | null; tint: string; kicker: string; title: string }
-  | { id: string; type: "heading"; html: string; style: TextStyle }
-  | { id: string; type: "text"; html: string; style: TextStyle; panel?: "sea" }
+  | { id: string; type: "heading"; html: string; style: TextStyle; when?: When }
+  | { id: string; type: "text"; html: string; style: TextStyle; panel?: TextPanel; list?: "ticks"; when?: When; keep?: true }
   | { id: string; type: "photo"; photo: Photo }
   | { id: string; type: "photos2"; left: Photo; right: Photo }
   /** One large photo with two stacked beside it. Empty spots are left out
    * of the email; with no photos at all the section isn't shown. */
   | { id: string; type: "photos3"; main: Photo; top: Photo; bottom: Photo }
   | { id: string; type: "button"; label: string; url: string; color: string; align: Align }
-  | { id: string; type: "divider"; color: string }
+  | { id: string; type: "divider"; color: string; keep?: true }
   | { id: string; type: "spacer"; height: number }
   /** Pay parity (stage 4): a lilac panel with a title, a figure on the
    * right, an optional progress bar and a note under it. Every part is live
@@ -132,12 +139,54 @@ export type Block =
    * teachers, or the fee summary. In the template it's empty (the editor and
    * Preview show sample children); preparing an email for a family fills it
    * from their records. Everything is live text; photos are optional. */
-  | { id: string; type: "welcome"; part: WelcomePart; fill?: WelcomeFill };
+  | { id: string; type: "welcome"; part: WelcomePart; fill?: WelcomeFill; when?: When };
+
+/** A coloured panel behind a paragraph (Earlydesk look). "pin" is the
+ * personal sign-in code panel: a line holding only the four digits is
+ * shown large. */
+export type TextPanel = "sea" | "apricot" | "allergy" | "soft" | "pin";
+export const TEXT_PANELS: TextPanel[] = ["sea", "apricot", "allergy", "soft", "pin"];
+export const TEXT_PANEL_LABEL: Record<TextPanel, string> = { sea: "Sea panel", apricot: "Apricot panel", allergy: "Allergy callout", soft: "Soft panel", pin: "Sign-in code panel" };
+
+/** Welcome emails: a section that's only in a family's copy when it applies
+ * to them (two wordings of the same thing sit one after the other in the
+ * template, each with its own condition). Separately, `keep` on a paragraph
+ * or divider means it's never taken out when a section is switched off: the
+ * closing and the sign-off. */
+export type When =
+  | "visit" | "no_visit"
+  | "pin" | "no_pin"
+  | "one_room" | "many_rooms"
+  | "bottles"
+  | "fees_one" | "fees_steps"
+  | "bill_invoices" | "bill_auto" | "bill_other";
+export const WHEN_LABEL: Record<When, string> = {
+  visit: "Only when a settling visit is booked",
+  no_visit: "Only when no settling visit is booked",
+  pin: "Only in the copy that includes a personal sign-in code",
+  no_pin: "Only when no sign-in code is included",
+  one_room: "Only when the children are all in one room",
+  many_rooms: "Only when the children are in different rooms",
+  bottles: "Only when you tick the bottles, milk and nappies line",
+  fees_one: "Only when the weekly amount starts on one date",
+  fees_steps: "Only when the weekly amount changes as each child starts",
+  bill_invoices: "Only when invoices are emailed each week",
+  bill_auto: "Only for automatic payment with invoice emails off",
+  bill_other: "Only for other payment arrangements",
+};
+/** What the template's own Preview shows (a fictional two-child family). */
+export const SAMPLE_WHEN: When[] = ["visit", "pin", "one_room", "fees_steps", "bill_invoices"];
 
 export type WelcomePart = "cards" | "teachers" | "fees";
-export type WelcomeCard = { name: string; photo: string | null; room: string | null; color: string; tint: string; start: string; days: Array<{ day: string; times: string }>; settling: string[] };
+export type WelcomeCard = {
+  name: string; photo: string | null; room: string | null; color: string; tint: string; start: string; days: Array<{ day: string; times: string }>; settling: string[];
+  /** Upcoming settling visits, date and times apart (0142). */
+  visits?: Array<{ date: string; times: string }>;
+  /** The first day at the centre and its hours (0142). */
+  first?: { date: string; times: string } | null;
+};
 export type WelcomeTeacherGroup = { room: string; color: string; tint: string; children: string; teachers: Array<{ name: string; role: string; photo: string | null }> };
-export type WelcomeFeeChild = { name: string; rows: Array<{ label: string; value: string }> };
+export type WelcomeFeeChild = { name: string; rows: Array<{ label: string; value: string }>; /** The usual weekly amount, or "To be confirmed" (0142). */ amount?: string; /** Lines under the name: hours and what's taken off (0142). */ detail?: string[] };
 export type WelcomeFill = {
   cards?: WelcomeCard[];
   groups?: WelcomeTeacherGroup[];
@@ -330,6 +379,11 @@ function normArt(a: any): BannerArt | null {
   };
 }
 
+/** Stored only when set, so designs saved before conditions existed are unchanged. */
+function normWhen(w: any, earlydesk: boolean): { when?: When } {
+  return earlydesk && typeof w === "string" && Object.prototype.hasOwnProperty.call(WHEN_LABEL, w) ? { when: w as When } : {};
+}
+
 function normWelcomeFill(f: any): WelcomeFill | null {
   if (!f || typeof f !== "object") return null;
   const photo = (v: any) => (typeof v === "string" && /^https:\/\//.test(v) && isAllowedImageSrc(v, allowLocalImages()) ? v.slice(0, 2000) : null);
@@ -341,6 +395,8 @@ function normWelcomeFill(f: any): WelcomeFill | null {
       name: str(c?.name, 80), photo: photo(c?.photo), room: c?.room ? str(c.room, 60) : null, color: hex(c?.color, "#62527e"), tint: hex(c?.tint, "#f3f0f8"), start: str(c?.start, 60),
       days: Array.isArray(c?.days) ? c.days.slice(0, 7).map((d: any) => ({ day: str(d?.day, 20), times: str(d?.times, 60) })) : [],
       settling: Array.isArray(c?.settling) ? c.settling.slice(0, 8).map((x: any) => str(x, 120)).filter(Boolean) : [],
+      ...(Array.isArray(c?.visits) ? { visits: c.visits.slice(0, 8).map((v: any) => ({ date: str(v?.date, 60), times: str(v?.times, 60) })).filter((v: any) => v.date) } : {}),
+      ...(c?.first && typeof c.first === "object" && str(c.first.date, 60) ? { first: { date: str(c.first.date, 60), times: str(c.first.times, 60) } } : {}),
     }));
   if (Array.isArray(f.groups))
     out.groups = f.groups.slice(0, 6).map((g: any) => ({
@@ -349,7 +405,13 @@ function normWelcomeFill(f: any): WelcomeFill | null {
     }));
   if (f.fees && typeof f.fees === "object")
     out.fees = {
-      children: Array.isArray(f.fees.children) ? f.fees.children.slice(0, 6).map((c: any) => ({ name: str(c?.name, 80), rows: pairs(c?.rows, 14) })) : [],
+      children: Array.isArray(f.fees.children)
+        ? f.fees.children.slice(0, 6).map((c: any) => ({
+            name: str(c?.name, 80), rows: pairs(c?.rows, 14),
+            ...(typeof c?.amount === "string" && c.amount.trim() ? { amount: str(c.amount, 40) } : {}),
+            ...(Array.isArray(c?.detail) ? { detail: c.detail.slice(0, 6).map((x: any) => str(x, 200)).filter(Boolean) } : {}),
+          }))
+        : [],
       totals: pairs(f.fees.totals, 8),
       note: str(f.fees.note, 600),
     };
@@ -380,10 +442,16 @@ export function normalizeDesign(raw: unknown): Design {
         });
         break;
       case "heading":
-        blocks.push({ id, type: "heading", html: str(b.html, 2000), style: normStyle(b.style, HEADING_STYLE, HEADING_SIZES.map((s) => s.value)) });
+        blocks.push({ id, type: "heading", html: str(b.html, 2000), style: normStyle(b.style, HEADING_STYLE, HEADING_SIZES.map((s) => s.value)), ...normWhen(b.when, earlydesk) });
         break;
       case "text":
-        blocks.push({ id, type: "text", html: str(b.html, 20000), style: normStyle(b.style, TEXT_STYLE, TEXT_SIZES.map((s) => s.value)), ...(earlydesk && b.panel === "sea" ? { panel: "sea" as const } : {}) });
+        blocks.push({
+          id, type: "text", html: str(b.html, 20000), style: normStyle(b.style, TEXT_STYLE, TEXT_SIZES.map((s) => s.value)),
+          ...(earlydesk && TEXT_PANELS.includes(b.panel) ? { panel: b.panel as TextPanel } : {}),
+          ...(earlydesk && b.list === "ticks" ? { list: "ticks" as const } : {}),
+          ...normWhen(b.when, earlydesk),
+          ...(earlydesk && b.keep === true ? { keep: true as const } : {}),
+        });
         break;
       case "photo":
         blocks.push({ id, type: "photo", photo: normPhoto(b.photo) });
@@ -398,7 +466,7 @@ export function normalizeDesign(raw: unknown): Design {
         blocks.push({ id, type: "button", label: str(b.label, 80) || "Find out more", url: str(b.url, 500), color: colour(b.color, "#a61e22"), align: pick(b.align, ALIGNS, "center") });
         break;
       case "divider":
-        blocks.push({ id, type: "divider", color: colour(b.color, "#dddddd") });
+        blocks.push({ id, type: "divider", color: colour(b.color, "#dddddd"), ...(earlydesk && b.keep === true ? { keep: true as const } : {}) });
         break;
       case "spacer":
         blocks.push({ id, type: "spacer", height: num(b.height, SPACER_HEIGHTS.map((h) => h.value), 32) });
@@ -417,7 +485,7 @@ export function normalizeDesign(raw: unknown): Design {
       case "welcome": {
         const part = pick(b.part, ["cards", "teachers", "fees"] as const, "cards");
         const fill = normWelcomeFill(b.fill);
-        blocks.push({ id, type: "welcome", part, ...(fill ? { fill } : {}) });
+        blocks.push({ id, type: "welcome", part, ...(fill ? { fill } : {}), ...normWhen(b.when, earlydesk) });
         break;
       }
       default:

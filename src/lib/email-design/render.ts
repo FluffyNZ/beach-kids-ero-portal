@@ -10,7 +10,7 @@
 import { FONTS, isEarlydesk, photosIn, type Block, type Design, type Photo, type TextStyle } from "@/lib/email-design/model";
 import { escapeHtml, richToText, safeHref, sanitizeRichHtml } from "@/lib/email-design/sanitize";
 import { PAY_PARITY_SAMPLE_VALUES } from "@/lib/pay-parity/email-values";
-import { bannerRow, progressRow, renderEarlydeskEmail, trioRow, welcomeRow, WELCOME_SAMPLE } from "@/lib/email-design/render-earlydesk";
+import { bannerRow, progressRow, renderEarlydeskEmail, resolveSampleWhen, trioRow, welcomeRow, WELCOME_SAMPLE } from "@/lib/email-design/render-earlydesk";
 
 /** Where the email's built-in images and fonts are (…/email), worked out
  * from the logo address the caller already passes. */
@@ -157,7 +157,7 @@ export function designToText(design: Design): string {
   // Headings in capitals, leaving any {{field}} as it is.
   const upper = (t: string) => t.split(/(\{\{\w+\}\})/g).map((x) => (/^\{\{\w+\}\}$/.test(x) ? x : x.toUpperCase())).join("");
   const photo = (p: Photo) => (p.src ? `[Photo${p.alt ? `: ${p.alt}` : ""}]${p.caption ? `\n${p.caption}` : ""}` : "");
-  for (const b of design.blocks) {
+  for (const b of resolveSampleWhen(design).blocks) {
     if (b.type === "banner") parts.push([b.kicker, b.title].map((h) => richToText(sanitizeRichHtml(h, { inlineOnly: true }))).filter((t) => t.trim()).map(upper).join("\n"));
     else if (b.type === "heading") parts.push(upper(richToText(sanitizeRichHtml(b.html, { inlineOnly: true }))));
     else if (b.type === "text") parts.push(richToText(sanitizeRichHtml(b.html)));
@@ -193,14 +193,31 @@ export const SAMPLE_VALUES: Record<string, string> = {
   missing_items: "Sample form",
   // Pay parity templates (fictional figures).
   ...PAY_PARITY_SAMPLE_VALUES,
-  // Welcome emails (fictional children).
+  // Welcome emails (a fictional family; the code is never a real one).
   welcome_names: "Olivia and Archie",
-  greeting_names: "Sam and Alex",
+  names_or: "Olivia or Archie",
+  greeting_names: "Sam",
   your_child: "your children",
   child_children: "children",
   is_are: "are",
   starts_start: "start",
-  first_start_date: "Monday 2 February",
+  first_start_date: "Tuesday 12 January",
+  personal_note: "We’ll make sure the diggers are out when you come back!",
+  team_room: "Ohinemuri",
+  pin_name: "Sam",
+  pin_code: "0000",
+  payment_reference: "SAMPLE",
+  payment_arrangement: "bank transfer each fortnight",
+  next_visit_day: "Thursday",
+  next_visit_names: "Olivia’s",
+  centre_phone: "07 000 0000",
+  centre_phone_link: "070000000",
+  phone_1: "Sam 021 000 0000",
+  phone_1_link: "0210000000",
+  phone_2: "Centre 07 000 0000",
+  phone_2_link: "070000000",
+  centre_email: "hello@example.org",
+  centre_address: "1 Sample Street, Waihi",
 };
 
 export function designTokens(design: Design, ...texts: string[]): string[] {
@@ -227,7 +244,7 @@ export function designTokens(design: Design, ...texts: string[]): string[] {
 export const OPTIONAL_TOKENS = new Set(["turning_age"]);
 /** A heading or paragraph that uses one of these is left out whole when it
  * isn't known: a pay parity estimate that can't be made reliably. */
-export const OPTIONAL_BLOCK_TOKENS = new Set(["estimated_weeks"]);
+export const OPTIONAL_BLOCK_TOKENS = new Set(["estimated_weeks", "personal_note"]);
 const GONE = "\u0000";
 
 /** Fills {{tokens}}; a missing value becomes [[token — fill in]] and is listed. */
@@ -302,19 +319,37 @@ export function fillDesign(
 /** A welcome section as plain text. */
 function welcomeText(b: Extract<Block, { type: "welcome" }>): string {
   const f = b.fill ?? WELCOME_SAMPLE;
+  const at = (v: { date: string; times: string }) => `${v.date}${v.times ? `, ${v.times}` : ""}`;
   if (b.part === "cards")
-    return (f.cards ?? []).map((c) => [`${c.name}${c.room ? ` (${c.room})` : ""}`, `Starts ${c.start}`, ...c.days.map((d) => `${d.day}: ${d.times}`), ...(c.settling.length ? ["Settling visits:", ...c.settling] : [])].join("\n")).join("\n\n");
-  if (b.part === "teachers")
-    return (f.groups ?? []).filter((g) => g.teachers.length).map((g) => [`${g.room}${g.children ? ` (${g.children})` : ""}`, ...g.teachers.map((t) => `${t.name}${t.role ? `, ${t.role}` : ""}`)].join("\n")).join("\n\n");
+    return (f.cards ?? [])
+      .map((c) => {
+        const visits = c.visits ?? c.settling.map((s) => ({ date: s, times: "" }));
+        const first = c.first === undefined ? (c.start ? { date: c.start, times: "" } : null) : c.first;
+        return [
+          `${c.name}${c.room ? ` (${c.room})` : ""}`,
+          ...(visits.length ? [`${visits.length === 1 ? "Next settling visit" : "Settling visits"}: ${visits.map(at).join("; ")}`] : []),
+          ...(first ? [`First day: ${at(first)}`] : []),
+          ...(c.days.length ? ["Usual days:", ...c.days.map((d) => `${d.day}: ${d.times}`)] : []),
+        ].join("\n");
+      })
+      .join("\n\n");
+  if (b.part === "teachers") {
+    const groups = (f.groups ?? []).filter((g) => g.teachers.length);
+    return groups.map((g) => (groups.length > 1 ? `${g.room}${g.children ? ` (${g.children})` : ""}: ` : "") + g.teachers.map((t) => t.name).join(", ")).join("\n");
+  }
   const fees = f.fees;
   if (!fees) return "";
-  return [...fees.children.map((c) => [c.name, ...c.rows.map((r) => `${r.label}: ${r.value}`)].join("\n")), fees.totals.map((r) => `${r.label}: ${r.value}`).join("\n"), fees.note].filter((x) => x.trim()).join("\n\n");
+  return [
+    ...fees.children.map((c) => (c.amount ? [`${c.name}: ${c.amount}`, ...(c.detail ?? [])] : [c.name, ...c.rows.map((r) => `${r.label}: ${r.value}`)]).join("\n")),
+    fees.totals.map((r) => `${r.label}: ${r.value}`).join("\n"),
+    fees.note,
+  ].filter((x) => x.trim()).join("\n\n");
 }
 
 /** Things that stop a real send (Preview and tests still work). */
 export function designProblems(design: Design): string[] {
   const problems: string[] = [];
-  if (design.blocks.some((b) => b.type === "welcome" && !b.fill)) problems.push("The welcome details (enrolment cards, teachers, fees) are filled in for each family when you prepare the email.");
+  if (design.blocks.some((b) => (b.type === "welcome" && !b.fill) || ("when" in b && b.when))) problems.push("The welcome details (enrolment cards, teachers, fees) are filled in for each family when you prepare the email.");
   // Empty spots in "Three photos" are simply left out of the email.
   const trio = new Set(design.blocks.filter((b) => b.type === "photos3").map((b) => b.id));
   const empty = photosIn(design).filter((p) => !p.photo.src && !trio.has(p.blockId)).length;

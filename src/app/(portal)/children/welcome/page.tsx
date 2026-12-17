@@ -6,7 +6,7 @@ import { WelcomePrepare } from "@/components/children/welcome-prepare";
 export const metadata = { title: "Welcome email" };
 export const dynamic = "force-dynamic";
 
-// Children → Welcome email (0141): prepare the "Welcome to Beach Kids" email
+// Children → Welcome email (0141, 0142): prepare the "Welcome to Beach Kids" email
 // for one family account. Opened from a child (?child=), a family (?family=)
 // or a saved draft (?email=). Management logins; nothing is sent from here.
 export default async function WelcomeEmailPage({ searchParams }: { searchParams: { child?: string; family?: string; email?: string } }) {
@@ -16,7 +16,7 @@ export default async function WelcomeEmailPage({ searchParams }: { searchParams:
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-6">
       <PageHeader
         title={data.state === "ready" ? `Welcome email: ${data.family.name}` : "Welcome email"}
-        description="One welcome email per family, with a card for each child starting. Saved as a draft for you to check; nothing is sent automatically."
+        description="One welcome per family after their visit, filled in from their records. Check the preview and save a draft; nothing is sent automatically."
         actions={<Link href={searchParams.child ? `/children/${searchParams.child}` : "/children"} className="btn-secondary">Back</Link>}
       />
       {data.state === "not_authorised" && note("Welcome emails are only available to manager and admin logins.", "data-welcome-refused")}

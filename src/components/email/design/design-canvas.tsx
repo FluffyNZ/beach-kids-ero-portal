@@ -19,6 +19,7 @@ import {
   cloneBlock,
   isEarlydesk,
   WELCOME_PART_LABEL,
+  WHEN_LABEL,
   newBlock,
   type Align,
   type Block,
@@ -29,7 +30,7 @@ import {
   type PhotoSlot,
   type TextStyle,
 } from "@/lib/email-design/model";
-import { bannerTitleSize, percentOf, visibleLength, welcomeRow } from "@/lib/email-design/render-earlydesk";
+import { WELCOME_INK, bannerTitleSize, percentOf, visibleLength, welcomeRow, welcomeTitleSize } from "@/lib/email-design/render-earlydesk";
 import { safeHref } from "@/lib/email-design/sanitize";
 import { cn } from "@/lib/utils";
 
@@ -348,6 +349,12 @@ function BannerSettings(p: FrameProps & { block: Extract<Block, { type: "banner"
         <button type="button" className={cn("btn-secondary px-3 py-1.5", block.art?.builtin === "sunrise" && "ring-2 ring-charcoal")} onClick={() => set({ art: { builtin: "sunrise" } })} data-art-sunrise>
           {BUILTIN_ART.sunrise.label}
         </button>
+        {/* Welcome-only artwork: offered where it's already in use, so other templates keep their own. */}
+        {block.art?.builtin === "welcome" && (
+          <button type="button" className="btn-secondary px-3 py-1.5 ring-2 ring-charcoal" data-art-welcome>
+            {BUILTIN_ART.welcome.label}
+          </button>
+        )}
         <button type="button" className="btn-secondary px-3 py-1.5" disabled={busy} onClick={() => input.current?.click()} data-art-upload>
           {busy ? "Uploading…" : block.art && !block.art.builtin ? "Replace artwork" : "Upload artwork"}
         </button>
@@ -426,7 +433,7 @@ function BlockBody(
                 className="font-bold [&:empty]:before:text-charcoal/40 [&:empty]:before:content-['Line_above_(optional)']"
                 style={block.art?.builtin === "sunrise"
                   ? { fontFamily: fontStack("dm_sans"), fontSize: 12, lineHeight: 1.4, color: "#163f49", letterSpacing: "1px", textTransform: "uppercase" }
-                  : { fontFamily: fontStack("dm_sans"), fontSize: 19, lineHeight: 1.3, color: "#62527e" }}
+                  : { fontFamily: fontStack("dm_sans"), fontSize: 19, lineHeight: 1.3, color: block.art?.builtin === "welcome" ? WELCOME_INK : "#62527e" }}
                 onFocus={focus("kicker")}
                 onChange={(html) => p.update((b) => ({ ...(b as Extract<Block, { type: "banner" }>), kicker: html }), false)}
               />
@@ -436,7 +443,7 @@ function BlockBody(
                 inline
                 label="Banner title"
                 className="font-bold [overflow-wrap:anywhere]"
-                style={{ fontFamily: fontStack("dm_sans"), fontSize: Math.round(size.desktop * 0.85), lineHeight: 1.1, letterSpacing: "-1px", color: "#292735" }}
+                style={{ fontFamily: fontStack("dm_sans"), fontSize: block.art?.builtin === "welcome" ? welcomeTitleSize(visibleLength(block.title)).desktop : Math.round(size.desktop * 0.85), lineHeight: 1.1, letterSpacing: "-1px", color: block.art?.builtin === "welcome" ? WELCOME_INK : "#292735" }}
                 onFocus={focus("title")}
                 onChange={(html) => p.update((b) => ({ ...(b as Extract<Block, { type: "banner" }>), title: html }), false)}
               />
@@ -464,9 +471,17 @@ function BlockBody(
     case "heading":
     case "text": {
       const s = block.style;
-      const sea = block.type === "text" && block.panel === "sea";
+      const panel = block.type === "text" ? block.panel ?? null : null;
+      const panelClass = panel ? { sea: "bg-[#eaf5f3]", apricot: "bg-[#fdf0dc]", allergy: "border-l-4 border-[#e8825a] bg-[#fdeee3]", soft: "bg-[#f5f3ee]", pin: "bg-[#e3f1e8]" }[panel] : "";
+      const cond = "when" in block && block.when ? WHEN_LABEL[block.when] : null;
+      const kept = block.type === "text" && block.keep;
       return (
-        <div className={sea ? "mb-4 mt-0.5 rounded-xl bg-[#eaf5f3] px-[18px] pb-0.5 pt-3.5" : cn(PAD, block.type === "heading" ? (ed ? "pb-1.5 pt-5" : "pb-2.5 pt-5") : "py-1.5")}>
+        <div className={panel ? cn("mb-4 mt-0.5 rounded-xl px-[18px] pb-0.5 pt-3.5", panelClass) : cn(PAD, block.type === "heading" ? (ed ? "pb-1.5 pt-5" : "pb-2.5 pt-5") : "py-1.5")}>
+          {(cond || kept || panel === "pin") && (
+            <p className="mb-1 text-[11px] font-medium uppercase tracking-wide text-charcoal/60" contentEditable={false} data-block-when={"when" in block ? block.when ?? "" : ""}>
+              {[cond, kept ? "Always included" : null, panel === "pin" ? "The code is typed in when a family's email is approved, never here" : null].filter(Boolean).join(" · ")}
+            </p>
+          )}
           <RichText
             ref={p.rich}
             html={block.html}

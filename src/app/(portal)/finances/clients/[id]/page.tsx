@@ -42,6 +42,11 @@ export default async function FamilyAccountPage({ params }: { params: { id: stri
       actions={
         <>
           <EditFamilyAccountButton account={account} />
+          {enrolled.length > 0 && (
+            <Link href={`/children/welcome?family=${account.id}`} className="btn-secondary" data-family-welcome>
+              Prepare welcome
+            </Link>
+          )}
           <Link href={`/finances/statements?family=${account.id}`} className="btn-primary">
             Prepare statement
           </Link>

@@ -12,7 +12,7 @@
 //   • Media queries only make things smaller or stack them. Apps that
 //     ignore them (some Gmail accounts) get the desktop layout, scaled.
 
-import { BUILTIN_ART, FONTS, type Block, type Design, type Photo, type TextStyle, type WelcomeFill } from "@/lib/email-design/model";
+import { BUILTIN_ART, FONTS, SAMPLE_WHEN, type Block, type Design, type Photo, type TextPanel, type TextStyle, type WelcomeFill } from "@/lib/email-design/model";
 import { escapeHtml, sanitizeRichHtml } from "@/lib/email-design/sanitize";
 
 const C = { charcoal: "#292735", lilacInk: "#62527E", canvas: "#FAF9F6", muted: "#625F6D", line: "#E8E5EB" };
@@ -24,13 +24,27 @@ const GAP = 8;
 
 const fontStack = (key: string) => (key === "dm_sans" ? FONT : FONTS.find((f) => f.key === key)?.stack ?? FONT);
 
-function styleText(html: string): string {
+/** Welcome emails: deep green ink for the banner, headings' links and panels. */
+export const WELCOME_INK = "#1d4a44";
+const W = { ink: WELCOME_INK, mint: "#e3f1e8", mintDeep: "#cfe5d7", mintText: "#2c6152", label: "#5a756c", cream: "#faf6ee", apricot: "#fdf0dc", apricotInk: "#8a4a10", allergy: "#fdeee3", allergyEdge: "#e8825a", allergyInk: "#8a3312", soft: "#f5f3ee", tick: "#2f7d5b", cardLine: "#dfe6e1" };
+
+function styleText(html: string, link: string = C.lilacInk): string {
   return html
     .replace(/<p>/g, '<p style="margin:0 0 12px 0;">')
     .replace(/<ul>/g, '<ul style="margin:0 0 12px 0;padding-left:24px;">')
     .replace(/<ol>/g, '<ol style="margin:0 0 12px 0;padding-left:24px;">')
     .replace(/<li>/g, '<li style="margin:0 0 6px 0;">')
-    .replace(/<a href="/g, `<a style="color:${C.lilacInk};text-decoration:underline;font-weight:bold;" target="_blank" href="`);
+    .replace(/<a href="/g, `<a style="color:${link};text-decoration:underline;font-weight:bold;" target="_blank" href="`);
+}
+
+/** Bullet points as green ticks: table rows, so they line up in every email app. */
+function tickList(html: string, css: string): string {
+  return html.replace(/<ul>([\s\S]*?)<\/ul>/g, (_m, items: string) => {
+    const rows = Array.from(items.matchAll(/<li>([\s\S]*?)<\/li>/g))
+      .map((m) => `<tr><td width="26" valign="top" style="width:26px;${css}color:${W.tick};font-weight:bold;padding:0 0 8px;">&#10003;</td><td valign="top" style="${css}padding:0 0 8px;">${m[1]}</td></tr>`)
+      .join("");
+    return rows ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-spacing:0;margin:0 0 6px;" data-ticks>${rows}</table>` : "";
+  });
 }
 
 const textCss = (s: TextStyle, lh: number) => `font-family:${fontStack(s.font)};font-size:${s.size}px;line-height:${lh}px;color:${s.color};text-align:${s.align};`;
@@ -60,10 +74,41 @@ export function artUrl(art: NonNullable<Extract<Block, { type: "banner" }>["art"
   return art.builtin ? `${assetBase}/${BUILTIN_ART[art.builtin].file}` : art.src;
 }
 
+/** The welcome banner's title: one line beside the birds for two short
+ * names, wrapping (never over the artwork) for three or long ones. */
+export function welcomeTitleSize(length: number): { step: 1 | 2 | 3 | 4; desktop: number } {
+  if (length <= 10) return { step: 1, desktop: 38 };
+  if (length <= 14) return { step: 2, desktop: 32 };
+  if (length <= 19) return { step: 3, desktop: 27 };
+  return { step: 4, desktop: 23 };
+}
+
+/** Welcome banner: two live lines over the pale left of the artwork. On
+ * phones the words sit on the cream background with the birds underneath,
+ * so long names can't cover them. Images blocked: cream and dark text. */
+function welcomeBannerRow(b: Extract<Block, { type: "banner" }>, kicker: string, title: string, assetBase: string): string {
+  const art = escapeHtml(`${assetBase}/${BUILTIN_ART.welcome.file}`);
+  const phone = BUILTIN_ART.welcome.phone;
+  const size = welcomeTitleSize(visibleLength(title));
+  const text = `${kicker ? `<p class="ed-wb-k" style="margin:0 0 4px;${F}font-size:19px;line-height:25px;letter-spacing:-.2px;font-weight:bold;color:${W.ink};">${kicker}</p>` : ""}${
+    title ? `<h1 class="ed-title ed-t${size.step}" style="margin:0;${F}font-size:${size.desktop}px;line-height:${Math.round(size.desktop * 1.15)}px;letter-spacing:-.8px;font-weight:bold;color:${W.ink};overflow-wrap:break-word;">${title}</h1>` : ""
+  }`;
+  const inner = `${tb()}<tr><td class="ed-bn-txt" width="54%" valign="middle" style="width:54%;padding:22px 0 34px 28px;">${text}</td><td class="ed-bn-sp" width="46%" style="width:46%;font-size:1px;line-height:1px;">&nbsp;</td></tr></table>`;
+  const vmlOpen = `<!--[if gte mso 9]><v:rect xmlns:v="urn:schemas-microsoft-com:vml" fill="true" stroke="false" style="width:${CONTENT_WIDTH}px;height:160px;"><v:fill type="frame" src="${art}" color="${b.tint}" /><v:textbox inset="0,0,0,0"><![endif]-->`;
+  const vmlClose = `<!--[if gte mso 9]></v:textbox></v:rect><![endif]-->`;
+  return row(
+    `${tb(`background-color:${b.tint};background-image:url('${art}');background-repeat:no-repeat;background-position:right center;background-size:cover;border-radius:16px;`, `bgcolor="${b.tint}" background="${art}" class="ed-bn ed-wb" data-banner data-welcome-banner`)}<tr><td valign="middle" height="160" class="ed-bn-cell" style="height:160px;">${vmlOpen}${inner}${vmlClose}</td></tr>` +
+      // Phones only (shown by the media query); Outlook for Windows never sees it.
+      `<!--[if !mso]><!--><tr><td class="ed-wb-art" style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:0;line-height:0;"><img src="${escapeHtml(`${assetBase}/${phone.file}`)}" width="${Math.round(phone.width / 2)}" alt="" style="display:block;width:100%;height:auto;border:0;border-radius:0 0 16px 16px;mso-hide:all;"></td></tr><!--<![endif]--></table>`,
+    "padding:12px 0 10px;"
+  );
+}
+
 export function bannerRow(b: Extract<Block, { type: "banner" }>, assetBase: string): string {
   const kicker = sanitizeRichHtml(b.kicker, { inlineOnly: true });
   const title = sanitizeRichHtml(b.title, { inlineOnly: true });
   if (!kicker && !title && !b.art) return "";
+  if (b.art?.builtin === "welcome") return welcomeBannerRow(b, kicker, title, assetBase);
   const art = b.art ? escapeHtml(artUrl(b.art, assetBase)) : null;
   const size = bannerTitleSize(visibleLength(title));
   const kickSmall = visibleLength(kicker) > 26;
@@ -134,23 +179,22 @@ export function progressRow(b: Extract<Block, { type: "progress" }>): string {
   return row(`${tb("background:#F3F0F8;border-radius:16px;", 'bgcolor="#F3F0F8" class="ed-pp" data-progress')}<tr><td style="padding:20px 24px;">${head}${bar}${note}</td></tr></table>`, "padding:14px 0 10px;");
 }
 
-/** Fictional children shown in the welcome template until it's prepared for a family. */
+/** A fictional family shown in the welcome template until it's prepared for a real one. */
 export const WELCOME_SAMPLE: Required<WelcomeFill> = {
   cards: [
-    { name: "Olivia", photo: null, room: "Tainui", color: "#3f8f5c", tint: "#dfeee3", start: "Monday 2 February 2026", days: [{ day: "Monday", times: "8:30am to 3:00pm" }, { day: "Wednesday", times: "8:00am to 5:30pm" }], settling: ["Tuesday 27 January, 9:30am to 11:00am"] },
-    { name: "Archie", photo: null, room: "Pukewa", color: "#3e7bc4", tint: "#d2e3f6", start: "Monday 9 February 2026", days: [{ day: "Monday", times: "8:30am to 3:00pm" }], settling: [] },
+    { name: "Olivia", photo: null, room: "Ohinemuri", color: "#3f8f5c", tint: "#e3f1e8", start: "Tuesday 12 January 2027", days: [{ day: "Tuesday", times: "9am to 3pm" }, { day: "Thursday", times: "9am to 3pm" }], settling: [], visits: [{ date: "Thu 7 January 2027", times: "9:30am to 11am" }], first: { date: "Tue 12 January 2027", times: "9am to 3pm" } },
+    { name: "Archie", photo: null, room: "Ohinemuri", color: "#3f8f5c", tint: "#e3f1e8", start: "Tuesday 19 January 2027", days: [{ day: "Tuesday", times: "9am to 1pm" }, { day: "Thursday", times: "9am to 1pm" }], settling: [], visits: [{ date: "Thu 14 January 2027", times: "9:30am to 11am" }], first: { date: "Tue 19 January 2027", times: "9am to 1pm" } },
   ],
   groups: [
-    { room: "Tainui", color: "#3f8f5c", tint: "#dfeee3", children: "Olivia", teachers: [{ name: "Sample Teacher", role: "Head teacher", photo: null }, { name: "Sample Kaiako", role: "Kaiako", photo: null }] },
-    { room: "Pukewa", color: "#3e7bc4", tint: "#d2e3f6", children: "Archie", teachers: [{ name: "Sample Teacher", role: "Kaiako", photo: null }] },
+    { room: "Ohinemuri", color: "#3f8f5c", tint: "#e3f1e8", children: "Olivia and Archie", teachers: [{ name: "Aroha", role: "", photo: null }, { name: "Mere", role: "", photo: null }, { name: "Tama", role: "", photo: null }] },
   ],
   fees: {
     children: [
-      { name: "Olivia", rows: [{ label: "Booked hours a week", value: "16 hours" }, { label: "20 Hours ECE", value: "12 hours" }, { label: "Chargeable hours", value: "4 hours" }, { label: "Weekly fee", value: "$28.00" }] },
-      { name: "Archie", rows: [{ label: "Booked hours a week", value: "6.5 hours" }, { label: "Chargeable hours", value: "6.5 hours" }, { label: "Sibling discount", value: "−$4.55" }, { label: "Weekly fee", value: "$40.95" }] },
+      { name: "Olivia", rows: [], amount: "$45.00", detail: ["12 hours booked · 6 covered by 20 Hours ECE · 6 charged"] },
+      { name: "Archie", rows: [], amount: "$54.00", detail: ["8 hours booked and charged · $6.00 sibling discount included"] },
     ],
-    totals: [{ label: "From 2 February", value: "$28.00 a week" }, { label: "From 9 February", value: "$68.95 a week" }, { label: "Payment reference", value: "BK1234" }],
-    note: "Sample figures. Each family's own fees are filled in from their fee agreement when the email is prepared.",
+    totals: [{ label: "From 12 January", value: "$45.00 a week" }, { label: "From 19 January", value: "$99.00 a week" }],
+    note: "",
   },
 };
 
@@ -160,50 +204,88 @@ const circle = (photo: string | null, name: string, size: number, color: string)
     ? `<img src="${escapeHtml(photo)}" width="${size}" height="${size}" alt="${escapeHtml(name)}" style="display:block;width:${size}px;height:${size}px;border-radius:50%;border:0;object-fit:cover;">`
     : `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-spacing:0;"><tr><td width="${size}" height="${size}" align="center" valign="middle" bgcolor="${color}" style="width:${size}px;height:${size}px;border-radius:50%;background:${color};${F}font-size:${Math.round(size / 2.8)}px;font-weight:bold;color:#ffffff;">${initials(name)}</td></tr></table>`;
 
+const smallCaps = (t: string, top: number) => `<p style="margin:${top}px 0 2px;${F}font-size:11px;line-height:16px;letter-spacing:1.1px;text-transform:uppercase;font-weight:bold;color:${W.label};">${escapeHtml(t)}</p>`;
+
+/** One child's card: name and room, settling visits, first day, usual days. */
+function childCard(c: NonNullable<WelcomeFill["cards"]>[number]): string {
+  const visits = c.visits ?? c.settling.map((s) => ({ date: s, times: "" }));
+  const first = c.first === undefined ? (c.start ? { date: c.start, times: "" } : null) : c.first;
+  const when = (v: { date: string; times: string }) =>
+    `<p style="margin:0;${F}font-size:16px;line-height:22px;font-weight:bold;color:${C.charcoal};">${escapeHtml(v.date)}</p>${v.times ? `<p style="margin:0;${F}font-size:15px;line-height:21px;color:${C.charcoal};">${escapeHtml(v.times)}</p>` : ""}`;
+  const days = c.days
+    .map((d) => `<tr><td valign="top" style="${F}font-size:15px;line-height:21px;color:${C.charcoal};padding:2px 8px 0 0;">${escapeHtml(d.day)}</td><td valign="top" align="right" style="${F}font-size:15px;line-height:21px;color:${C.charcoal};text-align:right;padding:2px 0 0;white-space:nowrap;">${escapeHtml(d.times)}</td></tr>`)
+    .join("");
+  const head = `${tb()}<tr>${c.photo ? `<td width="44" valign="middle" style="width:44px;padding:0 10px 0 0;">${circle(c.photo, c.name, 44, W.mintText)}</td>` : ""}<td valign="middle" style="${F}font-size:20px;line-height:26px;font-weight:bold;color:${W.ink};overflow-wrap:anywhere;">${escapeHtml(c.name)}</td>${
+    c.room ? `<td valign="middle" align="right" style="text-align:right;padding:0 0 0 8px;"><span style="display:inline-block;padding:3px 11px;border-radius:12px;background:${W.mintDeep};${F}font-size:12px;line-height:18px;font-weight:bold;color:${W.mintText};white-space:nowrap;">${escapeHtml(c.room)}</span></td>` : ""
+  }</tr></table>`;
+  const body = [
+    visits.length ? `${smallCaps(visits.length === 1 ? "Next settling visit" : "Settling visits", 12)}${visits.map(when).join('<div style="height:6px;line-height:6px;font-size:6px;">&nbsp;</div>')}` : "",
+    first ? `${smallCaps("First day", 12)}${when(first)}` : "",
+    days ? `${tb(`margin:14px 0 0;border-top:1px solid ${W.mintDeep};`)}<tr><td style="padding:0;">${smallCaps("Usual days", 12)}${tb()}${days}</table></td></tr></table>` : "",
+  ].join("");
+  return `${tb(`background:${W.mint};border-radius:16px;`, `bgcolor="${W.mint}" data-welcome-card`)}<tr><td style="padding:16px 18px 18px;">${head}${body}</td></tr></table>`;
+}
+
 /** Welcome emails: each child's card, the room teachers, or the fee summary. Live text throughout. */
 export function welcomeRow(b: Extract<Block, { type: "welcome" }>): string {
   const fill = b.fill ?? WELCOME_SAMPLE;
   if (b.part === "cards") {
     const cards = fill.cards ?? [];
     if (!cards.length) return "";
-    return cards
-      .map((c) => {
-        const days = c.days.length
-          ? c.days.map((d) => `<tr><td width="110" valign="top" style="width:110px;${F}font-size:15px;line-height:21px;color:${C.muted};padding:3px 12px 0 0;white-space:nowrap;">${escapeHtml(d.day)}</td><td valign="top" style="${F}font-size:15px;line-height:21px;color:${C.charcoal};padding:3px 0 0;">${escapeHtml(d.times)}</td></tr>`).join("")
-          : "";
-        const settling = c.settling.length
-          ? `<p style="margin:12px 0 0;${F}font-size:14px;line-height:20px;color:${C.muted};"><strong style="color:${C.charcoal};">Settling visits</strong><br>${c.settling.map(escapeHtml).join("<br>")}</p>`
-          : "";
-        return row(
-          `${tb(`background:${c.tint};border-radius:18px;`, `bgcolor="${c.tint}" data-welcome-card`)}<tr><td style="padding:18px 20px;">${tb()}<tr>
-<td width="64" valign="top" style="width:64px;padding:0 16px 0 0;">${circle(c.photo, c.name, 64, c.color)}</td>
-<td valign="top"><p style="margin:0;${F}font-size:20px;line-height:26px;font-weight:bold;color:${C.charcoal};">${escapeHtml(c.name)}</p>
-${c.room ? `<p style="margin:4px 0 0;"><span style="display:inline-block;padding:3px 10px;border-radius:12px;background:${c.color};${F}font-size:13px;line-height:18px;font-weight:bold;color:#ffffff;">${escapeHtml(c.room)}</span></p>` : ""}
-<p style="margin:10px 0 0;${F}font-size:15px;line-height:21px;color:${C.charcoal};"><strong>Starts</strong> ${escapeHtml(c.start)}</p>
-${days ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-spacing:0;margin:8px 0 0;">${days}</table>` : ""}${settling}</td></tr></table></td></tr></table>`,
-          "padding:8px 0;"
-        );
-      })
-      .join("\n");
+    // Two across where there's room, one per row on phones; a single card (or the odd one out) takes the full width.
+    const rows: string[] = [];
+    for (let i = 0; i < cards.length; i += 2) {
+      const pair = cards.slice(i, i + 2);
+      rows.push(
+        pair.length === 2
+          ? row(`${tb()}<tr><td class="ed-col ed-col-l" width="50%" valign="top" style="width:50%;padding:0 ${GAP - 2}px 0 0;">${childCard(pair[0])}</td><td class="ed-col ed-col-r" width="50%" valign="top" style="width:50%;padding:0 0 0 ${GAP - 2}px;">${childCard(pair[1])}</td></tr></table>`, "padding:6px 0;")
+          : row(childCard(pair[0]), "padding:6px 0;")
+      );
+    }
+    return rows.join("\n");
   }
   if (b.part === "teachers") {
     const groups = (fill.groups ?? []).filter((g) => g.teachers.length);
     if (!groups.length) return "";
-    return groups
-      .map((g) => {
-        const cells = g.teachers
-          .map((t) => `<td class="ed-tch" width="33%" align="center" valign="top" style="width:33%;padding:8px 4px;">${circle(t.photo, t.name, 72, g.color).replace("<table", '<table align="center"')}<p style="margin:8px 0 0;${F}font-size:15px;line-height:20px;font-weight:bold;color:${C.charcoal};">${escapeHtml(t.name)}</p>${t.role ? `<p style="margin:2px 0 0;${F}font-size:13px;line-height:18px;color:${C.muted};">${escapeHtml(t.role)}</p>` : ""}</td>`);
-        const rows: string[] = [];
-        for (let i = 0; i < cells.length; i += 3) rows.push(`<tr>${cells.slice(i, i + 3).join("")}${"<td></td>".repeat(Math.max(0, 3 - cells.slice(i, i + 3).length))}</tr>`);
-        return row(
-          `${tb(`border:1px solid ${C.line};border-radius:18px;`, "data-welcome-teachers")}<tr><td style="padding:16px 16px 8px;"><p style="margin:0 0 4px;${F}font-size:16px;line-height:22px;font-weight:bold;color:${C.charcoal};"><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${g.color};margin-right:6px;"></span>${escapeHtml(g.room)}${g.children ? `<span style="font-weight:normal;color:${C.muted};"> · ${escapeHtml(g.children)}</span>` : ""}</p>${tb()}${rows.join("")}</table></td></tr></table>`,
-          "padding:8px 0;"
+    const many = groups.length > 1;
+    const inner = groups
+      .map((g, gi) => {
+        const cells = g.teachers.map(
+          (t) =>
+            `<td class="ed-tch" align="center" valign="top" style="padding:6px 4px 8px;">${circle(t.photo, t.name, 68, W.mintText).replace("<table", '<table align="center"').replace("display:block;", "display:block;margin:0 auto;")}<p style="margin:8px 0 0;${F}font-size:15px;line-height:20px;font-weight:bold;color:${C.charcoal};text-align:center;">${escapeHtml(t.name)}</p></td>`
         );
+        const rows: string[] = [];
+        for (let i = 0; i < cells.length; i += 3) {
+          const r = cells.slice(i, i + 3);
+          const width = Math.floor(100 / r.length);
+          rows.push(`${tb()}<tr>${r.map((cell) => cell.replace("<td ", `<td width="${width}%" `).replace('style="', `style="width:${width}%;`)).join("")}</tr></table>`);
+        }
+        const sub = many ? `<p style="margin:${gi ? 14 : 0}px 0 6px;${F}font-size:15px;line-height:21px;font-weight:bold;color:${W.ink};text-align:center;">${escapeHtml(g.room)}${g.children ? ` &middot; ${escapeHtml(g.children)}` : ""}</p>` : "";
+        return `<div data-welcome-team="${escapeHtml(g.room)}">${sub}${rows.join("")}</div>`;
       })
-      .join("\n");
+      .join("");
+    return row(`${tb(`background:${W.cream};border-radius:16px;`, `bgcolor="${W.cream}" data-welcome-teachers`)}<tr><td style="padding:16px 12px 10px;">${inner}</td></tr></table>`, "padding:8px 0;");
   }
   const fees = fill.fees;
   if (!fees || (!fees.children.length && !fees.totals.length)) return "";
+  const modern = fees.children.some((c) => c.amount);
+  const note = fees.note.trim() ? `<p style="margin:10px 2px 0;${F}font-size:13px;line-height:19px;color:${C.muted};">${escapeHtml(fees.note)}</p>` : "";
+  if (modern) {
+    const kids = fees.children
+      .map(
+        (c, i) =>
+          `<tr><td style="padding:14px 18px;${i ? `border-top:1px solid ${W.cardLine};` : ""}">${tb()}<tr><td valign="top" style="${F}font-size:16px;line-height:22px;font-weight:bold;color:${C.charcoal};">${escapeHtml(c.name)}</td><td valign="top" align="right" style="${F}font-size:16px;line-height:22px;font-weight:bold;color:${C.charcoal};text-align:right;white-space:nowrap;padding:0 0 0 10px;">${escapeHtml(c.amount ?? "")}</td></tr></table>${(c.detail ?? [])
+            .map((d) => `<p style="margin:3px 0 0;${F}font-size:14px;line-height:20px;color:${C.muted};">${escapeHtml(d)}</p>`)
+            .join("")}</td></tr>`
+      )
+      .join("");
+    const totals = fees.totals.length
+      ? `<tr><td bgcolor="${W.mint}" style="background:${W.mint};padding:12px 18px;border-top:1px solid ${W.cardLine};border-radius:0 0 13px 13px;">${tb()}${fees.totals
+          .map((r, i) => `<tr><td valign="top" style="${F}font-size:15px;line-height:21px;color:${W.mintText};padding:${i ? 8 : 0}px 10px 0 0;">${escapeHtml(r.label)}</td><td valign="top" align="right" style="${F}font-size:15px;line-height:21px;font-weight:bold;color:${W.ink};text-align:right;white-space:nowrap;padding:${i ? 8 : 0}px 0 0;">${escapeHtml(r.value)}</td></tr>`)
+          .join("")}</table></td></tr>`
+      : "";
+    return row(`${tb(`border:1px solid ${W.cardLine};border-radius:14px;border-collapse:separate;`, "data-welcome-fees")}${kids}${totals}</table>${note}`, "padding:10px 0 12px;");
+  }
   const pairs = (rows: Array<{ label: string; value: string }>, bold = false) =>
     rows
       .map((r, i) => `<tr><td class="ed-pp-l" valign="top" style="${F}font-size:15px;line-height:21px;color:${C.muted};padding:${i ? 8 : 0}px 12px 0 0;">${escapeHtml(r.label)}</td><td class="ed-pp-r" valign="top" align="right" style="${F}font-size:15px;line-height:21px;${bold || /weekly fee/i.test(r.label) ? "font-weight:bold;" : ""}color:${C.charcoal};text-align:right;padding:${i ? 8 : 0}px 0 0;">${escapeHtml(r.value)}</td></tr>`)
@@ -212,7 +294,6 @@ ${days ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" 
     .map((c, i) => `<p style="margin:${i ? 18 : 0}px 0 8px;${F}font-size:16px;line-height:22px;font-weight:bold;color:${C.charcoal};">${escapeHtml(c.name)}</p>${tb()}${pairs(c.rows)}</table>`)
     .join("");
   const totals = fees.totals.length ? `${tb(`margin:${kids ? 16 : 0}px 0 0;border-top:1px solid #E3DDEC;`)}<tr><td style="padding:14px 0 0;">${tb()}${pairs(fees.totals, true)}</table></td></tr></table>` : "";
-  const note = fees.note.trim() ? `<p style="margin:12px 0 0;${F}font-size:13px;line-height:19px;color:${C.muted};">${escapeHtml(fees.note)}</p>` : "";
   return row(`${tb("background:#F3F0F8;border-radius:16px;", 'bgcolor="#F3F0F8" class="ed-pp" data-welcome-fees')}<tr><td style="padding:20px 24px;">${kids}${totals}${note}</td></tr></table>`, "padding:14px 0 10px;");
 }
 
@@ -251,7 +332,45 @@ export function trioRow(main: Photo, top: Photo, bottom: Photo): string {
   );
 }
 
-function block(b: Block, assetBase: string): string {
+type Ctx = { base: string; link: string; welcome: boolean };
+
+const PANEL: Record<TextPanel, { bg: string; pad: string; outer: string; extra?: string; strong?: string }> = {
+  sea: { bg: "#eaf5f3", pad: "14px 18px 2px", outer: "padding:2px 0 16px;" },
+  apricot: { bg: W.apricot, pad: "14px 18px 2px", outer: "padding:8px 0 10px;", strong: W.apricotInk },
+  allergy: { bg: W.allergy, pad: "14px 18px 2px 16px", outer: "padding:8px 0 10px;", extra: `border-left:4px solid ${W.allergyEdge};`, strong: W.allergyInk },
+  soft: { bg: W.soft, pad: "18px 20px 8px", outer: "padding:14px 0 12px;" },
+  pin: { bg: W.mint, pad: "16px 18px 6px", outer: "padding:6px 0 12px;" },
+};
+
+/** The inside of a heading or paragraph (no row around it). */
+function textInner(b: Extract<Block, { type: "heading" | "text" }>, ctx: Ctx, inPanel: TextPanel | null): string {
+  if (b.type === "heading") {
+    const html = sanitizeRichHtml(b.html, { inlineOnly: true });
+    if (!html) return "";
+    return `<h2 style="margin:0${inPanel ? " 0 6px" : ""};font-weight:bold;letter-spacing:-.3px;${textCss(b.style, Math.round(b.style.size * 1.35))}overflow-wrap:anywhere;">${styleText(html, ctx.link)}</h2>`;
+  }
+  let html = sanitizeRichHtml(b.html);
+  if (!html) return "";
+  if (!/^<(p|ul|ol)>/.test(html)) html = `<p>${html}</p>`;
+  const css = textCss(b.style, Math.round(b.style.size * 1.5));
+  if (b.list === "ticks") html = tickList(html, css);
+  let styled = styleText(html, ctx.link);
+  const panel = inPanel ? PANEL[inPanel] : null;
+  if (panel?.strong) styled = styled.replace(/<strong>/g, `<strong style="color:${panel.strong};">`);
+  if (inPanel === "pin") {
+    // The code itself: a line holding only four digits (or dots while it's hidden).
+    styled = styled.replace(/<p style="[^"]*">\s*((?:[0-9\u2022]\s?){4})\s*<\/p>/, (_m, code: string) => `<p data-pin-code style="margin:2px 0 8px;${F}font-size:32px;line-height:40px;font-weight:bold;letter-spacing:9px;color:${W.ink};">${code.replace(/\s/g, "")}</p>`);
+    styled = styled.replace('<p style="margin:0 0 12px 0;">', '<p style="margin:0 0 2px 0;">');
+    // The note under it is quieter.
+    styled = styled.replace(/(data-pin-code[\s\S]*?<\/p>)<p style="margin:0 0 12px 0;">/, `$1<p style="margin:0 0 12px 0;font-size:14px;line-height:20px;color:${W.label};">`);
+  }
+  return `<div style="${css}overflow-wrap:anywhere;">${styled}</div>`;
+}
+
+const panelOf = (b: Block): TextPanel | null => (b.type === "text" && b.panel ? b.panel : null);
+
+function block(b: Block, ctx: Ctx): string {
+  const assetBase = ctx.base;
   switch (b.type) {
     case "logo":
       return row(
@@ -261,17 +380,17 @@ function block(b: Block, assetBase: string): string {
     case "banner":
       return bannerRow(b, assetBase);
     case "heading": {
-      const html = sanitizeRichHtml(b.html, { inlineOnly: true });
-      if (!html) return "";
-      return row(`<h2 style="margin:0;font-weight:bold;letter-spacing:-.3px;${textCss(b.style, Math.round(b.style.size * 1.35))}overflow-wrap:anywhere;">${styleText(html)}</h2>`, "padding:20px 0 6px;");
+      const inner = textInner(b, ctx, null);
+      return inner ? row(inner, "padding:20px 0 6px;") : "";
     }
     case "text": {
-      let html = sanitizeRichHtml(b.html);
-      if (!html) return "";
-      if (!/^<(p|ul|ol)>/.test(html)) html = `<p>${html}</p>`;
-      const content = `<div style="${textCss(b.style, Math.round(b.style.size * 1.5))}overflow-wrap:anywhere;">${styleText(html)}</div>`;
-      if (b.panel === "sea") return row(`${tb("background:#eaf5f3;border-radius:12px;", 'bgcolor="#eaf5f3"')}${row(content, "padding:14px 18px 2px;")}</table>`, "padding:2px 0 16px;");
-      return row(content, "padding:4px 0 0;");
+      const inner = textInner(b, ctx, b.panel ?? null);
+      if (!inner) return "";
+      if (b.panel) {
+        const p = PANEL[b.panel];
+        return row(`${tb(`background:${p.bg};border-radius:${b.panel === "allergy" ? "4px 14px 14px 4px" : "14px"};${p.extra ?? ""}`, `bgcolor="${p.bg}" data-panel="${b.panel}"`)}${row(inner, `padding:${p.pad};`)}</table>`, p.outer);
+      }
+      return row(inner, "padding:4px 0 0;");
     }
     case "photo":
       return row(b.photo.src ? `${img(b.photo, CONTENT_WIDTH, heightFor(b.photo, CONTENT_WIDTH))}${caption(b.photo)}` : placeholder(Math.round(CONTENT_WIDTH * 0.6)), "padding:12px 0 8px;");
@@ -302,6 +421,34 @@ function block(b: Block, assetBase: string): string {
   }
 }
 
+/** A template being previewed still holds every wording of its conditional
+ * sections: show the ones a sample family would get. A family's own copy
+ * has had them chosen already (no conditions left). */
+export function resolveSampleWhen(design: Design): Design {
+  if (!design.blocks.some((b) => "when" in b && b.when)) return design;
+  return { ...design, blocks: design.blocks.filter((b) => !("when" in b && b.when) || SAMPLE_WHEN.includes(b.when)) };
+}
+
+/** Every section's rows. A heading straight before a soft panel sits inside it (one panel). */
+function rows(design: Design, ctx: Ctx): string {
+  const blocks = resolveSampleWhen(design).blocks;
+  const out: string[] = [];
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i];
+    const next = blocks[i + 1];
+    if (ctx.welcome && b.type === "heading" && next && panelOf(next) === "soft") {
+      const p = PANEL.soft;
+      const head = textInner(b, ctx, "soft");
+      const body = textInner(next as Extract<Block, { type: "text" }>, ctx, "soft");
+      if (head || body) out.push(row(`${tb(`background:${p.bg};border-radius:16px;`, `bgcolor="${p.bg}" data-panel="soft"`)}${row(`${head}${body}`, `padding:${p.pad};`)}</table>`, p.outer));
+      i++;
+      continue;
+    }
+    out.push(block(b, ctx));
+  }
+  return out.join("\n");
+}
+
 const MEDIA = `
 @media only screen and (max-width:565px){
 .ed-outer{padding:0!important}.ed-pad{padding:0 21px 25px!important}.ed-wrap{border:0!important;border-radius:0!important}
@@ -316,7 +463,14 @@ const MEDIA = `
 .ed-p3m{display:block!important;width:100%!important;padding:0 0 ${GAP}px 0!important}.ed-p3s{display:block!important;width:100%!important}
 .ed-p3a,.ed-p3b{display:inline-block!important;width:50%!important;box-sizing:border-box;vertical-align:top}.ed-p3a{padding:0 ${GAP / 2}px 0 0!important}.ed-p3b{padding:0 0 0 ${GAP / 2}px!important}
 .ed-img{max-width:100%!important}
-.ed-tch{display:inline-block!important;width:50%!important;box-sizing:border-box}
+}
+@media only screen and (max-width:565px){
+.ed-wb{background-image:none!important}
+.ed-wb .ed-bn-txt{display:block!important;width:auto!important;padding:20px 20px 2px!important}
+.ed-wb .ed-bn-sp{display:none!important}
+.ed-wb .ed-bn-cell{height:auto!important}
+.ed-wb-k{font-size:17px!important;line-height:22px!important}
+.ed-wb-art{display:block!important;max-height:none!important;overflow:visible!important}
 }
 @media only screen and (max-width:374px){
 .ed-sunrise{font-size:10px!important;letter-spacing:.4px!important;line-height:14px!important}
@@ -326,6 +480,9 @@ const MEDIA = `
 /** The complete HTML email in the Earlydesk look. */
 export function renderEarlydeskEmail(design: Design, opts: { subject: string; previewText: string; assetBase: string }): string {
   const base = opts.assetBase.replace(/\/$/, "");
+  // Welcome emails (the beach-walk banner) use deep green for links, to match the artwork.
+  const welcome = design.blocks.some((b) => b.type === "banner" && b.art?.builtin === "welcome");
+  const ctx: Ctx = { base, link: welcome ? WELCOME_INK : C.lilacInk, welcome };
   const pre = opts.previewText.trim();
   return `<!DOCTYPE html>
 <html lang="en-NZ" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
@@ -350,7 +507,7 @@ ${tb(`background:${C.canvas};`, `bgcolor="${C.canvas}"`)}<tr><td align="center" 
 ${tb(`max-width:624px;background:#ffffff;table-layout:fixed;border:1px solid ${C.line};border-radius:22px;`, 'class="ed-wrap" bgcolor="#ffffff"')}
 <tr><td class="ed-pad" style="padding:8px 38px 30px;">
 ${tb()}
-${design.blocks.map((b) => block(b, base)).join("\n")}
+${rows(design, ctx)}
 </table>
 </td></tr></table>
 ${tb("max-width:624px;")}<tr><td align="center" style="padding:18px 0 4px;${F}font-size:13px;color:${C.muted};">Sent with&nbsp; <img alt="Earlydesk" width="89" src="${escapeHtml(base)}/earlydesk.png" style="width:89px;height:auto;display:inline-block;vertical-align:middle;"></td></tr></table>

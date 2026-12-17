@@ -158,19 +158,26 @@ export const PAY_PARITY_TEMPLATES = {
 } as const;
 
 // ---------------------------------------------------------------------------
-// Welcome to Beach Kids (0141): the enrolment-confirmed email, one per family.
-// The Earlydesk look (as invoices and pay parity emails). Placeholder wording
-// until Ethan's final text; the three welcome sections are filled from each
-// family's records when it's prepared. Migration 0141 saves this template.
+// Welcome to Beach Kids: the email after a first visit, once enrolment is
+// confirmed. One per family. The Earlydesk look (as invoices and pay parity
+// emails) with the beach-walk banner. Every word here can be changed in the
+// designer; the child cards, teachers and fees are filled in from each
+// family's records when it's prepared. Paragraphs marked `when` come in two
+// or three wordings and each family gets the one that fits. Nothing here is a
+// real family's detail, and a sign-in code is never part of the template.
+// Migration 0141 saved the first version; 0142 saves this one.
 // ---------------------------------------------------------------------------
 export const WELCOME_TEMPLATE_KEY = "welcome_design";
 export const WELCOME_TEMPLATE_LABEL = "Welcome to Beach Kids (design)";
 export const WELCOME_SUBJECT = "Welcome to Beach Kids, {{welcome_names}}!";
-export const WELCOME_PREVIEW = "Everything you need to know before {{your_child}} {{starts_start}} with us.";
+export const WELCOME_PREVIEW = "Your first days, a few familiar faces and what to pop in the bag.";
+export const WELCOME_PREVIEW_V1 = "Everything you need to know before {{your_child}} {{starts_start}} with us.";
+/** Deep green, to sit with the banner artwork. */
+export const WELCOME_HEADING = { font: "dm_sans", size: 21, color: "#1d4a44", align: "left" } as const;
 
-const wText = (id: string, html: string): Block => ({ id, type: "text", html, style: { ...EARLYDESK_TEXT } });
-const wHead = (id: string, html: string): Block => ({ id, type: "heading", html, style: { ...EARLYDESK_HEADING } });
-const todo = (what: string) => `<p><em>[Wording to come: ${what}.]</em></p>`;
+const wText = (id: string, html: string, extra: Partial<Extract<Block, { type: "text" }>> = {}): Block => ({ id, type: "text", html, style: { ...EARLYDESK_TEXT }, ...extra });
+const wHead = (id: string, html: string, when?: Extract<Block, { type: "heading" }>["when"]): Block => ({ id, type: "heading", html, style: { ...WELCOME_HEADING }, ...(when ? { when } : {}) });
+const wRule = (id: string): Block => ({ id, type: "divider", color: "#e8e5eb", keep: true });
 
 export function welcomeDesign(): Design {
   return {
@@ -178,44 +185,155 @@ export function welcomeDesign(): Design {
     background: EARLYDESK_BACKGROUND,
     theme: "earlydesk",
     blocks: [
+      { id: "wel-logo", type: "logo", width: 96, align: "center" },
+      { id: "wel-banner", type: "banner", art: { builtin: "welcome" }, tint: "#fde8c2", kicker: "Welcome to our whānau,", title: "{{welcome_names}}!" },
+      { id: "wel-greeting", type: "heading", html: "Kia ora {{greeting_names}},", style: { ...EARLYDESK_HEADING } },
+      wText(
+        "wel-intro",
+        "<p>It was so lovely to meet you all. Thanks for popping in for a visit! We’re really looking forward to having {{welcome_names}} with us at {{centre_name}}.</p>" +
+          "<p>Before you come back, we’d love to know the little things. Is there a favourite song at sleep time, a special name for a cuddly, or something that makes saying goodbye a bit easier? Hit reply and let us know.</p>"
+      ),
+      // Left out unless a personal line is typed when the email is prepared.
+      wText("wel-note", "<p>{{personal_note}}</p>"),
+
+      wHead("wel-s-enrolment", "Your first few days"),
+      { id: "wel-cards", type: "welcome", part: "cards" },
+      wText("wel-settling", "<p><strong>Come back for a play.</strong> Our settling visits are free. You’re welcome to stay, have a cuppa and get to know the team. If you’d like another visit before the first day, just let us know.</p>", { panel: "apricot", when: "visit" }),
+      wText("wel-settling-none", "<p><strong>Come back for a play.</strong> Our settling visits are free. You’re welcome to stay, have a cuppa and get to know the team. Just reply with a day that suits and we’ll find a time together.</p>", { panel: "apricot", when: "no_visit" }),
+
+      wHead("wel-s-teachers", "Meet the {{team_room}} team", "one_room"),
+      wHead("wel-s-teachers-many", "Meet your teachers", "many_rooms"),
+      wText("wel-teachers-intro", "<p>Here are a few friendly faces to look out for when you come in. We’ll show you where the bags go and help {{welcome_names}} find something fun to get stuck into.</p>"),
+      { id: "wel-teachers", type: "welcome", part: "teachers" },
+
+      wHead("wel-s-pack", "What to pop in the bag"),
+      wText(
+        "wel-pack",
+        "<p>We’re a lunchbox centre. Here’s what to bring each day:</p>" +
+          "<ul><li>A drink bottle and a lunchbox with morning tea, lunch and a snack if you’re staying for the afternoon.</li>" +
+          "<li>A sunhat, a couple of changes of clothes and a bag for wet things. We do get a bit messy!</li>" +
+          "<li>A favourite cuddly or comforter, if that helps at rest time.</li></ul>" +
+          "<p>If you can pop a name on everything, it makes getting it all home again much easier.</p>",
+        { list: "ticks" }
+      ),
+      wText("wel-bottles", "<p>If you’re bringing bottles, milk or nappies, have a chat with us about what works at home so we can follow your routine here.</p>", { when: "bottles" }),
+      wText("wel-eggnut", "<p><strong>Please keep lunchboxes egg-free and nut-free.</strong> We have children with serious allergies. If you’re unsure about something, give us a call before packing it.</p>", { panel: "allergy" }),
+
+      wHead("wel-s-signin", "When you arrive"),
+      wText("wel-signin", "<p>On the tablet in the foyer, tap <strong>Sign in</strong>, enter your code, choose who you’re dropping off and confirm. At pick-up, do the same using <strong>Sign out</strong>. We’ll show you the first time.</p>"),
+      // The code is typed in when the email is approved and is only ever in that one person's own copy.
+      wText("wel-pin", "<p><strong>{{pin_name}}, your personal sign-in code is</strong></p><p>{{pin_code}}</p><p>Please keep this code to yourself. If someone else will be doing drop-offs or pick-ups, talk to us so we can arrange their own code.</p>", { panel: "pin", when: "pin" }),
+      wText("wel-nopin", "<p>If you don’t have your own code yet, come and see us in the foyer and we’ll help you get set up.</p>", { when: "no_pin" }),
+      wRule("wel-rule-1"),
+
+      wHead("wel-s-storypark", "How’s the day going?"),
+      wText(
+        "wel-storypark",
+        "<p>It’s completely fine to ring us after drop-off, even if you’ve only just made it to the car. We know those first few goodbyes can be hard.</p>" +
+          "<p>We use <strong>Storypark</strong> to share photos and stories about what the children are learning. If you haven’t had your invite, let us know. Our teachers also record sleeps, nappy changes and other care as needed. At pick-up, ask us how the day went.</p>"
+      ),
+
+      wHead("wel-s-absences", "If you’ll be away"),
+      wText("wel-absences", "<p>If {{names_or}} will be away or coming in late, please give us a call in the morning. Planning a holiday? Send us the dates when you know them and we’ll talk you through how that affects your fees.</p>"),
+
+      wHead("wel-s-contacts", "Before the first day"),
+      wText(
+        "wel-contacts",
+        "<p>Could you check the emergency contacts and pick-up list on your enrolment form? If they’re still right, a quick reply saying “All correct” is perfect.</p>" +
+          "<p>If anything needs updating, or there’s anything we should know about allergies, medication or permissions, give us a ring so we can go through it together.</p>"
+      ),
+      // Swap this for links to the parent handbook and centre policies once they have web addresses families can open.
+      wText("wel-policies", "<p>We’re happy to go through our handbook and policies with you when you’re next in.</p>"),
+      wRule("wel-rule-2"),
+
+      wHead("wel-s-fees", "Your weekly fees"),
+      wText("wel-fees-intro", "<p>Here’s how your usual week works out.</p>", { when: "fees_one" }),
+      wText("wel-fees-intro-steps", "<p>Here’s how your usual weekly amount changes as each child starts.</p>", { when: "fees_steps" }),
+      { id: "wel-fees", type: "welcome", part: "fees" },
+      wText("wel-invoicing", "<p>We’ll email your invoice each week. If you’re paying by bank transfer, please use <strong>{{payment_reference}}</strong> as your reference. If a figure doesn’t look right, just reply and we’ll check it with you.</p>", { when: "bill_invoices" }),
+      wText("wel-invoicing-auto", "<p>You’ve chosen to pay by automatic payment. Please use <strong>{{payment_reference}}</strong> as your reference. If you’d like a copy of an invoice or a statement, just let us know.</p>", { when: "bill_auto" }),
+      wText("wel-invoicing-other", "<p>You’re set up to pay {{payment_arrangement}}. Please use <strong>{{payment_reference}}</strong> as your reference. If a figure doesn’t look right, just reply and we’ll check it with you.</p>", { when: "bill_other" }),
+      wText(
+        "wel-winz",
+        '<p>You can check whether the <a href="https://www.workandincome.govt.nz/products/a-z-benefits/childcare-subsidy.html">Work and Income Childcare Subsidy</a> or <a href="https://www.ird.govt.nz/familyboost">FamilyBoost</a> could help with fees. If you need a statement or a form filled in, we’re happy to help.</p>'
+      ),
+
+      wHead("wel-s-contact", "Need a hand?"),
+      wText(
+        "wel-contact",
+        // The numbers are the ones saved for welcome emails (who to ring and the centre line); a number that isn't saved is left out.
+        '<p>Give us a ring, reply here or grab us for a chat when you’re in.</p><p><a href="tel:{{phone_1_link}}">{{phone_1}}</a> &nbsp;·&nbsp; <a href="tel:{{phone_2_link}}">{{phone_2}}</a> &nbsp;·&nbsp; <a href="mailto:{{centre_email}}">{{centre_email}}</a></p><p>{{centre_name}} · {{centre_address}}</p>',
+        { panel: "soft" }
+      ),
+
+      wText("wel-closing-visit", "<p>See you on {{next_visit_day}} for {{next_visit_names}} visit, {{greeting_names}}. We’re so glad you’re joining our Beach Kids whānau!</p>", { when: "visit", keep: true }),
+      wText("wel-closing", "<p>We can’t wait to see you all again. We’re so glad you’re joining our Beach Kids whānau!</p>", { when: "no_visit", keep: true }),
+      wText("wel-signoff", "<p>Ngā mihi nui,<br><strong>Amy, Ethan and the Beach Kids team</strong></p>", { keep: true }),
+    ],
+  };
+}
+
+/** Sections of the first version that were folded together in this one: a
+ * draft saved against the old layout keeps a combined section switched off
+ * only when every part of it was. */
+export const WELCOME_FOLDED: Record<string, string[]> = {
+  "wel-s-enrolment": ["wel-s-enrolment", "wel-s-settling"],
+  "wel-s-pack": ["wel-s-pack", "wel-s-lunch", "wel-s-eggnut"],
+  "wel-s-storypark": ["wel-s-storypark", "wel-s-records"],
+  "wel-s-fees": ["wel-s-fees", "wel-s-winz"],
+  "wel-s-contacts": ["wel-s-contacts", "wel-s-medical", "wel-s-policies"],
+};
+export const WELCOME_LAYOUT = 2;
+
+// The first version (0141), kept so a stored template that's still exactly
+// this can be recognised as untouched and safely brought up to date.
+const todo = (what: string) => `<p><em>[Wording to come: ${what}.]</em></p>`;
+const v1Text = (id: string, html: string): Block => ({ id, type: "text", html, style: { ...EARLYDESK_TEXT } });
+const v1Head = (id: string, html: string): Block => ({ id, type: "heading", html, style: { ...EARLYDESK_HEADING } });
+export function welcomeDesignV1(): Design {
+  return {
+    version: 1,
+    background: EARLYDESK_BACKGROUND,
+    theme: "earlydesk",
+    blocks: [
       { id: "wel-logo", type: "logo", width: 120, align: "center" },
       { id: "wel-banner", type: "banner", art: { builtin: "sunrise" }, tint: "#ece6f3", kicker: "Welcome to Beach Kids", title: "{{welcome_names}}!" },
-      wHead("wel-greeting", "Kia ora {{greeting_names}},"),
-      wText("wel-intro", "<p>We’re so happy {{welcome_names}} {{is_are}} joining us at {{centre_name}}. Here’s everything you need to know before {{your_child}} {{starts_start}}.</p>"),
-      wHead("wel-s-enrolment", "Starting at Beach Kids"),
+      v1Head("wel-greeting", "Kia ora {{greeting_names}},"),
+      v1Text("wel-intro", "<p>We’re so happy {{welcome_names}} {{is_are}} joining us at {{centre_name}}. Here’s everything you need to know before {{your_child}} {{starts_start}}.</p>"),
+      v1Head("wel-s-enrolment", "Starting at Beach Kids"),
       { id: "wel-cards", type: "welcome", part: "cards" },
-      wHead("wel-s-teachers", "Meet your teachers"),
+      v1Head("wel-s-teachers", "Meet your teachers"),
       { id: "wel-teachers", type: "welcome", part: "teachers" },
-      wHead("wel-s-settling", "Settling in and free visits"),
-      wText("wel-settling", todo("settling in and free visits")),
-      wHead("wel-s-pack", "What to pack"),
-      wText("wel-pack", todo("what to pack")),
-      wHead("wel-s-lunch", "Lunchboxes"),
-      wText("wel-lunch", todo("lunchbox requirements")),
-      wHead("wel-s-eggnut", "An egg-free and nut-free centre"),
-      wText("wel-eggnut", todo("the egg-free and nut-free reminder")),
-      wHead("wel-s-signin", "Signing in and out"),
-      wText("wel-signin", "<p>Please sign {{your_child}} in and out on the tablet in the foyer each day. Every adult who drops off or collects will have their own personal code. We’ll give you yours separately, and it’s never sent in a shared email.</p>"),
-      wHead("wel-s-storypark", "Storypark and daily care updates"),
-      wText("wel-storypark", todo("Storypark and daily care updates")),
-      wHead("wel-s-records", "How we record learning, sleeps and routine care"),
-      wText("wel-records", todo("how learning, sleeps and routine care are recorded")),
-      wHead("wel-s-fees", "Fees and invoicing"),
+      v1Head("wel-s-settling", "Settling in and free visits"),
+      v1Text("wel-settling", todo("settling in and free visits")),
+      v1Head("wel-s-pack", "What to pack"),
+      v1Text("wel-pack", todo("what to pack")),
+      v1Head("wel-s-lunch", "Lunchboxes"),
+      v1Text("wel-lunch", todo("lunchbox requirements")),
+      v1Head("wel-s-eggnut", "An egg-free and nut-free centre"),
+      v1Text("wel-eggnut", todo("the egg-free and nut-free reminder")),
+      v1Head("wel-s-signin", "Signing in and out"),
+      v1Text("wel-signin", "<p>Please sign {{your_child}} in and out on the tablet in the foyer each day. Every adult who drops off or collects will have their own personal code. We’ll give you yours separately, and it’s never sent in a shared email.</p>"),
+      v1Head("wel-s-storypark", "Storypark and daily care updates"),
+      v1Text("wel-storypark", todo("Storypark and daily care updates")),
+      v1Head("wel-s-records", "How we record learning, sleeps and routine care"),
+      v1Text("wel-records", todo("how learning, sleeps and routine care are recorded")),
+      v1Head("wel-s-fees", "Fees and invoicing"),
       { id: "wel-fees", type: "welcome", part: "fees" },
-      wText("wel-invoicing", todo("how invoicing works")),
-      wHead("wel-s-winz", "Work and Income and FamilyBoost"),
-      wText("wel-winz", todo("Work and Income and FamilyBoost")),
-      wHead("wel-s-absences", "Absences and holidays"),
-      wText("wel-absences", todo("reporting absences and holidays")),
-      wHead("wel-s-contacts", "Emergency contacts and collection"),
-      wText("wel-contacts", todo("emergency contacts and authorised collection")),
-      wHead("wel-s-medical", "Medical information, allergies and permissions"),
-      wText("wel-medical", todo("medical information, allergies and permissions")),
-      wHead("wel-s-policies", "Parent handbook and policies"),
-      wText("wel-policies", todo("the parent handbook and policies")),
-      wHead("wel-s-contact", "Contact us"),
-      wText("wel-contact", todo("centre contact details")),
-      wText("wel-closing", "<p>We can’t wait to meet {{welcome_names}}.</p><p>Ngā mihi nui,<br><strong>Amy, Ethan and the Beach Kids team</strong></p>"),
+      v1Text("wel-invoicing", todo("how invoicing works")),
+      v1Head("wel-s-winz", "Work and Income and FamilyBoost"),
+      v1Text("wel-winz", todo("Work and Income and FamilyBoost")),
+      v1Head("wel-s-absences", "Absences and holidays"),
+      v1Text("wel-absences", todo("reporting absences and holidays")),
+      v1Head("wel-s-contacts", "Emergency contacts and collection"),
+      v1Text("wel-contacts", todo("emergency contacts and authorised collection")),
+      v1Head("wel-s-medical", "Medical information, allergies and permissions"),
+      v1Text("wel-medical", todo("medical information, allergies and permissions")),
+      v1Head("wel-s-policies", "Parent handbook and policies"),
+      v1Text("wel-policies", todo("the parent handbook and policies")),
+      v1Head("wel-s-contact", "Contact us"),
+      v1Text("wel-contact", todo("centre contact details")),
+      v1Text("wel-closing", "<p>We can’t wait to meet {{welcome_names}}.</p><p>Ngā mihi nui,<br><strong>Amy, Ethan and the Beach Kids team</strong></p>"),
     ],
   };
 }

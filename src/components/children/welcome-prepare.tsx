@@ -3,25 +3,43 @@
 import Link from "next/link";
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { cancelWelcome, saveWelcomeDraft } from "@/lib/actions/onboarding";
+import { cancelWelcome, saveRoomTeam, saveWelcomeDraft, saveWelcomePhones, setStaffInFamilyEmails, applyUpdatedWelcomeWording } from "@/lib/actions/onboarding";
 import type { WelcomePrepareData } from "@/lib/data/onboarding";
-import { fillDesign, renderDesignEmail } from "@/lib/email-design/render";
+import { renderDesignEmail } from "@/lib/email-design/render";
 import {
+  PIN_HIDDEN,
+  bookedDays,
+  bottlesSuggested,
+  buildWelcomeCopy,
+  cardDate,
   childNote,
+  copiesLabel,
+  effectiveSectionsOff,
+  firstDayFor,
+  firstName,
   listNames,
+  longDate,
+  pinOk,
   preselected,
   recipientOptions,
+  sectionLabel,
   sectionsOf,
   shortDate,
-  welcomeDesignFor,
-  welcomeProblems,
-  welcomeValues,
-  firstName,
+  teamFor,
+  timeRange,
+  welcomeChecks,
+  type FirstDay,
+  type RoomTeam,
+  type Visit,
+  type WelcomePhone,
 } from "@/lib/onboarding/welcome";
 import { cn } from "@/lib/utils";
 
 type Ready = Extract<WelcomePrepareData, { state: "ready" }>;
 const box = "rounded-2xl border border-charcoal/10 bg-white px-5 py-4";
+const field = "rounded-xl border border-charcoal/15 px-3 py-2 text-sm";
+const h2 = "text-sm font-semibold text-charcoal";
+const hint = "text-xs text-charcoal/70";
 
 export function WelcomePrepare({ data }: { data: Ready }) {
   const router = useRouter();
@@ -34,9 +52,29 @@ export function WelcomePrepare({ data }: { data: Ready }) {
   const recipientOn = (key: string, suggested: boolean) => picked[key] ?? (editing ? false : suggested);
   const recipients = options.filter((o) => !o.blocked && recipientOn(o.key, o.suggested));
   const [includeFees, setIncludeFees] = useState(editing ? editing.includeFees : true);
-  const sections = useMemo(() => sectionsOf(data.template), [data.template]);
-  const [off, setOff] = useState<string[]>(editing?.sectionsOff ?? []);
-  const [settling, setSettling] = useState<Record<string, string>>(() => Object.fromEntries(Object.entries(editing?.settling ?? {}).map(([k, v]) => [k, v.join("\n")])));
+
+  // An edited template is used as it is; the updated wording can be looked at first.
+  const [tryUpdated, setTryUpdated] = useState(false);
+  const [confirmUpdate, setConfirmUpdate] = useState(false);
+  const tpl = tryUpdated && data.updatedTemplate ? data.updatedTemplate : { design: data.template, subject: data.subject, previewText: data.previewText };
+  const sections = useMemo(() => sectionsOf(tpl.design), [tpl.design]);
+  const [off, setOff] = useState<string[]>(() => (editing ? effectiveSectionsOff(editing.sectionsOff, editing.options.layout, sectionsOf(data.template)) : []));
+
+  const [visits, setVisits] = useState<Record<string, Visit[]>>(editing?.visits ?? {});
+  const [first, setFirst] = useState<Record<string, FirstDay>>(editing?.options.first ?? {});
+  const [oneOff, setOneOff] = useState<Record<string, { start: string; end: string }>>({});
+  const [note, setNote] = useState(editing?.note ?? "");
+  const [bottlesPick, setBottlesPick] = useState<boolean | null>(editing?.options.bottles ?? null);
+  const [team, setTeam] = useState<RoomTeam>(data.team);
+  const [teamNote, setTeamNote] = useState<Record<string, string>>({});
+  const savedPhones: WelcomePhone[] = data.centre.phones ?? [];
+  const [phones, setPhones] = useState<WelcomePhone[]>(() => [0, 1].map((i) => savedPhones[i] ?? { label: "", number: "" }));
+  const [phoneNote, setPhoneNote] = useState<string | null>(null);
+  const typedPhones = phones.filter((p) => p.number.trim() || p.label.trim());
+  const phonesDirty = JSON.stringify(typedPhones.map((p) => [p.label.trim(), p.number.trim()])) !== JSON.stringify(savedPhones.map((p) => [p.label, p.number]));
+  // The sign-in code lives only here, in this page, until the email is approved. It's never saved or sent to the server from here.
+  const [pin, setPin] = useState<{ on: boolean; key: string | null; code: string; confirmed: boolean; reveal: boolean }>({ on: false, key: null, code: "", confirmed: false, reveal: false });
+
   const [view, setView] = useState<"desktop" | "phone">("desktop");
   const [previewKey, setPreviewKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -46,37 +84,55 @@ export function WelcomePrepare({ data }: { data: Ready }) {
   const [reason, setReason] = useState("");
 
   const chosen = childIds.map((id) => data.details[id]).filter(Boolean);
-  const feesSectionOff = sections.some((s) => s.hasFees && off.includes(s.id));
-  const problems = welcomeProblems({ children: chosen, recipients, includeFees: includeFees && !feesSectionOff });
-  const settlingLines = Object.fromEntries(Object.entries(settling).map(([k, v]) => [k, v.split("\n").map((l) => l.trim()).filter(Boolean)]));
+  const bottles = bottlesPick ?? bottlesSuggested(chosen);
   const recipient = recipients.find((r) => r.key === previewKey) ?? recipients[0] ?? null;
+  const pinRecipient = pin.on ? recipients.find((r) => r.key === pin.key) ?? null : null;
+  const pinReady = Boolean(pinRecipient && !pinRecipient.pinBlocked && pinOk(pin.code));
+  const roomsOfChosen = Array.from(new Map(chosen.filter((c) => c.room).map((c) => [c.room!.id, c.room!])).values());
 
-  const html = useMemo(() => {
-    if (!recipient) return null;
-    const mine = chosen.filter((c) => recipient.childIds.includes(c.id));
-    const design = welcomeDesignFor(data.template, { children: chosen, recipient, settling: settlingLines, sectionsOff: off, includeFees, teachers: data.teachers, family: { reference: data.family.reference, arrangement: data.family.arrangement } });
-    const starts = mine.map((c) => c.startDate).filter((d): d is string => Boolean(d)).sort();
-    const values = welcomeValues(mine.map((c) => c.name), [firstName(recipient.name)], starts[0] ?? null, data.centreName);
-    const f = fillDesign(design, data.subject, data.previewText, values);
-    return { html: renderDesignEmail(f.design, { subject: f.subject, previewText: f.previewText, logoUrl: data.logoUrl }), subject: f.subject };
+  const copyFor = (r: NonNullable<typeof recipient>, showCode: boolean) =>
+    buildWelcomeCopy(tpl.design, tpl.subject, tpl.previewText, {
+      today: data.today, children: chosen, recipient: r, visits, first, sectionsOff: off, includeFees, teachers: data.teachers, team, billing: data.billing, centre: { ...data.centre, phones: typedPhones }, note, bottles,
+      pin: pinReady && r.key === pin.key ? { shown: showCode ? pin.code : PIN_HIDDEN } : null,
+    });
+
+  const copy = useMemo(
+    () => (recipient ? copyFor(recipient, pin.reveal) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [recipient?.key, recipient?.childIds.join(), childIds.join(), JSON.stringify(settlingLines), off.join(), includeFees, data]);
+    [recipient?.key, recipient?.childIds.join(), childIds.join(), JSON.stringify([visits, first, team, off, note, bottles, includeFees, pin, tryUpdated, phones]), data]
+  );
+  const html = useMemo(() => (copy ? renderDesignEmail(copy.design, { subject: copy.subject, previewText: copy.previewText, logoUrl: data.logoUrl }) : null), [copy, data.logoUrl]);
+
+  const offSet = new Set(off);
+  const checks = welcomeChecks({
+    today: data.today, children: chosen, recipients, includeFees, visits, first, teachers: data.teachers, team, billing: data.billing, familyId: data.family.id,
+    feesSectionOff: sections.some((s) => s.hasFees && offSet.has(s.id)), teachersSectionOff: sections.some((s) => s.hasTeachers && offSet.has(s.id)), signInSectionOff: sections.some((s) => s.hasSignIn && offSet.has(s.id)),
+    pin: pin.on ? { on: true, recipientKey: pin.key, code: pin.code, confirmed: pin.confirmed } : null,
+    missing: Array.from(new Set(recipients.flatMap((r) => copyFor(r, false).missing))),
+  });
+  const blocking = checks.filter((c) => c.blocking);
 
   const toggleChild = (id: string, on: boolean) => setChildIds((ids) => (on ? [...ids, id] : ids.filter((x) => x !== id)));
+  const setVisit = (childId: string, i: number, patch: Partial<Visit>) => setVisits((v) => ({ ...v, [childId]: (v[childId] ?? []).map((x, n) => (n === i ? { ...x, ...patch } : x)) }));
   const save = () =>
     start(async () => {
       setError(null);
-      const res = await saveWelcomeDraft({ familyId: data.family.id, id: editing?.id ?? null, childIds, recipientKeys: recipients.map((r) => r.key), sectionsOff: off, settling: settlingLines, includeFees, version: editing?.version ?? null });
+      setSaved(null);
+      const res = await saveWelcomeDraft({
+        familyId: data.family.id, id: editing?.id ?? null, childIds, recipientKeys: recipients.map((r) => r.key), sectionsOff: off, includeFees, version: editing?.version ?? null,
+        visits: Object.fromEntries(childIds.map((id) => [id, (visits[id] ?? []).filter((v) => v.text || v.date)])), first, note, bottles,
+      });
       if (!res.ok) { setError(res.error); return; }
-      setSaved("Saved as a draft. Nothing has been sent.");
+      setSaved(res.note ?? `Saved as a draft. Nothing has been sent.${pin.on ? " The sign-in code isn't saved with it: it stays only on this page, and you'll type it again if you come back later." : ""}`);
       router.replace(`/children/welcome?email=${res.id}`);
       router.refresh();
     });
 
   const others = data.emails.filter((e) => e.step === "enrolment_confirmed" && e.id !== editing?.id);
+  const conds = copy?.conds ?? [];
 
   return (
-    <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]" data-welcome-prepare>
+    <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,27rem)_minmax(0,1fr)]" data-welcome-prepare>
       <div className="flex flex-col gap-4">
         {others.length > 0 && (
           <div className={cn(box, "text-sm")} data-welcome-others>
@@ -92,12 +148,33 @@ export function WelcomePrepare({ data }: { data: Ready }) {
           </div>
         )}
 
+        {data.templateState === "customised" && data.updatedTemplate && (
+          <div className={cn(box, "text-sm")} data-welcome-template-update>
+            <p className="font-medium text-charcoal">Updated welcome wording is available</p>
+            <p className={hint}>Your edited template is being used. Nothing changes unless you choose it, and your version is kept.</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button type="button" className="btn-secondary min-h-[40px]" onClick={() => setTryUpdated(!tryUpdated)} data-welcome-preview-updated>{tryUpdated ? "Back to my wording" : "Preview updated welcome"}</button>
+              {!confirmUpdate && <button type="button" className="btn-ghost min-h-[40px]" onClick={() => setConfirmUpdate(true)} data-welcome-use-updated>Use updated wording</button>}
+            </div>
+            {confirmUpdate && (
+              <div className="mt-2 flex flex-col gap-2" data-welcome-use-updated-confirm>
+                <p>This replaces the template for future welcome emails. Your edited one is kept as a separate, switched-off template. Sent emails don&apos;t change.</p>
+                <div className="flex gap-2">
+                  <button type="button" className="btn-primary min-h-[40px]" disabled={pending} data-welcome-use-updated-go
+                    onClick={() => start(async () => { const r = await applyUpdatedWelcomeWording(); if (r.ok) { setConfirmUpdate(false); setTryUpdated(false); router.refresh(); } else setError(r.error); })}>Use updated wording</button>
+                  <button type="button" className="btn-ghost min-h-[40px]" onClick={() => setConfirmUpdate(false)}>Keep mine</button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         <section className={box} data-welcome-children>
-          <h2 className="text-sm font-semibold text-charcoal">Children</h2>
-          <p className="text-xs text-charcoal/70">{data.family.name}&apos;s family account. One email covers every child ticked.</p>
+          <h2 className={h2}>Children</h2>
+          <p className={hint}>{data.family.name}&apos;s family account. One welcome covers every child ticked.</p>
           <ul className="mt-2 flex flex-col gap-1.5">
             {data.children.map((c) => {
-              const note = childNote(c, data.today);
+              const cn2 = childNote(c, data.today);
               const disabled = Boolean(c.welcome && c.welcome.id !== editing?.id);
               return (
                 <li key={c.id}>
@@ -106,7 +183,7 @@ export function WelcomePrepare({ data }: { data: Ready }) {
                     <span>
                       <span className="font-medium text-charcoal">{firstName(c.fullName, c.preferredName)}</span>
                       <span className="text-charcoal/70"> · {c.startDate ? `starts ${shortDate(c.startDate)}` : "no start date"}</span>
-                      {note && <span className="block text-xs text-charcoal/60">{note}</span>}
+                      {cn2 && <span className="block text-xs text-charcoal/60">{cn2}</span>}
                     </span>
                   </label>
                 </li>
@@ -116,68 +193,258 @@ export function WelcomePrepare({ data }: { data: Ready }) {
         </section>
 
         <section className={box} data-welcome-recipients>
-          <h2 className="text-sm font-semibold text-charcoal">Who it goes to</h2>
-          <p className="text-xs text-charcoal/70">Each person gets their own copy with only their children. Fees go to the bill payer only.</p>
+          <h2 className={h2}>Who it goes to</h2>
           {options.length === 0 && <p className="mt-2 text-sm text-charcoal/70">No parent, guardian or bill payer with an email address.</p>}
           <ul className="mt-2 flex flex-col gap-1.5">
             {options.map((o) => (
               <li key={o.key}>
                 <label className={cn("flex items-start gap-2 text-sm", o.blocked && "opacity-60")}>
-                  <input type="checkbox" className="mt-0.5 h-4 w-4 accent-lilac-600" checked={!o.blocked && recipientOn(o.key, o.suggested)} disabled={Boolean(o.blocked)} onChange={(e) => setPicked({ ...picked, [o.key]: e.target.checked })} data-welcome-recipient={o.key} />
+                  <input type="checkbox" className="mt-0.5 h-4 w-4 accent-lilac-600" checked={!o.blocked && recipientOn(o.key, o.suggested)} disabled={Boolean(o.blocked)} data-welcome-recipient={o.key}
+                    onChange={(e) => { setPicked({ ...picked, [o.key]: e.target.checked }); if (!e.target.checked && pin.key === o.key) setPin({ ...pin, key: null, code: "", confirmed: false, reveal: false }); }} />
                   <span>
                     <span className="font-medium text-charcoal">{o.name}</span>
                     <span className="text-charcoal/70"> · {o.email}</span>
                     <span className="block text-xs text-charcoal/60">
-                      {o.blocked ? o.blocked : `${o.billing ? "Bill payer · " : ""}About ${listNames(o.childIds.map((id) => data.details[id]?.name ?? ""))}`}
+                      {o.blocked ? o.blocked : [o.billing ? "Bill payer" : null, o.guardian ? "Parent or guardian" : null, o.collect.length ? "On the pick-up list" : "Not on the pick-up list", `About ${listNames(o.childIds.map((id) => data.details[id]?.name ?? ""))}`].filter(Boolean).join(" · ")}
                     </span>
                   </span>
                 </label>
               </li>
             ))}
           </ul>
+          <p className="mt-2 text-xs text-charcoal/60">Someone missing? Only people ticked as a parent or guardian are offered. <Link href="/children/contacts/parents" className="text-lilac-700 hover:underline" data-welcome-guardians-link>Parents and guardians</Link></p>
+          {recipients.length > 0 && <p className={cn("mt-2 text-sm", recipients.length > 1 ? "font-medium text-charcoal" : "text-charcoal/70")} data-welcome-copies>{copiesLabel(recipients.length)}{recipients.length > 1 ? " Each shows only that person's children; fees are only in the bill payer's." : ""}</p>}
+        </section>
+
+        {chosen.length > 0 && (
+          <section className={box} data-welcome-days>
+            <h2 className={h2}>First few days</h2>
+            <p className={hint}>Days and hours come from each child&apos;s booking on their start date. Add the settling visits you&apos;ve confirmed; none are made up.</p>
+            {chosen.map((c) => {
+              const f = firstDayFor(c, first[c.id]);
+              const days = bookedDays(c.booking);
+              const list = visits[c.id] ?? [];
+              const typed = oneOff[c.id] ?? { start: "", end: "" };
+              return (
+                <div key={c.id} className="mt-3 border-t border-charcoal/10 pt-3 first:border-t-0" data-welcome-day={c.id}>
+                  <p className="text-sm font-medium text-charcoal">{c.name}<span className="font-normal text-charcoal/70"> · {c.room?.name ?? "no room"}</span></p>
+                  <p className="text-xs text-charcoal/70">
+                    {c.startDate ? `Starts ${longDate(c.startDate)}` : "No start date"} · {days.length ? days.map((d) => `${d.day.slice(0, 3)} ${d.times}`).join(", ") : "no booked days"}
+                    {" · "}<Link href={`/children/${c.id}?tab=bookings`} className="text-lilac-700 hover:underline">Edit</Link>
+                  </p>
+                  {f.mismatch && c.startDate && (
+                    <div className="mt-2 rounded-xl bg-[#fdf0dc] px-3 py-2 text-sm text-charcoal" data-welcome-first-mismatch={c.id}>
+                      <p>{c.name} starts on {longDate(c.startDate, false)} but isn&apos;t booked that day. Which is the first day at the centre?</p>
+                      <div className="mt-2 flex flex-col gap-2">
+                        {f.suggestion && (
+                          <button type="button" className="btn-secondary min-h-[40px] justify-start text-left" data-welcome-first-booked={c.id}
+                            onClick={() => setFirst({ ...first, [c.id]: { ...f.suggestion!, forStart: c.startDate } })}>
+                            {cardDate(f.suggestion.date)}, {timeRange(f.suggestion.start, f.suggestion.end)} (first booked day)
+                          </button>
+                        )}
+                        <div className="flex flex-wrap items-end gap-2">
+                          <label className="flex flex-col text-xs">From<input type="time" className={field} value={typed.start} onChange={(e) => setOneOff({ ...oneOff, [c.id]: { ...typed, start: e.target.value } })} data-welcome-oneoff-start={c.id} /></label>
+                          <label className="flex flex-col text-xs">To<input type="time" className={field} value={typed.end} onChange={(e) => setOneOff({ ...oneOff, [c.id]: { ...typed, end: e.target.value } })} data-welcome-oneoff-end={c.id} /></label>
+                          <button type="button" className="btn-secondary min-h-[40px]" disabled={!timeRange(typed.start, typed.end)} data-welcome-first-oneoff={c.id}
+                            onClick={() => setFirst({ ...first, [c.id]: { date: c.startDate!, start: typed.start, end: typed.end, forStart: c.startDate } })}>
+                            One-off session on {shortDate(c.startDate)}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                  {f.confirmed && f.first && (
+                    <p className="mt-2 text-sm text-charcoal" data-welcome-first-confirmed={c.id}>
+                      First day confirmed: {f.first.date}{f.first.times ? `, ${f.first.times}` : ""}.{" "}
+                      <button type="button" className="text-lilac-700 underline" onClick={() => { const next = { ...first }; delete next[c.id]; setFirst(next); }}>Change</button>
+                    </p>
+                  )}
+                  <div className="mt-2 flex flex-col gap-2">
+                    {list.map((v, i) => (
+                      <div key={i} className="flex flex-wrap items-end gap-2" data-welcome-visit={`${c.id}:${i}`}>
+                        {v.text ? (
+                          <span className="text-sm text-charcoal">{v.text}</span>
+                        ) : (
+                          <>
+                            <label className="flex flex-col text-xs">Visit<input type="date" className={field} value={v.date} min={data.today} onChange={(e) => setVisit(c.id, i, { date: e.target.value })} data-welcome-visit-date /></label>
+                            <label className="flex flex-col text-xs">From<input type="time" className={field} value={v.start ?? ""} onChange={(e) => setVisit(c.id, i, { start: e.target.value || null })} data-welcome-visit-start /></label>
+                            <label className="flex flex-col text-xs">To<input type="time" className={field} value={v.end ?? ""} onChange={(e) => setVisit(c.id, i, { end: e.target.value || null })} data-welcome-visit-end /></label>
+                          </>
+                        )}
+                        <button type="button" className="btn-ghost min-h-[40px]" onClick={() => setVisits({ ...visits, [c.id]: list.filter((_x, n) => n !== i) })} aria-label={`Remove visit ${i + 1} for ${c.name}`}>Remove</button>
+                      </div>
+                    ))}
+                    {list.length < 4 && <button type="button" className="btn-ghost min-h-[40px] self-start" onClick={() => setVisits({ ...visits, [c.id]: [...list, { date: "", start: null, end: null }] })} data-welcome-visit-add={c.id}>+ Add a settling visit</button>}
+                  </div>
+                </div>
+              );
+            })}
+          </section>
+        )}
+
+        {roomsOfChosen.length > 0 && (
+          <section className={box} data-welcome-team>
+            <h2 className={h2}>Meet the team</h2>
+            <p className={hint}>Who families see for each room, in this order. It&apos;s saved for the room, so every welcome email uses it. Rooms, ticks and photos are only ever changed by you.</p>
+            {roomsOfChosen.map((room) => {
+              const inRoom = data.teachers.filter((t) => t.roomId === room.id);
+              const t = teamFor(room.id, data.teachers, team);
+              const ids = t.shown.map((x) => x.id);
+              const dirty = JSON.stringify(team[room.id] ?? []) !== JSON.stringify(data.team[room.id] ?? []);
+              const set = (next: string[]) => setTeam({ ...team, [room.id]: next });
+              const move = (i: number, by: number) => { const next = [...ids]; const [x] = next.splice(i, 1); next.splice(i + by, 0, x); set(next); };
+              return (
+                <div key={room.id} className="mt-3 border-t border-charcoal/10 pt-3 first:border-t-0" data-welcome-team-room={room.name}>
+                  <p className="text-sm font-medium text-charcoal">{room.name}<span className="font-normal text-charcoal/70"> · {listNames(chosen.filter((c) => c.room?.id === room.id).map((c) => c.name))}</span></p>
+                  {ids.length === 0 && <p className="mt-1 text-sm text-charcoal/70">Nobody is shown for this room yet, so its team is left out of the email.</p>}
+                  <ol className="mt-1 flex flex-col gap-1">
+                    {t.shown.map((s, i) => (
+                      <li key={s.id} className="flex flex-wrap items-center gap-2 text-sm" data-welcome-team-shown={s.id}>
+                        <span className="w-5 text-charcoal/60">{i + 1}.</span>
+                        <span className="font-medium text-charcoal">{firstName(s.name)}</span>
+                        {!s.hasPhoto && <span className="text-xs text-charcoal/70">no photo (initials shown) · <Link href={`/staff/${s.id}`} className="text-lilac-700 hover:underline">Profile</Link></span>}
+                        <span className="ml-auto flex gap-1">
+                          <button type="button" className="btn-ghost min-h-[36px] px-2" disabled={i === 0} onClick={() => move(i, -1)} aria-label={`Move ${firstName(s.name)} up`} data-welcome-team-up={s.id}>↑</button>
+                          <button type="button" className="btn-ghost min-h-[36px] px-2" disabled={i === ids.length - 1} onClick={() => move(i, 1)} aria-label={`Move ${firstName(s.name)} down`} data-welcome-team-down={s.id}>↓</button>
+                          <button type="button" className="btn-ghost min-h-[36px] px-2" disabled={ids.length === 1} title={ids.length === 1 ? "To show nobody for this room, switch the teachers section off below." : undefined} onClick={() => set(ids.filter((x) => x !== s.id))} aria-label={`Leave ${firstName(s.name)} out`} data-welcome-team-omit={s.id}>Leave out</button>
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                  {inRoom.filter((s) => !ids.includes(s.id)).length > 0 && (
+                    <ul className="mt-2 flex flex-col gap-1 text-sm" data-welcome-team-others>
+                      {inRoom.filter((s) => !ids.includes(s.id)).map((s) => (
+                        <li key={s.id} className="flex flex-wrap items-center gap-2 text-charcoal/80" data-welcome-team-other={s.id}>
+                          <span>{firstName(s.name)}</span>
+                          {s.shown ? (
+                            <button type="button" className="btn-ghost ml-auto min-h-[36px] px-2" onClick={() => set([...ids, s.id])} data-welcome-team-add={s.id}>Add</button>
+                          ) : (
+                            <>
+                              <span className="text-xs text-charcoal/70">not ticked to appear in family emails</span>
+                              <button type="button" className="btn-ghost ml-auto min-h-[36px] px-2" disabled={pending} data-welcome-team-allow={s.id}
+                                onClick={() => start(async () => { const r = await setStaffInFamilyEmails({ staffId: s.id, show: true }); if (r.ok) router.refresh(); else setTeamNote({ ...teamNote, [room.id]: r.error }); })}>Allow in family emails</button>
+                            </>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {t.dropped.map((d) => (
+                    <p key={d.id} className="mt-1 text-xs text-charcoal/70" data-welcome-team-dropped={d.id}>{d.name ? firstName(d.name) : "Someone chosen earlier"} {d.reason}, so they&apos;re left out. <Link href={`/staff/${d.id}`} className="text-lilac-700 hover:underline">Profile</Link></p>
+                  ))}
+                  {dirty && (
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <button type="button" className="btn-secondary min-h-[40px]" disabled={pending || !data.extrasReady} data-welcome-team-save={room.name}
+                        onClick={() => start(async () => { const r = await saveRoomTeam({ roomId: room.id, staffIds: ids }); setTeamNote({ ...teamNote, [room.id]: r.ok ? `Saved for ${room.name}.` : r.error }); if (r.ok) router.refresh(); })}>Save {room.name} team</button>
+                      {!data.extrasReady && <span className="text-xs text-charcoal/70">Saving the order needs the latest database update (0142). The preview shows it meanwhile.</span>}
+                    </div>
+                  )}
+                  {teamNote[room.id] && <p role="status" className="mt-1 text-xs text-charcoal" data-welcome-team-note>{teamNote[room.id]}</p>}
+                </div>
+              );
+            })}
+          </section>
+        )}
+
+        <section className={box} data-welcome-phones>
+          <h2 className={h2}>Phone numbers families see</h2>
+          <p className={hint}>Up to two, each with who it reaches. Saved for every welcome email. The number on invoices isn&apos;t changed.{savedPhones.length === 0 ? ` None saved yet, so the welcome shows the Settings number${data.centre.phone ? ` (${data.centre.phone})` : ""}.` : ""}</p>
+          {phones.map((ph, i) => (
+            <div key={i} className="mt-2 flex flex-wrap gap-2">
+              <input className={cn(field, "w-28")} placeholder={i === 0 ? "Name" : "Centre"} maxLength={30} value={ph.label} onChange={(e) => setPhones(phones.map((x, n) => (n === i ? { ...x, label: e.target.value } : x)))} aria-label={`Who number ${i + 1} reaches`} data-welcome-phone-label={i} />
+              <input className={cn(field, "min-w-[9rem] flex-1")} placeholder="Phone number" inputMode="tel" maxLength={20} value={ph.number} onChange={(e) => setPhones(phones.map((x, n) => (n === i ? { ...x, number: e.target.value } : x)))} aria-label={`Phone number ${i + 1}`} data-welcome-phone-number={i} />
+            </div>
+          ))}
+          {phonesDirty && (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <button type="button" className="btn-secondary min-h-[40px]" disabled={pending || !data.extrasReady} data-welcome-phones-save
+                onClick={() => start(async () => { const r = await saveWelcomePhones({ phones: typedPhones }); setPhoneNote(r.ok ? "Saved for every welcome email." : r.error); if (r.ok) router.refresh(); })}>Save phone numbers</button>
+              {!data.extrasReady && <span className="text-xs text-charcoal/70">Saving needs the latest database update (0142). The preview shows them meanwhile.</span>}
+            </div>
+          )}
+          {phoneNote && <p role="status" className="mt-1 text-xs text-charcoal" data-welcome-phones-note>{phoneNote}</p>}
+        </section>
+
+        <section className={box} data-welcome-note>
+          <h2 className={h2}>A personal line <span className="font-normal text-charcoal/60">(optional)</span></h2>
+          <p className={hint}>One line in your own words, after the opening. Left out if empty.</p>
+          <input className={cn(field, "mt-2 w-full")} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} placeholder="We’ll make sure the diggers are out when you come back!" data-welcome-note-input />
+        </section>
+
+        <section className={box} data-welcome-pin>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-0.5 h-4 w-4 accent-lilac-600" checked={pin.on} onChange={(e) => setPin({ on: e.target.checked, key: e.target.checked ? recipients.find((r) => !r.pinBlocked)?.key ?? null : null, code: "", confirmed: false, reveal: false })} data-welcome-pin-toggle />
+            <span><span className="font-semibold text-charcoal">Include personal sign-in code</span><span className="block text-xs text-charcoal/60">The code you&apos;ve already set up on the foyer tablet for one adult. Earlydesk doesn&apos;t create or change codes.</span></span>
+          </label>
+          {pin.on && (
+            <div className="mt-3 flex flex-col gap-2 text-sm" data-welcome-pin-form>
+              <label className="flex flex-col gap-1 text-xs">Whose code is it?
+                <select className={field} value={pin.key ?? ""} onChange={(e) => setPin({ ...pin, key: e.target.value || null, code: "", confirmed: false, reveal: false })} data-welcome-pin-who>
+                  <option value="">Choose one adult</option>
+                  {recipients.map((r) => <option key={r.key} value={r.key} disabled={Boolean(r.pinBlocked)}>{r.name}{r.pinBlocked ? " (can't have a code here)" : ""}</option>)}
+                </select>
+              </label>
+              {recipients.filter((r) => r.pinBlocked).map((r) => <p key={r.key} className="text-xs text-charcoal/70" data-welcome-pin-blocked={r.key}>{firstName(r.name)}: {r.pinBlocked} Their welcome can still go without a code.</p>)}
+              {pinRecipient && !pinRecipient.pinBlocked && (
+                <>
+                  <div className="flex flex-wrap items-end gap-2">
+                    <label className="flex flex-col gap-1 text-xs">{firstName(pinRecipient.name)}&apos;s 4-digit code
+                      <input className={cn(field, "w-28 tracking-[0.3em]")} type={pin.reveal ? "text" : "password"} inputMode="numeric" autoComplete="off" maxLength={4} value={pin.code}
+                        onChange={(e) => setPin({ ...pin, code: e.target.value.replace(/\D/g, "").slice(0, 4), confirmed: false })} data-welcome-pin-code />
+                    </label>
+                    <button type="button" className="btn-ghost min-h-[40px]" onClick={() => setPin({ ...pin, reveal: !pin.reveal })} data-welcome-pin-reveal>{pin.reveal ? "Hide" : "Show"}</button>
+                  </div>
+                  {pin.code.length > 0 && !pinOk(pin.code) && <p className="text-xs text-charcoal/70" data-welcome-pin-invalid>Four digits, for example 0482. A leading zero is kept.</p>}
+                  <label className="flex items-start gap-2">
+                    <input type="checkbox" className="mt-0.5 h-4 w-4 accent-lilac-600" checked={pin.confirmed} disabled={!pinOk(pin.code)} onChange={(e) => setPin({ ...pin, confirmed: e.target.checked })} data-welcome-pin-confirm />
+                    <span>This is {firstName(pinRecipient.name)}&apos;s own code, and <strong>{pinRecipient.email}</strong> is {firstName(pinRecipient.name)}&apos;s own address.</span>
+                  </label>
+                  <p className="text-xs text-charcoal/70">The delivered email will show the code, so check the address. It only ever appears in {firstName(pinRecipient.name)}&apos;s own copy: never in the subject, a draft, a test or the email history. Code emails are sent straight after approval, not scheduled.</p>
+                </>
+              )}
+            </div>
+          )}
         </section>
 
         <section className={box} data-welcome-sections>
-          <h2 className="text-sm font-semibold text-charcoal">What&apos;s included</h2>
+          <h2 className={h2}>What&apos;s included</h2>
           <label className="mt-2 flex items-start gap-2 text-sm">
             <input type="checkbox" className="mt-0.5 h-4 w-4 accent-lilac-600" checked={includeFees} onChange={(e) => setIncludeFees(e.target.checked)} data-welcome-fees-toggle />
-            <span>Fee figures for the bill payer<span className="block text-xs text-charcoal/60">Off: nobody gets fee figures in this email.</span></span>
+            <span>Weekly fees for the bill payer<span className="block text-xs text-charcoal/60">Off: nobody gets fees, references or billing wording.</span></span>
           </label>
-          <ul className="mt-2 grid grid-cols-1 gap-1 sm:grid-cols-2 xl:grid-cols-1">
+          <label className="mt-2 flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-0.5 h-4 w-4 accent-lilac-600" checked={bottles} onChange={(e) => setBottlesPick(e.target.checked)} data-welcome-bottles-toggle />
+            <span>Bottles, milk and nappies line</span>
+          </label>
+          <ul className="mt-3 grid grid-cols-1 gap-1 border-t border-charcoal/10 pt-3 sm:grid-cols-2 xl:grid-cols-1">
             {sections.map((s) => (
               <li key={s.id}>
                 <label className="flex items-center gap-2 text-sm">
                   <input type="checkbox" className="h-4 w-4 accent-lilac-600" checked={!off.includes(s.id)} onChange={(e) => setOff(e.target.checked ? off.filter((x) => x !== s.id) : [...off, s.id])} data-welcome-section={s.id} />
-                  {s.label}
+                  <span>{sectionLabel(s, conds, copy?.values)}{copy?.sections.auto.includes(s.id) && !off.includes(s.id) ? <span className="text-xs text-charcoal/60"> · not in {recipient ? `${firstName(recipient.name)}'s` : "this"} copy</span> : null}</span>
                 </label>
               </li>
             ))}
           </ul>
-          <p className="mt-2 text-xs text-charcoal/60">Wording and layout are edited in the &quot;Welcome to Beach Kids (design)&quot; template.</p>
+          <p className="mt-2 text-xs text-charcoal/60">Switching one off takes out everything under that heading. The sign-off always stays. Wording is edited in the &quot;Welcome to Beach Kids (design)&quot; template.</p>
         </section>
 
-        {chosen.length > 0 && (
-          <section className={box} data-welcome-settling>
-            <h2 className="text-sm font-semibold text-charcoal">Settling visits</h2>
-            <p className="text-xs text-charcoal/70">One visit per line, for example &quot;Tuesday 27 January, 9:30am to 11am&quot;. Leave empty if none are booked.</p>
-            {chosen.map((c) => (
-              <label key={c.id} className="mt-2 flex flex-col gap-1">
-                <span className="text-xs font-medium text-charcoal/80">{c.name}</span>
-                <textarea className="w-full rounded-xl border border-charcoal/15 px-3 py-2 text-sm" rows={2} value={settling[c.id] ?? ""} onChange={(e) => setSettling({ ...settling, [c.id]: e.target.value })} data-welcome-settling-child={c.id} />
-              </label>
-            ))}
-          </section>
-        )}
-
         <section className={box} data-welcome-check>
-          {problems.length ? (
-            <div className="text-sm" data-welcome-problems>
-              <p className="font-medium text-charcoal">To fix before it can be approved:</p>
-              <ul className="mt-1 list-disc pl-5 text-charcoal/85">{problems.map((p) => <li key={p}>{p}</li>)}</ul>
+          {checks.length > 0 && (
+            <div className="mb-3 text-sm" data-welcome-problems>
+              <p className="font-medium text-charcoal">Check before sending</p>
+              <ul className="mt-1 flex flex-col gap-1.5 text-charcoal/85">
+                {checks.map((c) => (
+                  <li key={c.text} className="flex gap-2" data-welcome-check-item={c.blocking ? "blocking" : "note"}>
+                    <span aria-hidden="true">{c.blocking ? "●" : "○"}</span>
+                    <span>{c.text}{c.href ? <> <Link href={c.href} className="text-lilac-700 hover:underline">{c.link}</Link></> : null}</span>
+                  </li>
+                ))}
+              </ul>
+              {blocking.length > 0 && <p className="mt-1.5 text-xs text-charcoal/60">● needs sorting before it can be approved. ○ is for your information.</p>}
             </div>
-          ) : (
-            <p className="text-sm text-charcoal" data-welcome-ready>Everything needed is filled in. Approving and sending come next (not built yet).</p>
           )}
+          {blocking.length === 0 && recipients.length > 0 && chosen.length > 0 && <p className="text-sm text-charcoal" data-welcome-ready>Ready to approve. Approving and sending are the next stage, so nothing can go out from here yet.</p>}
           {error && <p role="alert" className="mt-2 text-sm text-charcoal" data-welcome-error>{error}</p>}
           {saved && <p role="status" className="mt-2 text-sm text-charcoal" data-welcome-saved>{saved}</p>}
           <div className="mt-3 flex flex-wrap gap-2">
@@ -187,7 +454,7 @@ export function WelcomePrepare({ data }: { data: Ready }) {
           {editing && cancelling && (
             <div className="mt-3 flex flex-col gap-2 text-sm" data-welcome-cancel-form>
               <p>It&apos;s kept with your reason, and the children can go in a new welcome email.</p>
-              <input className="rounded-xl border border-charcoal/15 px-3 py-2" placeholder="Reason" value={reason} onChange={(e) => setReason(e.target.value)} data-welcome-cancel-reason />
+              <input className={field} placeholder="Reason" value={reason} onChange={(e) => setReason(e.target.value)} data-welcome-cancel-reason />
               <div className="flex gap-2">
                 <button type="button" className="btn-primary min-h-[40px]" disabled={pending} data-welcome-cancel-go
                   onClick={() => start(async () => { const r = await cancelWelcome({ id: editing.id, reason }); if (r.ok) { router.replace(`/children/welcome?family=${data.family.id}`); router.refresh(); } else setError(r.error); })}>Cancel email</button>
@@ -198,13 +465,13 @@ export function WelcomePrepare({ data }: { data: Ready }) {
         </section>
       </div>
 
-      <section className={cn(box, "flex flex-col gap-3")} data-welcome-preview>
+      <section className={cn(box, "flex flex-col gap-3 xl:sticky xl:top-4")} data-welcome-preview>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-charcoal">Preview{html ? `: ${html.subject}` : ""}</h2>
+          <h2 className={h2}>{copy ? copy.subject : "Preview"}</h2>
           <div className="flex flex-wrap items-center gap-2">
             {recipients.length > 1 && (
               <select className="rounded-xl border border-charcoal/15 px-2 py-1.5 text-sm" value={recipient?.key ?? ""} onChange={(e) => setPreviewKey(e.target.value)} data-welcome-preview-as>
-                {recipients.map((r) => <option key={r.key} value={r.key}>As {r.name}</option>)}
+                {recipients.map((r) => <option key={r.key} value={r.key}>{r.name}&apos;s copy</option>)}
               </select>
             )}
             <div className="flex rounded-xl border border-charcoal/15 p-0.5 text-sm">
@@ -214,10 +481,16 @@ export function WelcomePrepare({ data }: { data: Ready }) {
             </div>
           </div>
         </div>
-        {html ? (
-          <iframe title="Welcome email preview" srcDoc={html.html} className={cn("mx-auto h-[72rem] rounded-xl border border-charcoal/10 bg-white", view === "phone" ? "w-[390px]" : "w-full")} data-welcome-iframe />
+        {html && recipient ? (
+          <>
+            {/* This label is part of the page, never of the email. */}
+            <p className="text-center text-xs text-charcoal/70" data-welcome-preview-label>
+              <span className="font-semibold uppercase tracking-wider text-charcoal">Preview</span> · {recipient.name}&apos;s copy{copy?.conds.includes("pin") ? ` · sign-in code ${pin.reveal ? "showing" : "hidden"}` : ""}{tryUpdated ? " · updated wording" : ""}
+            </p>
+            <iframe title="Welcome email preview" srcDoc={html} className={cn("mx-auto h-[calc(100vh-13rem)] min-h-[34rem] rounded-xl border border-charcoal/10 bg-white", view === "phone" ? "w-[390px] max-w-full" : "w-full")} data-welcome-iframe />
+          </>
         ) : (
-          <p className="text-sm text-charcoal/70">Choose a child and a recipient to see the email.</p>
+          <p className="text-sm text-charcoal/70">Choose a child and who it goes to, to see the email.</p>
         )}
         <p className="text-xs text-charcoal/60">Photos in this preview are short-lived links. Nothing is sent from this page.</p>
       </section>
