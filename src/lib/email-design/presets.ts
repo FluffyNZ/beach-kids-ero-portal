@@ -3,7 +3,7 @@
 // The birthday design is also what migration 0109 saves as the "Birthday
 // (design)" template, so the two must stay the same (a unit test checks).
 
-import { EARLYDESK_BACKGROUND, EARLYDESK_HEADING, EARLYDESK_TEXT, emptyPhoto, type Design } from "@/lib/email-design/model";
+import { EARLYDESK_BACKGROUND, EARLYDESK_HEADING, EARLYDESK_TEXT, emptyPhoto, type Block, type Design } from "@/lib/email-design/model";
 
 export const BIRTHDAY_TEMPLATE_KEY = "birthday_design";
 export const BIRTHDAY_TEMPLATE_LABEL = "Happy birthday (design)";
@@ -156,3 +156,66 @@ export const PAY_PARITY_TEMPLATES = {
   [PAY_PARITY_PROGRESS_TEMPLATE_KEY]: { key: PAY_PARITY_PROGRESS_TEMPLATE_KEY, label: PAY_PARITY_PROGRESS_TEMPLATE_LABEL, subject: PAY_PARITY_PROGRESS_SUBJECT, preview_text: PAY_PARITY_PROGRESS_PREVIEW, design: payParityProgressDesign },
   [PAY_PARITY_STEP_TEMPLATE_KEY]: { key: PAY_PARITY_STEP_TEMPLATE_KEY, label: PAY_PARITY_STEP_TEMPLATE_LABEL, subject: PAY_PARITY_STEP_SUBJECT, preview_text: PAY_PARITY_STEP_PREVIEW, design: payParityStepDesign },
 } as const;
+
+// ---------------------------------------------------------------------------
+// Welcome to Beach Kids (0141): the enrolment-confirmed email, one per family.
+// The Earlydesk look (as invoices and pay parity emails). Placeholder wording
+// until Ethan's final text; the three welcome sections are filled from each
+// family's records when it's prepared. Migration 0141 saves this template.
+// ---------------------------------------------------------------------------
+export const WELCOME_TEMPLATE_KEY = "welcome_design";
+export const WELCOME_TEMPLATE_LABEL = "Welcome to Beach Kids (design)";
+export const WELCOME_SUBJECT = "Welcome to Beach Kids, {{welcome_names}}!";
+export const WELCOME_PREVIEW = "Everything you need to know before {{your_child}} {{starts_start}} with us.";
+
+const wText = (id: string, html: string): Block => ({ id, type: "text", html, style: { ...EARLYDESK_TEXT } });
+const wHead = (id: string, html: string): Block => ({ id, type: "heading", html, style: { ...EARLYDESK_HEADING } });
+const todo = (what: string) => `<p><em>[Wording to come: ${what}.]</em></p>`;
+
+export function welcomeDesign(): Design {
+  return {
+    version: 1,
+    background: EARLYDESK_BACKGROUND,
+    theme: "earlydesk",
+    blocks: [
+      { id: "wel-logo", type: "logo", width: 120, align: "center" },
+      { id: "wel-banner", type: "banner", art: { builtin: "sunrise" }, tint: "#ece6f3", kicker: "Welcome to Beach Kids", title: "{{welcome_names}}!" },
+      wHead("wel-greeting", "Kia ora {{greeting_names}},"),
+      wText("wel-intro", "<p>We’re so happy {{welcome_names}} {{is_are}} joining us at {{centre_name}}. Here’s everything you need to know before {{your_child}} {{starts_start}}.</p>"),
+      wHead("wel-s-enrolment", "Starting at Beach Kids"),
+      { id: "wel-cards", type: "welcome", part: "cards" },
+      wHead("wel-s-teachers", "Meet your teachers"),
+      { id: "wel-teachers", type: "welcome", part: "teachers" },
+      wHead("wel-s-settling", "Settling in and free visits"),
+      wText("wel-settling", todo("settling in and free visits")),
+      wHead("wel-s-pack", "What to pack"),
+      wText("wel-pack", todo("what to pack")),
+      wHead("wel-s-lunch", "Lunchboxes"),
+      wText("wel-lunch", todo("lunchbox requirements")),
+      wHead("wel-s-eggnut", "An egg-free and nut-free centre"),
+      wText("wel-eggnut", todo("the egg-free and nut-free reminder")),
+      wHead("wel-s-signin", "Signing in and out"),
+      wText("wel-signin", "<p>Please sign {{your_child}} in and out on the tablet in the foyer each day. Every adult who drops off or collects will have their own personal code. We’ll give you yours separately, and it’s never sent in a shared email.</p>"),
+      wHead("wel-s-storypark", "Storypark and daily care updates"),
+      wText("wel-storypark", todo("Storypark and daily care updates")),
+      wHead("wel-s-records", "How we record learning, sleeps and routine care"),
+      wText("wel-records", todo("how learning, sleeps and routine care are recorded")),
+      wHead("wel-s-fees", "Fees and invoicing"),
+      { id: "wel-fees", type: "welcome", part: "fees" },
+      wText("wel-invoicing", todo("how invoicing works")),
+      wHead("wel-s-winz", "Work and Income and FamilyBoost"),
+      wText("wel-winz", todo("Work and Income and FamilyBoost")),
+      wHead("wel-s-absences", "Absences and holidays"),
+      wText("wel-absences", todo("reporting absences and holidays")),
+      wHead("wel-s-contacts", "Emergency contacts and collection"),
+      wText("wel-contacts", todo("emergency contacts and authorised collection")),
+      wHead("wel-s-medical", "Medical information, allergies and permissions"),
+      wText("wel-medical", todo("medical information, allergies and permissions")),
+      wHead("wel-s-policies", "Parent handbook and policies"),
+      wText("wel-policies", todo("the parent handbook and policies")),
+      wHead("wel-s-contact", "Contact us"),
+      wText("wel-contact", todo("centre contact details")),
+      wText("wel-closing", "<p>We can’t wait to meet {{welcome_names}}.</p><p>Ngā mihi nui,<br><strong>Amy, Ethan and the Beach Kids team</strong></p>"),
+    ],
+  };
+}

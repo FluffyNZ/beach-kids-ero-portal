@@ -127,7 +127,23 @@ export type Block =
    * text filled in from payroll records ({{fields}}), never an image, so it
    * reads the same with pictures blocked. `percent` is a field or a number
    * from 0 to 100; left empty there's no bar. */
-  | { id: string; type: "progress"; title: string; value: string; percent: string; note: string; rows?: Array<{ label: string; value: string }> };
+  | { id: string; type: "progress"; title: string; value: string; percent: string; note: string; rows?: Array<{ label: string; value: string }> }
+  /** Welcome emails (0141): the children's enrolment cards, their room
+   * teachers, or the fee summary. In the template it's empty (the editor and
+   * Preview show sample children); preparing an email for a family fills it
+   * from their records. Everything is live text; photos are optional. */
+  | { id: string; type: "welcome"; part: WelcomePart; fill?: WelcomeFill };
+
+export type WelcomePart = "cards" | "teachers" | "fees";
+export type WelcomeCard = { name: string; photo: string | null; room: string | null; color: string; tint: string; start: string; days: Array<{ day: string; times: string }>; settling: string[] };
+export type WelcomeTeacherGroup = { room: string; color: string; tint: string; children: string; teachers: Array<{ name: string; role: string; photo: string | null }> };
+export type WelcomeFeeChild = { name: string; rows: Array<{ label: string; value: string }> };
+export type WelcomeFill = {
+  cards?: WelcomeCard[];
+  groups?: WelcomeTeacherGroup[];
+  fees?: { children: WelcomeFeeChild[]; totals: Array<{ label: string; value: string }>; note: string };
+};
+export const WELCOME_PART_LABEL: Record<WelcomePart, string> = { cards: "Enrolment cards", teachers: "Meet your teachers", fees: "Fees summary" };
 
 export type BlockType = Block["type"];
 
@@ -172,6 +188,7 @@ export const BLOCK_LABEL: Record<BlockType, string> = {
   divider: "Divider",
   spacer: "Spacer",
   progress: "Pay parity summary",
+  welcome: "Welcome details",
 };
 
 let counter = 0;
@@ -217,6 +234,8 @@ export function newBlock(type: BlockType, theme?: Theme): Block {
       return { id, type, height: 32 };
     case "progress":
       return { id, type, title: "Step {{current_step}} to Step {{next_step}}", value: "{{hours_counted}} of {{hours_threshold}} hours", percent: "{{progress_percent}}", note: "Hours recorded to {{data_through}}" };
+    case "welcome":
+      return { id, type, part: "cards" };
   }
 }
 
@@ -311,6 +330,32 @@ function normArt(a: any): BannerArt | null {
   };
 }
 
+function normWelcomeFill(f: any): WelcomeFill | null {
+  if (!f || typeof f !== "object") return null;
+  const photo = (v: any) => (typeof v === "string" && /^https:\/\//.test(v) && isAllowedImageSrc(v, allowLocalImages()) ? v.slice(0, 2000) : null);
+  const hex = (v: any, fallback: string) => (typeof v === "string" && HEX.test(v) ? v.toLowerCase() : fallback);
+  const pairs = (v: any, n: number) => (Array.isArray(v) ? v.slice(0, n).map((r: any) => ({ label: str(r?.label, 80), value: str(r?.value, 160) })) : []);
+  const out: WelcomeFill = {};
+  if (Array.isArray(f.cards))
+    out.cards = f.cards.slice(0, 6).map((c: any) => ({
+      name: str(c?.name, 80), photo: photo(c?.photo), room: c?.room ? str(c.room, 60) : null, color: hex(c?.color, "#62527e"), tint: hex(c?.tint, "#f3f0f8"), start: str(c?.start, 60),
+      days: Array.isArray(c?.days) ? c.days.slice(0, 7).map((d: any) => ({ day: str(d?.day, 20), times: str(d?.times, 60) })) : [],
+      settling: Array.isArray(c?.settling) ? c.settling.slice(0, 8).map((x: any) => str(x, 120)).filter(Boolean) : [],
+    }));
+  if (Array.isArray(f.groups))
+    out.groups = f.groups.slice(0, 6).map((g: any) => ({
+      room: str(g?.room, 60), color: hex(g?.color, "#62527e"), tint: hex(g?.tint, "#f3f0f8"), children: str(g?.children, 200),
+      teachers: Array.isArray(g?.teachers) ? g.teachers.slice(0, 12).map((t: any) => ({ name: str(t?.name, 80), role: str(t?.role, 80), photo: photo(t?.photo) })) : [],
+    }));
+  if (f.fees && typeof f.fees === "object")
+    out.fees = {
+      children: Array.isArray(f.fees.children) ? f.fees.children.slice(0, 6).map((c: any) => ({ name: str(c?.name, 80), rows: pairs(c?.rows, 14) })) : [],
+      totals: pairs(f.fees.totals, 8),
+      note: str(f.fees.note, 600),
+    };
+  return out.cards || out.groups || out.fees ? out : null;
+}
+
 export function normalizeDesign(raw: unknown): Design {
   const d = raw as any;
   const earlydesk = d?.theme === "earlydesk";
@@ -369,6 +414,12 @@ export function normalizeDesign(raw: unknown): Design {
           ...(Array.isArray(b.rows) && b.rows.length ? { rows: b.rows.slice(0, 6).map((r: any) => ({ label: str(r?.label, 60), value: str(r?.value, 120) })) } : {}),
         });
         break;
+      case "welcome": {
+        const part = pick(b.part, ["cards", "teachers", "fees"] as const, "cards");
+        const fill = normWelcomeFill(b.fill);
+        blocks.push({ id, type: "welcome", part, ...(fill ? { fill } : {}) });
+        break;
+      }
       default:
         break;
     }

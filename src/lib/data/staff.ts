@@ -358,6 +358,7 @@ export async function getStaffById(id: string): Promise<StaffWithDetails | null>
 
   return {
     id: row.id,
+    ...(typeof (row as { show_in_family_emails?: unknown }).show_in_family_emails === "boolean" ? { show_in_family_emails: (row as { show_in_family_emails: boolean }).show_in_family_emails } : {}),
     full_name: row.full_name,
     role: row.role,
     start_date: row.start_date,

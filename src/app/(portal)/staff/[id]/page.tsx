@@ -31,6 +31,7 @@ import { SafetyCheckingPanel } from "@/components/staff/safety-checking-panel";
 import { getSafetyData } from "@/lib/data/safety-checks";
 import { PoliceVetPanel } from "@/components/staff/police-vet-panel";
 import { RegistrationCard } from "@/components/staff/registration-card";
+import { FamilyEmailToggle } from "@/components/staff/family-email-toggle";
 import { TeachingQualifications } from "@/components/staff/teaching-qualifications";
 import { getRegistrationPanel } from "@/lib/data/registration";
 import { getPoliceVetPanel, policeVetOnFile } from "@/lib/data/police-vets";
@@ -177,6 +178,9 @@ export default async function StaffDetailPage({
           showHistoryLink
         />
         <StaffContactPanel staff={staff} />
+        {registration?.state === "ready" && typeof staff.show_in_family_emails === "boolean" && (
+          <FamilyEmailToggle staffId={staff.id} firstName={firstName} on={staff.show_in_family_emails} hasRoom={Boolean(staff.room_id)} hasPhoto={Boolean(staff.photo_storage_path)} />
+        )}
         <StaffAvailabilitySection availability={staff.availability} onSave={saveStaffAvailability.bind(null, staff.id)} fortnightlyReady={fortnightlyReady} today={nzTodayDateString()} />
       </div>
       <div className="flex flex-col gap-5">

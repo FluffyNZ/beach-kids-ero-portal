@@ -368,6 +368,8 @@ export type StaffGrowthCycle = {
 };
 
 export type StaffWithDetails = StaffMember & {
+  /** Shown in "Meet your teachers" in family welcome emails (0141); undefined before 0141. */
+  show_in_family_emails?: boolean;
   documents: StaffDocument[];
   availability: StaffAvailability | null;
   // Empty + accessLevel "restricted" on the StaffMember itself means "not

@@ -10,7 +10,7 @@
 import { FONTS, isEarlydesk, photosIn, type Block, type Design, type Photo, type TextStyle } from "@/lib/email-design/model";
 import { escapeHtml, richToText, safeHref, sanitizeRichHtml } from "@/lib/email-design/sanitize";
 import { PAY_PARITY_SAMPLE_VALUES } from "@/lib/pay-parity/email-values";
-import { bannerRow, progressRow, renderEarlydeskEmail, trioRow } from "@/lib/email-design/render-earlydesk";
+import { bannerRow, progressRow, renderEarlydeskEmail, trioRow, welcomeRow, WELCOME_SAMPLE } from "@/lib/email-design/render-earlydesk";
 
 /** Where the email's built-in images and fonts are (…/email), worked out
  * from the logo address the caller already passes. */
@@ -100,6 +100,8 @@ function blockRow(b: Block, logoUrl: string): string {
       return `<tr><td style="height:${b.height}px;font-size:0;line-height:0;">&nbsp;</td></tr>`;
     case "progress":
       return nested(progressRow(b));
+    case "welcome":
+      return nested(welcomeRow(b));
   }
 }
 
@@ -165,6 +167,7 @@ export function designToText(design: Design): string {
     else if (b.type === "button") parts.push(`${b.label}: ${safeHref(b.url) ?? ""}`.trim());
     else if (b.type === "divider") parts.push("----------");
     else if (b.type === "progress") parts.push([b.title, b.value, ...(b.rows ?? []).map((r) => `${r.label}: ${r.value}`), b.note].map((x) => x.trim()).filter(Boolean).join("\n"));
+    else if (b.type === "welcome") parts.push(welcomeText(b));
   }
   return parts.filter((p) => p.trim()).join("\n\n").trim();
 }
@@ -190,6 +193,14 @@ export const SAMPLE_VALUES: Record<string, string> = {
   missing_items: "Sample form",
   // Pay parity templates (fictional figures).
   ...PAY_PARITY_SAMPLE_VALUES,
+  // Welcome emails (fictional children).
+  welcome_names: "Olivia and Archie",
+  greeting_names: "Sam and Alex",
+  your_child: "your children",
+  child_children: "children",
+  is_are: "are",
+  starts_start: "start",
+  first_start_date: "Monday 2 February",
 };
 
 export function designTokens(design: Design, ...texts: string[]): string[] {
@@ -288,9 +299,22 @@ export function fillDesign(
   };
 }
 
+/** A welcome section as plain text. */
+function welcomeText(b: Extract<Block, { type: "welcome" }>): string {
+  const f = b.fill ?? WELCOME_SAMPLE;
+  if (b.part === "cards")
+    return (f.cards ?? []).map((c) => [`${c.name}${c.room ? ` (${c.room})` : ""}`, `Starts ${c.start}`, ...c.days.map((d) => `${d.day}: ${d.times}`), ...(c.settling.length ? ["Settling visits:", ...c.settling] : [])].join("\n")).join("\n\n");
+  if (b.part === "teachers")
+    return (f.groups ?? []).filter((g) => g.teachers.length).map((g) => [`${g.room}${g.children ? ` (${g.children})` : ""}`, ...g.teachers.map((t) => `${t.name}${t.role ? `, ${t.role}` : ""}`)].join("\n")).join("\n\n");
+  const fees = f.fees;
+  if (!fees) return "";
+  return [...fees.children.map((c) => [c.name, ...c.rows.map((r) => `${r.label}: ${r.value}`)].join("\n")), fees.totals.map((r) => `${r.label}: ${r.value}`).join("\n"), fees.note].filter((x) => x.trim()).join("\n\n");
+}
+
 /** Things that stop a real send (Preview and tests still work). */
 export function designProblems(design: Design): string[] {
   const problems: string[] = [];
+  if (design.blocks.some((b) => b.type === "welcome" && !b.fill)) problems.push("The welcome details (enrolment cards, teachers, fees) are filled in for each family when you prepare the email.");
   // Empty spots in "Three photos" are simply left out of the email.
   const trio = new Set(design.blocks.filter((b) => b.type === "photos3").map((b) => b.id));
   const empty = photosIn(design).filter((p) => !p.photo.src && !trio.has(p.blockId)).length;

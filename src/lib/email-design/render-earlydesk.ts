@@ -12,7 +12,7 @@
 //   • Media queries only make things smaller or stack them. Apps that
 //     ignore them (some Gmail accounts) get the desktop layout, scaled.
 
-import { BUILTIN_ART, FONTS, type Block, type Design, type Photo, type TextStyle } from "@/lib/email-design/model";
+import { BUILTIN_ART, FONTS, type Block, type Design, type Photo, type TextStyle, type WelcomeFill } from "@/lib/email-design/model";
 import { escapeHtml, sanitizeRichHtml } from "@/lib/email-design/sanitize";
 
 const C = { charcoal: "#292735", lilacInk: "#62527E", canvas: "#FAF9F6", muted: "#625F6D", line: "#E8E5EB" };
@@ -134,6 +134,88 @@ export function progressRow(b: Extract<Block, { type: "progress" }>): string {
   return row(`${tb("background:#F3F0F8;border-radius:16px;", 'bgcolor="#F3F0F8" class="ed-pp" data-progress')}<tr><td style="padding:20px 24px;">${head}${bar}${note}</td></tr></table>`, "padding:14px 0 10px;");
 }
 
+/** Fictional children shown in the welcome template until it's prepared for a family. */
+export const WELCOME_SAMPLE: Required<WelcomeFill> = {
+  cards: [
+    { name: "Olivia", photo: null, room: "Tainui", color: "#3f8f5c", tint: "#dfeee3", start: "Monday 2 February 2026", days: [{ day: "Monday", times: "8:30am to 3:00pm" }, { day: "Wednesday", times: "8:00am to 5:30pm" }], settling: ["Tuesday 27 January, 9:30am to 11:00am"] },
+    { name: "Archie", photo: null, room: "Pukewa", color: "#3e7bc4", tint: "#d2e3f6", start: "Monday 9 February 2026", days: [{ day: "Monday", times: "8:30am to 3:00pm" }], settling: [] },
+  ],
+  groups: [
+    { room: "Tainui", color: "#3f8f5c", tint: "#dfeee3", children: "Olivia", teachers: [{ name: "Sample Teacher", role: "Head teacher", photo: null }, { name: "Sample Kaiako", role: "Kaiako", photo: null }] },
+    { room: "Pukewa", color: "#3e7bc4", tint: "#d2e3f6", children: "Archie", teachers: [{ name: "Sample Teacher", role: "Kaiako", photo: null }] },
+  ],
+  fees: {
+    children: [
+      { name: "Olivia", rows: [{ label: "Booked hours a week", value: "16 hours" }, { label: "20 Hours ECE", value: "12 hours" }, { label: "Chargeable hours", value: "4 hours" }, { label: "Weekly fee", value: "$28.00" }] },
+      { name: "Archie", rows: [{ label: "Booked hours a week", value: "6.5 hours" }, { label: "Chargeable hours", value: "6.5 hours" }, { label: "Sibling discount", value: "−$4.55" }, { label: "Weekly fee", value: "$40.95" }] },
+    ],
+    totals: [{ label: "From 2 February", value: "$28.00 a week" }, { label: "From 9 February", value: "$68.95 a week" }, { label: "Payment reference", value: "BK1234" }],
+    note: "Sample figures. Each family's own fees are filled in from their fee agreement when the email is prepared.",
+  },
+};
+
+const initials = (name: string) => escapeHtml(name.trim().split(/\s+/).slice(0, 2).map((w) => w[0] ?? "").join("").toUpperCase());
+const circle = (photo: string | null, name: string, size: number, color: string) =>
+  photo
+    ? `<img src="${escapeHtml(photo)}" width="${size}" height="${size}" alt="${escapeHtml(name)}" style="display:block;width:${size}px;height:${size}px;border-radius:50%;border:0;object-fit:cover;">`
+    : `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-spacing:0;"><tr><td width="${size}" height="${size}" align="center" valign="middle" bgcolor="${color}" style="width:${size}px;height:${size}px;border-radius:50%;background:${color};${F}font-size:${Math.round(size / 2.8)}px;font-weight:bold;color:#ffffff;">${initials(name)}</td></tr></table>`;
+
+/** Welcome emails: each child's card, the room teachers, or the fee summary. Live text throughout. */
+export function welcomeRow(b: Extract<Block, { type: "welcome" }>): string {
+  const fill = b.fill ?? WELCOME_SAMPLE;
+  if (b.part === "cards") {
+    const cards = fill.cards ?? [];
+    if (!cards.length) return "";
+    return cards
+      .map((c) => {
+        const days = c.days.length
+          ? c.days.map((d) => `<tr><td width="110" valign="top" style="width:110px;${F}font-size:15px;line-height:21px;color:${C.muted};padding:3px 12px 0 0;white-space:nowrap;">${escapeHtml(d.day)}</td><td valign="top" style="${F}font-size:15px;line-height:21px;color:${C.charcoal};padding:3px 0 0;">${escapeHtml(d.times)}</td></tr>`).join("")
+          : "";
+        const settling = c.settling.length
+          ? `<p style="margin:12px 0 0;${F}font-size:14px;line-height:20px;color:${C.muted};"><strong style="color:${C.charcoal};">Settling visits</strong><br>${c.settling.map(escapeHtml).join("<br>")}</p>`
+          : "";
+        return row(
+          `${tb(`background:${c.tint};border-radius:18px;`, `bgcolor="${c.tint}" data-welcome-card`)}<tr><td style="padding:18px 20px;">${tb()}<tr>
+<td width="64" valign="top" style="width:64px;padding:0 16px 0 0;">${circle(c.photo, c.name, 64, c.color)}</td>
+<td valign="top"><p style="margin:0;${F}font-size:20px;line-height:26px;font-weight:bold;color:${C.charcoal};">${escapeHtml(c.name)}</p>
+${c.room ? `<p style="margin:4px 0 0;"><span style="display:inline-block;padding:3px 10px;border-radius:12px;background:${c.color};${F}font-size:13px;line-height:18px;font-weight:bold;color:#ffffff;">${escapeHtml(c.room)}</span></p>` : ""}
+<p style="margin:10px 0 0;${F}font-size:15px;line-height:21px;color:${C.charcoal};"><strong>Starts</strong> ${escapeHtml(c.start)}</p>
+${days ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-spacing:0;margin:8px 0 0;">${days}</table>` : ""}${settling}</td></tr></table></td></tr></table>`,
+          "padding:8px 0;"
+        );
+      })
+      .join("\n");
+  }
+  if (b.part === "teachers") {
+    const groups = (fill.groups ?? []).filter((g) => g.teachers.length);
+    if (!groups.length) return "";
+    return groups
+      .map((g) => {
+        const cells = g.teachers
+          .map((t) => `<td class="ed-tch" width="33%" align="center" valign="top" style="width:33%;padding:8px 4px;">${circle(t.photo, t.name, 72, g.color).replace("<table", '<table align="center"')}<p style="margin:8px 0 0;${F}font-size:15px;line-height:20px;font-weight:bold;color:${C.charcoal};">${escapeHtml(t.name)}</p>${t.role ? `<p style="margin:2px 0 0;${F}font-size:13px;line-height:18px;color:${C.muted};">${escapeHtml(t.role)}</p>` : ""}</td>`);
+        const rows: string[] = [];
+        for (let i = 0; i < cells.length; i += 3) rows.push(`<tr>${cells.slice(i, i + 3).join("")}${"<td></td>".repeat(Math.max(0, 3 - cells.slice(i, i + 3).length))}</tr>`);
+        return row(
+          `${tb(`border:1px solid ${C.line};border-radius:18px;`, "data-welcome-teachers")}<tr><td style="padding:16px 16px 8px;"><p style="margin:0 0 4px;${F}font-size:16px;line-height:22px;font-weight:bold;color:${C.charcoal};"><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${g.color};margin-right:6px;"></span>${escapeHtml(g.room)}${g.children ? `<span style="font-weight:normal;color:${C.muted};"> · ${escapeHtml(g.children)}</span>` : ""}</p>${tb()}${rows.join("")}</table></td></tr></table>`,
+          "padding:8px 0;"
+        );
+      })
+      .join("\n");
+  }
+  const fees = fill.fees;
+  if (!fees || (!fees.children.length && !fees.totals.length)) return "";
+  const pairs = (rows: Array<{ label: string; value: string }>, bold = false) =>
+    rows
+      .map((r, i) => `<tr><td class="ed-pp-l" valign="top" style="${F}font-size:15px;line-height:21px;color:${C.muted};padding:${i ? 8 : 0}px 12px 0 0;">${escapeHtml(r.label)}</td><td class="ed-pp-r" valign="top" align="right" style="${F}font-size:15px;line-height:21px;${bold || /weekly fee/i.test(r.label) ? "font-weight:bold;" : ""}color:${C.charcoal};text-align:right;padding:${i ? 8 : 0}px 0 0;">${escapeHtml(r.value)}</td></tr>`)
+      .join("");
+  const kids = fees.children
+    .map((c, i) => `<p style="margin:${i ? 18 : 0}px 0 8px;${F}font-size:16px;line-height:22px;font-weight:bold;color:${C.charcoal};">${escapeHtml(c.name)}</p>${tb()}${pairs(c.rows)}</table>`)
+    .join("");
+  const totals = fees.totals.length ? `${tb(`margin:${kids ? 16 : 0}px 0 0;border-top:1px solid #E3DDEC;`)}<tr><td style="padding:14px 0 0;">${tb()}${pairs(fees.totals, true)}</table></td></tr></table>` : "";
+  const note = fees.note.trim() ? `<p style="margin:12px 0 0;${F}font-size:13px;line-height:19px;color:${C.muted};">${escapeHtml(fees.note)}</p>` : "";
+  return row(`${tb("background:#F3F0F8;border-radius:16px;", 'bgcolor="#F3F0F8" class="ed-pp" data-welcome-fees')}<tr><td style="padding:20px 24px;">${kids}${totals}${note}</td></tr></table>`, "padding:14px 0 10px;");
+}
+
 const img = (p: Photo, width: number, height: number | null, cls = "ed-img") =>
   `<img class="${cls}" src="${escapeHtml(p.src ?? "")}" width="${width}"${height ? ` height="${height}"` : ""} alt="${escapeHtml(p.alt)}" style="display:block;width:100%;max-width:${width}px;height:auto;border:0;outline:none;text-decoration:none;border-radius:12px;">`;
 const caption = (p: Photo) =>
@@ -215,6 +297,8 @@ function block(b: Block, assetBase: string): string {
       return row("&nbsp;", `font-size:1px;line-height:${b.height}px;height:${b.height}px;`);
     case "progress":
       return progressRow(b);
+    case "welcome":
+      return welcomeRow(b);
   }
 }
 
@@ -232,6 +316,7 @@ const MEDIA = `
 .ed-p3m{display:block!important;width:100%!important;padding:0 0 ${GAP}px 0!important}.ed-p3s{display:block!important;width:100%!important}
 .ed-p3a,.ed-p3b{display:inline-block!important;width:50%!important;box-sizing:border-box;vertical-align:top}.ed-p3a{padding:0 ${GAP / 2}px 0 0!important}.ed-p3b{padding:0 0 0 ${GAP / 2}px!important}
 .ed-img{max-width:100%!important}
+.ed-tch{display:inline-block!important;width:50%!important;box-sizing:border-box}
 }
 @media only screen and (max-width:374px){
 .ed-sunrise{font-size:10px!important;letter-spacing:.4px!important;line-height:14px!important}

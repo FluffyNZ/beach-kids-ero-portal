@@ -18,6 +18,7 @@ import {
   TEXT_SIZES,
   cloneBlock,
   isEarlydesk,
+  WELCOME_PART_LABEL,
   newBlock,
   type Align,
   type Block,
@@ -28,7 +29,7 @@ import {
   type PhotoSlot,
   type TextStyle,
 } from "@/lib/email-design/model";
-import { bannerTitleSize, percentOf, visibleLength } from "@/lib/email-design/render-earlydesk";
+import { bannerTitleSize, percentOf, visibleLength, welcomeRow } from "@/lib/email-design/render-earlydesk";
 import { safeHref } from "@/lib/email-design/sanitize";
 import { cn } from "@/lib/utils";
 
@@ -543,6 +544,16 @@ function BlockBody(
         </div>
       );
     }
+    case "welcome":
+      return (
+        <div className={cn(PAD, "py-3")} data-welcome-block={block.part}>
+          {/* Our own renderer's HTML (escaped text, no user markup). */}
+          <div dangerouslySetInnerHTML={{ __html: `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${welcomeRow(block)}</table>` }} />
+          <p className="mt-1.5 text-xs text-charcoal/60">
+            {WELCOME_PART_LABEL[block.part]}: {block.fill ? "filled in for this family." : "sample children shown here. Each family's own details are filled in when you prepare their welcome email."}
+          </p>
+        </div>
+      );
   }
 }
 
