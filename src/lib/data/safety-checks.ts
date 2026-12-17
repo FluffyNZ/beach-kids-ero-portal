@@ -2,6 +2,7 @@ import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentProfile } from "@/lib/data/profiles";
 import { nzTodayDateString } from "@/lib/utils";
+import { resultTitle } from "@/lib/police-vets/rules";
 import { personSafety, type PersonSafety, type SafetyCheckRow, type WorkerType } from "@/lib/safety-checks/status";
 
 // Staff safety checking (0134). Admin logins only: the database refuses
@@ -104,7 +105,8 @@ export async function getSafetyData(staffId?: string): Promise<SafetyData> {
 // One checklist (stage 2, 0135)
 // ---------------------------------------------------------------------------
 
-export type ChecklistDoc = { id: string; category: string; filename: string; storagePath: string; uploadedAt: string | null };
+/** A document on the profile, or a Police vet result in protected storage (`protectedResult`: opened through its own logged link). */
+export type ChecklistDoc = { id: string; category: string; filename: string; storagePath: string; uploadedAt: string | null; protectedResult?: boolean };
 export type SafetyChecklistData =
   | { state: "not_authorised" }
   | { state: "needs_update" }
@@ -122,13 +124,14 @@ export async function getSafetyChecklist(staffId: string, checkId: string): Prom
   const me = (await getCurrentProfile()) as { role?: string | null; active?: boolean | null; full_name?: string | null } | null;
   if (!me || me.role !== "admin" || me.active === false) return { state: "not_authorised" };
   const supabase = createClient() as any;
-  const [checkRes, staffRes, qualRes, personRes, docsRes, priorRes] = await Promise.all([
+  const [checkRes, staffRes, qualRes, personRes, docsRes, priorRes, vetsRes] = await Promise.all([
     supabase.from("safety_checks").select("id, staff_id, kind, status, version, answers, created_at, completed_on, document_id, decision").eq("id", checkId).eq("staff_id", staffId).maybeSingle(),
     supabase.from("staff").select("id, full_name, role, contract_type").eq("id", staffId).maybeSingle(),
     supabase.from("staff_qualifications").select("qualification_status, registration_status").eq("staff_id", staffId).maybeSingle(),
     supabase.from("safety_check_people").select("worker_type").eq("staff_id", staffId).maybeSingle(),
     supabase.from("staff_documents").select("id, category, original_filename, storage_path, uploaded_at").eq("staff_id", staffId).order("uploaded_at", { ascending: false }),
     supabase.from("safety_checks").select("id, kind, status, completed_on, amends_id").eq("staff_id", staffId).eq("status", "completed"),
+    supabase.from("police_vet_results").select("id, kind, country, vet_date, reference, uploaded_at").eq("staff_id", staffId).is("destroyed_at", null),
   ]);
   if (checkRes.error) return /decision|safety_check|does not exist|schema cache/i.test(checkRes.error.message) ? { state: "needs_update" } : { state: "not_found" };
   const c = checkRes.data;
@@ -157,12 +160,23 @@ export async function getSafetyChecklist(staffId: string, checkId: string): Prom
       workerType: (personRes.data?.worker_type as WorkerType | undefined) ?? "core",
       lastCheckOn,
     },
-    documents: ((docsRes.data ?? []) as Array<{ id: string; category: string; original_filename: string; storage_path: string; uploaded_at: string }>).map((d) => ({
-      id: d.id,
-      category: d.category,
-      filename: d.original_filename,
-      storagePath: d.storage_path,
-      uploadedAt: d.uploaded_at ?? null,
-    })),
+    documents: [
+      // Police vet results in protected storage (0137) come first for the Police vet and overseas steps.
+      ...((vetsRes.error ? [] : vetsRes.data ?? []) as Array<{ id: string; kind: "nz_police" | "overseas_certificate"; country: string | null; vet_date: string | null; reference: string | null; uploaded_at: string }>).map((v) => ({
+        id: v.id,
+        category: v.kind === "overseas_certificate" ? "overseas_police_certificate" : "police_vet",
+        filename: `${resultTitle({ kind: v.kind, vetDate: v.vet_date, country: v.country, reference: v.reference })} (protected)`,
+        storagePath: "",
+        uploadedAt: v.uploaded_at ?? null,
+        protectedResult: true,
+      })),
+      ...((docsRes.data ?? []) as Array<{ id: string; category: string; original_filename: string; storage_path: string; uploaded_at: string }>).map((d) => ({
+        id: d.id,
+        category: d.category,
+        filename: d.original_filename,
+        storagePath: d.storage_path,
+        uploadedAt: d.uploaded_at ?? null,
+      })),
+    ],
   };
 }

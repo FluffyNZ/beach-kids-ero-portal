@@ -22,6 +22,7 @@ import { centreShortDays, shortDaysText, childGaps, homeTaskOrder, rosterJobWeek
 import { getPayParityHome } from "@/lib/data/pay-parity-home";
 import { readyCheckCount, readyCheckLines, readyCheckVisible } from "@/lib/fees/ready-check";
 import { getSafetyData } from "@/lib/data/safety-checks";
+import { getPoliceVetsDue } from "@/lib/data/police-vets";
 import { OVERSEAS_EXISTING_DEADLINE, reminderWords } from "@/lib/safety-checks/status";
 import { centreNeeds, daysBetween, dueWords, getTodayOverview, nzDateOf, plural, relativeDayLabel, timedShifts, type AttentionItem, type AttentionUrgency, type TodayOverview } from "@/lib/data/home-dashboard";
 
@@ -111,6 +112,7 @@ export async function getNeedsYou(overview: TodayOverview, feeWeekP?: Promise<Fe
   const payParityP = opts.payParity ? getPayParityHome().catch(() => null) : Promise.resolve(undefined);
   // Safety checking (0134): admin only. Started now, read near the end.
   const safetyP = opts.safety ? getSafetyData().catch(() => null) : Promise.resolve(undefined);
+  const vetsDueP = opts.safety ? getPoliceVetsDue().catch(() => null) : Promise.resolve(null);
   const today = overview.today;
   const items: AttentionItem[] = [];
   const areas: AreaState[] = [];
@@ -800,6 +802,22 @@ export async function getNeedsYou(overview: TodayOverview, feeWeekP?: Promise<Fe
           actionLabel: "Show who",
           href: "/staff/safety-checking?show=overseas",
           sortKey: 30,
+        });
+      }
+      // Police vet results of people who have left (0137): an admin confirms each destruction.
+      const vetsDue = await vetsDueP;
+      if (vetsDue && vetsDue.length > 0) {
+        const total = vetsDue.reduce((n, d) => n + d.count, 0);
+        items.push({
+          id: "police-vets-due",
+          category: "Safety check",
+          title: `${plural(total, "Police vet result is", "Police vet results are")} due for secure destruction`,
+          context: `${vetsDue.map((d) => d.name).slice(0, 3).join(", ")}${vetsDue.length > 3 ? ` and ${vetsDue.length - 3} more` : ""} ${vetsDue.length === 1 ? "has" : "have"} left`,
+          when: null,
+          urgency: "medium",
+          actionLabel: vetsDue.length === 1 ? "Open their results" : "Show who",
+          href: vetsDue.length === 1 ? `/staff/${vetsDue[0].staffId}?tab=documents#panel-police-vets` : "/staff/safety-checking#police-vets-due",
+          sortKey: 25,
         });
       }
       areas.push({ area: "safety checks", state: items.length > before ? "found" : "clear" });

@@ -10,6 +10,7 @@ import { StaffDocumentRowActions } from "@/components/staff/staff-document-row-a
 import { AddStaffDocumentModal } from "@/components/staff/add-staff-document-modal";
 import { recordStaffDocumentUpload, type RecordStaffDocumentFields } from "@/lib/actions/staff";
 import { abandonSafetyCheck, completeSafetyCheck, saveSafetyDraft } from "@/lib/actions/safety-checks";
+import { openPoliceVet } from "@/lib/actions/police-vets";
 import { STAFF_DOCUMENT_CATEGORY_LABEL } from "@/lib/constants";
 import type { StaffDocumentCategory } from "@/lib/supabase/database.types";
 import {
@@ -192,6 +193,7 @@ export function SafetyChecklist({ data }: { data: Ready }) {
             documents={data.documents}
             onChange={(k, v) => set(s.key, k, v)}
             onUpload={(cat) => setUpload(cat)}
+            staffId={data.person.staffId}
             extra={s.key === "risk" ? <RiskPreamble steps={steps} answers={answers} concerns={concernsFrom(ctx, answers)} /> : null}
           />
         ))}
@@ -274,7 +276,9 @@ function StepCard({
   onChange,
   onUpload,
   extra,
+  staffId,
 }: {
+  staffId: string;
   step: Step;
   answers: ChecklistAnswers;
   state: StepState;
@@ -297,7 +301,7 @@ function StepCard({
       {step.fields.length > 0 && (
         <div className="mt-4 flex flex-col gap-4">
           {visibleFields(step, a).map((f) => (
-            <FieldRow key={f.key} field={f} value={a[f.key]} stepAnswers={a} documents={documents} onChange={(v) => onChange(f.key, v)} onUpload={onUpload} stepKey={step.key} />
+            <FieldRow key={f.key} field={f} value={a[f.key]} stepAnswers={a} documents={documents} onChange={(v) => onChange(f.key, v)} onUpload={onUpload} stepKey={step.key} staffId={staffId} />
           ))}
         </div>
       )}
@@ -314,7 +318,9 @@ function FieldRow({
   onChange,
   onUpload,
   stepKey,
+  staffId,
 }: {
+  staffId: string;
   field: Field;
   value: Value;
   stepAnswers: StepAnswers;
@@ -358,7 +364,7 @@ function FieldRow({
     );
   }
   if (f.type === "signature") return <SignatureField value={value} onChange={onChange} />;
-  if (f.type === "doc") return <DocField field={f} value={value} documents={documents} onChange={onChange} onUpload={onUpload} id={id} label={label} />;
+  if (f.type === "doc") return <DocField field={f} value={value} documents={documents} onChange={onChange} onUpload={onUpload} id={id} label={label} staffId={staffId} />;
 
   return (
     <label className="flex flex-col gap-1.5" htmlFor={id} data-field={f.key}>
@@ -390,7 +396,9 @@ function DocField({
   onUpload,
   id,
   label,
+  staffId,
 }: {
+  staffId: string;
   field: Field;
   value: Value;
   documents: ChecklistDoc[];
@@ -403,7 +411,7 @@ function DocField({
   const preferred = documents.filter((d) => cats.includes(d.category));
   const others = documents.filter((d) => !cats.includes(d.category));
   const chosen = documents.find((d) => d.id === value) ?? null;
-  const catLabel = (c: string) => STAFF_DOCUMENT_CATEGORY_LABEL[c as StaffDocumentCategory] ?? c;
+  const catLabel = (c: string) => (c === "police_vet" ? "Police vet result" : c === "overseas_police_certificate" ? "Overseas police certificate" : STAFF_DOCUMENT_CATEGORY_LABEL[c as StaffDocumentCategory] ?? c);
   const name = (d: ChecklistDoc) => [d.filename, catLabel(d.category), d.uploadedAt ? `uploaded ${longDate(d.uploadedAt.slice(0, 10))}` : null].filter(Boolean).join(" · ");
   return (
     <div className="flex flex-col gap-1.5" data-field={f.key}>
@@ -435,13 +443,18 @@ function DocField({
             </optgroup>
           )}
         </select>
-        {cats.length > 0 && (
-          <button type="button" className="btn-ghost min-h-[40px]" onClick={() => onUpload(cats[0] as StaffDocumentCategory)} data-doc-upload>
-            Upload
-          </button>
-        )}
+        {cats.length > 0 &&
+          (cats.some((c) => c === "police_vet" || c === "overseas_police_certificate") ? (
+            <a href={`/staff/${staffId}?tab=documents#panel-police-vets`} target="_blank" rel="noopener" className="text-sm font-medium text-lilac-700 underline-offset-4 hover:underline" data-doc-upload-protected>
+              Add under Police vet results
+            </a>
+          ) : (
+            <button type="button" className="btn-ghost min-h-[40px]" onClick={() => onUpload(cats[0] as StaffDocumentCategory)} data-doc-upload>
+              Upload
+            </button>
+          ))}
       </div>
-      {chosen && <StaffDocumentRowActions storagePath={chosen.storagePath} filename={chosen.filename} />}
+      {chosen && (chosen.protectedResult ? <ProtectedOpen id={chosen.id} /> : <StaffDocumentRowActions storagePath={chosen.storagePath} filename={chosen.filename} />)}
       {typeof value === "string" && value && !chosen && <p className="text-sm text-charcoal">The document chosen earlier is no longer on their profile. Choose another.</p>}
     </div>
   );
@@ -561,5 +574,32 @@ function Discard({ staffId, checkId, onDone }: { staffId: string; checkId: strin
         </button>
       </div>
     </div>
+  );
+}
+
+/** Opens a protected Police vet result through its own short-lived, logged link. */
+function ProtectedOpen({ id }: { id: string }) {
+  const [error, setError] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  return (
+    <span className="flex items-center gap-2 text-sm">
+      <button
+        type="button"
+        className="btn-ghost min-h-[36px] text-sm"
+        disabled={pending}
+        onClick={() =>
+          start(async () => {
+            setError(null);
+            const res = await openPoliceVet({ id, download: false });
+            if (res.ok) window.open(res.url, "_blank", "noopener,noreferrer");
+            else setError(res.error);
+          })
+        }
+        data-doc-open-protected
+      >
+        {pending ? "Opening…" : "Open (logged)"}
+      </button>
+      {error && <span role="alert">{error}</span>}
+    </span>
   );
 }

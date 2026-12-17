@@ -104,7 +104,10 @@ export function RequiredDocumentsPanel({
   onUpload,
   onDelete,
   otherLabel = "Other documents",
+  protectedSlots = {},
 }: {
+  /** Required documents kept somewhere protected instead (Police vet results, 0137): whether one is on file, and where they're managed. */
+  protectedSlots?: Partial<Record<StaffDocumentCategory, { onFile: boolean; note: string; href?: string }>>;
   slots: RequiredDocumentSlot[];
   otherDocuments: StaffDocument[];
   onUpload: (fields: RecordStaffDocumentFields) => Promise<RecordStaffDocumentResult>;
@@ -114,7 +117,7 @@ export function RequiredDocumentsPanel({
   const [uploadCategory, setUploadCategory] = useState<StaffDocumentCategory | null>(null);
   const [addOtherOpen, setAddOtherOpen] = useState(false);
 
-  const completed = slots.filter((s) => s.documents.length > 0).length;
+  const completed = slots.filter((s) => s.documents.length > 0 || protectedSlots[s.category]?.onFile).length;
 
   return (
     <div className="flex flex-col gap-6">
@@ -142,6 +145,32 @@ export function RequiredDocumentsPanel({
             {slots.map(({ category, documents }) => {
               const newest = documents[0];
               const status = newest ? documentStatus(newest.expiry_date) : null;
+              const guarded = protectedSlots[category];
+              if (guarded) {
+                return (
+                  <li key={category} className="flex flex-col" data-protected-slot={category}>
+                    <div className="flex flex-wrap items-center justify-between gap-2 bg-canvas/60 px-4 py-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-sm font-semibold text-charcoal">{STAFF_DOCUMENT_CATEGORY_LABEL[category]}</p>
+                        {guarded.onFile ? <StatusPill tone="ready">On file (protected)</StatusPill> : newest ? <StatusPill tone="attention">Not protected yet</StatusPill> : <StatusPill tone="action">Missing</StatusPill>}
+                      </div>
+                      {guarded.href && (
+                        <a href={guarded.href} className="text-sm font-medium text-lilac-700 underline-offset-4 hover:underline">
+                          Police vet results
+                        </a>
+                      )}
+                    </div>
+                    <p className="border-t border-charcoal/10 px-4 py-2 text-xs text-charcoal/70">{guarded.note}</p>
+                    {documents.length > 0 && (
+                      <ul className="divide-y divide-charcoal/10 border-t border-charcoal/10">
+                        {documents.map((d) => (
+                          <DocumentRow key={d.id} document={d} onDelete={onDelete} />
+                        ))}
+                      </ul>
+                    )}
+                  </li>
+                );
+              }
               return (
                 <li key={category} className="flex flex-col">
                   <div className="flex flex-wrap items-center justify-between gap-2 bg-canvas/60 px-4 py-3">

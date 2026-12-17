@@ -29,6 +29,8 @@ import { CertificateAlerts } from "@/components/staff/certificate-renewals";
 import { RequiredDocumentsPanel } from "@/components/staff/required-documents-panel";
 import { SafetyCheckingPanel } from "@/components/staff/safety-checking-panel";
 import { getSafetyData } from "@/lib/data/safety-checks";
+import { PoliceVetPanel } from "@/components/staff/police-vet-panel";
+import { getPoliceVetPanel, policeVetOnFile } from "@/lib/data/police-vets";
 import { StaffGrowthPanel } from "@/components/staff/staff-growth-panel";
 import { StaffNotesPanel } from "@/components/staff/staff-notes-panel";
 import { StaffRosterHistory } from "@/components/staff/staff-roster-history";
@@ -97,6 +99,24 @@ export default async function StaffDetailPage({
   // Safety checking (0134): admin logins only.
   const safety = accessLevel === "full" ? await getSafetyData(staff.id).catch(() => null) : null;
   const safetyPerson = safety?.state === "ready" ? safety.people.find((p) => p.staffId === staff.id) ?? null : null;
+  // Protected Police vet results (0137): the panel for admins; whether one is on file for everyone who sees Documents.
+  const [policeVets, vetOnFile] = await Promise.all([
+    accessLevel === "full" ? getPoliceVetPanel(staff.id).catch(() => null) : Promise.resolve(null),
+    policeVetOnFile().catch(() => null),
+  ]);
+  const vetProtected = vetOnFile !== null;
+  const protectedSlots = vetProtected
+    ? {
+        police_vet: {
+          onFile: vetOnFile.has(staff.id),
+          note:
+            accessLevel === "full"
+              ? "Police vet results are kept in protected storage, under Police vet results. Admin logins only; every view is logged."
+              : "Police vet results are kept in protected storage that only admin logins can open.",
+          href: accessLevel === "full" ? "#panel-police-vets" : undefined,
+        },
+      }
+    : {};
 
   // Required vs other documents — the existing rules, split between the
   // Qualifications tab (qualification/registration, first aid) and the
@@ -115,7 +135,7 @@ export default async function StaffDetailPage({
   const qualificationOtherDocs = otherDocuments.filter((d) => isQualTab(d.category));
   const documentsSlots = requiredSlots.filter((s) => !isQualTab(s.category));
   const documentsOtherDocs = otherDocuments.filter((d) => !isQualTab(d.category));
-  const missingRequired = requiredSlots.filter((s) => s.documents.length === 0).length;
+  const missingRequired = requiredSlots.filter((s) => s.documents.length === 0 && !(s.category === "police_vet" && vetOnFile?.has(staff.id))).length;
 
   // Rostered hours this week (NZ week): start-to-finish of each of this
   // person's shifts. null = no roster entered for the week.
@@ -279,6 +299,7 @@ export default async function StaffDetailPage({
       {safetyPerson && safety?.state === "ready" && (
         <SafetyCheckingPanel person={safetyPerson} meName={safety.meName} isDirector={staff.contract_type === "director"} today={safety.today} />
       )}
+      {policeVets?.state === "ready" && <PoliceVetPanel staffId={staff.id} name={staff.full_name} data={policeVets} />}
       {safety?.state === "needs_update" && (
         <p className="rounded-xl border border-charcoal/10 bg-white px-4 py-3 text-sm text-charcoal/80" data-safety-needs-update>
           Safety checking records need the latest database update (0134).
@@ -292,6 +313,7 @@ export default async function StaffDetailPage({
       >
         <RequiredDocumentsPanel
           slots={documentsSlots}
+          protectedSlots={protectedSlots}
           otherDocuments={documentsOtherDocs}
           onUpload={recordStaffDocumentUpload.bind(null, staff.id)}
           onDelete={deleteStaffDocument.bind(null, staff.id)}

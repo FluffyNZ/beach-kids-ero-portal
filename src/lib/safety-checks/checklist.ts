@@ -271,7 +271,7 @@ export function stepsFor(ctx: ChecklistCtx, a: ChecklistAnswers): Step[] {
               { key: "countries", label: "Which countries", type: "text", required: true, when: YES("lived") },
               { key: "certificates", label: "Police certificates from those countries", type: "select", required: true, when: YES("lived"), options: [{ value: "obtained", label: "Obtained" }, { value: "requested", label: "Requested, not yet received" }, { value: "not_available", label: "Not available (note why)" }] },
               { key: "certificatesNote", label: "Note", type: "text", required: true, when: (s) => s.lived === "yes" && s.certificates === "not_available" },
-              { key: "certificatesDoc", label: "Certificates on their profile (optional)", type: "doc", when: YES("lived") },
+              { key: "certificatesDoc", label: "Certificates on their profile (optional)", type: "doc", categories: ["overseas_police_certificate"], when: YES("lived") },
               { key: "declaration", label: "Signed declaration about overseas convictions obtained", type: "tick", required: true },
               { key: "declarationOn", label: "Date", type: "date", required: true },
               { key: "equivalent", label: "Any conviction equivalent to a Schedule 2 offence?", type: "yesno", required: true },
@@ -429,7 +429,7 @@ export function answerText(f: Field, v: Value, ctx: ChecklistCtx): string {
       return f.options?.find((o) => o.value === v)?.label ?? String(v);
     case "doc": {
       const d = ctx.documents.find((x) => x.id === v);
-      return d ? `${d.filename} (on profile)` : "Document no longer on the profile";
+      return d ? (d.filename.endsWith("(protected)") ? d.filename : `${d.filename} (on profile)`) : "Document no longer on the profile";
     }
     case "signature":
       return "Signed";

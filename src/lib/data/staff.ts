@@ -2,6 +2,7 @@ import "server-only";
 import { availabilityExtras } from "@/lib/data/staff-availability";
 import { createClient } from "@/lib/supabase/server";
 import { getProfilesMap, isAuthorisedManagement } from "./profiles";
+import { policeVetOnFile } from "./police-vets";
 import { DEFAULT_STAFF_QUALIFICATION } from "@/lib/types";
 import { getRequiredStaffDocumentCategories } from "@/lib/constants";
 import type {
@@ -153,6 +154,12 @@ export async function getStaffList(options?: {
     if (!categoriesByStaff.has(d.staff_id)) categoriesByStaff.set(d.staff_id, new Set());
     categoriesByStaff.get(d.staff_id)!.add(d.category);
   });
+  // Police vet results kept in protected storage (0137) still count as on file.
+  const vetOnFile = await policeVetOnFile().catch(() => null);
+  vetOnFile?.forEach((id) => {
+    if (!categoriesByStaff.has(id)) categoriesByStaff.set(id, new Set());
+    categoriesByStaff.get(id)!.add("police_vet");
+  });
 
   const { data: quals } = await supabase
     .from("staff_qualifications")
@@ -275,7 +282,9 @@ export async function getStaffById(id: string): Promise<StaffWithDetails | null>
 
   const qualification = mapQualification(qualRow, accessLevel);
   const required = getRequiredStaffDocumentCategories(qualification.qualification_status, row.contract_type);
-  const present = new Set(allDocuments.map((d) => d.category));
+  const present = new Set<string>(allDocuments.map((d) => d.category));
+  const vetOnFile = await policeVetOnFile().catch(() => null);
+  if (vetOnFile?.has(id)) present.add("police_vet");
   const required_docs_completed = required.filter((c) => present.has(c)).length;
   const required_docs_total = required.length;
 
