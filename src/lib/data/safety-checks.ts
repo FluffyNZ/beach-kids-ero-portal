@@ -115,7 +115,7 @@ export type SafetyChecklistData =
       state: "ready";
       today: string;
       meName: string;
-      check: { id: string; kind: "initial" | "periodic"; status: "in_progress" | "completed" | "abandoned"; version: number; answers: unknown; createdAt: string; completedOn: string | null; documentId: string | null };
+      check: { id: string; kind: "initial" | "periodic" | "early_recheck"; status: "in_progress" | "completed" | "abandoned"; version: number; answers: unknown; createdAt: string; completedOn: string | null; documentId: string | null };
       person: { staffId: string; name: string; role: string | null; director: boolean; certificated: boolean; workerType: WorkerType; lastCheckOn: string | null };
       documents: ChecklistDoc[];
     };
@@ -136,7 +136,7 @@ export async function getSafetyChecklist(staffId: string, checkId: string): Prom
   if (checkRes.error) return /decision|safety_check|does not exist|schema cache/i.test(checkRes.error.message) ? { state: "needs_update" } : { state: "not_found" };
   const c = checkRes.data;
   const s = staffRes.data;
-  if (!c || !s || (c.kind !== "initial" && c.kind !== "periodic")) return { state: "not_found" };
+  if (!c || !s || (c.kind !== "initial" && c.kind !== "periodic" && c.kind !== "early_recheck")) return { state: "not_found" };
   const q = qualRes.data as { qualification_status: string | null; registration_status: string | null } | null;
   const prior = ((priorRes.data ?? []) as Array<{ id: string; kind: string; completed_on: string | null; amends_id: string | null }>);
   const amended = new Set(prior.map((r) => r.amends_id).filter(Boolean));

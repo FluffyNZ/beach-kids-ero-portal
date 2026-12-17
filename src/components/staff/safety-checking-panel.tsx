@@ -233,10 +233,10 @@ function RecordForm({ person, meName, today, form, onClose }: { person: SafetyPe
         <fieldset>
           <legend className="text-sm text-charcoal/80">Type of check</legend>
           <div className="mt-1 flex flex-wrap gap-2">
-            {(["initial", "periodic", "overseas_convictions"] as const).map((k) => (
+            {(["initial", "periodic", "early_recheck", "overseas_convictions"] as const).map((k) => (
               <label key={k} className={cn("cursor-pointer rounded-full border px-3 py-1.5 text-sm", kind === k ? "border-charcoal bg-white font-medium" : "border-charcoal/20")}>
                 <input type="radio" className="sr-only" name="safety-kind" value={k} checked={kind === k} onChange={() => setKind(k)} />
-                {k === "initial" ? "Initial safety check" : k === "periodic" ? "Three-yearly recheck" : "Overseas convictions"}
+                {k === "initial" ? "Initial safety check" : k === "periodic" ? "Three-yearly recheck" : k === "early_recheck" ? "Early recheck" : "Overseas convictions"}
               </label>
             ))}
           </div>
@@ -356,12 +356,13 @@ function WorkerTypeForm({ person, onDone }: { person: SafetyPerson; onDone: () =
 
 function StartCheck({ person, onCancel }: { person: SafetyPerson; onCancel: () => void }) {
   const router = useRouter();
-  const [kind, setKind] = useState<"initial" | "periodic">(person.current ? "periodic" : "initial");
+  const [kind, setKind] = useState<"initial" | "periodic" | "early_recheck">(person.current ? "periodic" : "initial");
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
-  const options: Array<{ value: "initial" | "periodic"; title: string; text: string }> = [
+  const options: Array<{ value: "initial" | "periodic" | "early_recheck"; title: string; text: string }> = [
     { value: "initial", title: "New kaiako (initial check)", text: "Identity, previous names, work history, interview, references, Police vet or practising certificate, overseas convictions, risk assessment." },
     { value: "periodic", title: "Three-yearly recheck", text: "Name changes, practising certificate or a new Police vet, overseas convictions, anything new since the last check, risk assessment." },
+    { value: "early_recheck", title: "Early recheck", text: "The same steps as the three-yearly recheck, done before the three years are up. The next check is due three years from this one." },
   ];
   return (
     <div className="flex flex-col gap-3 rounded-xl border border-charcoal/10 px-4 py-4" data-safety-start-form>

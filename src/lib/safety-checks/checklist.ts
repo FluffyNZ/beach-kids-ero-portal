@@ -8,7 +8,7 @@
 // Ministry of Education's interview and reference factsheets, and the
 // overseas-convictions changes from 24 October 2026.
 
-export type CheckKind = "initial" | "periodic";
+export type CheckKind = "initial" | "periodic" | "early_recheck";
 export type Value = string | boolean | null | undefined;
 export type StepAnswers = Record<string, Value>;
 export type ChecklistAnswers = { v: 1; steps: Record<string, StepAnswers> };

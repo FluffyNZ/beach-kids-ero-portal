@@ -64,9 +64,9 @@ const VALUE_X = LEFT + LABEL_W + 14;
 const VALUE_W = RIGHT - VALUE_X;
 const BOTTOM = PAGE_H - 64;
 
-export function safetyPdfName(personName: string, kind: "initial" | "periodic", completedOn: string): string {
+export function safetyPdfName(personName: string, kind: "initial" | "periodic" | "early_recheck", completedOn: string): string {
   const who = personName.replace(/[^A-Za-z0-9 \-]/g, "").replace(/\s+/g, " ").trim() || "Staff";
-  return `Safety check ${kind === "initial" ? "initial" : "recheck"} ${who} ${completedOn}.pdf`;
+  return `Safety check ${kind === "initial" ? "initial" : kind === "early_recheck" ? "early recheck" : "recheck"} ${who} ${completedOn}.pdf`;
 }
 
 export function buildSafetyCheckPdf(input: SafetyPdfInput): Uint8Array {
@@ -92,7 +92,7 @@ export function buildSafetyCheckPdf(input: SafetyPdfInput): Uint8Array {
   newPage();
   // Header
   p.image("ImLogo", 34.9, 14, 78, 78);
-  p.text(RIGHT, 50, ctx.kind === "initial" ? "Safety check" : "Safety recheck", 22, { font: "bold", align: "right", spacing: -0.5 });
+  p.text(RIGHT, 50, ctx.kind === "initial" ? "Safety check" : ctx.kind === "early_recheck" ? "Early safety recheck" : "Safety recheck", 22, { font: "bold", align: "right", spacing: -0.5 });
   p.text(RIGHT, 70, `${ref}  ·  Completed ${longDate(input.completedOn)}`, 11, { color: MUTED, align: "right" });
   p.text(RIGHT, 86, "Children's Act 2014 · Safety Checks Regulations 2015", 9.5, { color: MUTED, align: "right" });
   p.line(LEFT, 100, RIGHT);

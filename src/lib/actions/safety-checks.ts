@@ -6,7 +6,7 @@ import { randomUUID } from "crypto";
 import { canSafetyCheck, getSafetyChecklist } from "@/lib/data/safety-checks";
 import { checklistCtx, completionProblems, overseasOutcome, type ChecklistAnswers } from "@/lib/safety-checks/checklist";
 import { buildSafetyCheckPdf, jpegFromDataUrl, jpegSize, safetyPdfName } from "@/lib/safety-checks/pdf";
-import { nextDueFrom } from "@/lib/safety-checks/status";
+import { KIND_LABEL, nextDueFrom } from "@/lib/safety-checks/status";
 import { CENTRE_NAME } from "@/lib/stock/format";
 
 // Safety checking, stage 1 (0134). Every change goes through a database
@@ -45,7 +45,7 @@ function done(staffId: string) {
 
 export type RecordInput = {
   staffId: string;
-  kind: "initial" | "periodic" | "overseas_convictions";
+  kind: "initial" | "periodic" | "early_recheck" | "overseas_convictions";
   completedOn: string;
   completedBy: string;
   documentId: string | null;
@@ -117,9 +117,9 @@ function validAnswers(a: unknown): a is ChecklistAnswers {
   return Boolean(a && typeof a === "object" && (a as any).v === 1 && (a as any).steps && typeof (a as any).steps === "object" && !Array.isArray((a as any).steps));
 }
 
-export async function startSafetyCheck(input: { staffId: string; kind: "initial" | "periodic" }): Promise<SafetyResult> {
+export async function startSafetyCheck(input: { staffId: string; kind: "initial" | "periodic" | "early_recheck" }): Promise<SafetyResult> {
   if (!(await canSafetyCheck())) return { ok: false, error: MESSAGES.safety_not_authorised };
-  if (input.kind !== "initial" && input.kind !== "periodic") return { ok: false, error: MESSAGES.safety_bad_kind };
+  if (input.kind !== "initial" && input.kind !== "periodic" && input.kind !== "early_recheck") return { ok: false, error: MESSAGES.safety_bad_kind };
   const { data, error } = await (createClient() as any).rpc("safety_check_start", { p_staff_id: input.staffId, p_kind: input.kind });
   if (error) return { ok: false, error: friendly(error.message).replace("(0134)", "(0135)") };
   done(input.staffId);
@@ -204,7 +204,7 @@ export async function completeSafetyCheck(input: { staffId: string; checkId: str
       file_size_bytes: pdf.byteLength,
       document_date: completedOn,
       expiry_date: null,
-      notes: `${data.check.kind === "initial" ? "Initial safety check" : "Three-yearly recheck"} completed in Earlydesk`,
+      notes: `${data.check.kind === "initial" ? "Initial safety check" : KIND_LABEL[data.check.kind]} completed in Earlydesk`,
       uploaded_by: auth?.user?.id ?? null,
     })
     .select("id")

@@ -44,7 +44,7 @@ export function registerRow(p: RegisterPerson): RegisterRow {
   if (p.reminder && p.daysLeft !== null) notes.push(reminderWords(p.reminder, p.daysLeft));
   if (p.status === "needs_review" && !p.notSuitable) notes.push("Upload on file, no dated check recorded");
   if (p.notSuitable) notes.push("Latest decision: Not suitable");
-  if (p.inProgress) notes.push(`${p.inProgress.kind === "initial" ? "Initial check" : "Recheck"} in progress`);
+  if (p.inProgress) notes.push(`${p.inProgress.kind === "initial" ? "Initial check" : p.inProgress.kind === "early_recheck" ? "Early recheck" : "Recheck"} in progress`);
   const overseas = p.overseasByTeachingCouncil
     ? "Teaching Council (certificated teacher)"
     : p.workerType === "non_core"
@@ -61,7 +61,7 @@ export function registerRow(p: RegisterPerson): RegisterRow {
     statusText: p.notSuitable ? "Needs review" : STATUS_LABEL[p.status],
     statusNote: notes.join(" · "),
     lastCompleted: shortDate(c?.completed_on),
-    checkType: c ? `${c.kind === "initial" ? "Initial check" : "Recheck"} (${c.source === "recorded" ? "paper" : "Earlydesk"})` : "—",
+    checkType: c ? `${c.kind === "initial" ? "Initial check" : c.kind === "early_recheck" ? "Early recheck" : "Recheck"} (${c.source === "recorded" ? "paper" : "Earlydesk"})` : "—",
     completedBy: c?.completed_by_name ?? "—",
     nextDue: p.notSuitable ? "—" : shortDate(c?.next_due),
     overseas,

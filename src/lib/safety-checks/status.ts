@@ -3,7 +3,7 @@
 // rule is tested on its own. Never decides anyone is safe to work with
 // children: it only reads dates that a person recorded.
 
-export type SafetyKind = "initial" | "periodic" | "overseas_convictions";
+export type SafetyKind = "initial" | "periodic" | "early_recheck" | "overseas_convictions";
 export type WorkerType = "core" | "non_core";
 
 export type SafetyCheckRow = {
@@ -75,6 +75,7 @@ export const DUE_SOON_DAYS = 90;
 export const KIND_LABEL: Record<SafetyKind, string> = {
   initial: "Initial check",
   periodic: "Three-yearly recheck",
+  early_recheck: "Early recheck",
   overseas_convictions: "Overseas convictions",
 };
 
