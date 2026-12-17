@@ -27,7 +27,7 @@ const months = ["january", "february", "march", "april", "may", "june", "july", 
 
 /** Parse only a labelled expiry. Don't infer dates from unrelated staff notes
  * or rely on the server's locale to interpret a day/month value. */
-function recordedExpiry(notes: string): string | null {
+export function recordedExpiry(notes: string): string | null {
   const value = notes.match(/^\s*practi[cs]ing certificate expiry(?: date)?:[ \t]*([^\r\n]+)/im)?.[1].trim().replace(/\.$/, "");
   if (!value) return null;
   if (isValidDate(value)) return value;
@@ -41,14 +41,14 @@ function recordedExpiry(notes: string): string | null {
 }
 
 // Never copy unstructured notes into a reminder.
-function certificateType(value: string): string {
+export function certificateType(value: string): string {
   if (/^(?:t[ōo]mua|prov(?:isional)?)\b/i.test(value)) return "Tōmua / Provisional";
   if (/^(?:t[ūu]turu|full\s*1)\b/i.test(value)) return "Tūturu / Full 1";
   if (/^(?:p[ūu]mau|full\s*2)\b/i.test(value)) return "Pūmau / Full 2";
   return "";
 }
 
-function registerFields(notes: string) {
+export function registerFields(notes: string) {
   return {
     registeredName: notes.match(/\bTeaching Council register(?: extract for|:)[ \t]*([\p{L}\p{M} ’'\-]{2,100})(?=\.|\r?\n|$)/iu)?.[1].trim() || null,
     registration: notes.match(/\bregistration (?:number|no\.?):[ \t]*(\d{3,10})\b/i)?.[1] ?? null,
@@ -56,7 +56,7 @@ function registerFields(notes: string) {
   };
 }
 
-function isRegisterDocument(d: DocumentRow, notedDate: string | null) {
+export function isRegisterDocument(d: DocumentRow, notedDate: string | null) {
   if (d.category !== "qualification" && d.category !== "other") return false;
   const filename = d.original_filename.replace(/[-_]+/g, " ");
   return /\b(?:teaching council register|practi[cs]ing certificate)\b/i.test(filename)

@@ -30,6 +30,9 @@ import { RequiredDocumentsPanel } from "@/components/staff/required-documents-pa
 import { SafetyCheckingPanel } from "@/components/staff/safety-checking-panel";
 import { getSafetyData } from "@/lib/data/safety-checks";
 import { PoliceVetPanel } from "@/components/staff/police-vet-panel";
+import { RegistrationCard } from "@/components/staff/registration-card";
+import { TeachingQualifications } from "@/components/staff/teaching-qualifications";
+import { getRegistrationPanel } from "@/lib/data/registration";
 import { getPoliceVetPanel, policeVetOnFile } from "@/lib/data/police-vets";
 import { StaffGrowthPanel } from "@/components/staff/staff-growth-panel";
 import { StaffNotesPanel } from "@/components/staff/staff-notes-panel";
@@ -105,6 +108,8 @@ export default async function StaffDetailPage({
     policeVetOnFile().catch(() => null),
   ]);
   const vetProtected = vetOnFile !== null;
+  // Teaching Council registration (0140): management logins; nothing shown before 0140.
+  const registration = await getRegistrationPanel(staff.id).catch(() => null);
   const protectedSlots = vetProtected
     ? {
         police_vet: {
@@ -254,6 +259,13 @@ export default async function StaffDetailPage({
             <CertificateAlerts staffId={staff.id} />
           </Suspense>
         )}
+        {registration?.state === "ready" && <RegistrationCard data={registration} />}
+        {registration?.state === "ready" && <TeachingQualifications data={registration} />}
+        {registration?.state === "needs_update" && (
+          <p className="rounded-xl border border-charcoal/10 bg-white px-4 py-3 text-sm text-charcoal/80" data-reg-needs-update>
+            Teaching Council registration records need the latest database update (0140).
+          </p>
+        )}
         <Panel id="panel-qualification" title="Qualification and pay parity" bodyClassName="border-t border-charcoal/10 px-5 py-5">
           <StaffQualificationForm
             qualification={staff.qualification}
@@ -262,7 +274,7 @@ export default async function StaffDetailPage({
           />
         </Panel>
         {payParityTeacher && payParity && <PayParityProfilePanel t={payParityTeacher} alerts={payParity.alerts} letters={payParityLetters} />}
-        <a
+        {registration?.state !== "ready" && <a
           href={teachingCouncilSearchUrl(staff.full_name)}
           target="_blank"
           rel="noreferrer"
@@ -275,7 +287,7 @@ export default async function StaffDetailPage({
               Opens the Teaching Council register with this name filled in. Compare the result with the records on file.
             </span>
           </span>
-        </a>
+        </a>}
       </div>
       <Panel id="panel-qual-docs" title="Qualification and first aid records" bodyClassName="border-t border-charcoal/10 px-5 py-5">
         <RequiredDocumentsPanel

@@ -81,6 +81,11 @@ export default async function StaffPage({
                 </Link>
               </>
             )}
+            {(me?.role === "admin" || me?.role === "manager") && (
+              <Link href="/staff/registrations/move" className="btn-secondary" data-staff-registrations-move>
+                Registration details
+              </Link>
+            )}
             <NewStaffButton />
           </span>
         }
