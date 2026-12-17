@@ -20,7 +20,7 @@ export function longDate(d: string | null): string {
   return `${day} ${MONTHS[m - 1]} ${y}`;
 }
 
-type FormState = { mode: "record" | "amend"; kind: RecordInput["kind"]; check?: SafetyCheckRow } | null;
+type FormState = { mode: "record" | "amend"; kind: RecordInput["kind"]; check?: SafetyCheckRow; /** Recording an existing upload as a previous check. */ docId?: string; date?: string | null } | null;
 
 /** Staff profile → Documents → Safety Checking (stage 1: records, history, reminders). */
 export function SafetyCheckingPanel({ person, meName, isDirector, today }: { person: SafetyPerson; meName: string; isDirector: boolean; today: string }) {
@@ -130,9 +130,27 @@ export function SafetyCheckingPanel({ person, meName, isDirector, today }: { per
           </p>
         )}
         {unlinkedUploads.length > 0 && (
-          <p className="text-sm text-charcoal/80" data-safety-unlinked>
-            {unlinkedUploads.length} Safety Checking {unlinkedUploads.length === 1 ? "document isn't" : "documents aren't"} linked to a recorded check. An upload isn&apos;t treated as a completed check until you record it.
-          </p>
+          <div className="flex flex-col gap-2 rounded-xl border border-charcoal/10 px-4 py-3" data-safety-unlinked>
+            <p className="text-sm text-charcoal/80">
+              {unlinkedUploads.length} Safety Checking {unlinkedUploads.length === 1 ? "document isn't" : "documents aren't"} linked to a recorded check yet. Record {unlinkedUploads.length === 1 ? "it" : "each one"} as a previous check to keep it in the history with its details. An upload isn&apos;t treated as a completed check until you record it.
+            </p>
+            <ul className="flex flex-col divide-y divide-charcoal/10">
+              {unlinkedUploads.map((d) => (
+                <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm" data-safety-unlinked-row={d.id}>
+                  <span className="min-w-0">
+                    <span className="break-all font-medium text-charcoal">{d.filename}</span>
+                    <span className="block text-xs text-charcoal/60">Uploaded {longDate(d.uploadedAt.slice(0, 10))}{d.documentDate ? ` · dated ${longDate(d.documentDate)}` : ""}</span>
+                  </span>
+                  <span className="flex flex-wrap items-center gap-2">
+                    <StaffDocumentRowActions storagePath={d.storagePath} filename={d.filename} />
+                    <button type="button" className="btn-secondary min-h-[40px]" onClick={() => setForm({ mode: "record", kind: c ? "periodic" : "initial", docId: d.id, date: d.documentDate ?? null })} data-safety-record-previous={d.id}>
+                      Record as previous check
+                    </button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
 
         {form && <RecordForm person={person} meName={meName} today={today} form={form} onClose={() => setForm(null)} />}
@@ -180,7 +198,7 @@ function HistoryTable({ title, rows, person, onAmend }: { title: string; rows: H
                   {r.notes && <span className="block text-xs text-charcoal/70">{r.notes}</span>}
                 </td>
                 <td className="py-2 pr-3">
-                  <StatusPill tone={r.state === "current" ? "ready" : "neutral"}>{r.state === "current" ? "Current" : r.state === "amended" ? `Corrected ${amendedBy.get(r.id) ? longDate(amendedBy.get(r.id)!.created_at.slice(0, 10)) : ""}` : "Historical"}</StatusPill>
+                  <StatusPill tone={r.state === "current" ? "ready" : "neutral"}>{r.state === "current" ? "Current" : r.state === "amended" ? `Corrected ${amendedBy.get(r.id) ? longDate(amendedBy.get(r.id)!.created_at.slice(0, 10)) : ""}` : "Previous check"}</StatusPill>
                 </td>
                 <td className="py-2 pr-3">{doc ? <StaffDocumentRowActions storagePath={doc.storagePath} filename={doc.filename} /> : <span className="text-charcoal/60">None linked</span>}</td>
                 <td className="py-2 text-right">
@@ -204,9 +222,9 @@ function RecordForm({ person, meName, today, form, onClose }: { person: SafetyPe
   const [pending, start] = useTransition();
   const base = form.check;
   const [kind, setKind] = useState<RecordInput["kind"]>(form.kind);
-  const [date, setDate] = useState(base?.completed_on ?? "");
-  const [by, setBy] = useState(base?.completed_by_name ?? meName);
-  const [doc, setDoc] = useState(base?.document_id ?? "");
+  const [date, setDate] = useState(base?.completed_on ?? (form.date && form.date <= today ? form.date : ""));
+  const [by, setBy] = useState(base?.completed_by_name ?? (form.docId ? "" : meName));
+  const [doc, setDoc] = useState(base?.document_id ?? form.docId ?? "");
   const [outcome, setOutcome] = useState<RecordInput["outcome"]>(base?.outcome ?? null);
   const [notes, setNotes] = useState(base?.notes ?? "");
   const [reason, setReason] = useState("");
@@ -227,7 +245,8 @@ function RecordForm({ person, meName, today, form, onClose }: { person: SafetyPe
 
   return (
     <form onSubmit={submit} className="flex flex-col gap-4 rounded-2xl border border-lilac-200 bg-lilac-50/40 p-4" aria-label={amend ? "Correct a safety check" : "Record a safety check"} data-safety-form={form.mode}>
-      <p className="text-sm font-medium text-charcoal">{amend ? "Correct this record" : "Record a check that's already been done"}</p>
+      <p className="text-sm font-medium text-charcoal">{amend ? "Correct this record" : form.docId ? "Record a previous check from this document" : "Record a check that's already been done"}</p>
+      {!amend && form.docId && <p className="text-sm text-charcoal/80" data-safety-previous-note>Enter the details from the document: the type of check, the date it was completed and who completed it. It&apos;s kept in the history with the document. If it&apos;s more recent than the current check, it becomes the current one.</p>}
       {amend && <p className="text-sm text-charcoal/80">The original stays exactly as it is. The correction is saved as a new version with your reason.</p>}
       {!amend && (
         <fieldset>

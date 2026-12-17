@@ -8,7 +8,7 @@ import { personSafety, type PersonSafety, type SafetyCheckRow, type WorkerType }
 // Staff safety checking (0134). Admin logins only: the database refuses
 // everyone else too (can_safety_check()), this just says so plainly.
 
-export type SafetyUpload = { id: string; staffId: string; filename: string; storagePath: string; uploadedAt: string };
+export type SafetyUpload = { id: string; staffId: string; filename: string; storagePath: string; uploadedAt: string; documentDate?: string | null };
 export type SafetyPerson = PersonSafety & {
   name: string;
   role: string | null;
@@ -53,7 +53,7 @@ export async function getSafetyData(staffId?: string): Promise<SafetyData> {
     q("staff_qualifications", "staff_id, qualification_status, registration_status"),
     q("safety_checks", CHECK_COLS_2),
     q("safety_check_people", "staff_id, worker_type, reason"),
-    q("staff_documents", "id, staff_id, original_filename, storage_path, uploaded_at").eq("category", "safety_check"),
+    q("staff_documents", "id, staff_id, original_filename, storage_path, uploaded_at, document_date").eq("category", "safety_check"),
   ]);
   const checksRes = checksFirst.error && noDecisionColumn(checksFirst.error.message) ? await q("safety_checks", CHECK_COLS) : checksFirst;
   if (checksRes.error || peopleRes.error) {
@@ -67,8 +67,8 @@ export async function getSafetyData(staffId?: string): Promise<SafetyData> {
   const quals = new Map(((qualRes.data ?? []) as Array<{ staff_id: string; qualification_status: string | null; registration_status: string | null }>).map((q) => [q.staff_id, q]));
   const rows = (checksRes.data ?? []) as SafetyCheckRow[];
   const people = new Map(((peopleRes.data ?? []) as Array<{ staff_id: string; worker_type: WorkerType; reason: string | null }>).map((p) => [p.staff_id, p]));
-  const docs = ((docsRes.data ?? []) as Array<{ id: string; staff_id: string; original_filename: string; storage_path: string; uploaded_at: string }>).map(
-    (d): SafetyUpload => ({ id: d.id, staffId: d.staff_id, filename: d.original_filename, storagePath: d.storage_path, uploadedAt: d.uploaded_at }),
+  const docs = ((docsRes.data ?? []) as Array<{ id: string; staff_id: string; original_filename: string; storage_path: string; uploaded_at: string; document_date?: string | null }>).map(
+    (d): SafetyUpload => ({ id: d.id, staffId: d.staff_id, filename: d.original_filename, storagePath: d.storage_path, uploadedAt: d.uploaded_at, documentDate: d.document_date ?? null }),
   );
 
   const result: SafetyPerson[] = staff
