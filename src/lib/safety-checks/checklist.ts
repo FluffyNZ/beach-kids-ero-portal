@@ -24,6 +24,8 @@ export type ChecklistCtx = {
   documents: ProfileDoc[];
   today: string;
   lastCheckOn: string | null;
+  /** NZ date this checklist was started (a sign-off before it is a back-dated record). */
+  startedOn?: string | null;
 };
 
 export type FieldType = "yesno" | "yesnona" | "date" | "text" | "longtext" | "tick" | "doc" | "select" | "signature";
@@ -384,6 +386,18 @@ export function overseasOutcome(ctx: ChecklistCtx, a: ChecklistAnswers): "none_f
   return s.lived === "no" ? "not_applicable" : "none_found";
 }
 
+/** The date the check counts from: the sign-off date (it can be back-dated), or today. */
+export function checkDate(ctx: ChecklistCtx, a: ChecklistAnswers): string {
+  const d = a.steps.signoff?.date;
+  return typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) && d <= ctx.today && d >= "2000-01-01" ? d : ctx.today;
+}
+
+/** The sign-off date when it's earlier than the day this checklist was started (a back-dated record), else null. */
+export function backdatedTo(ctx: ChecklistCtx, a: ChecklistAnswers): string | null {
+  const d = checkDate(ctx, a);
+  return ctx.startedOn && d < ctx.startedOn ? d : null;
+}
+
 /** What still stops the check being completed (empty when it can be). */
 export function completionProblems(ctx: ChecklistCtx, a: ChecklistAnswers): string[] {
   const steps = stepsFor(ctx, a);
@@ -391,7 +405,9 @@ export function completionProblems(ctx: ChecklistCtx, a: ChecklistAnswers): stri
   const risk = a.steps.risk ?? {};
   const pv = a.steps.police_vet ?? {};
   const os = a.steps.overseas ?? {};
-  if (!certificated(ctx, a) && typeof pv.vetOn === "string" && pv.vetOn && pv.vetOn < ago3y(ctx.today)) problems.push("The Police vet is more than 3 years old: a new vet is needed.");
+  const checkedOn = checkDate(ctx, a);
+  if (!certificated(ctx, a) && typeof pv.vetOn === "string" && pv.vetOn && pv.vetOn < ago3y(checkedOn))
+    problems.push(checkedOn < ctx.today ? "The Police vet was more than 3 years old on the sign-off date: a new vet is needed." : "The Police vet is more than 3 years old: a new vet is needed.");
   if (typeof pv.vetOn === "string" && pv.vetOn > ctx.today) problems.push("The Police vet date can't be in the future.");
   if (stepState(steps.find((s) => s.key === "risk")!, a) !== "done") problems.push("Risk assessment isn't finished.");
   if (risk.further === "yes") problems.push("Further investigation is still open: the check stays in progress until it's resolved.");
@@ -401,6 +417,7 @@ export function completionProblems(ctx: ChecklistCtx, a: ChecklistAnswers): stri
   if (stepState(steps.find((s) => s.key === "signoff")!, a) !== "done") problems.push("Declaration and sign-off aren't finished.");
   const so = a.steps.signoff ?? {};
   if (typeof so.date === "string" && so.date > ctx.today) problems.push("The sign-off date can't be in the future.");
+  if (typeof so.date === "string" && so.date && so.date < "2000-01-01") problems.push("Check the sign-off date.");
   return Array.from(new Set(problems));
 }
 
@@ -473,7 +490,7 @@ export function checkReference(checkId: string, completedOn: string): string {
 /** The checklist's context from what the database says about the person (server and page alike). */
 export function checklistCtx(d: {
   today: string;
-  check: { kind: CheckKind };
+  check: { kind: CheckKind; createdAt?: string | null };
   person: { certificated: boolean; workerType: "core" | "non_core"; director: boolean; lastCheckOn: string | null };
   documents: Array<{ id: string; category: string; filename: string }>;
 }): ChecklistCtx {
@@ -485,6 +502,7 @@ export function checklistCtx(d: {
     documents: d.documents.map((x) => ({ id: x.id, category: x.category, filename: x.filename })),
     today: d.today,
     lastCheckOn: d.person.lastCheckOn,
+    startedOn: d.check.createdAt ? nzDateOf(d.check.createdAt) : null,
   };
 }
 

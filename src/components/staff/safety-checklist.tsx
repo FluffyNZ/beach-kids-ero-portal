@@ -14,6 +14,7 @@ import { openPoliceVet } from "@/lib/actions/police-vets";
 import { STAFF_DOCUMENT_CATEGORY_LABEL } from "@/lib/constants";
 import type { StaffDocumentCategory } from "@/lib/supabase/database.types";
 import {
+  backdatedTo,
   checklistCtx,
   completionProblems,
   concernsFrom,
@@ -31,6 +32,7 @@ import {
   type StepState,
   type Value,
 } from "@/lib/safety-checks/checklist";
+import { nextDueFrom } from "@/lib/safety-checks/status";
 import type { ChecklistDoc, SafetyChecklistData } from "@/lib/data/safety-checks";
 import { cn } from "@/lib/utils";
 
@@ -66,6 +68,7 @@ export function SafetyChecklist({ data }: { data: Ready }) {
   const steps = stepsFor(ctx, answers);
   const prog = progress(steps, answers);
   const problems = completionProblems(ctx, answers);
+  const backdated = backdatedTo(ctx, answers);
 
   const flush = useCallback(async (): Promise<boolean> => {
     if (saving.current) await saving.current;
@@ -210,6 +213,11 @@ export function SafetyChecklist({ data }: { data: Ready }) {
             </div>
           ) : (
             <p className="text-sm text-charcoal">Everything is answered. Completing saves the signed PDF to {data.person.name}&apos;s profile and sets the next check date.</p>
+          )}
+          {backdated && (
+            <p className="mt-3 rounded-xl border border-charcoal/10 bg-lilac-50 px-4 py-3 text-sm text-charcoal" data-checklist-backdated>
+              Back-dated: this check will be recorded as completed on {longDate(backdated)}, with the next check due {longDate(nextDueFrom(backdated))}. The PDF and history also show it was entered today.
+            </p>
           )}
           {completeError && (
             <div role="alert" className="mt-3 rounded-xl border border-status-action/40 bg-status-actionBg px-4 py-3 text-sm text-charcoal" data-checklist-complete-error>
