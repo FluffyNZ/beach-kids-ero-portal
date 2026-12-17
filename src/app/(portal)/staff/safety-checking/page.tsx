@@ -16,9 +16,16 @@ export default async function SafetyCheckingPage({ searchParams }: { searchParam
         title="Safety checking"
         description="Children's Act 2014 safety checks for every current staff member: when each was done and when the next is due."
         actions={
-          <Link href="/staff" className="btn-secondary">
-            All staff
-          </Link>
+          <div className="flex flex-wrap gap-2">
+            <Link href="/staff" className="btn-secondary">
+              All staff
+            </Link>
+            {data.state === "ready" && (
+              <Link href="/staff/safety-checking/register" className="btn-primary" data-safety-register>
+                Register
+              </Link>
+            )}
+          </div>
         }
       />
       {data.state === "not_authorised" && (
