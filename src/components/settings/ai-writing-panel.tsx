@@ -276,7 +276,7 @@ function SignaturesBox({ signatures }: { signatures: { ready: boolean; staff: St
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ id: string; ok: boolean; text: string } | null>(null);
   return (
-    <Box title="Staff sign-offs" description="How each person signs their emails. Used on drafts they write.">
+    <Box title="Staff sign-offs" description="How each person signs their emails. Used on drafts they write. Formatted signatures with the logo and contact details are in Settings → Email signatures.">
       {!signatures.ready && <p className="mb-3 text-sm text-charcoal/70">Sign-offs can be saved once migration 0112 has been run.</p>}
       <ul className="flex flex-col divide-y divide-charcoal/10 text-sm" data-ai-signatures>
         {signatures.staff.map((s) => {

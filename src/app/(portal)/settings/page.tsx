@@ -33,6 +33,7 @@ const SECTIONS = [
   { id: "fees", label: "Fees & billing" },
   { id: "users", label: "Users & access" },
   { id: "connections", label: "Connections" },
+  { id: "signatures", label: "Email signatures" },
   { id: "ai", label: "AI writing" },
 ];
 
@@ -430,6 +431,15 @@ export default async function SettingsPage() {
               </li>
             ))}
           </ul>
+        </Section>
+
+        <Section id="signatures" title="Email signatures" scope="Formatted signatures for emails sent from the Business Inbox. Designed emails like invoices keep their own layout.">
+          <div className="card flex flex-col gap-2 px-4 py-4 text-sm text-charcoal sm:flex-row sm:items-center sm:justify-between sm:px-5" data-signatures-link>
+            <span>The centre signature, a default for each mailbox address, and each person&apos;s own, with a live preview.</span>
+            <Link href="/settings/email-signatures" className="inline-flex shrink-0 items-center gap-1 font-medium text-lilac-700 underline-offset-4 hover:underline">
+              Email signatures <ChevronRightIcon className="h-3.5 w-3.5" />
+            </Link>
+          </div>
         </Section>
 
         <Section id="ai" title="AI writing" scope="Centre-wide. Drafts emails for staff to check and send; it never sends anything itself. Only an admin can change these settings.">
