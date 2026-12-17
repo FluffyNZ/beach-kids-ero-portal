@@ -16,7 +16,7 @@ const EMPTY: VetDetails = { kind: "nz_police", country: null, vetDate: null, ref
 const when = (iso: string) => new Date(iso).toLocaleString("en-NZ", { timeZone: "Pacific/Auckland", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
 
 /** Staff profile → Documents → Police vet results (admin logins only). */
-export function PoliceVetPanel({ staffId, name, data }: { staffId: string; name: string; data: Ready }) {
+export function PoliceVetPanel({ staffId, name, data, notNeeded = false }: { staffId: string; name: string; data: Ready; /** Qualified staff: the Teaching Council does their Police vet. */ notNeeded?: boolean }) {
   const [adding, setAdding] = useState(false);
   const [showLog, setShowLog] = useState(false);
   const live = data.results.filter((r) => !r.destroyedAt);
@@ -50,7 +50,9 @@ export function PoliceVetPanel({ staffId, name, data }: { staffId: string; name:
 
         {live.length === 0 ? (
           <p className="text-sm text-charcoal/75" data-pv-none>
-            No Police vet result in protected storage{data.legacy.length ? " yet" : ""}.
+            {notNeeded && !data.legacy.length
+              ? "Not needed: the Teaching Council Police vets qualified, certificated teachers while their practising certificate is current. Add one here only if you hold a result for them."
+              : `No Police vet result in protected storage${data.legacy.length ? " yet" : ""}.`}
           </p>
         ) : (
           <ul className="flex flex-col divide-y divide-charcoal/10 rounded-xl border border-charcoal/10" aria-label="Police vet results">

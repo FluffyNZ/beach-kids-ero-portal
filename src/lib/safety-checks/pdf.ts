@@ -93,7 +93,7 @@ export function buildSafetyCheckPdf(input: SafetyPdfInput): Uint8Array {
   // Header
   p.image("ImLogo", 34.9, 14, 78, 78);
   p.text(RIGHT, 50, ctx.kind === "initial" ? "Safety check" : "Safety recheck", 22, { font: "bold", align: "right", spacing: -0.5 });
-  p.text(RIGHT, 70, `${ref}  ·  Completed ${longDate(input.completedOn)}${input.completedOn < ctx.today ? `  ·  Entered ${longDate(ctx.today)}` : ""}`, 11, { color: MUTED, align: "right" });
+  p.text(RIGHT, 70, `${ref}  ·  Completed ${longDate(input.completedOn)}`, 11, { color: MUTED, align: "right" });
   p.text(RIGHT, 86, "Children's Act 2014 · Safety Checks Regulations 2015", 9.5, { color: MUTED, align: "right" });
   p.line(LEFT, 100, RIGHT);
   y = 122;

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { PageHeader } from "@/components/ui/page-header";
 import { getSafetyChecklist } from "@/lib/data/safety-checks";
 import { SafetyChecklist } from "@/components/staff/safety-checklist";
+import { RebuildSafetyPdf } from "@/components/staff/rebuild-safety-pdf";
 import { KIND_LABEL } from "@/lib/safety-checks/status";
 import { longDate, nzDateOf } from "@/lib/safety-checks/checklist";
 
@@ -23,7 +24,7 @@ export default async function SafetyCheckPage({ params, searchParams }: { params
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
       <PageHeader
         title={title}
-        description={data.state === "ready" ? `${KIND_LABEL[data.check.kind]} · started ${longDate(nzDateOf(data.check.createdAt))}` : undefined}
+        description={data.state === "ready" ? (data.check.status === "completed" && data.check.completedOn ? `${KIND_LABEL[data.check.kind]} · completed ${longDate(data.check.completedOn)}` : `${KIND_LABEL[data.check.kind]} · started ${longDate(nzDateOf(data.check.createdAt))}`) : undefined}
         actions={
           <Link href={back} className="btn-secondary">
             Back to profile
@@ -34,6 +35,7 @@ export default async function SafetyCheckPage({ params, searchParams }: { params
       {data.state === "needs_update" && note("Safety checking needs the latest database update (0135) before checks can be done here.", "data-safety-needs-update")}
       {data.state === "not_found" && note("This check couldn't be found. Start a new check from the staff profile.", "data-safety-not-found")}
       {data.state === "ready" && data.check.status === "completed" && note(`This check was completed on ${longDate(data.check.completedOn)}. Its signed PDF is under Safety Checking on the Documents tab.`, "data-safety-done")}
+      {data.state === "ready" && data.check.status === "completed" && data.check.documentId && <RebuildSafetyPdf staffId={params.id} checkId={data.check.id} />}
       {data.state === "ready" && data.check.status === "abandoned" && note("This check was discarded. It stays in the history; start a new check from the staff profile.", "data-safety-discarded")}
       {data.state === "ready" && data.check.status === "in_progress" && <SafetyChecklist data={data} />}
     </div>

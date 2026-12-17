@@ -41,7 +41,7 @@ function DocumentRow({
   }
 
   const dates = [
-    `Uploaded ${formatDate(document.uploaded_at)}`,
+    document.category === "safety_check" && document.document_date ? null : `Uploaded ${formatDate(document.uploaded_at)}`,
     document.document_date ? `Completed ${formatDate(document.document_date)}` : null,
     document.expiry_date ? `Expires ${formatDate(document.expiry_date)}` : "No expiry date",
     document.file_size_bytes ? formatFileSize(document.file_size_bytes) : null,

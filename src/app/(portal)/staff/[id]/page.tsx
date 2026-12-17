@@ -299,7 +299,7 @@ export default async function StaffDetailPage({
       {safetyPerson && safety?.state === "ready" && (
         <SafetyCheckingPanel person={safetyPerson} meName={safety.meName} isDirector={staff.contract_type === "director"} today={safety.today} />
       )}
-      {policeVets?.state === "ready" && <PoliceVetPanel staffId={staff.id} name={staff.full_name} data={policeVets} />}
+      {policeVets?.state === "ready" && <PoliceVetPanel staffId={staff.id} name={staff.full_name} data={policeVets} notNeeded={staff.qualification.qualification_status === "qualified" && staff.contract_type !== "director"} />}
       {safety?.state === "needs_update" && (
         <p className="rounded-xl border border-charcoal/10 bg-white px-4 py-3 text-sm text-charcoal/80" data-safety-needs-update>
           Safety checking records need the latest database update (0134).

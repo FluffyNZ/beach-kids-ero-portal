@@ -27,8 +27,8 @@ export function StaffDocumentList({ documents }: { documents: StaffDocument[] })
                 {alert && <StatusBadge tone={alert.tone}>{alert.label}</StatusBadge>}
               </div>
               <p className="mt-0.5 truncate text-xs text-charcoal/50">
-                {d.original_filename} · {formatFileSize(d.file_size_bytes)} · uploaded {formatDate(d.uploaded_at)}
-                {d.uploaded_by_name ? ` by ${d.uploaded_by_name}` : ""}
+                {d.original_filename} · {formatFileSize(d.file_size_bytes)}
+                {d.category === "safety_check" && d.document_date ? "" : ` · uploaded ${formatDate(d.uploaded_at)}${d.uploaded_by_name ? ` by ${d.uploaded_by_name}` : ""}`}
               </p>
               {(d.document_date || d.expiry_date) && (
                 <p className="mt-0.5 text-xs text-charcoal/40">

@@ -231,3 +231,47 @@ export async function completeSafetyCheck(input: { staffId: string; checkId: str
   revalidatePath(`/staff/${input.staffId}/safety-check`);
   return { ok: true, nextDue: String(due), documentId: doc.id };
 }
+
+/**
+ * Rebuilds a completed Earlydesk checklist's signed PDF from its saved answers
+ * and replaces the file in place (same document, same place on the profile).
+ * Nothing about the check itself changes.
+ */
+export async function rebuildSafetyCheckPdf(input: { staffId: string; checkId: string }): Promise<SafetyResult> {
+  if (!(await canSafetyCheck())) return { ok: false, error: MESSAGES.safety_not_authorised };
+  const supabase = await createClient();
+  const data = await getSafetyChecklist(input.staffId, input.checkId);
+  if (data.state !== "ready") return { ok: false, error: "This check couldn't be found." };
+  if (data.check.status !== "completed" || !data.check.completedOn || !data.check.documentId) return { ok: false, error: "Only a completed checklist with a saved PDF can be rebuilt." };
+  const answers = data.check.answers as ChecklistAnswers;
+  if (!answers || typeof answers !== "object" || !answers.steps) return { ok: false, error: "This check's saved answers couldn't be read." };
+  const { data: doc } = await supabase
+    .from("staff_documents")
+    .select("id, storage_path")
+    .eq("id", data.check.documentId)
+    .eq("staff_id", input.staffId)
+    .eq("category", "safety_check")
+    .maybeSingle();
+  if (!doc?.storage_path) return { ok: false, error: "This check's PDF couldn't be found." };
+  const so = answers.steps.signoff ?? {};
+  const jpeg = jpegFromDataUrl(so.signature);
+  const size = jpeg ? jpegSize(jpeg) : null;
+  const completedOn = data.check.completedOn;
+  const pdf = buildSafetyCheckPdf({
+    checkId: input.checkId,
+    centreName: CENTRE_NAME,
+    personName: data.person.name,
+    role: data.person.role,
+    workerType: data.person.workerType,
+    ctx: checklistCtx(data),
+    answers,
+    completedOn,
+    nextDue: nextDueFrom(completedOn),
+    signature: jpeg && size ? { jpeg, ...size } : null,
+  });
+  const { error: upErr } = await supabase.storage.from(STAFF_BUCKET).upload(doc.storage_path, pdf, { contentType: "application/pdf", upsert: true });
+  if (upErr) return { ok: false, error: `Couldn't save the PDF: ${upErr.message}` };
+  await supabase.from("staff_documents").update({ file_size_bytes: pdf.byteLength }).eq("id", doc.id);
+  done(input.staffId);
+  return { ok: true, id: doc.id };
+}
