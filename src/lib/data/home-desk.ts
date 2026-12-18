@@ -851,7 +851,7 @@ export async function getNeedsYou(overview: TodayOverview, feeWeekP?: Promise<Fe
           when: null,
           urgency: "low",
           actionLabel: awaiting.length === 1 ? "Verify" : "Show who",
-          href: awaiting.length === 1 ? `/staff/${awaiting[0].staffId}?tab=qualifications#panel-registration` : "/staff/registrations/move#awaiting",
+          href: awaiting.length === 1 ? `/staff/${awaiting[0].staffId}?tab=qualifications#panel-registration` : "/staff/registrations?show=awaiting",
           sortKey: 40,
         });
       }

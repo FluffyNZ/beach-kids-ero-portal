@@ -60,6 +60,11 @@ export default async function AuditPackPage() {
               </li>
             ))}
           </ol>
+          <p className="mt-3 border-t border-charcoal/10 pt-3 text-sm text-charcoal/80" data-audit-registers>
+            Staff registers to bring alongside it:{" "}
+            <a href="/staff/registrations/pdf" target="_blank" rel="noopener" className="font-medium text-lilac-700 underline-offset-4 hover:underline" data-audit-registrations-pdf>Teaching Council registrations (PDF)</a>
+            {" "}· manager and admin logins.
+          </p>
         </section>
 
         <h2 className="text-sm font-semibold uppercase tracking-wide text-charcoal/70">Preview</h2>

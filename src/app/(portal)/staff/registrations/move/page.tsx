@@ -16,7 +16,7 @@ export default async function RegistrationMovePage() {
       <PageHeader
         title="Move registration details"
         description="Teaching Council details found in existing Qualifications notes and register documents. Notes and documents stay as they are; nothing moved is marked verified."
-        actions={<Link href="/staff" className="btn-secondary">All staff</Link>}
+        actions={<span className="flex flex-wrap gap-2"><Link href="/staff/registrations" className="btn-secondary" data-reg-move-back>Registrations</Link><Link href="/staff" className="btn-secondary">All staff</Link></span>}
       />
       {data.state === "not_authorised" && <p className="rounded-xl border border-charcoal/10 bg-white px-4 py-3 text-sm text-charcoal" data-reg-refused>This is only available to manager and admin logins.</p>}
       {data.state === "needs_update" && <p className="rounded-xl border border-charcoal/10 bg-white px-4 py-3 text-sm text-charcoal" data-reg-needs-update>Teaching Council registration records need the latest database update (0140).</p>}

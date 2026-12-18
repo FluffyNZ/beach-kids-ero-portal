@@ -5,6 +5,7 @@ import { nzTodayDateString } from "@/lib/utils";
 import { registerFields } from "@/lib/certificates/records";
 import { CERTIFICATE_KEY } from "@/lib/certificates/constants";
 import { loadTeacherCertificates } from "@/lib/certificates/load";
+import { registrationRows, type RegisterStaff, type RegistrationRow } from "@/lib/registration/register";
 import { currentCertificate, movePlan, type CertState, type Certificate, type MovePlan, type RegisterCheck, type Registration, type TeachingQualification } from "@/lib/registration/rules";
 
 // Teaching Council registration (0140). Management logins only: the database
@@ -158,4 +159,37 @@ export async function getRegistrationMoveList(): Promise<{ state: "not_authorise
     })(),
   }));
   return { state: "ready", today, rows };
+}
+
+export type RegistrationRegisterData =
+  | { state: "not_authorised" }
+  | { state: "error"; message: string }
+  | { state: "ready"; today: string; meName: string; rows: RegistrationRow[]; recordsReady: boolean };
+
+/** Staff → Registrations (stage 3): every current staff member who is Qualified or has registration details. Management logins. */
+export async function getRegistrationRegister(): Promise<RegistrationRegisterData> {
+  if (!(await isManagementLogin())) return { state: "not_authorised" };
+  const me = await getCurrentProfile();
+  const db = createClient() as any;
+  const today = nzTodayDateString();
+  try {
+    const [staff, quals, certs, probe] = await Promise.all([
+      db.from("staff").select("id, full_name, role, status").eq("status", "active").order("full_name"),
+      db.from("staff_qualifications").select("staff_id, qualification_status"),
+      loadTeacherCertificates(db, today),
+      db.from("teacher_registrations").select("staff_id").limit(1),
+    ]);
+    if (staff.error || quals.error) return { state: "error", message: staff.error?.message ?? quals.error?.message ?? "Couldn't read staff" };
+    const qualified = new Set(((quals.data ?? []) as Array<{ staff_id: string; qualification_status: string | null }>).filter((q) => q.qualification_status === "qualified").map((q) => q.staff_id));
+    const people: RegisterStaff[] = ((staff.data ?? []) as Array<{ id: string; full_name: string; role: string | null }>).map((s) => ({ id: s.id, name: s.full_name, role: s.role, qualified: qualified.has(s.id) }));
+    return {
+      state: "ready",
+      today,
+      meName: (me as { full_name?: string | null } | null)?.full_name ?? "",
+      rows: registrationRows(people, certs),
+      recordsReady: !probe.error,
+    };
+  } catch (e) {
+    return { state: "error", message: e instanceof Error ? e.message : "Couldn't read registrations" };
+  }
 }
