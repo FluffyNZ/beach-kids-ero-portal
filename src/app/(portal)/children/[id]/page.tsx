@@ -46,7 +46,8 @@ import { canManagePhotos, getAlbumTitles, getChildPhotoFacets, getChildPhotoPerm
 import { parseFilters } from "@/lib/photos/rules";
 import { ChildPhotosTab, RecentPhotosCard } from "@/components/photos/child-photos-tab";
 import { TabLink } from "@/components/children/child-profile-shell";
-import { addDays, NEW_ENROLMENT_DAYS } from "@/lib/onboarding/welcome";
+import { addDays, NEW_ENROLMENT_DAYS, WELCOME_STATUS_LABEL } from "@/lib/onboarding/welcome";
+import { welcomeStatusFor } from "@/lib/data/onboarding";
 
 // The browser tab names the section shown, never the child.
 export async function generateMetadata({ searchParams }: { searchParams: { tab?: string } }) {
@@ -70,6 +71,8 @@ export default async function ChildDetailPage({
     getBillPayerOptions(),
   ]);
   if (!child) notFound();
+  // Their welcome email, if one has been started (management logins; nothing for anyone else).
+  const welcome = await welcomeStatusFor({ childId: child.id });
 
   const [accidents, invoices, emails, contacts, recordRes, nsn, timeAway] = await Promise.all([
     getAccidentIllnessRecordsForChild(child.id),
@@ -425,10 +428,16 @@ export default async function ChildDetailPage({
               <MailIcon className="h-4 w-4" />
               Email whānau
             </Link>
-            {child.status === "active" && child.start_date && child.start_date >= addDays(nzTodayDateString(), -NEW_ENROLMENT_DAYS) && (
-              <Link href={`/children/welcome?child=${child.id}`} className="btn-secondary" data-child-welcome>
-                Prepare welcome email
+            {welcome ? (
+              <Link href={`/children/welcome?email=${welcome.id}`} className="btn-secondary" data-child-welcome-status={welcome.status}>
+                Welcome email: {(WELCOME_STATUS_LABEL[welcome.status] ?? welcome.status).toLowerCase()}
               </Link>
+            ) : (
+              child.status === "active" && child.start_date && child.start_date >= addDays(nzTodayDateString(), -NEW_ENROLMENT_DAYS) && (
+                <Link href={`/children/welcome?child=${child.id}`} className="btn-secondary" data-child-welcome>
+                  Prepare welcome email
+                </Link>
+              )
             )}
             <ChildActionsMenu childId={child.id} fullName={child.full_name} status={child.status} />
           </div>

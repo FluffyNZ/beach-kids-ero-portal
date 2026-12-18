@@ -272,6 +272,7 @@ export async function updateDraftEmail(
     .or("template_key.is.null,template_key.neq." + CERTIFICATE_KEY)
     .eq("id", id)
     .in("status", ["draft", "failed"])
+    .is("onboarding_email_id", null) // a welcome copy is never edited here
     .select("id")
     .maybeSingle();
 
@@ -286,7 +287,7 @@ export async function updateDraftEmail(
  * is still fully abandonable, not just a draft is. */
 export async function deleteDraftEmail(id: string): Promise<UpdateDraftResult> {
   const supabase = createClient();
-  const { error, data } = await supabase.from("email_messages").delete().eq("id", id).in("status", ["draft", "failed"]).select("id").maybeSingle();
+  const { error, data } = await supabase.from("email_messages").delete().eq("id", id).in("status", ["draft", "failed"]).is("onboarding_email_id", null).select("id").maybeSingle();
   if (error) return { success: false, error: `Could not delete this draft: ${error.message}` };
   if (!data) return { success: false, error: "This email has already been sent and can no longer be deleted." };
   revalidateEmailPaths();
@@ -310,10 +311,11 @@ export async function addEmailAttachment(emailId: string, formData: FormData): P
   const supabase = createClient();
   const { data: existing, error: fetchError } = await supabase
     .from("email_messages")
-    .select("attachments, status, template_key")
+    .select("attachments, status, template_key, onboarding_email_id")
     .eq("id", emailId)
     .maybeSingle();
   if (fetchError || !existing) return { success: false, error: "Couldn't find this email." };
+  if ((existing as any).onboarding_email_id) return { success: false, error: WELCOME_COPY };
   if (existing.status !== "draft" && existing.status !== "failed") {
     return { success: false, error: "This email has already been sent — attachments can't be changed." };
   }
@@ -346,10 +348,11 @@ export async function removeEmailAttachment(emailId: string, storagePath: string
   const supabase = createClient();
   const { data: existing, error: fetchError } = await supabase
     .from("email_messages")
-    .select("attachments, status, template_key")
+    .select("attachments, status, template_key, onboarding_email_id")
     .eq("id", emailId)
     .maybeSingle();
   if (fetchError || !existing) return { success: false, error: "Couldn't find this email." };
+  if ((existing as any).onboarding_email_id) return { success: false, error: WELCOME_COPY };
   if (existing.status !== "draft" && existing.status !== "failed") {
     return { success: false, error: "This email has already been sent — attachments can't be changed." };
   }
@@ -370,6 +373,9 @@ export async function removeEmailAttachment(emailId: string, storagePath: string
 // Sending
 // ---------------------------------------------------------------------------
 
+/** One person's copy of a welcome email: its address, wording and sending all belong to the welcome, where they're checked again. */
+const WELCOME_COPY = "This is one person's copy of a welcome email. Open the welcome email from the family's account to try it again.";
+
 export type SendEmailResult = { success: true } | { success: false; error: string };
 
 /** The only way an email actually goes out — always a deliberate click,
@@ -387,11 +393,16 @@ export async function sendEmail(emailId: string): Promise<SendEmailResult> {
     .update({ status: "sending" } as any)
     .eq("id", emailId)
     .in("status", ["draft", "failed"])
+    .is("onboarding_email_id", null)
     .select("*")
     .maybeSingle();
 
   if (claimError) return { success: false, error: `Could not start sending this email: ${claimError.message}` };
-  if (!claimed) return { success: false, error: "This email has already been sent (or is already being sent)." };
+  if (!claimed) {
+    const { data: row } = await (supabase.from("email_messages") as any).select("onboarding_email_id").eq("id", emailId).maybeSingle();
+    if (row?.onboarding_email_id) return { success: false, error: WELCOME_COPY };
+    return { success: false, error: "This email has already been sent (or is already being sent)." };
+  }
 
   // A design email must have been approved (approval is cleared by any change).
   if (claimed.design && !claimed.approved_at) {

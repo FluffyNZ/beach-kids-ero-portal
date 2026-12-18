@@ -113,9 +113,11 @@ export async function saveWelcomeDraft(input: WelcomeDraftInput): Promise<Onboar
     if (!res.error && (note || Object.keys(first).length)) lost = "Saved, except the personal line and confirmed first days: those need the latest database update (0142).";
   }
   if (res.error) return { ok: false, error: friendly(res.error.message) };
+  // The version just saved: approving and sending names it, so only this exact draft can go.
+  const { data: saved } = await db.from("family_onboarding_emails").select("version").eq("id", res.data).maybeSingle();
   revalidatePath("/children/welcome");
   for (const c of childIds) revalidatePath(`/children/${c}`);
-  return { ok: true, id: String(res.data), ...(lost ? { note: lost } : {}) };
+  return { ok: true, id: String(res.data), ...(typeof saved?.version === "number" ? { version: saved.version } : {}), ...(lost ? { note: lost } : {}) };
 }
 
 export async function cancelWelcome(input: { id: string; reason: string }): Promise<OnboardingResult> {

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { cancelWelcome, saveRoomTeam, saveWelcomeDraft, saveWelcomePhones, setStaffInFamilyEmails, applyUpdatedWelcomeWording } from "@/lib/actions/onboarding";
+import { sendWelcome, sendWelcomeTest, type WelcomeCopyResult } from "@/lib/actions/onboarding-send";
 import type { WelcomePrepareData } from "@/lib/data/onboarding";
 import { renderDesignEmail } from "@/lib/email-design/render";
 import {
@@ -13,6 +14,7 @@ import {
   buildWelcomeCopy,
   cardDate,
   childNote,
+  copyFingerprint,
   copiesLabel,
   effectiveSectionsOff,
   firstDayFor,
@@ -49,7 +51,9 @@ export function WelcomePrepare({ data }: { data: Ready }) {
   );
   const options = useMemo(() => recipientOptions({ selected: childIds, contacts: data.contacts, billPayer: { name: data.family.name, email: data.family.email } }), [childIds, data]);
   const [picked, setPicked] = useState<Record<string, boolean>>(() => (editing ? Object.fromEntries(editing.recipients.map((r) => [r.key, true])) : {}));
-  const recipientOn = (key: string, suggested: boolean) => picked[key] ?? (editing ? false : suggested);
+  // Whether this page was opened on a saved draft. A new welcome that's saved part-way keeps its ticked recipients.
+  const [openedDraft] = useState(Boolean(editing));
+  const recipientOn = (key: string, suggested: boolean) => picked[key] ?? (openedDraft ? false : suggested);
   const recipients = options.filter((o) => !o.blocked && recipientOn(o.key, o.suggested));
   const [includeFees, setIncludeFees] = useState(editing ? editing.includeFees : true);
 
@@ -82,6 +86,11 @@ export function WelcomePrepare({ data }: { data: Ready }) {
   const [pending, start] = useTransition();
   const [cancelling, setCancelling] = useState(false);
   const [reason, setReason] = useState("");
+  // Stage 2: test, approve and send.
+  const [confirming, setConfirming] = useState(false);
+  const [testTo, setTestTo] = useState(data.testAddresses[0] ?? "");
+  const [testNote, setTestNote] = useState<string | null>(null);
+  const [results, setResults] = useState<WelcomeCopyResult[] | null>(null);
 
   const chosen = childIds.map((id) => data.details[id]).filter(Boolean);
   const bottles = bottlesPick ?? bottlesSuggested(chosen);
@@ -125,6 +134,51 @@ export function WelcomePrepare({ data }: { data: Ready }) {
       if (!res.ok) { setError(res.error); return; }
       setSaved(res.note ?? `Saved as a draft. Nothing has been sent.${pin.on ? " The sign-in code isn't saved with it: it stays only on this page, and you'll type it again if you come back later." : ""}`);
       router.replace(`/children/welcome?email=${res.id}`);
+      router.refresh();
+    });
+
+  const teamDirty = roomsOfChosen.some((room) => JSON.stringify(team[room.id] ?? []) !== JSON.stringify(data.team[room.id] ?? []));
+  // What stops Approve & send (beyond the check list): things previewed here that aren't saved.
+  const notSaved = [teamDirty ? "Save the room team order first (or put it back)." : null, phonesDirty ? "Save the phone numbers first (or clear them)." : null, tryUpdated ? "You're previewing the updated wording. Go back to your wording, or choose Use updated wording." : null].filter((x): x is string => Boolean(x));
+  const canSend = data.sendReady && blocking.length === 0 && notSaved.length === 0 && recipients.length > 0 && chosen.length > 0;
+
+  /** Saves the draft exactly as it is on screen and gives back its id and version. */
+  const saveNow = async (): Promise<{ id: string; version: number } | null> => {
+    const res = await saveWelcomeDraft({
+      familyId: data.family.id, id: editing?.id ?? null, childIds, recipientKeys: recipients.map((r) => r.key), sectionsOff: off, includeFees, version: editing?.version ?? null,
+      visits: Object.fromEntries(childIds.map((id) => [id, (visits[id] ?? []).filter((v) => v.text || v.date)])), first, note, bottles,
+    });
+    if (!res.ok) { setError(res.error); return null; }
+    if (res.note) { setError(res.note); return null; }
+    return { id: res.id, version: res.version ?? (editing ? editing.version + 1 : 1) };
+  };
+  const sendTest = () =>
+    start(async () => {
+      setError(null); setTestNote(null);
+      if (!recipient) return;
+      const saved = await saveNow();
+      if (!saved) return;
+      // The code is never in a test: where it would be, the test shows dots.
+      const res = await sendWelcomeTest({ emailId: saved.id, to: testTo, recipientKey: recipient.key, maskedCode: pinReady && recipient.key === pin.key });
+      setTestNote(res.ok ? `Test of ${firstName(recipient.name)}'s copy sent to ${res.to}. Nothing went to the family.` : res.error);
+      router.replace(`/children/welcome?email=${saved.id}`);
+      router.refresh();
+    });
+  const approveAndSend = () =>
+    start(async () => {
+      setError(null); setResults(null);
+      const saved = await saveNow();
+      if (!saved) { setConfirming(false); return; }
+      const code = pinReady && pin.confirmed && pin.key ? { recipientKey: pin.key, code: pin.code } : null;
+      // Each copy exactly as previewed (the code hidden), so the server can check it's sending the same thing.
+      const fingerprints = Object.fromEntries(recipients.map((r) => [r.key, copyFingerprint(copyFor(r, false), r.email)]));
+      const res = await sendWelcome({ emailId: saved.id, version: saved.version, fingerprints, pin: code });
+      // The code has done its one job: it doesn't stay on this page.
+      setPin({ on: false, key: null, code: "", confirmed: false, reveal: false });
+      setConfirming(false);
+      if (!res.ok) setError(res.error);
+      else setResults(res.results);
+      router.replace(`/children/welcome?email=${saved.id}`);
       router.refresh();
     });
 
@@ -444,13 +498,54 @@ export function WelcomePrepare({ data }: { data: Ready }) {
               {blocking.length > 0 && <p className="mt-1.5 text-xs text-charcoal/60">● needs sorting before it can be approved. ○ is for your information.</p>}
             </div>
           )}
-          {blocking.length === 0 && recipients.length > 0 && chosen.length > 0 && <p className="text-sm text-charcoal" data-welcome-ready>Ready to approve. Approving and sending are the next stage, so nothing can go out from here yet.</p>}
+          {blocking.length === 0 && recipients.length > 0 && chosen.length > 0 && <p className="text-sm text-charcoal" data-welcome-ready>Everything needed is filled in. Nothing goes out until you press Approve &amp; send and confirm.</p>}
+          {notSaved.length > 0 && <ul className="mt-2 flex flex-col gap-1 text-sm text-charcoal" data-welcome-not-saved>{notSaved.map((t) => <li key={t}>● {t}</li>)}</ul>}
+          {results && (
+            <ul className="mt-2 flex flex-col gap-1 text-sm text-charcoal" role="status" data-welcome-results>
+              {results.map((r) => <li key={r.key} data-welcome-result={r.ok ? "sent" : "failed"}>{r.ok ? "Sent to" : "Not sent to"} {r.name} ({r.email}){r.ok ? "." : `: ${r.error}`}</li>)}
+            </ul>
+          )}
           {error && <p role="alert" className="mt-2 text-sm text-charcoal" data-welcome-error>{error}</p>}
           {saved && <p role="status" className="mt-2 text-sm text-charcoal" data-welcome-saved>{saved}</p>}
           <div className="mt-3 flex flex-wrap gap-2">
             <button type="button" className="btn-primary min-h-[44px]" disabled={pending || !childIds.length || !recipients.length} onClick={save} data-welcome-save>{pending ? "Saving…" : editing ? "Save draft" : "Save as draft"}</button>
+            {!confirming && <button type="button" className="btn-secondary min-h-[44px]" disabled={pending || !canSend} onClick={() => { setError(null); setConfirming(true); }} data-welcome-approve>Approve &amp; send…</button>}
             {editing && !cancelling && <button type="button" className="btn-ghost min-h-[44px]" onClick={() => setCancelling(true)} data-welcome-cancel>Cancel this email</button>}
           </div>
+          {!data.sendReady && <p className="mt-2 text-xs text-charcoal/70" data-welcome-needs-0143>Approving and sending need the latest database update (0143). Drafts and previews work meanwhile.</p>}
+          {confirming && (
+            <div className="mt-3 rounded-xl bg-[#f5f3ee] px-4 py-3 text-sm text-charcoal" data-welcome-confirm>
+              <p className="font-semibold">{recipients.length === 1 ? "Send this welcome now?" : `Send these ${recipients.length} separate private copies now?`}</p>
+              <ul className="mt-2 flex flex-col gap-1.5">
+                {recipients.map((r) => (
+                  <li key={r.key} data-welcome-confirm-copy={r.key}>
+                    <span className="font-medium">{r.name}</span> · {r.email}
+                    <span className="block text-xs text-charcoal/70">
+                      About {listNames(r.childIds.map((id) => data.details[id]?.name ?? ""))} · {includeFees && r.billing && !sections.some((x) => x.hasFees && offSet.has(x.id)) ? "with weekly fees" : "no fees"}
+                      {pinReady && pin.confirmed && r.key === pin.key ? ` · includes ${firstName(r.name)}'s sign-in code` : ""}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-2 text-xs text-charcoal/70">Each person gets their own email, addressed only to them. It goes straight away and can&apos;t be unsent.{pinReady && pin.confirmed ? " The sign-in code is in that one email only and isn't kept by Earlydesk; your sending service keeps a copy of emails it delivers." : ""}</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button type="button" className="btn-primary min-h-[44px]" disabled={pending || !canSend} onClick={approveAndSend} data-welcome-send-go>{pending ? "Sending…" : `Approve & send ${recipients.length === 1 ? "1 email" : `${recipients.length} emails`}`}</button>
+                <button type="button" className="btn-ghost min-h-[44px]" disabled={pending} onClick={() => setConfirming(false)} data-welcome-send-back>Not yet</button>
+              </div>
+            </div>
+          )}
+          {data.testAddresses.length > 0 && recipient && (
+            <div className="mt-3 flex flex-wrap items-end gap-2 border-t border-charcoal/10 pt-3" data-welcome-test>
+              <label className="flex flex-col gap-1 text-xs">Send a test of {firstName(recipient.name)}&apos;s copy to
+                <select className={field} value={testTo} onChange={(e) => setTestTo(e.target.value)} data-welcome-test-to>
+                  {data.testAddresses.map((a) => <option key={a} value={a}>{a}</option>)}
+                </select>
+              </label>
+              <button type="button" className="btn-ghost min-h-[40px]" disabled={pending || !childIds.length || !recipients.length} onClick={sendTest} data-welcome-test-go>Send test</button>
+              <p className="w-full text-xs text-charcoal/60">Saves the draft first. A test only goes to an Earlydesk account address, is marked [Test], and never shows a sign-in code.</p>
+              {testNote && <p role="status" className="w-full text-sm text-charcoal" data-welcome-test-note>{testNote}</p>}
+            </div>
+          )}
           {editing && cancelling && (
             <div className="mt-3 flex flex-col gap-2 text-sm" data-welcome-cancel-form>
               <p>It&apos;s kept with your reason, and the children can go in a new welcome email.</p>

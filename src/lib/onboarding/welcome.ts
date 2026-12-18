@@ -5,7 +5,7 @@
 // copy of the one adult it belongs to. Pure and client-safe: the prepare
 // screen, its preview and the server all build a copy with buildWelcomeCopy,
 // so what's previewed is what's saved (and, later, what's sent).
-import type { Block, Design, WelcomeCard, WelcomeFeeChild, WelcomeFill, WelcomeTeacherGroup, When } from "@/lib/email-design/model";
+import { contentFingerprint, type Block, type Design, type WelcomeCard, type WelcomeFeeChild, type WelcomeFill, type WelcomeTeacherGroup, type When } from "@/lib/email-design/model";
 import { fillDesign } from "@/lib/email-design/render";
 import { WELCOME_FOLDED } from "@/lib/email-design/presets";
 
@@ -740,6 +740,57 @@ export function buildWelcomeCopy(template: Design, subject: string, previewText:
   const filled = fillDesign({ ...template, blocks }, subject, previewText, values);
   return { design: filled.design, subject: filled.subject, previewText: filled.previewText, values, conds: Array.from(conds), missing: filled.missing, sections: { off: sections.filter((s) => off.has(s.id)).map((s) => s.id), auto } };
 }
+
+/** The copy without its photo links (a preview's are short-lived; a sent email's are its own copies). */
+export function stripWelcomePhotos(design: Design): Design {
+  return {
+    ...design,
+    blocks: design.blocks.map((b) => {
+      if (b.type !== "welcome" || !b.fill) return b;
+      return {
+        ...b,
+        fill: {
+          ...b.fill,
+          ...(b.fill.cards ? { cards: b.fill.cards.map((c) => ({ ...c, photo: null })) } : {}),
+          ...(b.fill.groups ? { groups: b.fill.groups.map((g) => ({ ...g, teachers: g.teachers.map((t) => ({ ...t, photo: null })) })) } : {}),
+        },
+      };
+    }),
+  };
+}
+
+/**
+ * A fingerprint of one person's copy: its words, figures and layout, without
+ * photo links. The page sends the fingerprint of what was previewed (always
+ * with any sign-in code hidden) and the server compares it with the copy it
+ * rebuilds from the records, so what goes out is what was looked at.
+ */
+export function copyFingerprint(copy: Pick<WelcomeCopy, "design" | "subject" | "previewText">, email: string): string {
+  return contentFingerprint({ subject: copy.subject, previewText: copy.previewText, design: stripWelcomePhotos(copy.design), recipients: [email] });
+}
+
+/** A saved welcome, as much of it as the wording needs. */
+export type SavedWelcome = { sectionsOff: string[]; visits: Record<string, Visit[]>; includeFees: boolean; note: string; options: DraftOptions };
+/** The template and centre details a copy is built from. */
+export type WelcomeSource = { template: Design; subject: string; previewText: string; today: string; team: RoomTeam; billing: FamilyBilling; centre: Centre };
+
+/**
+ * One person's copy of a SAVED welcome, from the records given. The send,
+ * the test and the "try again" preview all build with this, so they read the
+ * same. `shown` is the sign-in code as it should appear (dots, or the digits
+ * for the one delivered email), or null for no code.
+ */
+export function savedWelcomeCopy(src: WelcomeSource, e: SavedWelcome, r: Recipient, children: ChildDetails[], teachers: Teacher[], shown: string | null): WelcomeCopy {
+  return buildWelcomeCopy(src.template, src.subject, src.previewText, {
+    today: src.today, children, recipient: r, visits: e.visits, first: e.options.first ?? {},
+    sectionsOff: effectiveSectionsOff(e.sectionsOff, e.options.layout, sectionsOf(src.template)), includeFees: e.includeFees,
+    teachers, team: src.team, billing: src.billing, centre: src.centre, note: e.note, bottles: e.options.bottles ?? bottlesSuggested(children),
+    pin: shown ? { shown } : null,
+  });
+}
+
+/** What a welcome's status means, in plain words. */
+export const WELCOME_STATUS_LABEL: Record<string, string> = { draft: "Draft", approved: "Partly sent", scheduled: "Scheduled", sent: "Sent", cancelled: "Cancelled" };
 
 // ---------------------------------------------------------------------------
 // Check before sending

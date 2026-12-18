@@ -152,6 +152,9 @@ export type MessageRow = {
   approvedAt: string | null;
   approvedBy: string | null;
   approvedHash: string | null;
+  /** Set when this is one person's copy of a welcome email (0141/0143). Those are only ever sent,
+   * tried again or looked at from the welcome itself, never edited or resent from the Email screens. */
+  welcomeId: string | null;
   /** Scheduled send (0110): when, and who scheduled it. */
   scheduledFor: string | null;
   scheduledBy: string | null;
@@ -211,6 +214,7 @@ async function mapRows(rows: any[]): Promise<MessageRow[]> {
     approvedAt: r.approved_at ?? null,
     approvedBy: r.approved_by ?? null,
     approvedHash: r.approved_hash ?? null,
+    welcomeId: r.onboarding_email_id ?? null,
     scheduledFor: r.scheduled_for ?? null,
     scheduledBy: r.scheduled_by ?? null,
     sendAttempts: Number(r.send_attempts ?? 0),
@@ -228,8 +232,10 @@ export async function getDraftBatch(id: string): Promise<MessageRow[]> {
   const supabase = createClient();
   const { data: lead } = await supabase.from("email_messages").select("*").eq("id", id).maybeSingle();
   if (!lead) return [];
+  // A welcome copy is never a draft to edit, approve, schedule or send from here.
+  if ((lead as any).onboarding_email_id) return [];
   if (lead.status !== "draft" && lead.status !== "failed") return mapRows([lead]);
-  let q = supabase.from("email_messages").select("*").eq("created_at", lead.created_at).in("status", ["draft", "failed"]);
+  let q = supabase.from("email_messages").select("*").eq("created_at", lead.created_at).in("status", ["draft", "failed"]).is("onboarding_email_id", null);
   q = lead.created_by ? q.eq("created_by", lead.created_by) : q.is("created_by", null);
   const { data } = await q.order("recipient_email");
   const rows = (data ?? []).length ? data! : [lead];
@@ -328,7 +334,8 @@ export async function getEmailOverview(): Promise<EmailOverview> {
   const supabase = createClient();
   const since = new Date(Date.now() - 30 * 86400000).toISOString();
   const [{ data: unsent }, { data: recentRows }, enquiries, reminders, { count: sentLast30 }] = await Promise.all([
-    supabase.from("email_messages").select("*").in("status", ["draft", "failed"]).order("created_at", { ascending: false }).limit(200),
+    // Not welcome copies: a copy that didn't go is tried again from the welcome itself, and stays "failed" as a record afterwards.
+    supabase.from("email_messages").select("*").in("status", ["draft", "failed"]).is("onboarding_email_id", null).order("created_at", { ascending: false }).limit(200),
     supabase.from("email_messages").select("*").in("status", ["sent", "sending"]).order("created_at", { ascending: false }).limit(6),
     getEnquiriesWithActivity(),
     getUpcomingFamilyReminders(7),

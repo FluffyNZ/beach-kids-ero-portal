@@ -97,7 +97,8 @@ export function HistoryList({ messages, filters, initialOpen }: { messages: Mess
   const open = messages.find((m) => m.id === openId) ?? null;
 
   // Tick boxes for unsent emails (drafts and ones that didn't send).
-  const unsent = messages.filter((m) => m.status === "draft" || m.status === "failed");
+  // A welcome copy is tried again from the welcome itself, never ticked, edited or resent here.
+  const unsent = messages.filter((m) => (m.status === "draft" || m.status === "failed") && !m.welcomeId);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirm, setConfirm] = useState<"delete" | "send" | null>(null);
   const [busy, setBusy] = useState<{ label: string } | null>(null);
@@ -293,7 +294,7 @@ export function HistoryList({ messages, filters, initialOpen }: { messages: Mess
                   <tr key={m.id} className={m.id === openId || selected.has(m.id) ? "bg-lilac-50" : "hover:bg-lilac-50"} data-row-status={m.status}>
                     {unsent.length > 0 && (
                       <td className="w-10 py-2.5 pl-5 align-top">
-                        {(m.status === "draft" || m.status === "failed") && (
+                        {(m.status === "draft" || m.status === "failed") && !m.welcomeId && (
                           <input
                             type="checkbox"
                             className="mt-0.5 h-5 w-5 accent-charcoal"
@@ -392,7 +393,12 @@ export function HistoryList({ messages, filters, initialOpen }: { messages: Mess
         title={open ? open.subject || "(no subject)" : "Email"}
         description={open ? `To ${open.recipientName ?? open.recipientEmail}` : undefined}
         footer={
-          open && (open.status === "draft" || open.status === "failed") ? (
+          open && open.welcomeId ? (
+            <div className="flex flex-wrap items-center justify-end gap-3">
+              {open.status === "failed" && <span className="text-sm text-charcoal/70">A welcome copy is tried again from the welcome email, where it&apos;s checked first.</span>}
+              <Link href={`/children/welcome?email=${open.welcomeId}`} className="btn-primary" data-open-welcome>Open the welcome email</Link>
+            </div>
+          ) : open && (open.status === "draft" || open.status === "failed") ? (
             <div className="flex justify-end">
               <Link href={`/email/compose?draftId=${open.id}`} className="btn-primary">
                 {open.status === "failed" ? "Fix and resend" : "Continue editing"}

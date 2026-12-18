@@ -11,6 +11,7 @@ import { preferencesFromRow } from "@/lib/billing/preferences";
 import { emailLogoUrl } from "@/lib/email/template-email";
 import { CENTRE_NAME } from "@/lib/stock/format";
 import { nzTodayDateString } from "@/lib/utils";
+import { getAuthorisedTestAddresses } from "@/lib/email/test-addresses";
 import {
   addDays,
   childFeeFrom,
@@ -36,7 +37,9 @@ import {
 // prepare screen needs for one family account, read fresh from the child,
 // family, booking, fee, staff and centre records each time. Management logins
 // only. Photos are short-lived links for the preview; nothing is sent from
-// here, and a sign-in code is never read or stored here.
+// here, and a sign-in code is never read or stored here. Sending (stage 2)
+// loads the same records through loadWelcome, so a copy is always rebuilt from
+// what's on file at that moment.
 
 const CHILD_PHOTOS = process.env.NEXT_PUBLIC_CHILD_PHOTOS_BUCKET || "child-photos";
 const STAFF_PHOTOS = process.env.NEXT_PUBLIC_STAFF_PHOTOS_BUCKET || "staff-photos";
@@ -46,8 +49,16 @@ export const onboardingNotReady = (m: string | undefined) => /family_onboarding|
 /** The parts added by 0142 (room teams, the personal line) aren't there yet. */
 export const onboarding0142Missing = (m: string | undefined) => /family_email_room_staff|family_email_settings|family_email_phones_set|personal_note|p_personal_note|p_options|family_email_room_staff_set/.test(m ?? "") && /does not exist|schema cache|not find/i.test(m ?? "");
 
+/** One person's copy of a welcome, as delivered (or tried). */
+export type WelcomeCopyRecord = { id: string; email: string; name: string | null; status: "sending" | "sent" | "failed" | string; sentAt: string | null; error: string | null; claimedAt: string | null; createdAt: string };
+
 export type OnboardingEmailRow = {
   id: string; step: OnboardingStep; status: string; childIds: string[];
+  approvedAt: string | null; sentAt: string | null;
+  /** The address whose copy carried a personal sign-in code (the code itself is never stored). */
+  codeRecipient: string | null;
+  /** Deliveries so far, newest first. A failed one can be tried again. */
+  copies: WelcomeCopyRecord[];
   recipients: Array<{ key: string; name: string; email: string; childIds: string[]; billing: boolean }>;
   sectionsOff: string[]; visits: Record<string, Visit[]>; includeFees: boolean; version: number; updatedAt: string;
   note: string; options: DraftOptions;
@@ -91,12 +102,25 @@ export type WelcomePrepareData =
       meName: string;
       emails: OnboardingEmailRow[];
       editing: OnboardingEmailRow | null;
+      /** An approved or sent welcome being looked at (it can't be edited). */
+      viewing: OnboardingEmailRow | null;
+      /** The copies as stored for the welcome being looked at, by delivery id (a sign-in code shows as dots). */
+      stored: Record<string, { subject: string; previewText: string; design: Design }>;
+      /** Where a test may go: Earlydesk account addresses, yours first. */
+      testAddresses: string[];
+      /** False until 0143: approving and sending aren't available yet. */
+      sendReady: boolean;
       /** Ticked children when a child profile opened this. */
       fromChildId: string | null;
     };
 
-const toRow = (e: any, kids: Array<{ onboarding_email_id: string; child_id: string; active: boolean }>): OnboardingEmailRow => ({
+const toRow = (e: any, kids: Array<{ onboarding_email_id: string; child_id: string; active: boolean }>, messages: any[] = []): OnboardingEmailRow => ({
   id: e.id, step: e.step, status: e.status, childIds: kids.filter((k) => k.onboarding_email_id === e.id && (k.active || e.status === "sent")).map((k) => k.child_id),
+  approvedAt: e.approved_at ?? null, sentAt: e.sent_at ?? null, codeRecipient: typeof e.code_recipient === "string" ? e.code_recipient : null,
+  copies: messages
+    .filter((m) => m.onboarding_email_id === e.id)
+    .map((m) => ({ id: m.id, email: m.recipient_email, name: m.recipient_name ?? null, status: m.status, sentAt: m.sent_at ?? null, error: m.error_message ?? null, claimedAt: m.send_claimed_at ?? null, createdAt: m.created_at }))
+    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))),
   recipients: Array.isArray(e.recipients) ? e.recipients : [], sectionsOff: Array.isArray(e.sections_off) ? e.sections_off : [],
   visits: Object.fromEntries(Object.entries(e.settling && typeof e.settling === "object" ? (e.settling as Record<string, unknown>) : {}).map(([k, v]) => [k, normVisits(v)])),
   includeFees: e.include_fees !== false, version: e.version, updatedAt: e.updated_at,
@@ -105,7 +129,34 @@ const toRow = (e: any, kids: Array<{ onboarding_email_id: string; child_id: stri
 
 const sameDesign = (a: Design, b: Design) => JSON.stringify(a) === JSON.stringify(b);
 
-export async function getWelcomePrepare(input: { familyId?: string | null; childId?: string | null; emailId?: string | null }): Promise<WelcomePrepareData> {
+export type WelcomeLoadInput = { familyId?: string | null; childId?: string | null; emailId?: string | null };
+/** Where each photo is kept, for making email-ready copies when a welcome is sent. Server only: never passed to a page. */
+export type WelcomePhotoPaths = { children: Record<string, string | null>; teachers: Record<string, string | null> };
+
+export async function getWelcomePrepare(input: WelcomeLoadInput): Promise<WelcomePrepareData> {
+  return (await loadWelcome(input)).data;
+}
+
+/**
+ * Children's photos stay OUT of welcome emails for now. A picture in an email
+ * has to sit at a web address anyone holding the link can open, which is a
+ * different thing from the private storage children's photos live in. Staff
+ * ticked "show in family emails" are the only photos copied. Turning this on
+ * is the centre owner's decision, not a default.
+ */
+const CHILD_PHOTOS_IN_WELCOME: boolean = false;
+
+/**
+ * Everything for one family's welcome, fresh from the records. `photos`:
+ * "links" (short-lived links for a preview or a test) or "none" (sending
+ * makes its own email-ready copies from `photoPaths`).
+ */
+export async function loadWelcome(input: WelcomeLoadInput, opts: { photos?: "links" | "none"; linkSeconds?: number } = {}): Promise<{ data: WelcomePrepareData; photoPaths: WelcomePhotoPaths }> {
+  const photoPaths: WelcomePhotoPaths = { children: {}, teachers: {} };
+  return { data: await load(input, opts, photoPaths), photoPaths };
+}
+
+async function load(input: WelcomeLoadInput, opts: { photos?: "links" | "none"; linkSeconds?: number }, photoPaths: WelcomePhotoPaths): Promise<WelcomePrepareData> {
   if (!(await isManagementLogin())) return { state: "not_authorised" };
   const db = createClient() as any;
   const today = nzTodayDateString();
@@ -137,7 +188,7 @@ export async function getWelcomePrepare(input: { familyId?: string | null; child
   const kids = (kidsRes.data ?? []) as any[];
   const ids = kids.map((k) => k.id);
   const emailIds = ((emailsRes.data ?? []) as any[]).map((e) => e.id);
-  const [linkRes, contactsRes, restrictionsRes, staffRes, permRes, waiverRes, teamRes, phonesRes] = await Promise.all([
+  const [linkRes, contactsRes, restrictionsRes, staffRes, permRes, waiverRes, teamRes, phonesRes, copiesRes] = await Promise.all([
     emailIds.length ? db.from("family_onboarding_email_children").select("onboarding_email_id, child_id, active").in("onboarding_email_id", emailIds) : Promise.resolve({ data: [] }),
     ids.length ? db.from("child_contacts").select("id, child_id, full_name, email, is_parent_guardian, forbidden_access, can_pick_up, conditional_access, is_primary_caregiver").in("child_id", ids) : Promise.resolve({ data: [] }),
     ids.length ? db.from("child_access_restrictions").select("child_id, contact_id, covers_information, archived_at, ends_on").in("child_id", ids).is("archived_at", null) : Promise.resolve({ data: [] }),
@@ -146,10 +197,11 @@ export async function getWelcomePrepare(input: { familyId?: string | null; child
     ids.length ? db.from("child_fee_waivers").select("child_id, week_start, kind, revoked_at").in("child_id", ids).is("revoked_at", null).eq("kind", "full") : Promise.resolve({ data: [] }),
     db.from("family_email_room_staff").select("room_id, staff_id, position").order("position", { ascending: true }),
     db.from("family_email_settings").select("phones").maybeSingle(),
+    emailIds.length ? db.from("email_messages").select("id, onboarding_email_id, recipient_email, recipient_name, status, sent_at, error_message, send_claimed_at, created_at").in("onboarding_email_id", emailIds) : Promise.resolve({ data: [] }),
   ]);
   if (staffRes.error && onboardingNotReady(staffRes.error.message)) return { state: "needs_update" };
   const links = (linkRes.data ?? []) as Array<{ onboarding_email_id: string; child_id: string; active: boolean }>;
-  const emails = ((emailsRes.data ?? []) as any[]).map((e) => toRow(e, links));
+  const emails = ((emailsRes.data ?? []) as any[]).map((e) => toRow(e, links, (copiesRes.data ?? []) as any[]));
   const welcomeOf = (childId: string) => {
     const e = emails.find((x) => x.step === "enrolment_confirmed" && x.childIds.includes(childId));
     return e ? { id: e.id, status: e.status } : null;
@@ -179,8 +231,8 @@ export async function getWelcomePrepare(input: { familyId?: string | null; child
   const granted = new Set(((permRes.data ?? []) as any[]).filter((p) => p.decision === "granted").map((p) => p.child_id));
 
   const sign = async (bucket: string, path: string | null) => {
-    if (!path) return null;
-    const { data } = await db.storage.from(bucket).createSignedUrl(path, PREVIEW_SECONDS);
+    if (!path || opts.photos === "none") return null;
+    const { data } = await db.storage.from(bucket).createSignedUrl(path, opts.linkSeconds ?? PREVIEW_SECONDS);
     return typeof data?.signedUrl === "string" && /^https:\/\//.test(data.signedUrl) ? data.signedUrl : null;
   };
 
@@ -194,7 +246,7 @@ export async function getWelcomePrepare(input: { familyId?: string | null; child
       startDate: k.start_date,
       room: k.room_id ? rooms.get(k.room_id) ?? null : null,
       booking: b ? { times: b.times, tbc: Boolean(b.tbc) } : null,
-      photo: granted.has(k.id) ? await sign(CHILD_PHOTOS, k.photo_storage_path) : null,
+      photo: CHILD_PHOTOS_IN_WELCOME && granted.has(k.id) ? await sign(CHILD_PHOTOS, k.photo_storage_path) : null,
       fee: childFeeFrom({
         calc: fee?.calc ?? null,
         agreementRecorded: fee?.recorded ?? false,
@@ -203,6 +255,9 @@ export async function getWelcomePrepare(input: { familyId?: string | null; child
       }),
     };
   }
+
+  // Only a child whose family has agreed to images being shared with whānau could have a photo path to copy, and not even then for now (see CHILD_PHOTOS_IN_WELCOME).
+  for (const k of kids) photoPaths.children[k.id] = CHILD_PHOTOS_IN_WELCOME && granted.has(k.id) ? k.photo_storage_path ?? null : null;
 
   const restricted = new Set(
     ((restrictionsRes.data ?? []) as any[]).filter((r) => r.covers_information && r.contact_id && (!r.ends_on || r.ends_on >= today)).map((r) => `${r.child_id}:${r.contact_id}`)
@@ -218,6 +273,7 @@ export async function getWelcomePrepare(input: { familyId?: string | null; child
   for (const s of ((staffRes.data ?? []) as any[]).sort((a, b) => String(a.full_name).localeCompare(String(b.full_name)))) {
     if (!s.room_id) continue;
     const shown = s.show_in_family_emails === true;
+    photoPaths.teachers[s.id] = shown ? s.photo_storage_path ?? null : null;
     teachers.push({
       id: s.id, roomId: s.room_id, name: String(s.full_name).replace(/\s*\(.*?\)\s*/g, " ").trim(), shown, hasPhoto: Boolean(s.photo_storage_path),
       photo: shown && childRooms.has(s.room_id) ? await sign(STAFF_PHOTOS, s.photo_storage_path) : null,
@@ -237,6 +293,17 @@ export async function getWelcomePrepare(input: { familyId?: string | null; child
   const untouched = !stored || sameDesign(stored, builtin) || sameDesign(stored, normalizeDesign(welcomeDesignV1()));
   const template = untouched ? builtin : stored!;
   const firstVersion = Boolean(stored && !sameDesign(stored, builtin) && untouched);
+  // An approved or sent welcome is looked at, not edited: its copies as they were stored.
+  const viewing = input.emailId ? emails.find((e) => e.id === input.emailId && e.status !== "draft") ?? null : null;
+  const storedCopies: Record<string, { subject: string; previewText: string; design: Design }> = {};
+  if (viewing?.copies.length) {
+    const { data: rows } = await db.from("email_messages").select("id, subject, preview_text, design").in("id", viewing.copies.map((c) => c.id));
+    for (const r of ((rows ?? []) as any[])) if (r.design) storedCopies[r.id] = { subject: r.subject ?? "", previewText: r.preview_text ?? "", design: normalizeDesign(r.design) };
+  }
+  // Sending needs database update 0143 (approval and delivery records).
+  const probe = await db.from("family_onboarding_emails").select("approved_at").limit(1);
+  const sendReady = !probe.error;
+  const testAddresses = await getAuthorisedTestAddresses().catch(() => [] as string[]);
   const bp = family.data as any;
   const p = prefs.data ? preferencesFromRow(prefs.data) : null;
   const method = (p?.paymentMethod ?? (bp.pays_by_automatic_payment ? "automatic_payment" : "bank_transfer")) as FamilyBilling["method"];
@@ -264,6 +331,29 @@ export async function getWelcomePrepare(input: { familyId?: string | null; child
     meName: (me as { full_name?: string | null } | null)?.full_name ?? "",
     emails,
     editing: input.emailId ? emails.find((e) => e.id === input.emailId && e.status === "draft") ?? null : null,
+    viewing,
+    stored: storedCopies,
+    testAddresses,
+    sendReady,
     fromChildId: input.childId ?? null,
   };
+}
+
+/** A child's welcome email, if one has been started (for the child profile and family account). */
+export async function welcomeStatusFor(input: { childId?: string; familyId?: string }): Promise<{ id: string; status: string; sentAt: string | null } | null> {
+  if (!(await isManagementLogin())) return null;
+  const db = createClient() as any;
+  let ids: string[] = [];
+  if (input.childId) {
+    const { data, error } = await db.from("family_onboarding_email_children").select("onboarding_email_id, active").eq("child_id", input.childId).eq("step", "enrolment_confirmed");
+    if (error) return null;
+    ids = ((data ?? []) as any[]).map((r) => r.onboarding_email_id);
+  }
+  let q = db.from("family_onboarding_emails").select("*").eq("step", "enrolment_confirmed").neq("status", "cancelled").order("created_at", { ascending: false }).limit(1);
+  if (input.childId) { if (!ids.length) return null; q = q.in("id", ids); }
+  else if (input.familyId) q = q.eq("bill_payer_id", input.familyId);
+  else return null;
+  const { data, error } = await q;
+  const e = error ? null : ((data ?? []) as any[])[0];
+  return e ? { id: e.id, status: e.status, sentAt: e.sent_at ?? null } : null;
 }

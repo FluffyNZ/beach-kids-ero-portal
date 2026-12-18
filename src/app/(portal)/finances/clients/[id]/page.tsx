@@ -18,6 +18,8 @@ import { ApplyCreditButton } from "@/components/finances/apply-credit-button";
 import { formatNzDateTime } from "@/lib/nz-time";
 import { loadStoredStatements } from "@/lib/data/familyboost";
 import { quarterByKey } from "@/lib/familyboost/quarters";
+import { welcomeStatusFor } from "@/lib/data/onboarding";
+import { WELCOME_STATUS_LABEL } from "@/lib/onboarding/welcome";
 import { createClient } from "@/lib/supabase/server";
 
 export const metadata = { title: "Family account" };
@@ -28,6 +30,8 @@ export default async function FamilyAccountPage({ params }: { params: { id: stri
   const [d, fbStatements] = await Promise.all([getFamilyAccountDetail(params.id), loadStoredStatements(createClient(), null, params.id)]);
   if (!d) notFound();
   const { account, balances, today } = d;
+  // The family's welcome email, if one has been started (draft, partly sent or sent).
+  const welcome = await welcomeStatusFor({ familyId: params.id });
   // Current children first, then former ones — the summary counts this same list.
   const { current: enrolled, former } = splitLinkedChildren(d.children);
   const lastPayment = d.payments[0];
@@ -42,10 +46,16 @@ export default async function FamilyAccountPage({ params }: { params: { id: stri
       actions={
         <>
           <EditFamilyAccountButton account={account} />
-          {enrolled.length > 0 && (
-            <Link href={`/children/welcome?family=${account.id}`} className="btn-secondary" data-family-welcome>
-              Prepare welcome
+          {welcome ? (
+            <Link href={`/children/welcome?email=${welcome.id}`} className="btn-secondary" data-family-welcome data-family-welcome-status={welcome.status}>
+              Welcome email: {(WELCOME_STATUS_LABEL[welcome.status] ?? welcome.status).toLowerCase()}
             </Link>
+          ) : (
+            enrolled.length > 0 && (
+              <Link href={`/children/welcome?family=${account.id}`} className="btn-secondary" data-family-welcome>
+                Prepare welcome
+              </Link>
+            )
           )}
           <Link href={`/finances/statements?family=${account.id}`} className="btn-primary">
             Prepare statement
