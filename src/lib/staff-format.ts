@@ -1,5 +1,6 @@
 import { getDeadlineAlert, type DeadlineAlert } from "@/lib/evidence-deadline";
-import { getRequiredStaffDocumentCategories, STAFF_DOCUMENT_CATEGORY_LABEL } from "@/lib/constants";
+import { STAFF_DOCUMENT_CATEGORY_LABEL } from "@/lib/constants";
+import { requiredDocumentStatus } from "@/lib/staff-required-documents";
 import type { StaffAvailability } from "@/lib/types";
 import type { StaffContractType, StaffDocumentCategory, StaffQualificationStatus } from "@/lib/supabase/database.types";
 
@@ -111,13 +112,11 @@ export function alertWords(alert: DeadlineAlert): string {
 }
 
 /** Required documents not on file, by label — from the existing required
- * document rules (getRequiredStaffDocumentCategories). */
+ * document rules, via the shared calculation (requiredDocumentStatus). */
 export function missingRequiredDocuments(
   qualificationStatus: StaffQualificationStatus,
   contractType: StaffContractType | null,
   presentCategories: Set<string>
 ): { category: StaffDocumentCategory; label: string }[] {
-  return getRequiredStaffDocumentCategories(qualificationStatus, contractType)
-    .filter((c) => !presentCategories.has(c))
-    .map((c) => ({ category: c, label: STAFF_DOCUMENT_CATEGORY_LABEL[c] }));
+  return requiredDocumentStatus(qualificationStatus, contractType, presentCategories).missing.map((c) => ({ category: c, label: STAFF_DOCUMENT_CATEGORY_LABEL[c] }));
 }

@@ -47,7 +47,7 @@ import {
   STAFF_DOCUMENT_CATEGORY_LABEL,
   STAFF_QUALIFICATION_TAB_DOCUMENT_CATEGORIES,
 } from "@/lib/constants";
-import { getRequiredDocumentSlots, getOtherDocuments } from "@/lib/staff-required-documents";
+import { categoriesOnFile, getRequiredDocumentSlots, getOtherDocuments, requiredDocumentStatus } from "@/lib/staff-required-documents";
 import { getDeadlineAlert } from "@/lib/evidence-deadline";
 import { alertWords, documentStatus, hoursBetweenTimes } from "@/lib/staff-format";
 import { formatNzDate } from "@/lib/child-format";
@@ -143,7 +143,13 @@ export default async function StaffDetailPage({
   const qualificationOtherDocs = otherDocuments.filter((d) => isQualTab(d.category));
   const documentsSlots = requiredSlots.filter((s) => !isQualTab(s.category));
   const documentsOtherDocs = otherDocuments.filter((d) => !isQualTab(d.category));
-  const missingRequired = requiredSlots.filter((s) => s.documents.length === 0 && !(s.category === "police_vet" && vetOnFile?.has(staff.id))).length;
+  // The same calculation the Staff list uses (a restricted viewer isn't sent
+  // contracts, so that slot is left out for them, as above).
+  const missingRequired = requiredDocumentStatus(
+    staff.qualification.qualification_status,
+    staff.contract_type,
+    categoriesOnFile(staff.documents.map((d) => d.category), vetOnFile?.has(staff.id) ?? false)
+  ).missing.filter((c) => accessLevel === "full" || c !== "contract").length;
 
   // Rostered hours this week (NZ week): start-to-finish of each of this
   // person's shifts. null = no roster entered for the week.

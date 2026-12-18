@@ -95,7 +95,7 @@ function StaffRow({ person, expanded, onToggle }: { person: DirectoryStaff; expa
   const detailsId = useId();
   const hasMissing = person.missingRequired.length > 0 || person.optionalMissing.length > 0;
   return (
-    <li className="relative">
+    <li className="relative" data-staff-row={person.id} data-missing-required={person.missingRequired.length}>
       <div className="flex flex-col gap-3 px-4 py-3.5 transition-colors hover:bg-lilac-50 sm:px-5 md:flex-row md:items-center md:gap-4">
         <div className="flex min-w-0 flex-1 items-center gap-3">
           <StaffAvatar fullName={person.fullName} photoUrl={person.photoUrl} size="list" decorative />

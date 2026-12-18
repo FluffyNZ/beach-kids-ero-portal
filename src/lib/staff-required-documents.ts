@@ -51,6 +51,33 @@ export function countRequiredDocuments(
   return { completed: required.filter((c) => present.has(c)).length, total: required.length };
 }
 
+// ---------------------------------------------------------------------------
+// The one calculation of "which required documents are on file / missing".
+// The Staff list, each profile and its Documents tab all use these two
+// functions, so they can't disagree.
+// ---------------------------------------------------------------------------
+
+/** Everything that counts as on file for one person: the categories of their
+ * uploaded documents, plus Police Verification when a Police vet result is
+ * held in protected storage (0137). That result is deliberately not a staff
+ * document, so it has to be counted here or it would look missing. */
+export function categoriesOnFile(uploaded: Iterable<string>, protectedPoliceVet: boolean): Set<string> {
+  const onFile = new Set<string>(uploaded);
+  if (protectedPoliceVet) onFile.add("police_vet");
+  return onFile;
+}
+
+/** Required documents for this person, split into on file and missing. */
+export function requiredDocumentStatus(
+  qualificationStatus: StaffQualificationStatus,
+  contractType: StaffContractType | null | undefined,
+  onFile: Set<string>
+): { required: StaffDocumentCategory[]; missing: StaffDocumentCategory[]; completed: number; total: number } {
+  const required = getRequiredStaffDocumentCategories(qualificationStatus, contractType);
+  const missing = required.filter((c) => !onFile.has(c));
+  return { required, missing, completed: required.length - missing.length, total: required.length };
+}
+
 /** Anything on file that isn't one of the required categories — first aid,
  * visa/work entitlement, etc. — so nothing already uploaded goes missing
  * from view just because it's not part of the required set. */

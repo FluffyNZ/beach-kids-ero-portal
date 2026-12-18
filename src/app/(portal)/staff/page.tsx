@@ -7,8 +7,9 @@ import { NewStaffButton } from "@/components/staff/new-staff-button";
 import Link from "next/link";
 import { getCurrentProfile } from "@/lib/data/profiles";
 import { StaffDirectory, type DirectoryStaff } from "@/components/staff/staff-directory";
-import { STAFF_CONTRACT_TYPE_LABEL } from "@/lib/constants";
-import { alertWords, documentStatus, missingRequiredDocuments, qualificationLabel } from "@/lib/staff-format";
+import { STAFF_CONTRACT_TYPE_LABEL, STAFF_DOCUMENT_CATEGORY_LABEL } from "@/lib/constants";
+import { alertWords, documentStatus, qualificationLabel } from "@/lib/staff-format";
+import { requiredDocumentStatus } from "@/lib/staff-required-documents";
 
 export const metadata = { title: "Staff" };
 
@@ -56,7 +57,7 @@ export default async function StaffPage({
       documentsToRenew: renewals.length,
       reviewAlert: review ? { label: alertWords(review), tone: review.tone } : null,
       qualification: qualificationLabel(s.role, s.qualification.qualification_status),
-      missingRequired: missingRequiredDocuments(s.qualification.qualification_status, s.contract_type, present).map((m) => m.label),
+      missingRequired: requiredDocumentStatus(s.qualification.qualification_status, s.contract_type, present).missing.map((c) => STAFF_DOCUMENT_CATEGORY_LABEL[c]),
       optionalMissing,
     };
   });

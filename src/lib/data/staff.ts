@@ -4,7 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { getProfilesMap, isAuthorisedManagement } from "./profiles";
 import { policeVetOnFile } from "./police-vets";
 import { DEFAULT_STAFF_QUALIFICATION } from "@/lib/types";
-import { getRequiredStaffDocumentCategories } from "@/lib/constants";
+import { categoriesOnFile, requiredDocumentStatus } from "@/lib/staff-required-documents";
 import type {
   StaffDocument,
   StaffMember,
@@ -156,10 +156,6 @@ export async function getStaffList(options?: {
   });
   // Police vet results kept in protected storage (0137) still count as on file.
   const vetOnFile = await policeVetOnFile().catch(() => null);
-  vetOnFile?.forEach((id) => {
-    if (!categoriesByStaff.has(id)) categoriesByStaff.set(id, new Set());
-    categoriesByStaff.get(id)!.add("police_vet");
-  });
 
   const { data: quals } = await supabase
     .from("staff_qualifications")
@@ -186,8 +182,11 @@ export async function getStaffList(options?: {
 
   return rows.map((r) => {
     const qualification = mapQualification(qualByStaff.get(r.id), accessLevel);
-    const required = getRequiredStaffDocumentCategories(qualification.qualification_status, r.contract_type);
-    const present = categoriesByStaff.get(r.id) ?? new Set<string>();
+    const required = requiredDocumentStatus(
+      qualification.qualification_status,
+      r.contract_type,
+      categoriesOnFile(categoriesByStaff.get(r.id) ?? [], vetOnFile?.has(r.id) ?? false)
+    );
     const photoStoragePath = (r as { photo_storage_path: string | null }).photo_storage_path;
     const roomId = (r as { room_id: string | null }).room_id;
     const room = roomId ? roomById.get(roomId) : undefined;
@@ -224,8 +223,8 @@ export async function getStaffList(options?: {
       document_count: countByStaff.get(r.id) ?? 0,
       nearest_document_expiry: nearestExpiryByStaff.get(r.id) ?? null,
       qualification,
-      required_docs_completed: required.filter((c) => present.has(c)).length,
-      required_docs_total: required.length,
+      required_docs_completed: required.completed,
+      required_docs_total: required.total,
       accessLevel,
     };
   });
@@ -281,12 +280,14 @@ export async function getStaffById(id: string): Promise<StaffWithDetails | null>
   const allDocuments: StaffDocument[] = (docRows ?? []).map((d) => mapDocument(d, profiles));
 
   const qualification = mapQualification(qualRow, accessLevel);
-  const required = getRequiredStaffDocumentCategories(qualification.qualification_status, row.contract_type);
-  const present = new Set<string>(allDocuments.map((d) => d.category));
   const vetOnFile = await policeVetOnFile().catch(() => null);
-  if (vetOnFile?.has(id)) present.add("police_vet");
-  const required_docs_completed = required.filter((c) => present.has(c)).length;
-  const required_docs_total = required.length;
+  const required = requiredDocumentStatus(
+    qualification.qualification_status,
+    row.contract_type,
+    categoriesOnFile(allDocuments.map((d) => d.category), vetOnFile?.has(id) ?? false)
+  );
+  const required_docs_completed = required.completed;
+  const required_docs_total = required.total;
 
   const documents =
     accessLevel === "full" ? allDocuments : allDocuments.filter((d) => !RESTRICTED_DOCUMENT_CATEGORIES.has(d.category));
