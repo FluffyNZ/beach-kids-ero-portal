@@ -29,6 +29,7 @@ import {
   type RegistrationStatus,
 } from "@/lib/registration/rules";
 import { cn } from "@/lib/utils";
+import { formatNzDateTime } from "@/lib/nz-time";
 
 type Ready = Extract<RegistrationPanelData, { state: "ready" }>;
 type Mode = null | "registration" | "certificate" | "renew" | "verify" | "remove";
@@ -57,7 +58,8 @@ export function RegistrationCard({ data }: { data: Ready }) {
   const last = lastCheck(data.checks);
   const nameDiffers = Boolean(reg?.registeredName && reg.registeredName.trim().toLowerCase() !== data.staffName.trim().toLowerCase());
   const days = cur?.expiresOn ? daysBetween(data.today, cur.expiresOn) : null;
-  const close = () => { setMode(null); router.refresh(); };
+  const [doneNote, setDoneNote] = useState<string | null>(null);
+  const close = (note?: string) => { setMode(null); setDoneNote(note ?? null); router.refresh(); };
 
   async function onUpload(fields: RecordStaffDocumentFields) {
     const res = await recordStaffDocumentUpload(data.staffId, fields);
@@ -166,6 +168,7 @@ export function RegistrationCard({ data }: { data: Ready }) {
       {mode === "registration" && <RegistrationForm data={data} onDone={close} onCancel={() => setMode(null)} />}
       {mode === "certificate" && <CertificateForm data={data} cert={cur} renewal={false} onDone={close} onCancel={() => setMode(null)} />}
       {mode === "renew" && cur && <CertificateForm data={data} cert={cur} renewal onDone={close} onCancel={() => setMode(null)} />}
+      {doneNote && mode === null && <p role="status" className="text-sm text-charcoal" data-reg-done-note>{doneNote}</p>}
       {mode === "verify" && <VerifyForm data={data} cert={cur} onDone={close} onCancel={() => setMode(null)} />}
       {mode === "remove" && cur && <RemoveForm staffId={data.staffId} cert={cur} previous={cur.supersedesId ? data.certificates.find((c) => c.id === cur.supersedesId) ?? null : null} onDone={close} onCancel={() => setMode(null)} />}
 
@@ -281,7 +284,7 @@ function DocPicker({ docs, value, onChange }: { docs: ProfileDoc[]; value: strin
   );
 }
 
-function CertificateForm({ data, cert, renewal, onDone, onCancel }: { data: Ready; cert: Certificate | null; renewal: boolean; onDone: () => void; onCancel: () => void }) {
+function CertificateForm({ data, cert, renewal, onDone, onCancel }: { data: Ready; cert: Certificate | null; renewal: boolean; onDone: (note?: string) => void; onCancel: () => void }) {
   const start0 = renewal ? null : cert;
   const [category, setCategory] = useState<CertCategory | "">(start0?.category ?? (renewal ? cert?.category ?? "" : ""));
   const [other, setOther] = useState(start0?.categoryOther ?? "");
@@ -299,9 +302,10 @@ function CertificateForm({ data, cert, renewal, onDone, onCancel }: { data: Read
         if (!category) { setError("Choose a certificate category."); return; }
         const base = { staffId: data.staffId, category, categoryOther: other, issuedOn: notHeld ? "" : issued, expiresOn: notHeld ? "" : expires, annotations, documentId: doc || null };
         const res = renewal ? await renewCertificate(base) : await saveCertificate({ ...base, certificateId: cert?.id ?? null, version: cert?.version ?? null });
-        if (res.ok) onDone(); else setError(res.error);
+        if (res.ok) onDone(renewal && res.cancelledReminders ? `Renewal recorded. The reminder scheduled for the old certificate was taken off the schedule; it stays in Email history as a draft and nothing was sent.` : undefined); else setError(res.error);
       })}>
       {renewal && cert && <p className="text-sm text-charcoal/80" data-reg-renew-note>The current certificate ({categoryLabel(cert.category, cert.categoryOther)}{cert.expiresOn ? `, expires ${longDateNz(cert.expiresOn)}` : ""}) moves to Certificate history with its documents. Only the new one drives reminders. The new certificate shows as awaiting verification until you check the register.</p>}
+      {renewal && data.scheduledReminder && <p className="rounded-xl border border-status-attention/40 bg-status-attentionBg/50 px-3 py-2 text-sm text-charcoal" data-reg-renew-scheduled>A renewal reminder for the old certificate is scheduled for {formatNzDateTime(data.scheduledReminder.scheduledFor)}. Recording this renewal takes it off the schedule. It stays in Email history as a draft, and nothing is sent.</p>}
       {!renewal && cert && <p className="text-sm text-charcoal/80">Correcting the details means the certificate needs verifying again.</p>}
       <label className="flex flex-col gap-1"><span className={label}>Practising certificate category</span>
         <select className={input} value={category} onChange={(e) => setCategory(e.target.value as CertCategory)} data-reg-f-category>

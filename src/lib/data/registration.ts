@@ -3,7 +3,9 @@ import { createClient } from "@/lib/supabase/server";
 import { getCurrentProfile, isManagementLogin } from "@/lib/data/profiles";
 import { nzTodayDateString } from "@/lib/utils";
 import { registerFields } from "@/lib/certificates/records";
-import { movePlan, type Certificate, type MovePlan, type RegisterCheck, type Registration, type TeachingQualification } from "@/lib/registration/rules";
+import { CERTIFICATE_KEY } from "@/lib/certificates/constants";
+import { loadTeacherCertificates } from "@/lib/certificates/load";
+import { currentCertificate, movePlan, type CertState, type Certificate, type MovePlan, type RegisterCheck, type Registration, type TeachingQualification } from "@/lib/registration/rules";
 
 // Teaching Council registration (0140). Management logins only: the database
 // refuses everyone else too. Changes go through lib/actions/registration.ts.
@@ -53,6 +55,8 @@ export type RegistrationPanelData =
       documents: ProfileDoc[];
       move: MovePlan;
       qualificationLevel: string | null;
+      /** A renewal reminder scheduled for the current certificate's expiry (Record renewal takes it off the schedule). */
+      scheduledReminder: { id: string; scheduledFor: string } | null;
     };
 
 const DOC_SELECT = "id, staff_id, category, original_filename, expiry_date, notes, uploaded_at";
@@ -70,7 +74,7 @@ export async function getRegistrationPanel(staffId: string): Promise<Registratio
   const me = await getCurrentProfile();
   const db = createClient() as any;
   const today = nzTodayDateString();
-  const [reg, certs, checks, quals, docs, staff, sq, allQuals, allRegs] = await Promise.all([
+  const [reg, certs, checks, quals, docs, staff, sq, allQuals, allRegs, scheduled] = await Promise.all([
     db.from("teacher_registrations").select(REG_COLS).eq("staff_id", staffId).maybeSingle(),
     db.from("practising_certificates").select(CERT_COLS).eq("staff_id", staffId).order("created_at", { ascending: false }),
     db.from("teacher_register_checks").select(CHECK_COLS).eq("staff_id", staffId).order("created_at", { ascending: false }),
@@ -80,6 +84,7 @@ export async function getRegistrationPanel(staffId: string): Promise<Registratio
     db.from("staff_qualifications").select("staff_id, qualification_status, qualification_level, registration_status, notes").eq("staff_id", staffId).maybeSingle(),
     db.from("staff_qualifications").select("staff_id, notes"),
     db.from("teacher_registrations").select("staff_id, registration_number"),
+    db.from("email_messages").select("id, reminder_event_date, scheduled_for").eq("template_key", CERTIFICATE_KEY).eq("staff_id", staffId).in("status", ["draft", "failed"]).not("scheduled_for", "is", null),
   ]);
   const err = reg.error ?? certs.error ?? checks.error ?? quals.error;
   if (err) return regNotReady(err.message) ? { state: "needs_update" } : { state: "error", message: err.message };
@@ -105,22 +110,32 @@ export async function getRegistrationPanel(staffId: string): Promise<Registratio
       today,
     }),
     qualificationLevel: (sq.data?.qualification_level as string | null | undefined)?.trim() || null,
+    scheduledReminder: (() => {
+      const cur = currentCertificate(certificates);
+      const row = ((scheduled.data ?? []) as Array<{ id: string; reminder_event_date: string | null; scheduled_for: string }>).find((r) => cur?.expiresOn && r.reminder_event_date === cur.expiresOn);
+      return row ? { id: row.id, scheduledFor: row.scheduled_for } : null;
+    })(),
   };
 }
 
-export type MoveRow = { staffId: string; name: string; plan: MovePlan; qualificationLevel: string | null };
+export type MoveRow = {
+  staffId: string; name: string; plan: MovePlan; qualificationLevel: string | null;
+  /** Their certificate as every feature now reads it (stage 2). */
+  certificate: { label: string; expiry: string | null; state: CertState; awaiting: boolean; source: "records" | "notes"; verifiedOn: string | null } | null;
+};
 
 /** Everyone active, with what can be moved for them. */
 export async function getRegistrationMoveList(): Promise<{ state: "not_authorised" } | { state: "needs_update" } | { state: "error"; message: string } | { state: "ready"; today: string; rows: MoveRow[] }> {
   if (!(await isManagementLogin())) return { state: "not_authorised" };
   const db = createClient() as any;
   const today = nzTodayDateString();
-  const [staff, quals, docs, regs, certs] = await Promise.all([
+  const [staff, quals, docs, regs, certs, teacherCerts] = await Promise.all([
     db.from("staff").select("id, full_name, status").eq("status", "active").order("full_name"),
     db.from("staff_qualifications").select("staff_id, qualification_status, qualification_level, registration_status, notes"),
     db.from("staff_documents").select(DOC_SELECT).in("category", ["qualification", "other"]),
     db.from("teacher_registrations").select("staff_id, registration_number"),
     db.from("practising_certificates").select("staff_id"),
+    loadTeacherCertificates(db, today).catch(() => null),
   ]);
   const err = regs.error ?? certs.error;
   if (err) return regNotReady(err.message) ? { state: "needs_update" } : { state: "error", message: err.message };
@@ -137,6 +152,10 @@ export async function getRegistrationMoveList(): Promise<{ state: "not_authorise
       otherNumbers: otherNumbers(s.id, (quals.data ?? []) as any[], (regs.data ?? []) as any[]),
       today,
     }),
+    certificate: (() => {
+      const c = teacherCerts?.get(s.id);
+      return c ? { label: c.label, expiry: c.expiry, state: c.state, awaiting: c.awaiting, source: c.source, verifiedOn: c.verifiedOn } : null;
+    })(),
   }));
   return { state: "ready", today, rows };
 }

@@ -13,6 +13,8 @@ import { PUBLIC_SUGGESTION_CATEGORIES, categoryOfCentreEvent } from "@/lib/calen
 import type { CalendarItem, CentreEvent, CentreNote } from "@/lib/calendar/types";
 import { shortDate } from "@/lib/calendar/dates";
 import { certificateRecords, CERTIFICATE_DOC_SELECT, CERTIFICATE_QUAL_SELECT } from "@/lib/certificates/records";
+import { mergeCertificates, NO_RECORDS } from "@/lib/certificates/current";
+import { loadRegisterRecords } from "@/lib/certificates/load";
 import type { CalendarDay, CalendarEvent, StaffLeave } from "@/lib/types";
 import type { StaffLeaveType, StaffLeaveStatus } from "@/lib/supabase/database.types";
 import { displayName, possessiveName } from "@/lib/name-format";
@@ -404,7 +406,7 @@ export async function getCalendarItems(start: string, endExclusive: string, toda
     getRoomCombinations(start, addDays(endExclusive, -1)).catch(() => []),
     supabase.from("roster_rooms").select("id, name, sort_order").order("sort_order", { ascending: true }),
   ]);
-  const [events, leaveRows, staffRes, childRes, policyRes, docRes, qualRes, growthRes, settingsRes, profiles] = await Promise.all([
+  const [events, leaveRows, staffRes, childRes, policyRes, docRes, qualRes, growthRes, settingsRes, profiles, registerRecords] = await Promise.all([
     getCentreEvents(start, endExclusive),
     supabase.from("staff_leave").select("*").lt("start_date", endExclusive).gte("end_date", start),
     supabase.from("staff").select("id, full_name, status, date_of_birth"),
@@ -415,6 +417,8 @@ export async function getCalendarItems(start: string, endExclusive: string, toda
     supabase.from("staff_growth_cycles").select("id, staff_id, title, status, review_date").gte("review_date", start).lt("review_date", endExclusive),
     supabase.from("marketing_settings").select("christmas_closure_start, christmas_reopening_date").eq("id", "default").maybeSingle(),
     getProfilesMap(),
+    // Teaching Council records (0140): a person's newest certificate replaces what their notes say.
+    loadRegisterRecords(supabase).catch(() => NO_RECORDS),
   ]);
 
   const items: CalendarItem[] = [];
@@ -670,7 +674,7 @@ export async function getCalendarItems(start: string, endExclusive: string, toda
   }
   const docs = docRes.data ?? [];
   const qualifications = qualRes.data ?? [];
-  const { certificates, documentIds } = certificateRecords(docs, qualifications);
+  const { certificates, documentIds } = mergeCertificates(certificateRecords(docs, qualifications), registerRecords);
   for (const { staffId, expiry } of Array.from(certificates.values())) {
     if (!activeStaff(staffId) || expiry < start || expiry >= endExclusive) continue;
     items.push({

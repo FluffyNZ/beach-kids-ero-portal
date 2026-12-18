@@ -5,11 +5,12 @@ import { createClient } from "@/lib/supabase/server";
 import { getCurrentProfile, isManagementLogin } from "@/lib/data/profiles";
 import { getRegistrationPanel, getRegistrationMoveList } from "@/lib/data/registration";
 import type { CertCategory, CheckResult, RegistrationStatus } from "@/lib/registration/rules";
+import { CERTIFICATE_KEY } from "@/lib/certificates/constants";
 
 // Teaching Council registration (0140). Every change goes through a database
 // function that records who and when; nothing is deleted.
 
-export type RegResult = { ok: true; id?: string; version?: number; result?: CheckResult } | { ok: false; error: string };
+export type RegResult = { ok: true; id?: string; version?: number; result?: CheckResult; cancelledReminders?: number } | { ok: false; error: string };
 
 const MESSAGES: Record<string, string> = {
   teacher_not_authorised: "This needs a manager or admin login.",
@@ -85,13 +86,38 @@ export async function saveCertificate(input: CertificateInput): Promise<RegResul
 export async function renewCertificate(input: Omit<CertificateInput, "certificateId" | "version">): Promise<RegResult> {
   if (!(await isManagementLogin())) return { ok: false, error: MESSAGES.teacher_not_authorised };
   if (!isDate(input.expiresOn)) return { ok: false, error: MESSAGES.teacher_renewal_needs_expiry };
-  const { data, error } = await (createClient() as any).rpc("teacher_certificate_renew", {
+  const db = createClient() as any;
+  // The certificate being replaced: its renewal reminder, if one is scheduled, is taken off the schedule below.
+  const { data: before } = await db.from("practising_certificates").select("expires_on").eq("staff_id", input.staffId).is("superseded_at", null).is("removed_at", null).maybeSingle();
+  const { data, error } = await db.rpc("teacher_certificate_renew", {
     p_staff_id: input.staffId, p_category: input.category, p_category_other: text(input.categoryOther), p_issued_on: dateOrNull(input.issuedOn),
     p_expires_on: input.expiresOn, p_annotations: text(input.annotations), p_document_id: input.documentId || null,
   });
   if (error) return { ok: false, error: friendly(error.message) };
+  const cancelled = isDate(before?.expires_on) ? await cancelOldReminders(db, input.staffId, before.expires_on) : 0;
   done(input.staffId);
-  return { ok: true, id: String(data) };
+  revalidatePath("/email/history");
+  revalidatePath("/dashboard");
+  return { ok: true, id: String(data), cancelledReminders: cancelled };
+}
+
+/**
+ * Decided 17 Dec 2026: a renewal reminder scheduled for the old certificate is
+ * taken off the schedule (and its approval cleared, since it's about a
+ * certificate that's now history). It stays in Email history as a draft.
+ * Nothing is sent, and sent reminders aren't touched.
+ */
+async function cancelOldReminders(db: any, staffId: string, oldExpiry: string): Promise<number> {
+  const { data } = await db
+    .from("email_messages")
+    .update({ scheduled_for: null, scheduled_by: null, scheduled_content: null, send_claimed_at: null, approved_at: null, approved_by: null, approved_hash: null })
+    .eq("template_key", CERTIFICATE_KEY)
+    .eq("staff_id", staffId)
+    .eq("reminder_event_date", oldExpiry)
+    .in("status", ["draft", "failed"])
+    .not("scheduled_for", "is", null)
+    .select("id");
+  return ((data ?? []) as unknown[]).length;
 }
 
 export async function removeCertificate(input: { staffId: string; certificateId: string; reason: string }): Promise<RegResult> {

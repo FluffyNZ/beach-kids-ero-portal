@@ -21,6 +21,7 @@ import type { Progress } from "@/lib/pay-parity/progress";
 import { FUNDING_LEVEL_LABEL, QUALIFICATION_GROUPS, rateOn, type FundingLevel, type QualificationGroup } from "@/lib/pay-parity/scales";
 import { SOURCE_LABEL, SOURCES, type BalanceSource } from "@/lib/pay-parity/balance";
 import { fmtHours, fmtPayDate } from "@/lib/payroll/format";
+import { CertificateNote } from "@/components/staff/pay-parity-certificate";
 import { StatusPill } from "@/components/ui/status-pill";
 import { cn } from "@/lib/utils";
 
@@ -874,6 +875,7 @@ export function PayParityDesk({ view, openId = null }: { view: PayParityView; op
                         <td className="px-3 py-2 align-top" data-pp-step-cell>
                           {b ? `Step ${b.step}` : t.draft ? <span className="text-charcoal/60">Step {t.draft.step} (draft)</span> : "—"}
                           {b?.onStepSince && <span className="block text-xs text-charcoal/60">since {fmtPayDate(b.onStepSince)}</span>}
+                          <CertificateNote c={t.certificate} />
                         </td>
                         <ProgressCells p={t.progress} b={b} />
                         <td className="px-3 py-2 align-top">

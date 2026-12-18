@@ -4,6 +4,7 @@ import type { PayParityAlert } from "@/lib/pay-parity/alerts";
 import type { StoredLetter } from "@/lib/data/pay-parity-letter";
 import { fmtPayDate } from "@/lib/payroll/format";
 import { StatusPill } from "@/components/ui/status-pill";
+import { CertificateNote } from "@/components/staff/pay-parity-certificate";
 
 // Staff profile → Qualifications → Pay parity (admin only). A read-only
 // summary; changes are made on Staff → Pay parity.
@@ -38,6 +39,7 @@ export function PayParityProfilePanel({ t, alerts, letters = [] }: { t: PpTeache
               {t.group && <span className="text-charcoal/60"> · {t.group}</span>}
             </dd>
             {b.onStepSince && <dd className="text-xs text-charcoal/60">since {fmtPayDate(b.onStepSince)}</dd>}
+            <dd><CertificateNote c={t.certificate} /></dd>
           </div>
           <div>
             <dt className="text-xs text-charcoal/60">Hours towards next step</dt>

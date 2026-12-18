@@ -22,6 +22,9 @@ import { centreShortDays, shortDaysText, childGaps, homeTaskOrder, rosterJobWeek
 import { getPayParityHome } from "@/lib/data/pay-parity-home";
 import { readyCheckCount, readyCheckLines, readyCheckVisible } from "@/lib/fees/ready-check";
 import { getSafetyData } from "@/lib/data/safety-checks";
+import { getRegistrationMoveList } from "@/lib/data/registration";
+import { loadTeacherCertificates } from "@/lib/certificates/load";
+import type { TeacherCertificate } from "@/lib/certificates/current";
 import { getPoliceVetsDue } from "@/lib/data/police-vets";
 import { OVERSEAS_EXISTING_DEADLINE, reminderWords } from "@/lib/safety-checks/status";
 import { centreNeeds, daysBetween, dueWords, getTodayOverview, nzDateOf, plural, relativeDayLabel, timedShifts, type AttentionItem, type AttentionUrgency, type TodayOverview } from "@/lib/data/home-dashboard";
@@ -106,8 +109,12 @@ export type NeedsYou = {
   failed: string[];
 };
 
-export async function getNeedsYou(overview: TodayOverview, feeWeekP?: Promise<FeeWeek>, opts: { payParity?: boolean; safety?: boolean } = {}): Promise<NeedsYou> {
+export async function getNeedsYou(overview: TodayOverview, feeWeekP?: Promise<FeeWeek>, opts: { payParity?: boolean; safety?: boolean; registration?: boolean } = {}): Promise<NeedsYou> {
   const supabase = createClient();
+  // Teaching Council registration (0140): management logins. Started now, read near the end.
+  const registrationP = opts.registration
+    ? Promise.all([getRegistrationMoveList(), loadTeacherCertificates(supabase, overview.today)]).catch(() => null)
+    : Promise.resolve(undefined);
   // Pay parity (0119): admin logins only. Started now, read at the end.
   const payParityP = opts.payParity ? getPayParityHome().catch(() => null) : Promise.resolve(undefined);
   // Safety checking (0134): admin only. Started now, read near the end.
@@ -821,6 +828,53 @@ export async function getNeedsYou(overview: TodayOverview, feeWeekP?: Promise<Fe
         });
       }
       areas.push({ area: "safety checks", state: items.length > before ? "found" : "clear" });
+    }
+  }
+
+  // --- Teaching Council registration (management) ------------------------------
+  // Expiring and expired certificates show under Coming up (with Prepare email); these are the rest.
+  {
+    const before = items.length;
+    const reg = await registrationP;
+    if (reg === null) areas.push({ area: "Teaching Council registrations", state: "failed" });
+    else if (reg && reg[0].state === "ready") {
+      const [move, certs] = reg as [Extract<Awaited<ReturnType<typeof getRegistrationMoveList>>, { state: "ready" }>, Map<string, TeacherCertificate>];
+      const active = new Map(move.rows.map((r) => [r.staffId, r.name]));
+      const awaiting = Array.from(certs.values()).filter((c) => c.source === "records" && c.awaiting && active.has(c.staffId) && c.state !== "expired");
+      if (awaiting.length > 0) {
+        const names = awaiting.map((c) => active.get(c.staffId)!).sort((a, b) => a.localeCompare(b));
+        items.push({
+          id: "registration-awaiting",
+          category: "Teaching Council",
+          title: awaiting.length === 1 ? `${names[0]}'s practising certificate is awaiting verification` : `${awaiting.length} practising certificates are awaiting verification`,
+          context: `${awaiting.length === 1 ? "" : `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""} · `}Check the Teaching Council register and record it`,
+          when: null,
+          urgency: "low",
+          actionLabel: awaiting.length === 1 ? "Verify" : "Show who",
+          href: awaiting.length === 1 ? `/staff/${awaiting[0].staffId}?tab=qualifications#panel-registration` : "/staff/registrations/move#awaiting",
+          sortKey: 40,
+        });
+      }
+      const toSort = move.rows.filter((r) => r.plan.kind === "ready" || r.plan.kind === "review" || r.plan.kind === "missing");
+      if (toSort.length > 0) {
+        const review = toSort.filter((r) => r.plan.kind === "review").length;
+        items.push({
+          id: "registration-review",
+          category: "Teaching Council",
+          title: `${plural(toSort.length, "staff member's registration details need", "staff members' registration details need")} setting up`,
+          context: [
+            `${toSort.filter((r) => r.plan.kind === "ready").length} ready to move`,
+            review ? `${review} to review` : null,
+            `${toSort.filter((r) => r.plan.kind === "missing").length} missing`,
+          ].filter((x) => x && !/^0 /.test(x)).join(" · "),
+          when: null,
+          urgency: review > 0 ? "medium" : "low",
+          actionLabel: "Open registration details",
+          href: "/staff/registrations/move",
+          sortKey: 41,
+        });
+      }
+      areas.push({ area: "Teaching Council registrations", state: items.length > before ? "found" : "clear" });
     }
   }
 

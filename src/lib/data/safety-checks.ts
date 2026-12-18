@@ -3,6 +3,8 @@ import { createClient } from "@/lib/supabase/server";
 import { getCurrentProfile } from "@/lib/data/profiles";
 import { nzTodayDateString } from "@/lib/utils";
 import { resultTitle } from "@/lib/police-vets/rules";
+import { isCertificated, type TeacherCertificate } from "@/lib/certificates/current";
+import { loadTeacherCertificates } from "@/lib/certificates/load";
 import { personSafety, type PersonSafety, type SafetyCheckRow, type WorkerType } from "@/lib/safety-checks/status";
 
 // Staff safety checking (0134). Admin logins only: the database refuses
@@ -38,6 +40,18 @@ export async function canSafetyCheck(): Promise<boolean> {
   return Boolean(me && me.role === "admin" && me.active !== false);
 }
 
+/**
+ * A certificated teacher (the Teaching Council checks their Police vet):
+ * Qualified, and, once their registration records are set up (0140), a
+ * practising certificate on file that hasn't expired. Before that, the old
+ * rule: the registration box on their Qualifications record is filled in.
+ */
+function certificatedFrom(q: { qualification_status: string | null; registration_status: string | null } | null | undefined, t: TeacherCertificate | null | undefined): boolean {
+  if (q?.qualification_status !== "qualified") return false;
+  if (t?.source === "records") return isCertificated(t);
+  return Boolean(q.registration_status?.trim());
+}
+
 /** Everyone's safety checking, or one person's (staffId). */
 export async function getSafetyData(staffId?: string): Promise<SafetyData> {
   const me = (await getCurrentProfile()) as { role?: string | null; active?: boolean | null; full_name?: string | null } | null;
@@ -48,12 +62,13 @@ export async function getSafetyData(staffId?: string): Promise<SafetyData> {
     const base = supabase.from(table).select(cols) as any;
     return staffId ? base.eq(col, staffId) : base;
   };
-  const [staffRes, qualRes, checksFirst, peopleRes, docsRes] = await Promise.all([
+  const [staffRes, qualRes, checksFirst, peopleRes, docsRes, teacherCerts] = await Promise.all([
     q("staff", "id, full_name, role, contract_type, is_relief, status, start_date, end_date", "id"),
     q("staff_qualifications", "staff_id, qualification_status, registration_status"),
     q("safety_checks", CHECK_COLS_2),
     q("safety_check_people", "staff_id, worker_type, reason"),
     q("staff_documents", "id, staff_id, original_filename, storage_path, uploaded_at, document_date").eq("category", "safety_check"),
+    loadTeacherCertificates(supabase, today, staffId).catch(() => null),
   ]);
   const checksRes = checksFirst.error && noDecisionColumn(checksFirst.error.message) ? await q("safety_checks", CHECK_COLS) : checksFirst;
   if (checksRes.error || peopleRes.error) {
@@ -75,7 +90,7 @@ export async function getSafetyData(staffId?: string): Promise<SafetyData> {
     .filter((s) => s.status === "active")
     .map((s) => {
       const q = quals.get(s.id);
-      const certificatedTeacher = q?.qualification_status === "qualified" && Boolean(q.registration_status?.trim());
+      const certificatedTeacher = certificatedFrom(q, teacherCerts?.get(s.id));
       const mine = docs.filter((d) => d.staffId === s.id);
       const p = people.get(s.id);
       return {
@@ -116,7 +131,11 @@ export type SafetyChecklistData =
       today: string;
       meName: string;
       check: { id: string; kind: "initial" | "periodic" | "early_recheck"; status: "in_progress" | "completed" | "abandoned"; version: number; answers: unknown; createdAt: string; completedOn: string | null; documentId: string | null };
-      person: { staffId: string; name: string; role: string | null; director: boolean; certificated: boolean; workerType: WorkerType; lastCheckOn: string | null };
+      person: {
+        staffId: string; name: string; role: string | null; director: boolean; certificated: boolean; workerType: WorkerType; lastCheckOn: string | null;
+        /** Their practising certificate (Teaching Council registration, 0140), or what their notes say if not moved yet. */
+        registration?: TeacherCertificate | null;
+      };
       documents: ChecklistDoc[];
     };
 
@@ -124,7 +143,7 @@ export async function getSafetyChecklist(staffId: string, checkId: string): Prom
   const me = (await getCurrentProfile()) as { role?: string | null; active?: boolean | null; full_name?: string | null } | null;
   if (!me || me.role !== "admin" || me.active === false) return { state: "not_authorised" };
   const supabase = createClient() as any;
-  const [checkRes, staffRes, qualRes, personRes, docsRes, priorRes, vetsRes] = await Promise.all([
+  const [checkRes, staffRes, qualRes, personRes, docsRes, priorRes, vetsRes, teacherCerts] = await Promise.all([
     supabase.from("safety_checks").select("id, staff_id, kind, status, version, answers, created_at, completed_on, document_id, decision").eq("id", checkId).eq("staff_id", staffId).maybeSingle(),
     supabase.from("staff").select("id, full_name, role, contract_type").eq("id", staffId).maybeSingle(),
     supabase.from("staff_qualifications").select("qualification_status, registration_status").eq("staff_id", staffId).maybeSingle(),
@@ -132,6 +151,7 @@ export async function getSafetyChecklist(staffId: string, checkId: string): Prom
     supabase.from("staff_documents").select("id, category, original_filename, storage_path, uploaded_at").eq("staff_id", staffId).order("uploaded_at", { ascending: false }),
     supabase.from("safety_checks").select("id, kind, status, completed_on, amends_id").eq("staff_id", staffId).eq("status", "completed"),
     supabase.from("police_vet_results").select("id, kind, country, vet_date, reference, uploaded_at").eq("staff_id", staffId).is("destroyed_at", null),
+    loadTeacherCertificates(supabase, nzTodayDateString(), staffId).catch(() => null),
   ]);
   if (checkRes.error) return /decision|safety_check|does not exist|schema cache/i.test(checkRes.error.message) ? { state: "needs_update" } : { state: "not_found" };
   const c = checkRes.data;
@@ -156,7 +176,8 @@ export async function getSafetyChecklist(staffId: string, checkId: string): Prom
       name: s.full_name,
       role: s.role,
       director: s.contract_type === "director",
-      certificated: q?.qualification_status === "qualified" && Boolean(q.registration_status?.trim()),
+      certificated: certificatedFrom(q, teacherCerts?.get(staffId)),
+      registration: teacherCerts?.get(staffId) ?? null,
       workerType: (personRes.data?.worker_type as WorkerType | undefined) ?? "core",
       lastCheckOn,
     },

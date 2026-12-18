@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentProfile } from "@/lib/data/profiles";
 import { CERTIFICATE_KEY, CERTIFICATE_CHOOSER } from "@/lib/certificates/constants";
-import { resolveCertificates, CERTIFICATE_DOC_SELECT, CERTIFICATE_QUAL_SELECT } from "@/lib/certificates/records";
+import { loadCertificates } from "@/lib/certificates/load";
 import { FUNDED_NOTE_ID, fundedRenewal } from "@/lib/certificates/fees";
 import { normalizeDesign } from "@/lib/email-design/model";
 import { isValidEmail } from "@/lib/email-format";
@@ -30,16 +30,9 @@ export function certificateDraftId(staffId: string, expiry: string) {
   return [hash.slice(0, 8), hash.slice(8, 12), "8" + hash.slice(13, 16), "a" + hash.slice(17, 20), hash.slice(20, 32)].join("-");
 }
 
+// Registration records first (0140), the old notes for anyone not yet moved.
 async function certificates(db: Client, staffId?: string) {
-  let docs = db.from("staff_documents").select(CERTIFICATE_DOC_SELECT).in("category", ["other", "qualification"]).not("expiry_date", "is", null);
-  let quals = db.from("staff_qualifications").select(CERTIFICATE_QUAL_SELECT);
-  if (staffId) {
-    docs = docs.eq("staff_id", staffId);
-    quals = quals.eq("staff_id", staffId);
-  }
-  const [d, q] = await Promise.all([docs, quals]);
-  if (d.error || q.error) throw new Error("Could not read practising certificates.");
-  return resolveCertificates(d.data ?? [], q.data ?? []);
+  return (await loadCertificates(db, staffId)).certificates;
 }
 
 type Teacher = { id: string; full_name: string; email: string | null };

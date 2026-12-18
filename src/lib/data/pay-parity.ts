@@ -1,4 +1,5 @@
 import "server-only";
+import { loadTeacherCertificates } from "@/lib/certificates/load";
 // Staff → Pay parity (0119). Read as the signed-in person: the database only
 // returns these tables to an admin login. Before 0119 is run, `ready` is
 // false and nothing is shown. Nothing here is logged.
@@ -80,6 +81,8 @@ export type PpTeacher = {
   stepChanges: PpStepChange[];
   /** Hours (paid + leave) in their last 12 imported pay periods, oldest first. */
   recentWeeks: Array<{ periodEnd: string; hours: number }>;
+  /** Their practising certificate, for reference beside the step (Teaching Council registration). Never changes the step or pay. */
+  certificate?: { label: string; expiry: string | null; state: string; awaiting: boolean; source: "records" | "notes" } | null;
 };
 
 export type PpImport = { id: string; fileName: string | null; periodFrom: string | null; periodTo: string | null; rows: number; approvedAt: string };
@@ -115,6 +118,7 @@ const balanceFrom = (b: any): PpBalance => ({
 export async function getPayParityView(client?: Client): Promise<PayParityView> {
   const supabase = client ?? createClient();
   const today = nzTodayDateString();
+  const certsP = loadTeacherCertificates(supabase, today).catch(() => null);
   const [settings, rates, teachers, balances, imports, staff, quals, changes] = await Promise.all([
     (supabase.from("pay_parity_settings") as any).select("funding_level, attested_since, hours_per_step").eq("id", "default").maybeSingle(),
     (supabase.from("pay_parity_scale_rates") as any).select("scale, step, annual_salary, effective_from"),
@@ -167,6 +171,7 @@ export async function getPayParityView(client?: Client): Promise<PayParityView> 
     } as PpStepChange,
   }));
 
+  const certs = await certsP;
   view.teachers = tracked
     .filter((t) => staffById.has(t.staffId))
     .map((t): PpTeacher => {
@@ -212,6 +217,10 @@ export async function getPayParityView(client?: Client): Promise<PayParityView> 
           .sort((a, b) => String(b.supersededAt).localeCompare(String(a.supersededAt))),
         stepChanges: changeRows.filter((c) => c.staffId === t.staffId).map((c) => c.change),
         recentWeeks,
+        certificate: (() => {
+          const c = certs?.get(t.staffId);
+          return c ? { label: c.label, expiry: c.expiry, state: c.state, awaiting: c.awaiting, source: c.source } : null;
+        })(),
       };
     })
     .sort((a, b) => Number(b.tracked) - Number(a.tracked) || a.name.localeCompare(b.name));

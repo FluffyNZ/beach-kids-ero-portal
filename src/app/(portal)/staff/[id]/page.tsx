@@ -31,6 +31,7 @@ import { SafetyCheckingPanel } from "@/components/staff/safety-checking-panel";
 import { getSafetyData } from "@/lib/data/safety-checks";
 import { PoliceVetPanel } from "@/components/staff/police-vet-panel";
 import { RegistrationCard } from "@/components/staff/registration-card";
+import { RegistrationSummary } from "@/components/staff/registration-summary";
 import { FamilyEmailToggle } from "@/components/staff/family-email-toggle";
 import { TeachingQualifications } from "@/components/staff/teaching-qualifications";
 import { getRegistrationPanel } from "@/lib/data/registration";
@@ -184,6 +185,7 @@ export default async function StaffDetailPage({
         <StaffAvailabilitySection availability={staff.availability} onSave={saveStaffAvailability.bind(null, staff.id)} fortnightlyReady={fortnightlyReady} today={nzTodayDateString()} />
       </div>
       <div className="flex flex-col gap-5">
+        {registration?.state === "ready" && <RegistrationSummary data={registration} />}
         <StaffQualificationsSummary
           role={staff.role}
           qualification={staff.qualification}

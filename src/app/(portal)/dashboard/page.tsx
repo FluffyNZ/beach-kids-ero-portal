@@ -54,7 +54,11 @@ export default async function DashboardPage() {
   // Home still shows. (Needs you then lists every area as not checked.)
   const profileP = getCurrentProfile();
   const needsYouP = Promise.all([overviewP, profileP])
-    .then(([o, me]) => getNeedsYou(o, feeWeekP, { payParity: me?.role === "admin" && (me as { active?: boolean }).active !== false, safety: me?.role === "admin" && (me as { active?: boolean }).active !== false }))
+    .then(([o, me]) => getNeedsYou(o, feeWeekP, {
+      payParity: me?.role === "admin" && (me as { active?: boolean }).active !== false,
+      safety: me?.role === "admin" && (me as { active?: boolean }).active !== false,
+      registration: (me?.role === "admin" || me?.role === "manager") && (me as { active?: boolean }).active !== false,
+    }))
     .catch(() => needsYouUnreadable());
   const jobsP = getJobs(today, feeWeekP).catch(() => jobsUnreadable(today));
   const comingUpP = (async () => getComingUp(today))().catch(() => null);

@@ -26,6 +26,8 @@ export type ChecklistCtx = {
   lastCheckOn: string | null;
   /** NZ date this checklist was started (a sign-off before it is a back-dated record). */
   startedOn?: string | null;
+  /** What Earlydesk has on their practising certificate, for step 1 (Teaching Council registration). */
+  registrationNote?: string | null;
 };
 
 export type FieldType = "yesno" | "yesnona" | "date" | "text" | "longtext" | "tick" | "doc" | "select" | "signature";
@@ -93,7 +95,7 @@ export function stepsFor(ctx: ChecklistCtx, a: ChecklistAnswers): Step[] {
     key: "about",
     title: "About this check",
     fields: [
-      { key: "certificated", label: "Certificated teacher with a current practising certificate?", type: "yesno", required: true, hint: "Filled in from Qualifications. Change it if that's out of date." },
+      { key: "certificated", label: "Certificated teacher with a current practising certificate?", type: "yesno", required: true, hint: ctx.registrationNote || "Filled in from Qualifications. Change it if that's out of date." },
       { key: "owner", label: "Is this person an owner, operator or director, or related to or closely connected with you?", type: "yesno", required: true, hint: ctx.director ? "This person is recorded as a director." : undefined },
       { key: "thirdParty", label: "Independent third party or approved service that did the check (e.g. CV Check NZ)", type: "text", required: true, when: YES("owner") },
       { key: "thirdPartyOn", label: "Date their report was received", type: "date", required: true, when: YES("owner") },
@@ -491,7 +493,7 @@ export function checkReference(checkId: string, completedOn: string): string {
 export function checklistCtx(d: {
   today: string;
   check: { kind: CheckKind; createdAt?: string | null };
-  person: { certificated: boolean; workerType: "core" | "non_core"; director: boolean; lastCheckOn: string | null };
+  person: { certificated: boolean; workerType: "core" | "non_core"; director: boolean; lastCheckOn: string | null; registration?: RegistrationForChecklist | null };
   documents: Array<{ id: string; category: string; filename: string }>;
 }): ChecklistCtx {
   return {
@@ -503,7 +505,40 @@ export function checklistCtx(d: {
     today: d.today,
     lastCheckOn: d.person.lastCheckOn,
     startedOn: d.check.createdAt ? nzDateOf(d.check.createdAt) : null,
+    registrationNote: registrationNote(d.person.registration ?? null),
   };
+}
+
+export type RegistrationForChecklist = {
+  source: "records" | "notes";
+  label: string;
+  expiry: string | null;
+  state: string;
+  registrationNumber: string | null;
+  verifiedOn: string | null;
+  awaiting: boolean;
+  lastCheck: { on: string; result: string } | null;
+};
+
+/** Step 1's note: the certificate on file, its expiry and register check, in plain words. Never says "verified" without a matching check. */
+export function registrationNote(r: RegistrationForChecklist | null): string | null {
+  if (!r) return null;
+  const day = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-NZ", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+  const parts: string[] = [];
+  if (r.source === "notes") {
+    parts.push(`From Qualifications notes (not yet moved to registration records): ${r.label}${r.expiry ? `, expires ${day(r.expiry)}` : ""}.`);
+    parts.push("Not checked against the Teaching Council register in Earlydesk.");
+  } else if (!r.expiry && r.state !== "not_held") {
+    parts.push(`No practising certificate expiry on file${r.registrationNumber ? ` (registration ${r.registrationNumber})` : ""}.`);
+  } else if (r.state === "not_held") {
+    parts.push("Recorded as not holding a practising certificate.");
+  } else {
+    parts.push(`On file: ${r.label}${r.registrationNumber ? `, registration ${r.registrationNumber}` : ""}, ${r.state === "expired" ? "expired" : "expires"} ${day(r.expiry!)}.`);
+    if (r.verifiedOn) parts.push(`Register checked ${day(r.verifiedOn)}.`);
+    else if (r.awaiting) parts.push(`Awaiting verification: no matching register check yet${r.lastCheck ? ` (last check ${day(r.lastCheck.on)}: ${r.lastCheck.result === "matches" ? "matched earlier details" : r.lastCheck.result === "differs" ? "differed" : "not found"})` : ""}.`);
+  }
+  parts.push("Change the answer if that's out of date.");
+  return parts.join(" ");
 }
 
 /** Saved answers, or a fresh set when the draft is empty or unreadable. */
