@@ -36,7 +36,7 @@ export const BILLING_DEFAULTS: BillingSettings = {
   ready: false,
   centreName: BANK_ACCOUNT_NAME,
   // From the approved invoice design. Confirm against the licence in Settings.
-  address: "4 Elliott Street, Waihi 3610",
+  address: "4 Elliot Street, Waihi 3610",
   // Given by Ethan on 13 Dec 2026 (both are public business details that
   // must be printed on invoices for FamilyBoost). Change them in Settings.
   licenceNumber: "47270",
