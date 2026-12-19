@@ -7,7 +7,7 @@ import { getWelcomePrepare, onboarding0142Missing } from "@/lib/data/onboarding"
 import { normalizeDesign } from "@/lib/email-design/model";
 import { designToText } from "@/lib/email-design/render";
 import { WELCOME_PREVIEW, WELCOME_SUBJECT, WELCOME_TEMPLATE_KEY, WELCOME_TEMPLATE_LABEL, WELCOME_LAYOUT, welcomeDesign } from "@/lib/email-design/presets";
-import { normFirst, normVisits, normWelcomePhones, recipientOptions, sectionsOf, type FirstDay, type Visit, type WelcomePhone } from "@/lib/onboarding/welcome";
+import { normFirst, normVisits, normWelcomePhones, recipientOptions, sectionsOf, type FirstDay, type Visit, type WelcomePhone, type CardShow } from "@/lib/onboarding/welcome";
 import { nzTodayDateString } from "@/lib/utils";
 
 // Family onboarding emails (0141, 0142). Saving a draft never sends anything;
@@ -59,6 +59,8 @@ export type WelcomeDraftInput = {
   sectionsOff: string[];
   visits: Record<string, Visit[]>;
   first: Record<string, FirstDay>;
+  /** What each child's card shows (0146): settling visits, regular days, or both. */
+  cards?: Record<string, CardShow>;
   note: string;
   bottles: boolean;
   includeFees: boolean;
@@ -92,6 +94,12 @@ export async function saveWelcomeDraft(input: WelcomeDraftInput): Promise<Onboar
     // Kept only against the start date it was confirmed for.
     if (f && f.forStart === data.details[id]?.startDate) first[id] = f;
   }
+  // Only a child in this email, and only the two switches; nothing else rides along in the options.
+  const cards: Record<string, CardShow> = {};
+  for (const id of childIds) {
+    const c = input.cards?.[id];
+    if (c && (c.visits === false || c.regular === false)) cards[id] = { visits: c.visits !== false, regular: c.regular !== false };
+  }
   const sectionIds = new Set(sectionsOf(data.template).map((s) => s.id));
   const base = {
     p_id: input.id,
@@ -106,11 +114,11 @@ export async function saveWelcomeDraft(input: WelcomeDraftInput): Promise<Onboar
   };
   const db = createClient() as any;
   let lost: string | undefined;
-  let res = await db.rpc("family_onboarding_save", { ...base, p_personal_note: note, p_options: { layout: WELCOME_LAYOUT, bottles: Boolean(input.bottles), ...(Object.keys(first).length ? { first } : {}) } });
+  let res = await db.rpc("family_onboarding_save", { ...base, p_personal_note: note, p_options: { layout: WELCOME_LAYOUT, bottles: Boolean(input.bottles), ...(Object.keys(first).length ? { first } : {}), ...(Object.keys(cards).length ? { cards } : {}) } });
   if (res.error && onboarding0142Missing(res.error.message)) {
     // Before 0142 the draft still saves; the newer details wait for the update.
     res = await db.rpc("family_onboarding_save", base);
-    if (!res.error && (note || Object.keys(first).length)) lost = "Saved, except the personal line and confirmed first days: those need the latest database update (0142).";
+    if (!res.error && (note || Object.keys(first).length || Object.keys(cards).length)) lost = "Saved, except the personal line and confirmed first days: those need the latest database update (0142).";
   }
   if (res.error) return { ok: false, error: friendly(res.error.message) };
   // The version just saved: approving and sending names it, so only this exact draft can go.

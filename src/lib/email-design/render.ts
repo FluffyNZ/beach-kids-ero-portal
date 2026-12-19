@@ -325,6 +325,14 @@ function welcomeText(b: Extract<Block, { type: "welcome" }>): string {
       .map((c) => {
         const visits = c.visits ?? c.settling.map((s) => ({ date: s, times: "" }));
         const first = c.first === undefined ? (c.start ? { date: c.start, times: "" } : null) : c.first;
+        if (c.visitWeeks || c.regular === false) {
+          const weeks = (c.visitWeeks ?? []).filter((w) => w.visits.length);
+          return [
+            `${c.name}${c.room ? ` (${c.room})` : ""}`,
+            ...(weeks.length ? ["Your settling visits:", ...weeks.flatMap((w) => [...(w.label ? [w.label] : []), ...w.visits.map((v) => `${at(v)}${v.note ? ` (${v.note})` : ""}`)]), ...(c.visitsNote ? [c.visitsNote] : [])] : []),
+            ...(c.regular === false ? [] : ["Your regular days:", ...(first ? [`First day: ${at(first)}`] : []), ...(c.days.length ? ["Usual days:", ...c.days.map((d) => `${d.day}: ${d.times}`)] : [])]),
+          ].join("\n");
+        }
         return [
           `${c.name}${c.room ? ` (${c.room})` : ""}`,
           ...(visits.length ? [`${visits.length === 1 ? "Next settling visit" : "Settling visits"}: ${visits.map(at).join("; ")}`] : []),

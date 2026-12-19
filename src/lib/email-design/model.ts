@@ -184,6 +184,12 @@ export type WelcomeCard = {
   visits?: Array<{ date: string; times: string }>;
   /** The first day at the centre and its hours (0142). */
   first?: { date: string; times: string } | null;
+  /** Settling visits grouped by week, each with an optional note for the family (0146). */
+  visitWeeks?: Array<{ label: string; visits: Array<{ date: string; times: string; note?: string }> }>;
+  /** "Settling visits are free of charge." or how they're charged (0146). */
+  visitsNote?: string;
+  /** False when the regular days are switched off for this child (a visits-only welcome). */
+  regular?: boolean;
 };
 export type WelcomeTeacherGroup = { room: string; color: string; tint: string; children: string; teachers: Array<{ name: string; role: string; photo: string | null }> };
 export type WelcomeFeeChild = { name: string; rows: Array<{ label: string; value: string }>; /** The usual weekly amount, or "To be confirmed" (0142). */ amount?: string; /** Lines under the name: hours and what's taken off (0142). */ detail?: string[] };
@@ -394,8 +400,14 @@ function normWelcomeFill(f: any): WelcomeFill | null {
     out.cards = f.cards.slice(0, 6).map((c: any) => ({
       name: str(c?.name, 80), photo: photo(c?.photo), room: c?.room ? str(c.room, 60) : null, color: hex(c?.color, "#62527e"), tint: hex(c?.tint, "#f3f0f8"), start: str(c?.start, 60),
       days: Array.isArray(c?.days) ? c.days.slice(0, 7).map((d: any) => ({ day: str(d?.day, 20), times: str(d?.times, 60) })) : [],
-      settling: Array.isArray(c?.settling) ? c.settling.slice(0, 8).map((x: any) => str(x, 120)).filter(Boolean) : [],
-      ...(Array.isArray(c?.visits) ? { visits: c.visits.slice(0, 8).map((v: any) => ({ date: str(v?.date, 60), times: str(v?.times, 60) })).filter((v: any) => v.date) } : {}),
+      // Never cut a plan short: a four-week plan can hold 20 or more visits (0146).
+      settling: Array.isArray(c?.settling) ? c.settling.slice(0, 150).map((x: any) => str(x, 120)).filter(Boolean) : [],
+      ...(Array.isArray(c?.visits) ? { visits: c.visits.slice(0, 150).map((v: any) => ({ date: str(v?.date, 60), times: str(v?.times, 60) })).filter((v: any) => v.date) } : {}),
+      ...(Array.isArray(c?.visitWeeks)
+        ? { visitWeeks: c.visitWeeks.slice(0, 30).map((w: any) => ({ label: str(w?.label, 80), visits: Array.isArray(w?.visits) ? w.visits.slice(0, 40).map((v: any) => ({ date: str(v?.date, 60), times: str(v?.times, 60), ...(str(v?.note, 300) ? { note: str(v.note, 300) } : {}) })).filter((v: any) => v.date) : [] })).filter((w: any) => w.visits.length) }
+        : {}),
+      ...(str(c?.visitsNote, 200) ? { visitsNote: str(c.visitsNote, 200) } : {}),
+      ...(c?.regular === false ? { regular: false } : {}),
       ...(c?.first && typeof c.first === "object" && str(c.first.date, 60) ? { first: { date: str(c.first.date, 60), times: str(c.first.times, 60) } } : {}),
     }));
   if (Array.isArray(f.groups))

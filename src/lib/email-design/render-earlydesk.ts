@@ -218,6 +218,22 @@ function childCard(c: NonNullable<WelcomeFill["cards"]>[number]): string {
   const head = `${tb()}<tr>${c.photo ? `<td width="44" valign="middle" style="width:44px;padding:0 10px 0 0;">${circle(c.photo, c.name, 44, W.mintText)}</td>` : ""}<td valign="middle" style="${F}font-size:20px;line-height:26px;font-weight:bold;color:${W.ink};overflow-wrap:anywhere;">${escapeHtml(c.name)}</td>${
     c.room ? `<td valign="middle" align="right" style="text-align:right;padding:0 0 0 8px;"><span style="display:inline-block;padding:3px 11px;border-radius:12px;background:${W.mintDeep};${F}font-size:12px;line-height:18px;font-weight:bold;color:${W.mintText};white-space:nowrap;">${escapeHtml(c.room)}</span></td>` : ""
   }</tr></table>`;
+  // A Settling-in Plan (0146): "Your settling visits", week by week, then "Your regular days".
+  if (c.visitWeeks || c.regular === false) {
+    const visitRow = (v: { date: string; times: string; note?: string }) =>
+      `<tr><td valign="top" style="${F}font-size:15px;line-height:21px;font-weight:bold;color:${C.charcoal};padding:3px 8px 0 0;white-space:nowrap;">${escapeHtml(v.date)}</td><td valign="top" align="right" style="${F}font-size:15px;line-height:21px;color:${C.charcoal};text-align:right;padding:3px 0 0;">${escapeHtml(v.times)}</td></tr>${
+        v.note ? `<tr><td colspan="2" style="${F}font-size:13px;line-height:18px;color:${W.label};padding:0 0 2px;">${escapeHtml(v.note)}</td></tr>` : ""
+      }`;
+    const weeks = (c.visitWeeks ?? []).filter((w) => w.visits.length);
+    const visitsHtml = weeks.length
+      ? `${smallCaps("Your settling visits", 12)}${weeks
+          .map((w) => `${w.label ? `<p style="margin:10px 0 0;${F}font-size:13px;line-height:18px;font-weight:bold;color:${W.ink};">${escapeHtml(w.label)}</p>` : ""}${tb()}${w.visits.map(visitRow).join("")}</table>`)
+          .join("")}${c.visitsNote ? `<p style="margin:8px 0 0;${F}font-size:13px;line-height:18px;color:${W.label};">${escapeHtml(c.visitsNote)}</p>` : ""}`
+      : "";
+    const regular = c.regular === false ? "" : [first ? `${smallCaps("First day", 10)}${when(first)}` : "", days ? `${smallCaps("Usual days", 10)}${tb()}${days}</table>` : ""].join("");
+    const regularHtml = regular ? `${visitsHtml ? tb(`margin:14px 0 0;border-top:1px solid ${W.mintDeep};`) : tb()}<tr><td style="padding:0;">${smallCaps("Your regular days", 12)}${regular}</td></tr></table>` : "";
+    return `${tb(`background:${W.mint};border-radius:16px;`, `bgcolor="${W.mint}" data-welcome-card`)}<tr><td style="padding:16px 18px 18px;">${head}${visitsHtml}${regularHtml}</td></tr></table>`;
+  }
   const body = [
     visits.length ? `${smallCaps(visits.length === 1 ? "Next settling visit" : "Settling visits", 12)}${visits.map(when).join('<div style="height:6px;line-height:6px;font-size:6px;">&nbsp;</div>')}` : "",
     first ? `${smallCaps("First day", 12)}${when(first)}` : "",

@@ -30,11 +30,16 @@ import {
   teamFor,
   timeRange,
   welcomeChecks,
+  freeFor,
+  visitsFor,
+  SHOW_ALL,
+  type CardShow,
   type FirstDay,
   type RoomTeam,
   type Visit,
   type WelcomePhone,
 } from "@/lib/onboarding/welcome";
+import { SettlingPlanEditor } from "@/components/children/settling-plan";
 import { cn } from "@/lib/utils";
 
 type Ready = Extract<WelcomePrepareData, { state: "ready" }>;
@@ -67,6 +72,9 @@ export function WelcomePrepare({ data }: { data: Ready }) {
 
   const [visits, setVisits] = useState<Record<string, Visit[]>>(editing?.visits ?? {});
   const [first, setFirst] = useState<Record<string, FirstDay>>(editing?.options.first ?? {});
+  // What each child's card shows: settling visits, regular days, or both (0146).
+  const [cards, setCards] = useState<Record<string, CardShow>>(editing?.options.cards ?? {});
+  const showOf = (id: string) => cards[id] ?? SHOW_ALL;
   const [oneOff, setOneOff] = useState<Record<string, { start: string; end: string }>>({});
   const [note, setNote] = useState(editing?.note ?? "");
   const [bottlesPick, setBottlesPick] = useState<boolean | null>(editing?.options.bottles ?? null);
@@ -113,22 +121,24 @@ export function WelcomePrepare({ data }: { data: Ready }) {
   const pinReady = Boolean(pinRecipient && !pinRecipient.pinBlocked && pinOk(pin.code));
   const roomsOfChosen = Array.from(new Map(chosen.filter((c) => c.room).map((c) => [c.room!.id, c.room!])).values());
 
+  // Once a child has a Settling-in Plan its visits come from there; a draft's own visits are only for children without one.
+  const shownVisits = visitsFor(childIds, visits, data.settling);
   const copyFor = (r: NonNullable<typeof recipient>, showCode: boolean) =>
     buildWelcomeCopy(tpl.design, tpl.subject, tpl.previewText, {
-      today: data.today, children: chosen, recipient: r, visits, first, sectionsOff: off, includeFees, teachers: data.teachers, team, billing: data.billing, centre: { ...data.centre, phones: typedPhones }, note, bottles,
+      today: data.today, children: chosen, recipient: r, visits: shownVisits, first, cardShow: cards, free: freeFor(data.settling), sectionsOff: off, includeFees, teachers: data.teachers, team, billing: data.billing, centre: { ...data.centre, phones: typedPhones }, note, bottles,
       pin: pinReady && r.key === pin.key ? { shown: showCode ? pin.code : PIN_HIDDEN } : null,
     });
 
   const copy = useMemo(
     () => (recipient ? copyFor(recipient, pin.reveal) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [recipient?.key, recipient?.childIds.join(), childIds.join(), JSON.stringify([visits, first, team, off, note, bottles, includeFees, pin, tryUpdated, phones]), data]
+    [recipient?.key, recipient?.childIds.join(), childIds.join(), JSON.stringify([visits, first, cards, team, off, note, bottles, includeFees, pin, tryUpdated, phones]), data]
   );
   const html = useMemo(() => (copy ? renderDesignEmail(copy.design, { subject: copy.subject, previewText: copy.previewText, logoUrl: data.logoUrl }) : null), [copy, data.logoUrl]);
 
   const offSet = new Set(off);
   const checks = welcomeChecks({
-    today: data.today, children: chosen, recipients, includeFees, visits, first, teachers: data.teachers, team, billing: data.billing, familyId: data.family.id,
+    today: data.today, children: chosen, recipients, includeFees, visits: shownVisits, first, cardShow: cards, teachers: data.teachers, team, billing: data.billing, familyId: data.family.id,
     feesSectionOff: sections.some((s) => s.hasFees && offSet.has(s.id)), teachersSectionOff: sections.some((s) => s.hasTeachers && offSet.has(s.id)), signInSectionOff: sections.some((s) => s.hasSignIn && offSet.has(s.id)),
     pin: pin.on ? { on: true, recipientKey: pin.key, code: pin.code, confirmed: pin.confirmed } : null,
     missing: Array.from(new Set(recipients.flatMap((r) => copyFor(r, false).missing))),
@@ -143,7 +153,7 @@ export function WelcomePrepare({ data }: { data: Ready }) {
       setSaved(null);
       const res = await saveWelcomeDraft({
         familyId: data.family.id, id: editing?.id ?? null, childIds, recipientKeys: recipients.map((r) => r.key), sectionsOff: off, includeFees, version: editing?.version ?? null,
-        visits: Object.fromEntries(childIds.map((id) => [id, (visits[id] ?? []).filter((v) => v.text || v.date)])), first, note, bottles,
+        visits: Object.fromEntries(childIds.map((id) => [id, (visits[id] ?? []).filter((v) => v.text || v.date)])), first, cards, note, bottles,
       });
       if (!res.ok) { setError(res.error); return; }
       setSaved(res.note ?? `Saved as a draft. Nothing has been sent.${pin.on ? " The sign-in code isn't saved with it: it stays only on this page, and you'll type it again if you come back later." : ""}`);
@@ -160,7 +170,7 @@ export function WelcomePrepare({ data }: { data: Ready }) {
   const saveNow = async (): Promise<{ id: string; version: number } | null> => {
     const res = await saveWelcomeDraft({
       familyId: data.family.id, id: editing?.id ?? null, childIds, recipientKeys: recipients.map((r) => r.key), sectionsOff: off, includeFees, version: editing?.version ?? null,
-      visits: Object.fromEntries(childIds.map((id) => [id, (visits[id] ?? []).filter((v) => v.text || v.date)])), first, note, bottles,
+      visits: Object.fromEntries(childIds.map((id) => [id, (visits[id] ?? []).filter((v) => v.text || v.date)])), first, cards, note, bottles,
     });
     if (!res.ok) { setError(res.error); return null; }
     if (res.note) { setError(res.note); return null; }
@@ -291,12 +301,15 @@ export function WelcomePrepare({ data }: { data: Ready }) {
         {chosen.length > 0 && (
           <section className={box} data-welcome-days>
             <h2 className={h2}>First few days</h2>
-            <p className={hint}>Days and hours come from each child&apos;s booking on their start date. Add the settling visits you&apos;ve confirmed; none are made up.</p>
+            <p className={hint}>Days and hours come from each child&apos;s booking on their start date. {data.settling ? "Settling visits come from each child's Settling-in Plan; changes made here are saved to the plan." : "Add the settling visits you've confirmed; none are made up."}</p>
             {chosen.map((c) => {
               const f = firstDayFor(c, first[c.id]);
               const days = bookedDays(c.booking);
               const list = visits[c.id] ?? [];
               const typed = oneOff[c.id] ?? { start: "", end: "" };
+              const plan = data.settling ? data.plans[c.id] : undefined;
+              const show = showOf(c.id);
+              const setShow = (patch: Partial<CardShow>) => setCards({ ...cards, [c.id]: { ...show, ...patch } });
               return (
                 <div key={c.id} className="mt-3 border-t border-charcoal/10 pt-3 first:border-t-0" data-welcome-day={c.id}>
                   <p className="text-sm font-medium text-charcoal">{c.name}<span className="font-normal text-charcoal/70"> · {c.room?.name ?? "no room"}</span></p>
@@ -304,7 +317,14 @@ export function WelcomePrepare({ data }: { data: Ready }) {
                     {c.startDate ? `Starts ${longDate(c.startDate)}` : "No start date"} · {days.length ? days.map((d) => `${d.day.slice(0, 3)} ${d.times}`).join(", ") : "no booked days"}
                     {" · "}<Link href={`/children/${c.id}?tab=bookings`} className="text-lilac-700 hover:underline">Edit</Link>
                   </p>
-                  {f.mismatch && c.startDate && (
+                  {data.settling && (
+                    <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-sm text-charcoal" data-welcome-show={c.id}>
+                      <span className="text-xs text-charcoal/70">Include in {c.name}&apos;s card:</span>
+                      <label className="inline-flex items-center gap-2"><input type="checkbox" checked={show.visits} onChange={(e) => setShow({ visits: e.target.checked })} data-welcome-show-visits={c.id} />Settling visits</label>
+                      <label className="inline-flex items-center gap-2"><input type="checkbox" checked={show.regular} onChange={(e) => setShow({ regular: e.target.checked })} data-welcome-show-regular={c.id} />Regular days (start date, days and fees)</label>
+                    </div>
+                  )}
+                  {show.regular && f.mismatch && c.startDate && (
                     <div className="mt-2 rounded-xl bg-[#fdf0dc] px-3 py-2 text-sm text-charcoal" data-welcome-first-mismatch={c.id}>
                       <p>{c.name} starts on {longDate(c.startDate, false)} but isn&apos;t booked that day. Which is the first day at the centre?</p>
                       <div className="mt-2 flex flex-col gap-2">
@@ -325,13 +345,19 @@ export function WelcomePrepare({ data }: { data: Ready }) {
                       </div>
                     </div>
                   )}
-                  {f.confirmed && f.first && (
+                  {show.regular && f.confirmed && f.first && (
                     <p className="mt-2 text-sm text-charcoal" data-welcome-first-confirmed={c.id}>
                       First day confirmed: {f.first.date}{f.first.times ? `, ${f.first.times}` : ""}.{" "}
                       <button type="button" className="text-lilac-700 underline" onClick={() => { const next = { ...first }; delete next[c.id]; setFirst(next); }}>Change</button>
                     </p>
                   )}
-                  <div className="mt-2 flex flex-col gap-2">
+                  {plan && show.visits && (
+                    <div className="mt-3" data-welcome-plan={c.id}>
+                      <SettlingPlanEditor plan={plan} context={data.planContext[c.id]} childName={c.name} compact />
+                    </div>
+                  )}
+                  {(!plan || (plan.visits.length === 0 && list.length > 0)) && show.visits && <div className="mt-2 flex flex-col gap-2">
+                    {plan && <p className={hint} data-welcome-old-visits={c.id}>These visits were saved with this draft before {c.name} had a Settling-in Plan. They&apos;re used until visits are added to the plan above.</p>}
                     {list.map((v, i) => (
                       <div key={i} className="flex flex-wrap items-end gap-2" data-welcome-visit={`${c.id}:${i}`}>
                         {v.text ? (
@@ -346,8 +372,8 @@ export function WelcomePrepare({ data }: { data: Ready }) {
                         <button type="button" className="btn-ghost min-h-[40px]" onClick={() => setVisits({ ...visits, [c.id]: list.filter((_x, n) => n !== i) })} aria-label={`Remove visit ${i + 1} for ${c.name}`}>Remove</button>
                       </div>
                     ))}
-                    {list.length < 4 && <button type="button" className="btn-ghost min-h-[40px] self-start" onClick={() => setVisits({ ...visits, [c.id]: [...list, { date: "", start: null, end: null }] })} data-welcome-visit-add={c.id}>+ Add a settling visit</button>}
-                  </div>
+                    {!plan && <button type="button" className="btn-ghost min-h-[40px] self-start" onClick={() => setVisits({ ...visits, [c.id]: [...list, { date: "", start: null, end: null }] })} data-welcome-visit-add={c.id}>+ Add a settling visit</button>}
+                  </div>}
                 </div>
               );
             })}

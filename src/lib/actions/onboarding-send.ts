@@ -1,5 +1,6 @@
 "use server";
 
+import { visitsFingerprint } from "@/lib/settling/plan";
 import { randomUUID } from "crypto";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
@@ -20,6 +21,7 @@ import {
   pinOk,
   recipientOptions,
   savedWelcomeCopy,
+  visitsFor,
   sectionsOf,
   teamFor,
   welcomeChecks,
@@ -188,7 +190,7 @@ export async function sendWelcome(input: WelcomeSendInput): Promise<WelcomeSendR
 
   const previews = targets.map((r) => ({ r, copy: hiddenFor(r) }));
   const checks = welcomeChecks({
-    today: data.today, children: chosen, recipients, includeFees: e.includeFees, visits: e.visits, first, teachers: data.teachers, team: data.team, billing: data.billing, familyId: data.family.id,
+    today: data.today, children: chosen, recipients, includeFees: e.includeFees, visits: visitsFor(chosen.map((c) => c.id), e.visits, data.settling), first, cardShow: e.options.cards ?? {}, teachers: data.teachers, team: data.team, billing: data.billing, familyId: data.family.id,
     feesSectionOff: sections.some((s) => s.hasFees && offSet.has(s.id)), teachersSectionOff: sections.some((s) => s.hasTeachers && offSet.has(s.id)), signInSectionOff: sections.some((s) => s.hasSignIn && offSet.has(s.id)),
     pin: pin ? { on: true, recipientKey: pin.key, code: pin.code, confirmed: true } : null,
     missing: Array.from(new Set(previews.flatMap((p) => p.copy.missing))),
@@ -225,6 +227,17 @@ export async function sendWelcome(input: WelcomeSendInput): Promise<WelcomeSendR
   }
 
   const finished = await db.rpc("family_onboarding_finish", { p_id: e.id });
+  // Note on each Settling-in Plan what this welcome showed, so a later change to the visits is flagged (0146).
+  // Only for children whose visits were in a copy that went. A failure here never affects the email.
+  if (results.some((x) => x.ok)) {
+    for (const c of chosen) {
+      const plan = data.plans[c.id];
+      const show = e.options.cards?.[c.id];
+      if (!plan || !plan.visits.length || show?.visits === false) continue;
+      if (!targets.some((r, n) => results[n]?.ok && r.childIds.includes(c.id))) continue;
+      await db.rpc("settling_plan_mark_sent", { p_child: c.id, p_fingerprint: visitsFingerprint(plan.visits, plan.free), p_email: e.id }).then(() => null, () => null);
+    }
+  }
   revalidatePath("/children/welcome");
   revalidatePath(`/finances/clients/${data.family.id}`);
   for (const id of e.childIds) revalidatePath(`/children/${id}`);

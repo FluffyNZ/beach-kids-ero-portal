@@ -1,4 +1,6 @@
 import "server-only";
+import { getSettlingPlans } from "@/lib/data/settling";
+import { familyVisits, type PlanContext, type SettlingPlan } from "@/lib/settling/plan";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentProfile, isManagementLogin } from "@/lib/data/profiles";
 import { loadFeeInputs, type FeeChildInfo } from "@/lib/data/fee-agreements";
@@ -31,6 +33,7 @@ import {
   type RoomTeam,
   type Teacher,
   type Visit,
+  type ChildSettling,
 } from "@/lib/onboarding/welcome";
 
 // Family onboarding emails (0141, 0142): everything the welcome email's
@@ -112,6 +115,10 @@ export type WelcomePrepareData =
       sendReady: boolean;
       /** Ticked children when a child profile opened this. */
       fromChildId: string | null;
+      /** Settling-in Plans (0146) for this family's children: what the email shows, and what the editor works on. Null before 0146. */
+      settling: Record<string, ChildSettling> | null;
+      plans: Record<string, SettlingPlan>;
+      planContext: Record<string, PlanContext>;
     };
 
 const toRow = (e: any, kids: Array<{ onboarding_email_id: string; child_id: string; active: boolean }>, messages: any[] = []): OnboardingEmailRow => ({
@@ -304,6 +311,12 @@ async function load(input: WelcomeLoadInput, opts: { photos?: "links" | "none"; 
   const probe = await db.from("family_onboarding_emails").select("approved_at").limit(1);
   const sendReady = !probe.error;
   const testAddresses = await getAuthorisedTestAddresses().catch(() => [] as string[]);
+  // Settling-in Plans (0146): the visits the email shows come from here once a child has any.
+  const plansRes = await getSettlingPlans(kids.map((k) => k.id)).catch(() => null);
+  const plans = plansRes?.state === "ready" ? plansRes.plans : {};
+  const settling: Record<string, ChildSettling> | null = plansRes?.state === "ready"
+    ? Object.fromEntries(Object.entries(plans).map(([id, pl]) => [id, { free: pl.free, fromPlan: pl.visits.length > 0, visits: familyVisits(pl.visits, today).map((v) => ({ date: v.date, start: v.start, end: v.end, ...(v.parentNote.trim() ? { note: v.parentNote.trim() } : {}) })) }]))
+    : null;
   const bp = family.data as any;
   const p = prefs.data ? preferencesFromRow(prefs.data) : null;
   const method = (p?.paymentMethod ?? (bp.pays_by_automatic_payment ? "automatic_payment" : "bank_transfer")) as FamilyBilling["method"];
@@ -336,6 +349,9 @@ async function load(input: WelcomeLoadInput, opts: { photos?: "links" | "none"; 
     testAddresses,
     sendReady,
     fromChildId: input.childId ?? null,
+    settling,
+    plans,
+    planContext: plansRes?.state === "ready" ? plansRes.context : {},
   };
 }
 

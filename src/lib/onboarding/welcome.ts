@@ -229,22 +229,28 @@ export function copiesLabel(n: number): string {
 // ---------------------------------------------------------------------------
 
 /** A settling visit typed in when preparing (none are stored anywhere else yet). */
-export type Visit = { date: string; start: string | null; end: string | null; /** A line typed before visits had dates of their own. */ text?: string };
+export type Visit = { date: string; start: string | null; end: string | null; /** A line typed before visits had dates of their own. */ text?: string; /** A note for the family (Settling-in Plan, 0146). */ note?: string };
+/** What each child's card shows (each can be switched off on its own). */
+export type CardShow = { visits: boolean; regular: boolean };
+export const SHOW_ALL: CardShow = { visits: true, regular: true };
+/** A child's visits from their Settling-in Plan (0146), and whether they're free. */
+export type ChildSettling = { free: boolean; visits: Visit[]; fromPlan: boolean };
 /** The first day at the centre, confirmed by a manager when the start date isn't a booked day. */
 export type FirstDay = { date: string; start: string | null; end: string | null; /** The start date it was confirmed against (a changed start date asks again). */ forStart: string | null };
-export type DraftOptions = { layout?: number; bottles?: boolean; first?: Record<string, FirstDay> };
+export type DraftOptions = { layout?: number; bottles?: boolean; first?: Record<string, FirstDay>; cards?: Record<string, CardShow> };
 
 const hm = (v: unknown) => (typeof v === "string" && clock(v) ? v.slice(0, 5).padStart(5, "0") : null);
 export function normVisit(v: unknown): Visit | null {
   if (typeof v === "string") return v.trim() ? { date: "", start: null, end: null, text: v.trim().slice(0, 120) } : null;
   const o = v as any;
   if (!o || typeof o !== "object") return null;
-  if (typeof o.date === "string" && ISO.test(o.date)) return { date: o.date, start: hm(o.start), end: hm(o.end) };
+  if (typeof o.date === "string" && ISO.test(o.date)) return { date: o.date, start: hm(o.start), end: hm(o.end), ...(typeof o.note === "string" && o.note.trim() ? { note: o.note.trim().slice(0, 300) } : {}) };
   if (typeof o.text === "string" && o.text.trim()) return { date: "", start: null, end: null, text: o.text.trim().slice(0, 120) };
   return null;
 }
 export function normVisits(v: unknown): Visit[] {
-  return (Array.isArray(v) ? v : []).map(normVisit).filter((x): x is Visit => Boolean(x)).slice(0, 8);
+  // Up to a whole term of visits: never quietly cut short (the plan itself allows 150).
+  return (Array.isArray(v) ? v : []).map(normVisit).filter((x): x is Visit => Boolean(x)).slice(0, 150);
 }
 export function normFirst(v: unknown): FirstDay | null {
   const o = v as any;
@@ -255,7 +261,9 @@ export function normOptions(v: unknown): DraftOptions {
   const o = (v && typeof v === "object" ? v : {}) as any;
   const first: Record<string, FirstDay> = {};
   if (o.first && typeof o.first === "object") for (const [k, x] of Object.entries(o.first)) { const f = normFirst(x); if (f) first[k] = f; }
-  return { ...(typeof o.layout === "number" ? { layout: o.layout } : {}), ...(typeof o.bottles === "boolean" ? { bottles: o.bottles } : {}), ...(Object.keys(first).length ? { first } : {}) };
+  const cards: Record<string, CardShow> = {};
+  if (o.cards && typeof o.cards === "object") for (const [k, x] of Object.entries(o.cards as Record<string, any>)) if (x && typeof x === "object") cards[k] = { visits: x.visits !== false, regular: x.regular !== false };
+  return { ...(typeof o.layout === "number" ? { layout: o.layout } : {}), ...(typeof o.bottles === "boolean" ? { bottles: o.bottles } : {}), ...(Object.keys(first).length ? { first } : {}), ...(Object.keys(cards).length ? { cards } : {}) };
 }
 
 /** Visits still to come (NZ date), soonest first; undated older lines stay as typed. */
@@ -348,16 +356,30 @@ export function firstDayFor(c: ChildDetails, confirmed?: FirstDay | null): First
   return { first: { date: cardDate(c.startDate), times: "" }, iso: c.startDate, mismatch: true, suggestion, confirmed: false };
 }
 
-export function cardFor(c: ChildDetails, visits: Visit[], first: FirstDay | null | undefined, today: string): WelcomeCard {
+export function cardFor(c: ChildDetails, visits: Visit[], first: FirstDay | null | undefined, today: string, show: CardShow = SHOW_ALL, free = true): WelcomeCard {
   const hex = roomHex(c.room?.color);
   const f = firstDayFor(c, first);
+  const coming = show.visits ? upcomingVisits(visits, today) : [];
+  // Grouped by week; a single week needs no heading. Lines typed before visits had dates stay as they were.
+  const mondays = Array.from(new Set(coming.filter((v) => !v.text).map((v) => mondayOf(v.date)))).sort();
+  const visitWeeks = [
+    ...mondays.map((m, i) => ({
+      label: mondays.length > 1 ? `Week ${i + 1} · from ${longDate(m, false)}` : "",
+      visits: coming.filter((v) => !v.text && mondayOf(v.date) === m).map((v) => ({ date: cardDate(v.date), times: timeRange(v.start, v.end), ...(v.note ? { note: v.note } : {}) })),
+    })),
+    ...(coming.some((v) => v.text) ? [{ label: "", visits: coming.filter((v) => v.text).map((v) => ({ date: v.text!, times: "" })) }] : []),
+  ];
   return {
     name: c.name, photo: c.photo, room: c.room?.name ?? null, color: hex.color, tint: hex.tint,
-    start: c.startDate ? longDate(c.startDate) : "To be confirmed",
-    days: bookedDays(c.booking).map((d) => ({ day: d.day, times: d.times })),
+    start: show.regular ? (c.startDate ? longDate(c.startDate) : "To be confirmed") : "",
+    days: show.regular ? bookedDays(c.booking).map((d) => ({ day: d.day, times: d.times })) : [],
     settling: [],
-    visits: upcomingVisits(visits, today).map((v) => (v.text ? { date: v.text, times: "" } : { date: cardDate(v.date), times: timeRange(v.start, v.end) })),
-    first: f.first,
+    visits: coming.map((v) => (v.text ? { date: v.text, times: "" } : { date: cardDate(v.date), times: timeRange(v.start, v.end) })),
+    visitWeeks,
+    // Unticked "free" changes wording only: nothing says they're free, and no charge is described or worked out here.
+    ...(coming.length && free ? { visitsNote: "Settling visits are free of charge." } : {}),
+    // Written the way a saved design keeps it (regular only when off, no first day then), so a rebuilt copy matches the one sent.
+    ...(show.regular ? { first: f.first } : { regular: false as const }),
   };
 }
 
@@ -589,6 +611,10 @@ export type WelcomeChoice = {
   recipient: Recipient;
   visits: Record<string, Visit[]>;
   first: Record<string, FirstDay>;
+  /** Per child: show settling visits / regular days (both on unless switched off). */
+  cardShow?: Record<string, CardShow>;
+  /** Per child: settling visits are free (the default). */
+  free?: Record<string, boolean>;
   sectionsOff: string[];
   includeFees: boolean;
   teachers: Teacher[];
@@ -621,6 +647,14 @@ export function dropSentencesWith(html: string, token: string): string {
     });
 }
 
+/** Takes out whole sentences matching a pattern (for example "free" when visits are charged). */
+export function dropSentencesMatching(html: string, re: RegExp): string {
+  return html.replace(/<p>([\s\S]*?)<\/p>/g, (_m, inner: string) => {
+    const kept = (inner.match(/[^.!?]+(?:[.!?]+(?:\s+|$)|$)/g) ?? [inner]).filter((x) => !re.test(x.replace(/<[^>]+>/g, ""))).join("").trim();
+    return kept ? `<p>${kept}</p>` : "";
+  });
+}
+
 const phoneLink = (p: string) => p.replace(/[^\d+]/g, "");
 
 /** In a line of details joined by middle dots ("Amy 021… · Centre 07…"), takes out the part that needs something not on file. */
@@ -645,16 +679,22 @@ export type WelcomeCopy = { design: Design; subject: string; previewText: string
 export function buildWelcomeCopy(template: Design, subject: string, previewText: string, choice: WelcomeChoice): WelcomeCopy {
   const mine = choice.children.filter((c) => choice.recipient.childIds.includes(c.id));
   const names = mine.map((c) => c.name);
-  const showFees = choice.includeFees && choice.recipient.billing;
+  const showOf = (id: string) => choice.cardShow?.[id] ?? SHOW_ALL;
+  // Visits only count where they're shown; regular days (and so fees) only where those are shown.
+  const visitsOf = (id: string) => (showOf(id).visits ? choice.visits[id] ?? [] : []);
+  const regular = mine.filter((c) => showOf(c.id).regular);
+  const showFees = choice.includeFees && choice.recipient.billing && regular.length > 0;
   const groups = teacherGroups(mine, choice.teachers, choice.team);
-  const fees = showFees ? feesFill(mine, choice.first) : null;
+  const fees = showFees ? feesFill(regular, choice.first) : null;
+  // A child whose visits are charged: the wording mustn't call them free.
+  const paidVisits = mine.some((c) => choice.free?.[c.id] === false && upcomingVisits(visitsOf(c.id), choice.today).length > 0);
   const canCollect = choice.recipient.collect.some((id) => mine.some((c) => c.id === id));
 
   // The next visit to come, for the closing line.
   const coming = mine
-    .flatMap((c) => upcomingVisits(choice.visits[c.id] ?? [], choice.today).filter((v) => !v.text).map((v) => ({ v, name: c.name })))
+    .flatMap((c) => upcomingVisits(visitsOf(c.id), choice.today).filter((v) => !v.text).map((v) => ({ v, name: c.name })))
     .sort((a, b) => a.v.date.localeCompare(b.v.date) || (a.v.start ?? "").localeCompare(b.v.start ?? ""));
-  const anyVisit = mine.some((c) => upcomingVisits(choice.visits[c.id] ?? [], choice.today).length > 0);
+  const anyVisit = mine.some((c) => upcomingVisits(visitsOf(c.id), choice.today).length > 0);
   const next = coming[0] ?? null;
   const nextNames = next ? coming.filter((x) => x.v.date === next.v.date).map((x) => x.name).filter((n, i, a) => a.indexOf(n) === i) : [];
   const soon = next ? next.v.date <= addDays(choice.today, 6) : false;
@@ -694,10 +734,12 @@ export function buildWelcomeCopy(template: Design, subject: string, previewText:
     const { when: _w, ...rest } = b as Block & { when?: When };
     let nb = rest as Block;
     if (nb.type === "text" && !choice.billing.reference) nb = { ...nb, html: dropSentencesWith(nb.html, "payment_reference") };
+    // Charged visits: the settling paragraphs lose any sentence saying the visits are free (each card says how they're charged).
+    if (nb.type === "text" && paidVisits && (nb.id === "wel-settling" || nb.id === "wel-settling-none")) nb = { ...nb, html: dropSentencesMatching(nb.html, /\bfree\b/i) };
     if (nb.type === "text") for (const [i, token] of (["phone_1", "phone_2"] as const).entries()) if (!phones[i]) nb = { ...nb, html: dropDotPartsWith(nb.html, token) };
     if (nb.type === "text" && !nb.html.trim()) continue;
     if (nb.type === "welcome") {
-      if (nb.part === "cards") nb = { ...nb, fill: { cards: mine.map((c) => cardFor(c, choice.visits[c.id] ?? [], choice.first[c.id], choice.today)) } };
+      if (nb.part === "cards") nb = { ...nb, fill: { cards: mine.map((c) => cardFor(c, choice.visits[c.id] ?? [], choice.first[c.id], choice.today, showOf(c.id), choice.free?.[c.id] !== false)) } };
       else if (nb.part === "teachers") { if (!groups.length) continue; nb = { ...nb, fill: { groups } }; }
       else { if (!fees) continue; nb = { ...nb, fill: { fees } }; }
     }
@@ -708,7 +750,7 @@ export function buildWelcomeCopy(template: Design, subject: string, previewText:
   conds.add(anyVisit ? "visit" : "no_visit");
 
   const many = names.length > 1;
-  const starts = mine.map((c) => c.startDate).filter((d): d is string => Boolean(d)).sort();
+  const starts = regular.map((c) => c.startDate).filter((d): d is string => Boolean(d)).sort();
   const values: Record<string, string> = {
     welcome_names: listNames(names),
     names_or: listNames(names, "or"),
@@ -772,7 +814,19 @@ export function copyFingerprint(copy: Pick<WelcomeCopy, "design" | "subject" | "
 /** A saved welcome, as much of it as the wording needs. */
 export type SavedWelcome = { sectionsOff: string[]; visits: Record<string, Visit[]>; includeFees: boolean; note: string; options: DraftOptions };
 /** The template and centre details a copy is built from. */
-export type WelcomeSource = { template: Design; subject: string; previewText: string; today: string; team: RoomTeam; billing: FamilyBilling; centre: Centre };
+export type WelcomeSource = { template: Design; subject: string; previewText: string; today: string; team: RoomTeam; billing: FamilyBilling; centre: Centre; /** Settling-in Plans (0146), by child (null before 0146). */ settling?: Record<string, ChildSettling> | null };
+
+/** Each child's visits: their Settling-in Plan where they have one, otherwise what was typed into the draft before plans existed. */
+export function visitsFor(childIds: string[], draft: Record<string, Visit[]>, settling: Record<string, ChildSettling> | null | undefined): Record<string, Visit[]> {
+  const out: Record<string, Visit[]> = {};
+  for (const id of childIds) {
+    const plan = settling?.[id];
+    const v = plan?.fromPlan ? plan.visits : draft[id] ?? [];
+    if (v.length) out[id] = v;
+  }
+  return out;
+}
+export const freeFor = (settling: Record<string, ChildSettling> | null | undefined) => Object.fromEntries(Object.entries(settling ?? {}).map(([k, v]) => [k, v.free]));
 
 /**
  * One person's copy of a SAVED welcome, from the records given. The send,
@@ -782,7 +836,8 @@ export type WelcomeSource = { template: Design; subject: string; previewText: st
  */
 export function savedWelcomeCopy(src: WelcomeSource, e: SavedWelcome, r: Recipient, children: ChildDetails[], teachers: Teacher[], shown: string | null): WelcomeCopy {
   return buildWelcomeCopy(src.template, src.subject, src.previewText, {
-    today: src.today, children, recipient: r, visits: e.visits, first: e.options.first ?? {},
+    today: src.today, children, recipient: r, visits: visitsFor(children.map((c) => c.id), e.visits, src.settling), first: e.options.first ?? {},
+    cardShow: e.options.cards ?? {}, free: freeFor(src.settling),
     sectionsOff: effectiveSectionsOff(e.sectionsOff, e.options.layout, sectionsOf(src.template)), includeFees: e.includeFees,
     teachers, team: src.team, billing: src.billing, centre: src.centre, note: e.note, bottles: e.options.bottles ?? bottlesSuggested(children),
     pin: shown ? { shown } : null,
@@ -817,26 +872,35 @@ export function welcomeChecks(input: {
   familyId: string;
   pin: { on: boolean; recipientKey: string | null; code: string; confirmed: boolean } | null;
   missing: string[];
+  cardShow?: Record<string, CardShow>;
 }): Check[] {
   const out: Check[] = [];
   const add = (text: string, blocking: boolean, href?: string, link?: string) => { if (!out.some((c) => c.text === text)) out.push({ text, blocking, ...(href ? { href, link: link ?? "Open" } : {}) }); };
   if (!input.children.length) add("Choose at least one child.", true);
   if (!input.recipients.length) add("Choose who it goes to (someone with an email address).", true);
+  const showOf = (id: string) => input.cardShow?.[id] ?? SHOW_ALL;
   for (const c of input.children) {
     const profile = `/children/${c.id}`;
-    if (!c.startDate) add(`${c.name}: no start date recorded.`, true, profile, "Child profile");
+    const show = showOf(c.id);
     if (!c.room) add(`${c.name}: no room assigned.`, true, profile, "Child profile");
-    if (!c.booking || !bookedDays(c.booking).length) add(`${c.name}: no booked days on the start date.`, true, `${profile}?tab=bookings`, "Bookings");
-    else if (c.booking.tbc) add(`${c.name}: the booking is marked to be confirmed.`, true, `${profile}?tab=bookings`, "Bookings");
+    if (!show.visits && !show.regular) add(`${c.name}: both their settling visits and regular days are switched off, so their card would be empty.`, true);
+    if (show.visits && !(input.visits[c.id] ?? []).some((v) => v.text || v.date >= input.today) && !show.regular) add(`${c.name}: no settling visits to come, and regular days are switched off.`, true, `${profile}?tab=bookings#settling-plan`, "Settling-in plan");
+    if (show.visits) {
+      const gone = pastVisits(input.visits[c.id] ?? [], input.today);
+      if (gone.length) add(`${c.name}: ${gone.length === 1 ? `the visit on ${shortDate(gone[0].date)} has` : `${gone.length} visits have`} passed, so ${gone.length === 1 ? "it's" : "they're"} left out.`, false);
+    }
+    // Regular days switched off (a visits-only welcome): nothing about bookings, the start date or fees is needed or shown.
+    if (!show.regular) continue;
+    if (!c.startDate) add(`${c.name}: no start date recorded. Switch off their regular days for a visits-only welcome.`, true, profile, "Child profile");
+    if (!c.booking || !bookedDays(c.booking).length) add(`${c.name}: no booked days on the start date. Switch off their regular days for a visits-only welcome.`, true, `${profile}?tab=bookings`, "Bookings");
+    else if (c.booking.tbc) add(`${c.name}: the booking is marked to be confirmed. Switch off their regular days for a visits-only welcome.`, true, `${profile}?tab=bookings`, "Bookings");
     const f = firstDayFor(c, input.first[c.id]);
     if (f.mismatch && c.startDate) add(`${c.name} starts on ${longDate(c.startDate, false)} but is booked ${listNames(bookedDays(c.booking).map((d) => d.day))}. Confirm the first day below.`, true);
-    const gone = pastVisits(input.visits[c.id] ?? [], input.today);
-    if (gone.length) add(`${c.name}: ${gone.length === 1 ? `the visit on ${shortDate(gone[0].date)} has` : `${gone.length} visits have`} passed, so ${gone.length === 1 ? "it's" : "they're"} left out.`, false);
   }
   const billing = input.recipients.some((r) => r.billing);
   const fees = input.includeFees && !input.feesSectionOff;
   if (fees && billing) {
-    for (const c of input.children) for (const p of c.fee.problems) add(`${c.name} (fees): ${p}`, true, `/children/${c.id}?tab=invoices#fee-settings`, "Fee settings");
+    for (const c of input.children.filter((x) => showOf(x.id).regular)) for (const p of c.fee.problems) add(`${c.name} (fees): ${p}`, true, `/children/${c.id}?tab=invoices#fee-settings`, "Fee settings");
     if (!input.billing.reference) add("No payment reference is on file for this family, so the sentence about it is left out.", false, `/finances/clients/${input.familyId}`, "Family account");
   }
   if (fees && !billing && input.recipients.length) add("Fees only go to the bill payer, who isn't chosen. Choose them, or switch fees off.", true);

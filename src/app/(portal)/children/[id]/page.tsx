@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { getSettlingPlans } from "@/lib/data/settling";
+import { SettlingPlanEditor } from "@/components/children/settling-plan";
 import { notFound } from "next/navigation";
 import { getChildById, getBillPayerOptions } from "@/lib/data/children";
 import { getRosterRooms } from "@/lib/data/roster";
@@ -73,6 +75,8 @@ export default async function ChildDetailPage({
   if (!child) notFound();
   // Their welcome email, if one has been started (management logins; nothing for anyone else).
   const welcome = await welcomeStatusFor({ childId: child.id });
+  // Settling-in plan (0146): management logins; nothing is read for anyone else.
+  const settling = await getSettlingPlans([child.id]).catch(() => null);
 
   const [accidents, invoices, emails, contacts, recordRes, nsn, timeAway] = await Promise.all([
     getAccidentIllnessRecordsForChild(child.id),
@@ -239,6 +243,20 @@ export default async function ChildDetailPage({
               </Link>
             </p>
           </Panel>
+          {settling && settling.state !== "hidden" && (
+            <Panel
+              id="settling-plan"
+              title="Settling-in plan"
+              description="Visits before and around the start, each with its own days and times. Kept apart from booked sessions, attendance, 20 Hours ECE and fees."
+              bodyClassName="border-t border-charcoal/10 px-4 py-4 sm:px-5 sm:py-5"
+            >
+              {settling.state === "needs_update" ? (
+                <p className="text-sm text-charcoal" data-settling-needs-update>Settling-in plans need the latest database update (0146).</p>
+              ) : (
+                <SettlingPlanEditor plan={settling.plans[child.id]} context={settling.context[child.id]} childName={(record?.child.preferred_name || child.full_name).trim().split(/\s+/)[0]} />
+              )}
+            </Panel>
+          )}
           <Panel
             id="time-away"
             title="Time away"
