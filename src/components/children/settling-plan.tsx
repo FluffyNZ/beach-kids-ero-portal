@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { saveSettlingPlan } from "@/lib/actions/settling";
@@ -76,6 +77,9 @@ export function SettlingPlanEditor({ plan: initial, context, childName, compact 
       {initial.sent && (sentChanged || editingSent) && (
         <p className="rounded-xl bg-[#fdf0dc] px-3 py-2 text-sm text-charcoal" data-settling-sent="changed">
           {sentChanged ? "The visits have changed" : "These changes differ from what was sent"} since the family&apos;s welcome email on {shortDate(initial.sent.at.slice(0, 10))}. They may need an updated schedule. Nothing is sent automatically.
+          {sentChanged && !dirty && !compact && (
+            <Link href={`/children/welcome?child=${plan.childId}&update=1`} className="mt-1 block font-medium text-lilac-700 hover:underline" data-settling-prepare-update>Prepare updated visit email</Link>
+          )}
         </p>
       )}
       {initial.sent && !sentChanged && !editingSent && <p className="text-xs text-charcoal/60" data-settling-sent="same">These are the visits the family was sent on {shortDate(initial.sent.at.slice(0, 10))}.</p>}

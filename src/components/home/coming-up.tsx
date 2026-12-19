@@ -26,6 +26,7 @@ const KIND_LABEL: Record<ComingUpKind, string> = {
   staff_leave: "Staff leave",
   public_holiday: "Public holiday",
   milestone: "Birthday",
+  settling_visit: "Settling visit",
 };
 
 const KIND_DOT: Record<ComingUpKind, string> = {
@@ -39,6 +40,7 @@ const KIND_DOT: Record<ComingUpKind, string> = {
   staff_leave: "bg-charcoal/40",
   public_holiday: "bg-lilac-600",
   milestone: "bg-lilac-400",
+  settling_visit: "bg-emerald-500",
 };
 
 /** "This week", "Next week" or "The week after" (a 14-day window can reach a third week). */

@@ -9,16 +9,19 @@ import { contentFingerprint, type Block, type Design, type WelcomeCard, type Wel
 import { fillDesign } from "@/lib/email-design/render";
 import { WELCOME_FOLDED } from "@/lib/email-design/presets";
 
-export type OnboardingStep = "after_first_visit" | "enrolment_confirmed" | "two_days_before" | "end_first_week" | "four_week_review";
+export type OnboardingStep = "after_first_visit" | "enrolment_confirmed" | "two_days_before" | "end_first_week" | "four_week_review" | "settling_update";
 export const STEP_LABEL: Record<OnboardingStep, string> = {
   after_first_visit: "After the first visit",
   enrolment_confirmed: "Welcome (enrolment confirmed)",
   two_days_before: "Two days before starting",
   end_first_week: "End of the first week",
   four_week_review: "Four-week settling-in review",
+  settling_update: "Updated settling visits",
 };
 /** Only the welcome email is built so far. */
-export const BUILT_STEPS: OnboardingStep[] = ["enrolment_confirmed"];
+export const BUILT_STEPS: OnboardingStep[] = ["enrolment_confirmed", "settling_update"];
+/** What an updated settling visits email shows on each card: the visits only (0147). */
+export const UPDATE_CARD: CardShow = { visits: true, regular: false };
 /** A child starting this many days ago or later counts as a new enrolment (decided 17 Dec 2026). */
 export const NEW_ENROLMENT_DAYS = 14;
 

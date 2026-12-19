@@ -12,6 +12,8 @@ import { AttentionList } from "@/components/home/attention-list";
 import { TodayCard } from "@/components/home/today-card";
 import { ComingUp } from "@/components/home/coming-up";
 import { NewFamilies } from "@/components/home/new-families";
+import { SettlingVisitsCard } from "@/components/home/settling-visits";
+import { getSettlingVisitsBetween } from "@/lib/data/settling";
 import { getWelcomeWork } from "@/lib/data/welcome-families";
 import { CertificateAlerts } from "@/components/staff/certificate-renewals";
 import { getPayParityHome } from "@/lib/data/pay-parity-home";
@@ -68,6 +70,8 @@ export default async function DashboardPage() {
   const newFamiliesP = getWelcomeWork().catch((): Awaited<ReturnType<typeof getWelcomeWork>> => ({ state: "hidden" }));
   // Pay parity reminders (0119+): admin (payroll) logins only; nothing is even read for anyone else.
   const payParityP = profileP.then((me) => (me?.role === "admin" && (me as { active?: boolean }).active !== false ? getPayParityHome().then((h) => h.comingUp) : [])).catch(() => []);
+  // Settling visits today, and plans changed since the welcome (0146): manager and admin logins only.
+  const settlingP = getSettlingVisitsBetween(today, today).catch(() => null);
   const tasksP = getHomeTasks(5).catch((): HomeTasks => ({ items: [], total: 0, failed: true }));
   // Moments (Photos stage 3): only for logins given photo access; nothing is read for anyone else.
   const momentsP: Promise<{ centreName: string; page: FeedPage | null; review: number; canShare: boolean } | null> = getPhotoAccess()
@@ -128,6 +132,11 @@ export default async function DashboardPage() {
           <div className="order-2 min-w-0 lg:order-none">
             <TodayCard overview={overview} />
           </div>
+          <div className="order-2 min-w-0 empty:hidden lg:order-none">
+            <Suspense fallback={null}>
+              <SettlingSection data={settlingP} />
+            </Suspense>
+          </div>
           <div className="order-4 min-w-0 lg:order-none">
             <Suspense fallback={<SectionLoading id="home-tasks" title="Tasks" />}>
               <TasksSection data={tasksP} />
@@ -146,6 +155,11 @@ export default async function DashboardPage() {
 async function NewFamiliesSection({ data }: { data: Promise<Awaited<ReturnType<typeof getWelcomeWork>>> }) {
   const work = await data;
   return work.state === "ready" ? <NewFamilies rows={work.attention} /> : null;
+}
+
+async function SettlingSection({ data }: { data: Promise<Awaited<ReturnType<typeof getSettlingVisitsBetween>> | null> }) {
+  const s = await data;
+  return s?.state === "ready" ? <SettlingVisitsCard visits={s.visits} changed={s.changed} /> : null;
 }
 
 async function JobsSection({ jobs }: { jobs: Promise<JobTile[]> }) {

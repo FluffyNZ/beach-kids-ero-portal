@@ -5,6 +5,20 @@ import { FILTER_GROUPS, type FilterGroup } from "@/lib/calendar/categories";
 import { AGENDA_DAYS, isValidDate, monthGrid, monthTitle, rangeTitle } from "@/lib/calendar/dates";
 import { todayIso } from "@/lib/marketing/timezone";
 import { addDays, addMonths } from "@/lib/utils";
+import { getSettlingVisitsBetween, type DayVisit } from "@/lib/data/settling";
+import { STATUS_LABEL } from "@/lib/settling/plan";
+import type { CalendarItem } from "@/lib/calendar/types";
+
+/** A settling visit on the Calendar: read-only here; it's changed in the child's Settling-in Plan. */
+function settlingItem(v: DayVisit): CalendarItem {
+  return {
+    key: `settling:${v.id}`, category: "settling_visit", title: `${v.childName}: settling visit`,
+    startDate: v.date, endDate: v.date, allDay: !v.start, startTime: v.start, endTime: v.end, location: v.roomName,
+    notes: [v.parentNote ? `For the family: ${v.parentNote}` : null, v.teacherNote ? `For teachers: ${v.teacherNote}` : null].filter(Boolean).join("\n") || null,
+    detail: [v.roomName, v.status !== "planned" ? STATUS_LABEL[v.status] : null, "Not a booking"].filter(Boolean).join(" · "),
+    source: "Settling-in plan", sourceHref: `/children/${v.childId}?tab=bookings#settling-plan`, sourceLinkLabel: "Open plan", editable: null, marketingIdeaKey: null,
+  };
+}
 
 export const metadata = { title: "Calendar" };
 
@@ -32,12 +46,14 @@ export default async function CalendarPage({ searchParams }: { searchParams: Sea
 
   // Notes are loaded here only, so they stay out of everything else that
   // reads calendar dates (Home, Marketing, notifications).
-  const [baseItems, notes, staff] = await Promise.all([
+  // Settling visits (0146) are read here only too: never in Marketing or anything shared. Managers and admins only.
+  const [baseItems, notes, staff, settling] = await Promise.all([
     getCalendarItems(rangeStart, rangeEnd, today),
     getCalendarNotes(rangeStart, rangeEnd),
     getStaffList({ status: "active" }),
+    getSettlingVisitsBetween(rangeStart, addDays(rangeEnd, -1)).catch(() => null),
   ]);
-  const items = [...baseItems, ...notes.items];
+  const items = [...baseItems, ...notes.items, ...(settling?.state === "ready" ? settling.visits.map(settlingItem) : [])];
 
   const href = (p: { view?: "month" | "agenda"; date?: string; hide?: FilterGroup[] }) => {
     const q = new URLSearchParams();

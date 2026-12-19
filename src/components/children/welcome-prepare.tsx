@@ -9,6 +9,7 @@ import type { WelcomePrepareData } from "@/lib/data/onboarding";
 import { renderDesignEmail } from "@/lib/email-design/render";
 import {
   PIN_HIDDEN,
+  UPDATE_CARD,
   bookedDays,
   bottlesSuggested,
   buildWelcomeCopy,
@@ -52,8 +53,13 @@ const timeOf = (iso: string) => { try { return new Date(iso).toLocaleTimeString(
 export function WelcomePrepare({ data }: { data: Ready }) {
   const router = useRouter();
   const editing = data.editing;
+  // An updated settling visits email (0147): visits only, no fees, first days, teachers or sign-in code.
+  const isUpdate = data.step === "settling_update";
+  const hasVisits = (id: string) => (data.settling?.[id]?.visits.length ?? 0) > 0;
   const [childIds, setChildIds] = useState<string[]>(() =>
-    editing ? editing.childIds : data.children.filter((c) => preselected(c, data.today) || (c.id === data.fromChildId && !c.welcome)).map((c) => c.id)
+    editing ? editing.childIds : isUpdate
+      ? data.children.filter((c) => !c.welcome && hasVisits(c.id) && (data.fromChildId ? c.id === data.fromChildId : data.plans[c.id]?.sent)).map((c) => c.id)
+      : data.children.filter((c) => preselected(c, data.today) || (c.id === data.fromChildId && !c.welcome)).map((c) => c.id)
   );
   const options = useMemo(() => recipientOptions({ selected: childIds, contacts: data.contacts, billPayer: { name: data.family.name, email: data.family.email } }), [childIds, data]);
   const [picked, setPicked] = useState<Record<string, boolean>>(() => (editing ? Object.fromEntries(editing.recipients.map((r) => [r.key, true])) : {}));
@@ -61,7 +67,7 @@ export function WelcomePrepare({ data }: { data: Ready }) {
   const [openedDraft] = useState(Boolean(editing));
   const recipientOn = (key: string, suggested: boolean) => picked[key] ?? (openedDraft ? false : suggested);
   const recipients = options.filter((o) => !o.blocked && recipientOn(o.key, o.suggested));
-  const [includeFees, setIncludeFees] = useState(editing ? editing.includeFees : true);
+  const [includeFees, setIncludeFees] = useState(isUpdate ? false : editing ? editing.includeFees : true);
 
   // An edited template is used as it is; the updated wording can be looked at first.
   const [tryUpdated, setTryUpdated] = useState(false);
@@ -73,7 +79,8 @@ export function WelcomePrepare({ data }: { data: Ready }) {
   const [visits, setVisits] = useState<Record<string, Visit[]>>(editing?.visits ?? {});
   const [first, setFirst] = useState<Record<string, FirstDay>>(editing?.options.first ?? {});
   // What each child's card shows: settling visits, regular days, or both (0146).
-  const [cards, setCards] = useState<Record<string, CardShow>>(editing?.options.cards ?? {});
+  const [cardChoice, setCards] = useState<Record<string, CardShow>>(editing?.options.cards ?? {});
+  const cards: Record<string, CardShow> = isUpdate ? Object.fromEntries(data.children.map((c) => [c.id, UPDATE_CARD])) : cardChoice;
   const showOf = (id: string) => cards[id] ?? SHOW_ALL;
   const [oneOff, setOneOff] = useState<Record<string, { start: string; end: string }>>({});
   const [note, setNote] = useState(editing?.note ?? "");
@@ -139,7 +146,7 @@ export function WelcomePrepare({ data }: { data: Ready }) {
   const offSet = new Set(off);
   const checks = welcomeChecks({
     today: data.today, children: chosen, recipients, includeFees, visits: shownVisits, first, cardShow: cards, teachers: data.teachers, team, billing: data.billing, familyId: data.family.id,
-    feesSectionOff: sections.some((s) => s.hasFees && offSet.has(s.id)), teachersSectionOff: sections.some((s) => s.hasTeachers && offSet.has(s.id)), signInSectionOff: sections.some((s) => s.hasSignIn && offSet.has(s.id)),
+    feesSectionOff: sections.some((s) => s.hasFees && offSet.has(s.id)), teachersSectionOff: isUpdate || sections.some((s) => s.hasTeachers && offSet.has(s.id)), signInSectionOff: isUpdate || sections.some((s) => s.hasSignIn && offSet.has(s.id)),
     pin: pin.on ? { on: true, recipientKey: pin.key, code: pin.code, confirmed: pin.confirmed } : null,
     missing: Array.from(new Set(recipients.flatMap((r) => copyFor(r, false).missing))),
   });
@@ -152,7 +159,7 @@ export function WelcomePrepare({ data }: { data: Ready }) {
       setError(null);
       setSaved(null);
       const res = await saveWelcomeDraft({
-        familyId: data.family.id, id: editing?.id ?? null, childIds, recipientKeys: recipients.map((r) => r.key), sectionsOff: off, includeFees, version: editing?.version ?? null,
+        familyId: data.family.id, step: isUpdate ? "settling_update" : "enrolment_confirmed", id: editing?.id ?? null, childIds, recipientKeys: recipients.map((r) => r.key), sectionsOff: off, includeFees, version: editing?.version ?? null,
         visits: Object.fromEntries(childIds.map((id) => [id, (visits[id] ?? []).filter((v) => v.text || v.date)])), first, cards, note, bottles,
       });
       if (!res.ok) { setError(res.error); return; }
@@ -169,7 +176,7 @@ export function WelcomePrepare({ data }: { data: Ready }) {
   /** Saves the draft exactly as it is on screen and gives back its id and version. */
   const saveNow = async (): Promise<{ id: string; version: number } | null> => {
     const res = await saveWelcomeDraft({
-      familyId: data.family.id, id: editing?.id ?? null, childIds, recipientKeys: recipients.map((r) => r.key), sectionsOff: off, includeFees, version: editing?.version ?? null,
+      familyId: data.family.id, step: isUpdate ? "settling_update" : "enrolment_confirmed", id: editing?.id ?? null, childIds, recipientKeys: recipients.map((r) => r.key), sectionsOff: off, includeFees, version: editing?.version ?? null,
       visits: Object.fromEntries(childIds.map((id) => [id, (visits[id] ?? []).filter((v) => v.text || v.date)])), first, cards, note, bottles,
     });
     if (!res.ok) { setError(res.error); return null; }
@@ -210,7 +217,8 @@ export function WelcomePrepare({ data }: { data: Ready }) {
       router.refresh();
     });
 
-  const others = data.emails.filter((e) => e.step === "enrolment_confirmed" && e.id !== editing?.id);
+  const others = data.emails.filter((e) => e.step === data.step && e.id !== editing?.id);
+  const word = isUpdate ? "updated visits email" : "welcome";
   const conds = copy?.conds ?? [];
 
   return (
@@ -218,7 +226,7 @@ export function WelcomePrepare({ data }: { data: Ready }) {
       <div className="flex flex-col gap-4">
         {others.length > 0 && (
           <div className={cn(box, "text-sm")} data-welcome-others>
-            <p className="font-medium text-charcoal">Welcome emails already started for this family</p>
+            <p className="font-medium text-charcoal">{isUpdate ? "Updated visits emails for this family" : "Welcome emails already started for this family"}</p>
             <ul className="mt-1 flex flex-col gap-1">
               {others.map((e) => (
                 <li key={e.id}>
@@ -230,7 +238,13 @@ export function WelcomePrepare({ data }: { data: Ready }) {
           </div>
         )}
 
-        {data.templateState === "customised" && data.updatedTemplate && (
+        {isUpdate && (
+          <p className={cn(box, "text-sm text-charcoal")} data-welcome-update-intro>
+            A short email with the latest settling visits from each child&apos;s Settling-in Plan, in the same design as the welcome. It goes to the same people and has the same checks. Nothing is sent until you approve it.
+          </p>
+        )}
+
+        {!isUpdate && data.templateState === "customised" && data.updatedTemplate && (
           <div className={cn(box, "text-sm")} data-welcome-template-update>
             <p className="font-medium text-charcoal">Updated welcome wording is available</p>
             <p className={hint}>Your edited template is being used. Nothing changes unless you choose it, and your version is kept.</p>
@@ -253,11 +267,13 @@ export function WelcomePrepare({ data }: { data: Ready }) {
 
         <section className={box} data-welcome-children>
           <h2 className={h2}>Children</h2>
-          <p className={hint}>{data.family.name}&apos;s family account. One welcome covers every child ticked.</p>
+          <p className={hint}>{data.family.name}&apos;s family account. One {word} covers every child ticked.</p>
           <ul className="mt-2 flex flex-col gap-1.5">
             {data.children.map((c) => {
-              const cn2 = childNote(c, data.today);
-              const disabled = Boolean(c.welcome && c.welcome.id !== editing?.id);
+              const cn2 = isUpdate
+                ? c.welcome && c.welcome.id !== editing?.id ? `Already in an updated visits email (${c.welcome.status})` : !hasVisits(c.id) ? "No upcoming settling visits in their plan" : data.plans[c.id]?.sent ? null : "Their welcome hasn't been sent with these visits"
+                : childNote(c, data.today);
+              const disabled = Boolean(c.welcome && c.welcome.id !== editing?.id) || (isUpdate && !hasVisits(c.id) && !childIds.includes(c.id));
               return (
                 <li key={c.id}>
                   <label className={cn("flex items-start gap-2 text-sm", disabled && "opacity-60")}>
@@ -300,8 +316,8 @@ export function WelcomePrepare({ data }: { data: Ready }) {
 
         {chosen.length > 0 && (
           <section className={box} data-welcome-days>
-            <h2 className={h2}>First few days</h2>
-            <p className={hint}>Days and hours come from each child&apos;s booking on their start date. {data.settling ? "Settling visits come from each child's Settling-in Plan; changes made here are saved to the plan." : "Add the settling visits you've confirmed; none are made up."}</p>
+            <h2 className={h2}>{isUpdate ? "Settling visits" : "First few days"}</h2>
+            <p className={hint}>{isUpdate ? "The visits come from each child's Settling-in Plan, as they are now. Changes made here are saved to the plan." : "Days and hours come from each child's booking on their start date."} {isUpdate ? "" : data.settling ? "Settling visits come from each child's Settling-in Plan; changes made here are saved to the plan." : "Add the settling visits you've confirmed; none are made up."}</p>
             {chosen.map((c) => {
               const f = firstDayFor(c, first[c.id]);
               const days = bookedDays(c.booking);
@@ -309,7 +325,7 @@ export function WelcomePrepare({ data }: { data: Ready }) {
               const typed = oneOff[c.id] ?? { start: "", end: "" };
               const plan = data.settling ? data.plans[c.id] : undefined;
               const show = showOf(c.id);
-              const setShow = (patch: Partial<CardShow>) => setCards({ ...cards, [c.id]: { ...show, ...patch } });
+              const setShow = (patch: Partial<CardShow>) => setCards({ ...cardChoice, [c.id]: { ...show, ...patch } });
               return (
                 <div key={c.id} className="mt-3 border-t border-charcoal/10 pt-3 first:border-t-0" data-welcome-day={c.id}>
                   <p className="text-sm font-medium text-charcoal">{c.name}<span className="font-normal text-charcoal/70"> · {c.room?.name ?? "no room"}</span></p>
@@ -317,7 +333,7 @@ export function WelcomePrepare({ data }: { data: Ready }) {
                     {c.startDate ? `Starts ${longDate(c.startDate)}` : "No start date"} · {days.length ? days.map((d) => `${d.day.slice(0, 3)} ${d.times}`).join(", ") : "no booked days"}
                     {" · "}<Link href={`/children/${c.id}?tab=bookings`} className="text-lilac-700 hover:underline">Edit</Link>
                   </p>
-                  {data.settling && (
+                  {data.settling && !isUpdate && (
                     <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-sm text-charcoal" data-welcome-show={c.id}>
                       <span className="text-xs text-charcoal/70">Include in {c.name}&apos;s card:</span>
                       <label className="inline-flex items-center gap-2"><input type="checkbox" checked={show.visits} onChange={(e) => setShow({ visits: e.target.checked })} data-welcome-show-visits={c.id} />Settling visits</label>
@@ -380,7 +396,7 @@ export function WelcomePrepare({ data }: { data: Ready }) {
           </section>
         )}
 
-        {roomsOfChosen.length > 0 && (
+        {!isUpdate && roomsOfChosen.length > 0 && (
           <section className={box} data-welcome-team>
             <h2 className={h2}>Meet the team</h2>
             <p className={hint}>Who families see for each room, in this order. It&apos;s saved for the room, so every welcome email uses it. Rooms, ticks and photos are only ever changed by you.</p>
@@ -444,7 +460,7 @@ export function WelcomePrepare({ data }: { data: Ready }) {
           </section>
         )}
 
-        <section className={box} data-welcome-phones>
+        {!isUpdate && <section className={box} data-welcome-phones>
           <h2 className={h2}>Phone numbers families see</h2>
           <p className={hint}>Up to two, each with who it reaches. Saved for every welcome email. The number on invoices isn&apos;t changed.{savedPhones.length === 0 ? ` None saved yet, so the welcome shows the Settings number${data.centre.phone ? ` (${data.centre.phone})` : ""}.` : ""}</p>
           {phones.map((ph, i) => (
@@ -461,7 +477,7 @@ export function WelcomePrepare({ data }: { data: Ready }) {
             </div>
           )}
           {phoneNote && <p role="status" className="mt-1 text-xs text-charcoal" data-welcome-phones-note>{phoneNote}</p>}
-        </section>
+        </section>}
 
         <section className={box} data-welcome-note>
           <h2 className={h2}>A personal line <span className="font-normal text-charcoal/60">(optional)</span></h2>
@@ -469,7 +485,7 @@ export function WelcomePrepare({ data }: { data: Ready }) {
           <input className={cn(field, "mt-2 w-full")} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} placeholder="We’ll make sure the diggers are out when you come back!" data-welcome-note-input />
         </section>
 
-        <section className={box} data-welcome-pin>
+        {!isUpdate && <section className={box} data-welcome-pin>
           <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" className="mt-0.5 h-4 w-4 accent-lilac-600" checked={pin.on} onChange={(e) => setPin({ on: e.target.checked, key: e.target.checked ? recipients.find((r) => !r.pinBlocked)?.key ?? null : null, code: "", confirmed: false, reveal: false })} data-welcome-pin-toggle />
             <span><span className="font-semibold text-charcoal">Include personal sign-in code</span><span className="block text-xs text-charcoal/60">The code you&apos;ve already set up on the foyer tablet for one adult. Earlydesk doesn&apos;t create or change codes.</span></span>
@@ -502,9 +518,9 @@ export function WelcomePrepare({ data }: { data: Ready }) {
               )}
             </div>
           )}
-        </section>
+        </section>}
 
-        <section className={box} data-welcome-sections>
+        {!isUpdate && <section className={box} data-welcome-sections>
           <h2 className={h2}>What&apos;s included</h2>
           <label className="mt-2 flex items-start gap-2 text-sm">
             <input type="checkbox" className="mt-0.5 h-4 w-4 accent-lilac-600" checked={includeFees} onChange={(e) => setIncludeFees(e.target.checked)} data-welcome-fees-toggle />
@@ -525,7 +541,7 @@ export function WelcomePrepare({ data }: { data: Ready }) {
             ))}
           </ul>
           <p className="mt-2 text-xs text-charcoal/60">Switching one off takes out everything under that heading. The sign-off always stays. Wording is edited in the &quot;Welcome to Beach Kids (design)&quot; template.</p>
-        </section>
+        </section>}
 
         <section className={box} data-welcome-check>
           {checks.length > 0 && (
@@ -559,7 +575,7 @@ export function WelcomePrepare({ data }: { data: Ready }) {
           {!data.sendReady && <p className="mt-2 text-xs text-charcoal/70" data-welcome-needs-0143>Approving and sending need the latest database update (0143). Drafts and previews work meanwhile.</p>}
           {confirming && (
             <div className="mt-3 rounded-xl bg-[#f5f3ee] px-4 py-3 text-sm text-charcoal" data-welcome-confirm>
-              <p className="font-semibold">{recipients.length === 1 ? "Send this welcome now?" : `Send these ${recipients.length} separate private copies now?`}</p>
+              <p className="font-semibold">{recipients.length === 1 ? `Send this ${word} now?` : `Send these ${recipients.length} separate private copies now?`}</p>
               <ul className="mt-2 flex flex-col gap-1.5">
                 {recipients.map((r) => (
                   <li key={r.key} data-welcome-confirm-copy={r.key}>

@@ -273,6 +273,36 @@ export function welcomeDesign(): Design {
   };
 }
 
+export const SETTLING_UPDATE_SUBJECT = "Updated settling visits for {{welcome_names}}";
+export const SETTLING_UPDATE_PREVIEW = "The latest days and times for your settling visits.";
+/** "Updated settling visits" (0147): sent only when a manager prepares, checks and approves it. The visits
+ * come from each child's Settling-in Plan, in the same green cards as the welcome. No fees, codes or teachers. */
+export function settlingUpdateDesign(): Design {
+  return {
+    version: 1,
+    background: EARLYDESK_BACKGROUND,
+    theme: "earlydesk",
+    blocks: [
+      { id: "upd-logo", type: "logo", width: 96, align: "center" },
+      { id: "upd-banner", type: "banner", art: { builtin: "welcome" }, tint: "#fde8c2", kicker: "Updated settling visits", title: "{{welcome_names}}" },
+      { id: "upd-greeting", type: "heading", html: "Kia ora {{greeting_names}},", style: { ...EARLYDESK_HEADING } },
+      wText("upd-intro", "<p>Here are the latest days and times for {{welcome_names}}’s settling visits. They replace the ones we sent you before.</p>"),
+      wText("upd-note", "<p>{{personal_note}}</p>"),
+      wHead("upd-s-visits", "Your settling visits"),
+      { id: "upd-cards", type: "welcome", part: "cards" },
+      wText("upd-change", "<p>If a time doesn’t suit, just reply and we’ll find another that does.</p>", { panel: "apricot" }),
+      wHead("upd-s-contact", "Need a hand?"),
+      wText(
+        "upd-contact",
+        '<p>Give us a ring, reply here or grab us for a chat when you’re in.</p><p><a href="tel:{{phone_1_link}}">{{phone_1}}</a> &nbsp;·&nbsp; <a href="tel:{{phone_2_link}}">{{phone_2}}</a> &nbsp;·&nbsp; <a href="mailto:{{centre_email}}">{{centre_email}}</a></p><p>{{centre_name}} · {{centre_address}}</p>',
+        { panel: "soft" }
+      ),
+      wText("upd-closing-visit", "<p>See you on {{next_visit_day}} for {{next_visit_names}} visit, {{greeting_names}}.</p>", { when: "visit", keep: true }),
+      wText("upd-signoff", "<p>Ngā mihi nui,<br><strong>Amy, Ethan and the Beach Kids team</strong></p>", { keep: true }),
+    ],
+  };
+}
+
 /** Sections of the first version that were folded together in this one: a
  * draft saved against the old layout keeps a combined section switched off
  * only when every part of it was. */

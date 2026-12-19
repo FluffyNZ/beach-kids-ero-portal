@@ -51,7 +51,7 @@ const MESSAGES: Record<string, string> = {
   onboarding_bad_recipient: "The sign-in code's recipient isn't one of this welcome's recipients.",
   onboarding_still_sending: "A copy is still being sent. Wait a minute and try again.",
   onboarding_nothing_sent: "Nothing has been sent yet, so there's nothing to finish.",
-  onboarding_bad_step: "That onboarding step isn't available.",
+  onboarding_bad_step: "That email isn't available yet. Updated settling visits emails need the latest database update (0147).",
 };
 function friendly(message: string | undefined): string {
   const code = Object.keys(MESSAGES).find((k) => (message ?? "").includes(k));
@@ -141,8 +141,10 @@ export async function sendWelcome(input: WelcomeSendInput): Promise<WelcomeSendR
   if (data.state === "not_authorised") return { ok: false, error: NOT_AUTHORISED };
   if (data.state !== "ready") return { ok: false, error: data.state === "error" ? data.message : MESSAGES.onboarding_not_found };
   if (!data.sendReady) return { ok: false, error: NEEDS_0143 };
-  const e = data.emails.find((x) => x.id === input.emailId && x.step === "enrolment_confirmed");
+  const e = data.emails.find((x) => x.id === input.emailId && (x.step === "enrolment_confirmed" || x.step === "settling_update"));
   if (!e) return { ok: false, error: MESSAGES.onboarding_not_found };
+  // An updated settling visits email never carries a sign-in code (0147).
+  if (e.step === "settling_update" && input.pin) return { ok: false, error: "An updated visits email doesn't include a sign-in code. Nothing was sent." };
   if (e.status !== "draft" && e.status !== "approved") return { ok: false, error: MESSAGES.onboarding_not_sendable };
   const retry = e.status === "approved";
   if (!retry && e.version !== input.version) return { ok: false, error: MESSAGES.onboarding_changed_elsewhere, changed: true };
@@ -191,7 +193,7 @@ export async function sendWelcome(input: WelcomeSendInput): Promise<WelcomeSendR
   const previews = targets.map((r) => ({ r, copy: hiddenFor(r) }));
   const checks = welcomeChecks({
     today: data.today, children: chosen, recipients, includeFees: e.includeFees, visits: visitsFor(chosen.map((c) => c.id), e.visits, data.settling), first, cardShow: e.options.cards ?? {}, teachers: data.teachers, team: data.team, billing: data.billing, familyId: data.family.id,
-    feesSectionOff: sections.some((s) => s.hasFees && offSet.has(s.id)), teachersSectionOff: sections.some((s) => s.hasTeachers && offSet.has(s.id)), signInSectionOff: sections.some((s) => s.hasSignIn && offSet.has(s.id)),
+    feesSectionOff: sections.some((s) => s.hasFees && offSet.has(s.id)), teachersSectionOff: e.step === "settling_update" || sections.some((s) => s.hasTeachers && offSet.has(s.id)), signInSectionOff: e.step === "settling_update" || sections.some((s) => s.hasSignIn && offSet.has(s.id)),
     pin: pin ? { on: true, recipientKey: pin.key, code: pin.code, confirmed: true } : null,
     missing: Array.from(new Set(previews.flatMap((p) => p.copy.missing))),
   }).filter((c) => c.blocking);

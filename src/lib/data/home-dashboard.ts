@@ -27,6 +27,8 @@ import { EMAIL_REMINDER_TEMPLATE_KEY, HAZARD_RISK_LABEL, STAFF_DOCUMENT_CATEGORY
 import { addDays, formatShortDate, mondayOfDateString, nzTodayDateString, weekdayKeyOfDateString } from "@/lib/utils";
 import type { StaffDocumentCategory } from "@/lib/supabase/database.types";
 import { displayName, possessiveName } from "@/lib/name-format";
+import { getSettlingVisitsBetween } from "@/lib/data/settling";
+import { timesWords } from "@/lib/settling/plan";
 
 // ---------------------------------------------------------------------------
 // Everything the Home dashboard shows, in one place.
@@ -412,7 +414,7 @@ export function dueWords(days: number): { when: string; urgency: AttentionUrgenc
 // Coming up
 // ---------------------------------------------------------------------------
 
-export type ComingUpKind = "centre_event" | "rooms_combined" | "child_birthday" | "starting" | "leaving" | "child_away" | "staff_birthday" | "staff_leave" | "public_holiday" | "milestone";
+export type ComingUpKind = "centre_event" | "rooms_combined" | "child_birthday" | "starting" | "leaving" | "child_away" | "staff_birthday" | "staff_leave" | "public_holiday" | "milestone" | "settling_visit";
 
 export type ComingUpItem = {
   key: string;
@@ -683,6 +685,22 @@ export async function getComingUp(today: string): Promise<ComingUp> {
       });
     });
 
+  // Settling visits (0146), from tomorrow (today's are in their own card). Manager and admin logins only.
+  const settling = await getSettlingVisitsBetween(addDays(today, 1), end).catch(() => null);
+  if (settling?.state === "ready")
+    settling.visits.forEach((v) => {
+      items.push({
+        key: `settling-${v.id}`,
+        date: v.date,
+        endDate: null,
+        kind: "settling_visit",
+        title: `${v.childName}: settling visit`,
+        detail: [timesWords(v.start, v.end) || "Times not set", v.roomName, v.parentNote || null].filter(Boolean).join(" · "),
+        startTime: v.start,
+        action: { label: "Open plan", href: `/children/${v.childId}?tab=bookings#settling-plan` },
+      });
+    });
+
   const kindOrder: Record<ComingUpKind, number> = {
     public_holiday: 0,
     centre_event: 1,
@@ -694,6 +712,7 @@ export async function getComingUp(today: string): Promise<ComingUp> {
     child_birthday: 5,
     milestone: 5,
     staff_birthday: 6,
+    settling_visit: 3.5,
   };
   items.sort(
     (a, b) =>

@@ -6,7 +6,7 @@ import { getCurrentProfile, isManagementLogin } from "@/lib/data/profiles";
 import { loadFeeInputs, type FeeChildInfo } from "@/lib/data/fee-agreements";
 import { calculateFee, inEffect } from "@/lib/fees/agreement";
 import { normalizeDesign, type Design } from "@/lib/email-design/model";
-import { WELCOME_PREVIEW, WELCOME_PREVIEW_V1, WELCOME_SUBJECT, WELCOME_TEMPLATE_KEY, welcomeDesign, welcomeDesignV1 } from "@/lib/email-design/presets";
+import { SETTLING_UPDATE_PREVIEW, SETTLING_UPDATE_SUBJECT, WELCOME_PREVIEW, WELCOME_PREVIEW_V1, WELCOME_SUBJECT, WELCOME_TEMPLATE_KEY, settlingUpdateDesign, welcomeDesign, welcomeDesignV1 } from "@/lib/email-design/presets";
 import { getBillingSettings } from "@/lib/invoices/billing-settings";
 import { bankReferenceOf } from "@/lib/billing/bank-reference";
 import { preferencesFromRow } from "@/lib/billing/preferences";
@@ -81,6 +81,8 @@ export type WelcomePrepareData =
   | { state: "error"; message: string }
   | {
       state: "ready";
+      /** Which email this is: the welcome, or an updated settling visits email (0147). */
+      step: OnboardingStep;
       today: string;
       family: { id: string; name: string; email: string | null };
       billing: FamilyBilling;
@@ -136,7 +138,7 @@ const toRow = (e: any, kids: Array<{ onboarding_email_id: string; child_id: stri
 
 const sameDesign = (a: Design, b: Design) => JSON.stringify(a) === JSON.stringify(b);
 
-export type WelcomeLoadInput = { familyId?: string | null; childId?: string | null; emailId?: string | null };
+export type WelcomeLoadInput = { familyId?: string | null; childId?: string | null; emailId?: string | null; /** "settling_update" for an updated settling visits email (0147); the welcome otherwise. A saved email keeps its own. */ step?: OnboardingStep };
 /** Where each photo is kept, for making email-ready copies when a welcome is sent. Server only: never passed to a page. */
 export type WelcomePhotoPaths = { children: Record<string, string | null>; teachers: Record<string, string | null> };
 
@@ -209,8 +211,12 @@ async function load(input: WelcomeLoadInput, opts: { photos?: "links" | "none"; 
   if (staffRes.error && onboardingNotReady(staffRes.error.message)) return { state: "needs_update" };
   const links = (linkRes.data ?? []) as Array<{ onboarding_email_id: string; child_id: string; active: boolean }>;
   const emails = ((emailsRes.data ?? []) as any[]).map((e) => toRow(e, links, (copiesRes.data ?? []) as any[]));
+  // A saved email is always opened as what it is.
+  const step: OnboardingStep = (input.emailId ? emails.find((x) => x.id === input.emailId)?.step : null) ?? (input.step === "settling_update" ? "settling_update" : "enrolment_confirmed");
+  const isUpdate = step === "settling_update";
+  // The welcome a child is in; for an update, the unsent update they're in (a sent one frees them for the next).
   const welcomeOf = (childId: string) => {
-    const e = emails.find((x) => x.step === "enrolment_confirmed" && x.childIds.includes(childId));
+    const e = emails.find((x) => x.step === step && x.childIds.includes(childId) && (!isUpdate || (x.status !== "sent" && x.status !== "cancelled")));
     return e ? { id: e.id, status: e.status } : null;
   };
   const rooms = new Map<string, Room>(((roomsRes.data ?? []) as any[]).map((r) => [r.id, { id: r.id, name: r.name, color: r.color }]));
@@ -295,8 +301,9 @@ async function load(input: WelcomeLoadInput, opts: { photos?: "links" | "none"; 
   // exactly the first version (0141) hasn't been touched, so the current
   // wording is used straight away; an edited one is kept and the update offered.
   const { data: tpl } = await db.from("email_templates").select("subject, preview_text, design").eq("key", WELCOME_TEMPLATE_KEY).maybeSingle();
-  const builtin = normalizeDesign(welcomeDesign());
-  const stored = tpl?.design ? normalizeDesign(tpl.design) : null;
+  const builtin = normalizeDesign(isUpdate ? settlingUpdateDesign() : welcomeDesign());
+  // The update email is built in (0147); only the welcome has an editable template.
+  const stored = !isUpdate && tpl?.design ? normalizeDesign(tpl.design) : null;
   const untouched = !stored || sameDesign(stored, builtin) || sameDesign(stored, normalizeDesign(welcomeDesignV1()));
   const template = untouched ? builtin : stored!;
   const firstVersion = Boolean(stored && !sameDesign(stored, builtin) && untouched);
@@ -323,6 +330,7 @@ async function load(input: WelcomeLoadInput, opts: { photos?: "links" | "none"; 
 
   return {
     state: "ready",
+    step,
     today,
     family: { id: bp.id, name: bp.full_name ?? "Family", email: bp.email ?? null },
     billing: { reference: bankReferenceOf(bp), method: ["bank_transfer", "automatic_payment", "card", "other"].includes(method) ? method : "other", invoiceEmails: (p?.invoiceEmails ?? "every_invoice") !== "none", frequency: (p?.paymentFrequency as FamilyBilling["frequency"]) ?? null },
@@ -337,8 +345,8 @@ async function load(input: WelcomeLoadInput, opts: { photos?: "links" | "none"; 
     template,
     templateState: untouched ? "current" : "customised",
     updatedTemplate: untouched ? null : { design: builtin, subject: WELCOME_SUBJECT, previewText: WELCOME_PREVIEW },
-    subject: tpl?.subject ?? WELCOME_SUBJECT,
-    previewText: firstVersion && tpl?.preview_text === WELCOME_PREVIEW_V1 ? WELCOME_PREVIEW : tpl?.preview_text ?? WELCOME_PREVIEW,
+    subject: isUpdate ? SETTLING_UPDATE_SUBJECT : tpl?.subject ?? WELCOME_SUBJECT,
+    previewText: isUpdate ? SETTLING_UPDATE_PREVIEW : firstVersion && tpl?.preview_text === WELCOME_PREVIEW_V1 ? WELCOME_PREVIEW : tpl?.preview_text ?? WELCOME_PREVIEW,
     logoUrl: emailLogoUrl(),
     centreName: CENTRE_NAME,
     meName: (me as { full_name?: string | null } | null)?.full_name ?? "",

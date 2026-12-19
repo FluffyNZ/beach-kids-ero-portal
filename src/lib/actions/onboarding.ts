@@ -7,7 +7,7 @@ import { getWelcomePrepare, onboarding0142Missing } from "@/lib/data/onboarding"
 import { normalizeDesign } from "@/lib/email-design/model";
 import { designToText } from "@/lib/email-design/render";
 import { WELCOME_PREVIEW, WELCOME_SUBJECT, WELCOME_TEMPLATE_KEY, WELCOME_TEMPLATE_LABEL, WELCOME_LAYOUT, welcomeDesign } from "@/lib/email-design/presets";
-import { normFirst, normVisits, normWelcomePhones, recipientOptions, sectionsOf, type FirstDay, type Visit, type WelcomePhone, type CardShow } from "@/lib/onboarding/welcome";
+import { normFirst, normVisits, normWelcomePhones, recipientOptions, sectionsOf, type FirstDay, type Visit, type WelcomePhone, type CardShow, UPDATE_CARD } from "@/lib/onboarding/welcome";
 import { nzTodayDateString } from "@/lib/utils";
 
 // Family onboarding emails (0141, 0142). Saving a draft never sends anything;
@@ -32,7 +32,7 @@ const MESSAGES: Record<string, string> = {
   onboarding_child_already_included: "One of the children is already in another welcome email. Open that one instead.",
   onboarding_reason_required: "Give a reason.",
   onboarding_not_cancellable: "A sent email can't be cancelled.",
-  onboarding_bad_step: "That onboarding step isn't available.",
+  onboarding_bad_step: "That email isn't available yet. Updated settling visits emails need the latest database update (0147).",
   onboarding_bad_options: "Those details couldn't be saved. Reload the page and try again.",
   onboarding_note_too_long: "Keep the personal line to 300 characters.",
   onboarding_no_room: "That room couldn't be found.",
@@ -53,6 +53,8 @@ function friendly(message: string | undefined): string {
 
 export type WelcomeDraftInput = {
   familyId: string;
+  /** "settling_update" for an updated settling visits email (0147). A saved draft keeps its own. */
+  step?: "enrolment_confirmed" | "settling_update";
   id: string | null;
   childIds: string[];
   recipientKeys: string[];
@@ -74,7 +76,7 @@ export type WelcomeDraftInput = {
  */
 export async function saveWelcomeDraft(input: WelcomeDraftInput): Promise<OnboardingResult> {
   if (!(await isManagementLogin())) return { ok: false, error: MESSAGES.onboarding_not_authorised };
-  const data = await getWelcomePrepare({ familyId: input.familyId });
+  const data = await getWelcomePrepare({ familyId: input.familyId, emailId: input.id, step: input.step });
   if (data.state === "not_authorised") return { ok: false, error: MESSAGES.onboarding_not_authorised };
   if (data.state === "needs_update") return { ok: false, error: friendly("family_onboarding schema cache") };
   if (data.state !== "ready") return { ok: false, error: data.state === "error" ? data.message : MESSAGES.onboarding_no_family };
@@ -95,8 +97,11 @@ export async function saveWelcomeDraft(input: WelcomeDraftInput): Promise<Onboar
     if (f && f.forStart === data.details[id]?.startDate) first[id] = f;
   }
   // Only a child in this email, and only the two switches; nothing else rides along in the options.
+  const isUpdate = data.step === "settling_update";
   const cards: Record<string, CardShow> = {};
-  for (const id of childIds) {
+  // An updated visits email shows visits only, with no fees or first days (0147).
+  if (isUpdate) for (const id of childIds) cards[id] = { ...UPDATE_CARD };
+  else for (const id of childIds) {
     const c = input.cards?.[id];
     if (c && (c.visits === false || c.regular === false)) cards[id] = { visits: c.visits !== false, regular: c.regular !== false };
   }
@@ -104,17 +109,17 @@ export async function saveWelcomeDraft(input: WelcomeDraftInput): Promise<Onboar
   const base = {
     p_id: input.id,
     p_bill_payer_id: input.familyId,
-    p_step: "enrolment_confirmed",
+    p_step: data.step,
     p_child_ids: childIds,
     p_recipients: chosen.map((r) => ({ key: r.key, name: r.name, email: r.email, childIds: r.childIds, billing: r.billing })),
     p_sections_off: input.sectionsOff.filter((s) => sectionIds.has(s)),
     p_settling: visits,
-    p_include_fees: input.includeFees,
+    p_include_fees: isUpdate ? false : input.includeFees,
     p_expected_version: input.version,
   };
   const db = createClient() as any;
   let lost: string | undefined;
-  let res = await db.rpc("family_onboarding_save", { ...base, p_personal_note: note, p_options: { layout: WELCOME_LAYOUT, bottles: Boolean(input.bottles), ...(Object.keys(first).length ? { first } : {}), ...(Object.keys(cards).length ? { cards } : {}) } });
+  let res = await db.rpc("family_onboarding_save", { ...base, p_personal_note: note, p_options: { layout: WELCOME_LAYOUT, bottles: !isUpdate && Boolean(input.bottles), ...(!isUpdate && Object.keys(first).length ? { first } : {}), ...(Object.keys(cards).length ? { cards } : {}) } });
   if (res.error && onboarding0142Missing(res.error.message)) {
     // Before 0142 the draft still saves; the newer details wait for the update.
     res = await db.rpc("family_onboarding_save", base);

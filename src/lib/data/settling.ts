@@ -3,7 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { isManagementLogin } from "@/lib/data/profiles";
 import { getCentreUsualHours } from "@/lib/data/staff-availability";
 import { nzTodayDateString } from "@/lib/utils";
-import { addDays, emptyPlan, rowToVisit, type Closure, type PlanContext, type SettlingPlan } from "@/lib/settling/plan";
+import { addDays, emptyPlan, rowToVisit, visitsFingerprint, type Closure, type PlanContext, type SettlingPlan, type SettlingVisit } from "@/lib/settling/plan";
 
 // Settling-in Plans (0146), read for the child's profile and the welcome
 // email. Manager and admin logins only. Reads bookings, closures and opening
@@ -63,4 +63,59 @@ export async function getSettlingPlans(childIds: string[]): Promise<SettlingData
     };
   }
   return { state: "ready", plans, context };
+}
+
+export type DayVisit = {
+  id: string; childId: string; childName: string; roomName: string | null; date: string; start: string | null; end: string | null;
+  status: SettlingVisit["status"]; parentNote: string; teacherNote: string;
+};
+export type ChangedPlan = { childId: string; childName: string; familyId: string | null; /** NZ date the welcome went. */ sentOn: string };
+export type SettlingDays =
+  | { state: "hidden" }
+  | { state: "needs_update" }
+  | { state: "ready"; visits: DayVisit[]; changed: ChangedPlan[] };
+
+/**
+ * Settling visits between two dates (inclusive), for Home and the Calendar,
+ * and the plans whose visits changed after the family's welcome email.
+ * Manager and admin logins only. Planned, confirmed and attended visits;
+ * cancelled and moved ones are left out. Reads only.
+ */
+export async function getSettlingVisitsBetween(from: string, to: string): Promise<SettlingDays> {
+  if (!(await isManagementLogin())) return { state: "hidden" };
+  const db = createClient() as any;
+  const [visitsRes, sentRes] = await Promise.all([
+    db.from("child_settling_visits").select(VISIT_COLS).gte("visit_date", from).lte("visit_date", to).in("status", ["planned", "confirmed", "attended"]).order("visit_date", { ascending: true }),
+    db.from("child_settling_plans").select("child_id, free_of_charge, sent_fingerprint, sent_at").not("sent_fingerprint", "is", null),
+  ]);
+  if (visitsRes.error || sentRes.error) {
+    const m = visitsRes.error?.message ?? sentRes.error?.message;
+    if (settlingNotReady(m)) return { state: "needs_update" };
+    throw new Error(m);
+  }
+  const rows = (visitsRes.data ?? []) as any[];
+  const sent = (sentRes.data ?? []) as any[];
+  // Every visit of a plan that was sent, to compare with what the family was sent.
+  const sentIds = sent.map((p) => p.child_id);
+  const allRes = sentIds.length ? await db.from("child_settling_visits").select(VISIT_COLS).in("child_id", sentIds) : { data: [] };
+  const changed = sent.filter((p) => visitsFingerprint(((allRes.data ?? []) as any[]).filter((v) => v.child_id === p.child_id).map(rowToVisit), p.free_of_charge !== false) !== p.sent_fingerprint);
+  const ids = Array.from(new Set([...rows.map((r) => r.child_id), ...changed.map((p) => p.child_id)]));
+  const kidsRes = ids.length ? await db.from("children").select("id, full_name, preferred_name, room_id, bill_payer_id, status").in("id", ids) : { data: [] };
+  const kids = new Map(((kidsRes.data ?? []) as any[]).map((k) => [k.id, k]));
+  const roomIds = Array.from(new Set(((kidsRes.data ?? []) as any[]).map((k) => k.room_id).filter(Boolean)));
+  const roomsRes = roomIds.length ? await db.from("roster_rooms").select("id, name").in("id", roomIds) : { data: [] };
+  const rooms = new Map(((roomsRes.data ?? []) as any[]).map((r) => [r.id, r.name]));
+  const nameOf = (k: any) => String(k?.preferred_name || k?.full_name || "A child").trim().split(/\s+/)[0];
+  return {
+    state: "ready",
+    visits: rows
+      .filter((r) => kids.has(r.child_id) && kids.get(r.child_id).status !== "left")
+      .map((r) => {
+        const v = rowToVisit(r);
+        const k = kids.get(r.child_id);
+        return { id: r.id, childId: r.child_id, childName: nameOf(k), roomName: k?.room_id ? rooms.get(k.room_id) ?? null : null, date: v.date, start: v.start, end: v.end, status: v.status, parentNote: v.parentNote, teacherNote: v.teacherNote };
+      })
+      .sort((a, b) => a.date.localeCompare(b.date) || (a.start ?? "").localeCompare(b.start ?? "") || a.childName.localeCompare(b.childName)),
+    changed: changed.filter((p) => kids.has(p.child_id)).map((p) => ({ childId: p.child_id, childName: nameOf(kids.get(p.child_id)), familyId: kids.get(p.child_id)?.bill_payer_id ?? null, sentOn: new Intl.DateTimeFormat("en-CA", { timeZone: "Pacific/Auckland" }).format(new Date(p.sent_at)) })),
+  };
 }
