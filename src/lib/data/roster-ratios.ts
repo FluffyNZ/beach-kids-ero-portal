@@ -87,6 +87,20 @@ export async function getWeekdayRoomRoll(weekday: Weekday, asOfDate: Date = new 
     enrichedByRoom.set(bucketKey, list);
   }
 
+  // Settling visits that day (0146): children coming for a visit are here and count for staffing,
+  // at their visit times (the actual times once recorded). Never a booking; nothing about fees or hours.
+  // Only manager and admin logins can read them; for anyone else this adds nothing.
+  if (date) {
+    const counted = new Set(Array.from(enrichedByRoom.values()).flat().map((k) => k.id));
+    for (const v of await settlingVisitorsOn(supabase, date, asOfDate).catch(() => [])) {
+      if (counted.has(v.child.id)) continue;
+      const list = enrichedByRoom.get(v.roomId) ?? [];
+      list.push(v.child);
+      enrichedByRoom.set(v.roomId, list);
+      counted.add(v.child.id);
+    }
+  }
+
   const rolls = rooms.map((room) =>
     buildRoll({ id: room.id, name: room.name, color: room.color }, enrichedByRoom.get(room.id) ?? [], centreDay)
   );
@@ -97,6 +111,31 @@ export async function getWeekdayRoomRoll(weekday: Weekday, asOfDate: Date = new 
   }
 
   return rolls;
+}
+
+/** Children here for a settling visit on a date, with the times they're expected (or were here). */
+async function settlingVisitorsOn(supabase: any, date: string, asOfDate: Date): Promise<Array<{ roomId: string | null; child: BookedChild }>> {
+  const { data: visits, error } = await supabase
+    .from("child_settling_visits")
+    .select("child_id, start_time, end_time, arrived_at, left_at, status")
+    .eq("visit_date", date)
+    .in("status", ["planned", "confirmed", "attended"]);
+  if (error || !visits?.length) return [];
+  const ids = Array.from(new Set((visits as any[]).map((v) => v.child_id)));
+  const { data: kids } = await supabase.from("children").select("id, full_name, room_id, status, age_years, age_months, age_as_of, date_of_birth").in("id", ids);
+  const byId = new Map(((kids ?? []) as any[]).filter((k) => k.status !== "left").map((k) => [k.id, k]));
+  const out: Array<{ roomId: string | null; child: BookedChild }> = [];
+  for (const v of visits as any[]) {
+    const k = byId.get(v.child_id);
+    if (!k) continue;
+    const attended = v.status === "attended";
+    const startMin = timeToMinutes(attended && v.arrived_at ? v.arrived_at : v.start_time);
+    const endMin = timeToMinutes(attended && v.left_at ? v.left_at : v.end_time);
+    if (startMin === null || endMin === null || endMin <= startMin) continue;
+    const { group, borderline } = classifyAgeGroup(k.date_of_birth, k.age_years, k.age_months, k.age_as_of, asOfDate);
+    out.push({ roomId: k.room_id ?? null, child: { id: k.id, full_name: k.full_name, startMin, endMin, group, borderline, visiting: true } });
+  }
+  return out;
 }
 
 /** Minimum adults for the children present: the Schedule 2 table for an

@@ -7,6 +7,8 @@ import { BookingTimesNotice } from "@/components/children/booking-times-notice";
 import { PageHeader } from "@/components/ui/page-header";
 import { WeeklyHoursWorkspace, type HoursRow } from "@/components/attendance/weekly-hours-workspace";
 import { addDays, mondayOfDateString, nzTodayDateString } from "@/lib/utils";
+import { getSettlingVisitsBetween } from "@/lib/data/settling";
+import { SettlingVisitsWeek } from "@/components/attendance/settling-visits-week";
 
 export const metadata = { title: "Attendance" };
 
@@ -30,12 +32,14 @@ export default async function WeeklyHoursPage({
   const valid = searchParams.week && /^\d{4}-\d{2}-\d{2}$/.test(searchParams.week) && !Number.isNaN(Date.parse(searchParams.week));
   const weekStartDate = mondayOfDateString(valid ? searchParams.week! : today);
 
-  const [summary, extras, rooms, toCheck, canPlan] = await Promise.all([
+  const [summary, extras, rooms, toCheck, canPlan, settling] = await Promise.all([
     getWeeklyFeesSummary(weekStartDate),
     getWeeklyHoursExtras(weekStartDate),
     getRosterRooms(),
     getBookingTimesToCheck(),
     isAuthorisedManagement(),
+    // Settling visits (0146/0148): shown apart from the hours, never part of them. Managers and admins only.
+    getSettlingVisitsBetween(weekStartDate, addDays(weekStartDate, 6), { statuses: ["planned", "confirmed", "attended", "did_not_attend", "cancelled"] }).catch(() => null),
   ]);
 
   const roomOrder = new Map(rooms.map((r, i) => [r.id, i]));
@@ -94,6 +98,7 @@ export default async function WeeklyHoursPage({
           needsReview: searchParams.show === "review",
         }}
       />
+      {settling?.state === "ready" && <SettlingVisitsWeek visits={settling.visits} today={today} />}
     </div>
   );
 }

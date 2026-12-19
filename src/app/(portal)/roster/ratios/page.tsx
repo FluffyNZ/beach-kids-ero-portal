@@ -260,7 +260,7 @@ export default async function RosterRatiosPage({
                                   (c) =>
                                     `${c.full_name}${c.group === "under2" ? " (u2)" : c.group === "unknown" ? " (age?)" : ""}${
                                       c.borderline ? " ⚠" : ""
-                                    }`
+                                    }${c.visiting ? " (settling visit)" : ""}`
                                 )
                                 .join(", ")}
                         </div>
@@ -282,7 +282,9 @@ export default async function RosterRatiosPage({
         Fees) forward to today — there&apos;s no exact date of birth on file. A child marked ⚠ is within about a
         month of turning 2 either way, so double-check their record before relying on the count for a real ratio
         decision. Counts reflect each child&apos;s regular enrolled schedule for a normal week, not a specific
-        calendar date — actual attendance on any given day (sick days, casual bookings) can differ.
+        calendar date — actual attendance on any given day (sick days, casual bookings) can differ. Children coming
+        for a settling visit that day are counted at their visit times (marked &quot;settling visit&quot;); a visit
+        that&apos;s cancelled or marked not attended isn&apos;t.
         &quot;Min. staff&quot; is the regulatory floor under Schedule 2 of the Education (Early Childhood Services)
         Regulations 2008 for an all-day centre (under 2: 1 adult for each 5 children; 2 and over: 1 adult for up to
         6 children, 2 for 7 to 20, then one more for each further 10; up to 3 children of both ages together need 1

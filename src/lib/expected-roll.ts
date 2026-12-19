@@ -22,7 +22,7 @@ export type RoomTimeSnapshot = {
   over2: number;
   unknown: number;
   total: number;
-  children: { id: string; full_name: string; group: AgeGroup; borderline: boolean }[];
+  children: { id: string; full_name: string; group: AgeGroup; borderline: boolean; visiting?: boolean }[];
 };
 
 export type RoomDayRoll = {
@@ -45,6 +45,8 @@ export type BookedChild = {
   endMin: number;
   group: AgeGroup;
   borderline: boolean;
+  /** Here for a settling visit (0146), not a booked session: counted for staffing only. */
+  visiting?: boolean;
 };
 
 export function timeToMinutes(value: string | null | undefined): number | null {
@@ -81,7 +83,7 @@ export function buildRoll(room: RoomDayRoll["room"], booked: BookedChild[], day?
       unknown: present.filter((k) => k.group === "unknown").length,
       total: present.length,
       children: present
-        .map((k) => ({ id: k.id, full_name: k.full_name, group: k.group, borderline: k.borderline }))
+        .map((k) => ({ id: k.id, full_name: k.full_name, group: k.group, borderline: k.borderline, ...(k.visiting ? { visiting: true } : {}) }))
         .sort((a, b) => a.full_name.localeCompare(b.full_name)),
     };
   });

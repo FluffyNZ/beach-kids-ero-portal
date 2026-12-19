@@ -11,6 +11,8 @@ import { DownloadJpegButton } from "@/components/attendance-roll/download-jpeg-b
 import { PageHeader } from "@/components/ui/page-header";
 import { addDays, mondayOfDateString, nzTodayDateString } from "@/lib/utils";
 import { HOME_ROOM_NAMES } from "@/lib/data/home";
+import { getSettlingVisitsBetween } from "@/lib/data/settling";
+import { longDay, timesWords } from "@/lib/settling/plan";
 
 export const metadata = { title: "Booked sessions roll" };
 
@@ -36,7 +38,14 @@ export default async function AttendanceRollPage({
   const allRooms = (await getRosterRooms()).filter((r) => HOME_ROOM_NAMES.includes(r.name));
   const requestedRoomId = searchParams.room && allRooms.some((r) => r.id === searchParams.room) ? searchParams.room : "";
 
-  const [rooms, toCheck] = await Promise.all([getAttendanceRoll(requestedRoomId || undefined, weekStartDate), getBookingTimesToCheck(requestedRoomId || null)]);
+  const [rooms, toCheck, settling] = await Promise.all([
+    getAttendanceRoll(requestedRoomId || undefined, weekStartDate),
+    getBookingTimesToCheck(requestedRoomId || null),
+    // Settling visits (0146): listed on their own, never mixed into the booked sessions. Managers and admins only.
+    getSettlingVisitsBetween(weekStartDate, addDays(weekStartDate, 6), { statuses: ["planned", "confirmed"] }).catch(() => null),
+  ]);
+  const roomNameOf = new Map(allRooms.map((r) => [r.id, r.name]));
+  const visits = settling?.state === "ready" ? settling.visits.filter((v) => !requestedRoomId || v.roomName === roomNameOf.get(requestedRoomId)) : [];
   const selectedRoomName = requestedRoomId ? allRooms.find((r) => r.id === requestedRoomId)?.name : null;
   const weekLabel = `${fmt(weekStartDate)} – ${fmt(addDays(weekStartDate, 4))}`;
   const attendanceHref = `/children/hours?week=${weekStartDate}${requestedRoomId ? `&room=${requestedRoomId}` : ""}`;
@@ -77,6 +86,27 @@ export default async function AttendanceRollPage({
         ))}
 
         {rooms.length === 0 && <p className="text-sm text-charcoal/70">No rooms to show.</p>}
+
+        {visits.length > 0 && (
+          <section className="break-inside-avoid rounded-xl border border-charcoal/15 p-3 print:mt-4 print:rounded-none" data-roll-settling>
+            <h2 className="text-sm font-semibold text-charcoal">Settling visits this week</h2>
+            <p className="text-xs text-charcoal/70">Children coming in for a visit. Not booked sessions, and not counted in the booked totals above.</p>
+            <table className="mt-2 w-full text-left text-sm">
+              <thead className="text-xs text-charcoal/60"><tr><th className="py-1 pr-3">Day</th><th className="py-1 pr-3">Child</th><th className="py-1 pr-3">Room</th><th className="py-1 pr-3">Time</th><th className="py-1">Notes</th></tr></thead>
+              <tbody>
+                {visits.map((v) => (
+                  <tr key={v.id} className="border-t border-charcoal/10 align-top" data-roll-settling-visit={v.childId}>
+                    <td className="py-1 pr-3">{longDay(v.date)}</td>
+                    <td className="py-1 pr-3 font-medium">{v.childName}</td>
+                    <td className="py-1 pr-3">{v.roomName ?? "No room"}</td>
+                    <td className="py-1 pr-3">{timesWords(v.start, v.end) || "Times not set"}</td>
+                    <td className="py-1">{[v.parentNote, v.teacherNote ? `For teachers: ${v.teacherNote}` : ""].filter(Boolean).join(" · ")}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        )}
 
         <p className="text-xs text-charcoal/70 print:hidden">
           Booked times come from each child&apos;s regular schedule as it is today{selectedRoomName ? ` (${selectedRoomName} only)` : ""}.

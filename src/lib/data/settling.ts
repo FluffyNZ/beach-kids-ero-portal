@@ -68,6 +68,8 @@ export async function getSettlingPlans(childIds: string[]): Promise<SettlingData
 export type DayVisit = {
   id: string; childId: string; childName: string; roomName: string | null; date: string; start: string | null; end: string | null;
   status: SettlingVisit["status"]; parentNote: string; teacherNote: string;
+  /** What actually happened, once recorded on Attendance (0148). */
+  arrivedAt: string | null; leftAt: string | null;
 };
 export type ChangedPlan = { childId: string; childName: string; familyId: string | null; /** NZ date the welcome went. */ sentOn: string };
 export type SettlingDays =
@@ -81,11 +83,11 @@ export type SettlingDays =
  * Manager and admin logins only. Planned, confirmed and attended visits;
  * cancelled and moved ones are left out. Reads only.
  */
-export async function getSettlingVisitsBetween(from: string, to: string): Promise<SettlingDays> {
+export async function getSettlingVisitsBetween(from: string, to: string, opts: { statuses?: SettlingVisit["status"][] } = {}): Promise<SettlingDays> {
   if (!(await isManagementLogin())) return { state: "hidden" };
   const db = createClient() as any;
   const [visitsRes, sentRes] = await Promise.all([
-    db.from("child_settling_visits").select(VISIT_COLS).gte("visit_date", from).lte("visit_date", to).in("status", ["planned", "confirmed", "attended"]).order("visit_date", { ascending: true }),
+    db.from("child_settling_visits").select(`${VISIT_COLS}, arrived_at, left_at`).gte("visit_date", from).lte("visit_date", to).in("status", opts.statuses ?? ["planned", "confirmed", "attended"]).order("visit_date", { ascending: true }),
     db.from("child_settling_plans").select("child_id, free_of_charge, sent_fingerprint, sent_at").not("sent_fingerprint", "is", null),
   ]);
   if (visitsRes.error || sentRes.error) {
@@ -113,7 +115,7 @@ export async function getSettlingVisitsBetween(from: string, to: string): Promis
       .map((r) => {
         const v = rowToVisit(r);
         const k = kids.get(r.child_id);
-        return { id: r.id, childId: r.child_id, childName: nameOf(k), roomName: k?.room_id ? rooms.get(k.room_id) ?? null : null, date: v.date, start: v.start, end: v.end, status: v.status, parentNote: v.parentNote, teacherNote: v.teacherNote };
+        return { id: r.id, childId: r.child_id, childName: nameOf(k), roomName: k?.room_id ? rooms.get(k.room_id) ?? null : null, date: v.date, start: v.start, end: v.end, status: v.status, parentNote: v.parentNote, teacherNote: v.teacherNote, arrivedAt: r.arrived_at ? String(r.arrived_at).slice(0, 5) : null, leftAt: r.left_at ? String(r.left_at).slice(0, 5) : null };
       })
       .sort((a, b) => a.date.localeCompare(b.date) || (a.start ?? "").localeCompare(b.start ?? "") || a.childName.localeCompare(b.childName)),
     changed: changed.filter((p) => kids.has(p.child_id)).map((p) => ({ childId: p.child_id, childName: nameOf(kids.get(p.child_id)), familyId: kids.get(p.child_id)?.bill_payer_id ?? null, sentOn: new Intl.DateTimeFormat("en-CA", { timeZone: "Pacific/Auckland" }).format(new Date(p.sent_at)) })),
