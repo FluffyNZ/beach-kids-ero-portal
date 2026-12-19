@@ -17,7 +17,13 @@ export default async function ParentsAndGuardiansPage() {
       <PageHeader
         title="Parents and guardians"
         description="Tick who is a parent or guardian of each child. It's what lets someone besides the bill payer be offered a welcome email."
-        actions={<Link href="/children/contacts" className="btn-secondary">Contact numbers</Link>}
+        actions={
+          <div className="flex flex-wrap gap-2">
+            <Link href="/children/contacts" className="btn-secondary">Contact numbers</Link>
+            {/* The page itself checks for an admin login. */}
+            <Link href="/children/contacts/sign-in-codes" className="btn-secondary" data-guardians-codes-link>Sign-in codes</Link>
+          </div>
+        }
       />
       {data.state === "not_authorised" && note("This list is only available to manager and admin logins.", "data-guardians-refused")}
       {data.state === "error" && note(`Couldn't load: ${data.message}`, "data-guardians-error")}
