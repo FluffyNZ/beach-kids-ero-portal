@@ -1,3 +1,4 @@
+import { getWelcomeByChild } from "@/lib/data/welcome-families";
 import "server-only";
 import { sessionProblem } from "@/lib/booking-times";
 import { createClient } from "@/lib/supabase/server";
@@ -457,11 +458,26 @@ export async function getUpcomingFamilyReminders(daysAhead = 7): Promise<Upcomin
   if (slots.length === 0) return [];
   const existingBySlot = await existingReminderEmails(slots);
   const childById = new Map(children.map((c) => [c.id, c]));
+  // First days: the personalised welcome each child is already in (null = not available to this login).
+  const welcomeByChild = await getWelcomeByChild(slots.filter((s) => s.kind === "welcome").map((s) => s.childId)).catch(() => null);
 
   return slots
     .map((slot) => {
       const child = childById.get(slot.childId)!;
       const existing = existingBySlot.get(`${slot.childId}|${slot.kind}|${slot.date}`);
+      if (slot.kind === "welcome") {
+        // A welcome is handled by the personalised welcome email. One sent the old way (through the
+        // composer, before that existed) still counts as sent; an old composer draft is not offered.
+        const welcome = welcomeByChild?.get(slot.childId) ?? null;
+        const sentOldWay = existing?.status === "sent";
+        return {
+          kind: slot.kind, date: slot.date, childId: slot.childId, childName: child.full_name, roomName: child.room_name, turningAge: slot.turningAge, isToday: slot.date === today,
+          alreadyHandled: welcome ? (welcome.status === "sent" ? "sent" : "draft") : sentOldWay ? "sent" : null,
+          draftEmailId: null,
+          scheduledFor: null,
+          welcome,
+        } satisfies UpcomingFamilyReminder;
+      }
       return {
         kind: slot.kind,
         date: slot.date,

@@ -41,6 +41,8 @@ const ITEMS: QuickCreateItem[] = [
   { label: "Task", description: "Add an ERO follow-up", icon: ActionsIcon, href: "/tasks?add=1" },
   { label: "Document", description: "Upload to the Evidence Library", icon: UploadIcon, href: "/evidence" },
   { label: "Email", description: "Write a new email", icon: MailIcon, href: "/email/compose" },
+  // Opens the family chooser, then the personalised welcome preparation screen.
+  { label: "Welcome email", description: "Prepare a new family's welcome", icon: MailIcon, href: "/children/welcome" },
 ];
 
 export function QuickCreateMenu() {

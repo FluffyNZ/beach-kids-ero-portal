@@ -3,7 +3,8 @@ import Link from "next/link";
 import type { UpcomingFamilyReminder } from "@/lib/types";
 import { StatusBadge } from "@/components/status-badge";
 import { formatShortDate } from "@/lib/utils";
-import { EMAIL_REMINDER_TEMPLATE_KEY, emailReminderTone } from "@/lib/constants";
+import { emailReminderTone } from "@/lib/constants";
+import { familyReminderHref } from "@/lib/email-reminders";
 
 /** One of the Email page's two "coming up" panels (Birthdays, or Welcomes &
  * Farewells combined) — each reminder here is one real upcoming occurrence,
@@ -40,10 +41,7 @@ export function ReminderPanel({
       <h2 className="text-sm font-semibold text-charcoal">{title}</h2>
       <div className="flex flex-col divide-y divide-charcoal/5">
         {reminders.map((r) => {
-          const composeHref =
-            (r.alreadyHandled === "draft" || r.alreadyHandled === "scheduled") && r.draftEmailId
-              ? `/email/compose?draftId=${r.draftEmailId}`
-              : `/email/compose?template=${EMAIL_REMINDER_TEMPLATE_KEY[r.kind]}&childId=${r.childId}&reminderKind=${r.kind}&reminderDate=${r.date}`;
+          const composeHref = familyReminderHref(r);
 
           return (
             <div key={`${r.kind}-${r.childId}-${r.date}`} className="flex items-center justify-between gap-3 py-3">

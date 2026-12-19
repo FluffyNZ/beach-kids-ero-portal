@@ -10,6 +10,7 @@ import { getCalendarMonth, getStaffLeaveForRange, loadCentreEvents, type CentreE
 import { CATEGORY_LABEL as CALENDAR_CATEGORY_LABEL, categoryOfCentreEvent } from "@/lib/calendar/categories";
 import { timeLabel } from "@/lib/calendar/dates";
 import { getUpcomingFamilyReminders } from "@/lib/data/email";
+import { welcomeReminderAction } from "@/lib/email-reminders";
 import { getAwayRanges } from "@/lib/data/time-away";
 import { getRoomCombinations } from "@/lib/data/room-combinations";
 import { combinationsOn, combinedLabel, mergeRolls, mergeRoomGroups } from "@/lib/room-combinations";
@@ -555,6 +556,21 @@ export async function getComingUp(today: string): Promise<ComingUp> {
     });
 
   reminders.forEach((r) => {
+    // A first day opens the personalised welcome email (0141+), never the
+    // general composer, and knows about its draft, part-sent or sent state.
+    if (r.kind === "welcome") {
+      const state = r.welcome ? (r.welcome.status === "sent" ? "Welcome sent" : r.welcome.status === "approved" ? "Welcome partly sent" : "Welcome draft saved") : r.alreadyHandled === "sent" ? "Email sent" : null;
+      items.push({
+        key: `${r.kind}-${r.childId}-${r.date}`,
+        date: r.date,
+        endDate: null,
+        kind: "starting",
+        title: `${displayName(r.childName)} starts`,
+        detail: [r.roomName, state].filter(Boolean).join(" · ") || null,
+        action: welcomeReminderAction(r),
+      });
+      return;
+    }
     const composeHref =
       (r.alreadyHandled === "draft" || r.alreadyHandled === "scheduled") && r.draftEmailId
         ? `/email/compose?draftId=${r.draftEmailId}`
@@ -569,8 +585,8 @@ export async function getComingUp(today: string): Promise<ComingUp> {
       key: `${r.kind}-${r.childId}-${r.date}`,
       date: r.date,
       endDate: null,
-      kind: r.kind === "birthday" ? "child_birthday" : r.kind === "welcome" ? "starting" : "leaving",
-      title: r.kind === "birthday" ? `${possessiveName(r.childName)} birthday` : r.kind === "welcome" ? `${displayName(r.childName)} starts` : `${possessiveName(r.childName)} last day`,
+      kind: r.kind === "birthday" ? "child_birthday" : "leaving",
+      title: r.kind === "birthday" ? `${possessiveName(r.childName)} birthday` : `${possessiveName(r.childName)} last day`,
       detail: detailParts.length > 0 ? detailParts.join(" · ") : null,
       action:
         r.alreadyHandled === "sent"
@@ -583,9 +599,7 @@ export async function getComingUp(today: string): Promise<ComingUp> {
                   ? "Continue email"
                   : r.kind === "birthday"
                     ? "Prepare birthday email"
-                    : r.kind === "welcome"
-                      ? "Prepare welcome email"
-                      : "Prepare farewell email",
+                    : "Prepare farewell email",
               href: composeHref,
             },
     });

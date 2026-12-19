@@ -1492,6 +1492,9 @@ export type UpcomingFamilyReminder = {
   isToday: boolean;
   alreadyHandled: "draft" | "scheduled" | "sent" | null;
   draftEmailId: string | null; // set when alreadyHandled is "draft" or "scheduled", to open it
+  /** First days only: the personalised welcome email (0141+) this child is already in, if any.
+   * Welcome emails are prepared in Children → Welcome email, never the general composer. */
+  welcome?: { id: string; status: string } | null;
   /** When the email is scheduled to send (alreadyHandled === "scheduled"). */
   scheduledFor?: string | null;
 };

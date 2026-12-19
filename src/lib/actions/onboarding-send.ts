@@ -236,7 +236,7 @@ export async function sendWelcome(input: WelcomeSendInput): Promise<WelcomeSendR
  * (an Earlydesk account address), marked [Test]. A sign-in code is never in a
  * test: where one would be, the test shows dots. Nothing is saved or approved.
  */
-export async function sendWelcomeTest(input: { emailId: string; to: string; recipientKey: string; maskedCode: boolean }): Promise<{ ok: true; to: string } | { ok: false; error: string }> {
+export async function sendWelcomeTest(input: { emailId: string; to: string; recipientKey: string; maskedCode: boolean; /** What the preview on screen showed (code hidden). When given, the test only goes if it is exactly that. */ fingerprint?: string }): Promise<{ ok: true; to: string } | { ok: false; error: string }> {
   if (!(await isManagementLogin())) return { ok: false, error: NOT_AUTHORISED };
   const to = normaliseAddress(input.to);
   const allowed = await getAuthorisedTestAddresses();
@@ -252,6 +252,11 @@ export async function sendWelcomeTest(input: { emailId: string; to: string; reci
   if (to === r.key) return { ok: false, error: "A test can't go to the family's own address." };
   const copy = savedWelcomeCopy(data, e, r, chosen, data.teachers, input.maskedCode && !r.pinBlocked ? PIN_HIDDEN : null);
   if (copy.missing.length) return { ok: false, error: `Not on file, so the test wasn't sent: ${listNames(copy.missing.map((m) => m.replace(/_/g, " ")))}.` };
+  // The test is built here from the saved draft and the records as they are right now. If that isn't
+  // what the page was showing, say so rather than send something different from the preview.
+  if (input.fingerprint && input.fingerprint !== copyFingerprint(copy, r.email)) {
+    return { ok: false, error: `No test was sent: ${firstName(r.name)}'s email would no longer match the preview on your screen, because something in the records or settings changed after this page was opened. Reload the page, check the preview, then send the test again.` };
+  }
   let message;
   try {
     message = await buildFamilyEmail({ subject: `[Test] ${copy.subject}`, body: designToText(copy.design), attachments: [], design: copy.design, previewText: copy.previewText });

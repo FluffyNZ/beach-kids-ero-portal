@@ -2,7 +2,8 @@ import Link from "next/link";
 import type { UpcomingFamilyReminder } from "@/lib/types";
 import { StatusBadge } from "@/components/status-badge";
 import { formatShortDate } from "@/lib/utils";
-import { EMAIL_REMINDER_TEMPLATE_KEY, emailReminderTone } from "@/lib/constants";
+import { emailReminderTone } from "@/lib/constants";
+import { familyReminderHref } from "@/lib/email-reminders";
 import { GiftIcon, HeartIcon } from "@/components/icons";
 
 const KIND_ICON: Record<UpcomingFamilyReminder["kind"], React.ComponentType<{ className?: string }>> = {
@@ -44,10 +45,7 @@ export function EmailRemindersCard({ reminders }: { reminders: UpcomingFamilyRem
     <div className="card flex flex-col divide-y divide-charcoal/5">
       {shown.map((r) => {
         const Icon = KIND_ICON[r.kind];
-        const composeHref =
-          (r.alreadyHandled === "draft" || r.alreadyHandled === "scheduled") && r.draftEmailId
-            ? `/email/compose?draftId=${r.draftEmailId}`
-            : `/email/compose?template=${EMAIL_REMINDER_TEMPLATE_KEY[r.kind]}&childId=${r.childId}&reminderKind=${r.kind}&reminderDate=${r.date}`;
+        const composeHref = familyReminderHref(r);
 
         return (
           <div key={`${r.kind}-${r.childId}-${r.date}`} className="flex items-center justify-between gap-3 px-5 py-3">

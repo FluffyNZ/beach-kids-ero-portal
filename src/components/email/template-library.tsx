@@ -11,6 +11,13 @@ import { TEMPLATE_GROUPS, TOKEN_INFO, splitTokens, templateDescription, tokenLab
 import { fmtDateTime } from "@/lib/finance-format";
 import type { EmailTemplate, EmailTemplateCategory } from "@/lib/types";
 import { normalizeDesign } from "@/lib/email-design/model";
+import { WELCOME_TEMPLATE_KEY } from "@/lib/email-design/presets";
+
+// The Welcome to Beach Kids template is never "used" through the general
+// composer: that would fill it with sample names. It is prepared for a real
+// family in the personalised welcome screen, which every other way in
+// (Home, + Create, a child, a family account) opens too.
+const WELCOME_PREPARE = "/children/welcome";
 import { useSampleHtml } from "@/components/email/design/design-dialogs";
 
 /** A design template, shown as families would see it (with sample names). */
@@ -25,8 +32,13 @@ function DesignTemplatePreview({ template }: { template: EmailTemplate }) {
         Subject: <span className="font-medium text-charcoal">{template.subject}</span>
         {template.preview_text ? <span> · {template.preview_text}</span> : null}
       </p>
+      {/* This label is part of the page, never of the email. */}
+      <p className="rounded-xl bg-[#f5f3ee] px-3 py-2 text-sm text-charcoal" data-sample-preview-label>
+        <span className="font-semibold">Sample preview.</span> The names, rooms, dates and fees shown are made up, so you can check the design and wording.
+        {template.key === WELCOME_TEMPLATE_KEY ? " To see or test what a real family would receive, choose Prepare for a family." : ""}
+      </p>
       <iframe title={`${template.label} preview`} srcDoc={html} className="h-[60vh] w-full rounded-xl border border-charcoal/15" data-design-template-preview />
-      <p className="text-xs text-charcoal/60">Using it starts a new draft. Changing that draft never changes this template.</p>
+      {template.key !== WELCOME_TEMPLATE_KEY && <p className="text-xs text-charcoal/60">Using it starts a new draft. Changing that draft never changes this template.</p>}
     </div>
   );
 }
@@ -305,14 +317,28 @@ export function TemplateLibrary({ templates, childId }: { templates: EmailTempla
                         {fields.some((f) => TOKEN_INFO[f]?.manual) && " (some typed in when composing)"}
                       </p>
                     )}
-                    <div className="mt-auto flex flex-wrap gap-2 pt-1">
-                      <button type="button" className="btn-secondary px-3 py-1.5" onClick={() => setOpenKey(t.key)}>
-                        Preview<span className="sr-only"> {t.label}</span>
-                      </button>
-                      <Link href={composeHref(t.key)} className="btn-primary px-3 py-1.5">
-                        Use template<span className="sr-only"> {t.label}</span>
-                      </Link>
-                    </div>
+                    {t.key === WELCOME_TEMPLATE_KEY ? (
+                      <div className="mt-auto flex flex-wrap gap-2 pt-1" data-welcome-template-options>
+                        <Link href={`/email/design?editTemplate=${encodeURIComponent(t.key)}`} className="btn-secondary px-3 py-1.5" data-welcome-template-edit>
+                          Edit template
+                        </Link>
+                        <button type="button" className="btn-secondary px-3 py-1.5" onClick={() => setOpenKey(t.key)} data-welcome-template-sample>
+                          Preview sample
+                        </button>
+                        <Link href={WELCOME_PREPARE} className="btn-primary px-3 py-1.5" data-welcome-template-prepare>
+                          Prepare for a family
+                        </Link>
+                      </div>
+                    ) : (
+                      <div className="mt-auto flex flex-wrap gap-2 pt-1">
+                        <button type="button" className="btn-secondary px-3 py-1.5" onClick={() => setOpenKey(t.key)}>
+                          Preview<span className="sr-only"> {t.label}</span>
+                        </button>
+                        <Link href={composeHref(t.key)} className="btn-primary px-3 py-1.5">
+                          Use template<span className="sr-only"> {t.label}</span>
+                        </Link>
+                      </div>
+                    )}
                   </li>
                 );
               })}
@@ -351,7 +377,7 @@ export function TemplateLibrary({ templates, childId }: { templates: EmailTempla
                 )}
                 {Boolean(open.design) && (
                   <Link href={`/email/design?editTemplate=${encodeURIComponent(open.key)}`} className="btn-secondary" data-edit-design-template>
-                    Edit design
+                    {open.key === WELCOME_TEMPLATE_KEY ? "Edit template" : "Edit design"}
                   </Link>
                 )}
                 {isCustomTemplate(open.key) &&
@@ -371,9 +397,15 @@ export function TemplateLibrary({ templates, childId }: { templates: EmailTempla
                     </button>
                   ))}
               </div>
-              <Link href={composeHref(open.key)} className="btn-primary">
-                Use template
-              </Link>
+              {open.key === WELCOME_TEMPLATE_KEY ? (
+                <Link href={WELCOME_PREPARE} className="btn-primary" data-welcome-template-prepare-drawer>
+                  Prepare for a family
+                </Link>
+              ) : (
+                <Link href={composeHref(open.key)} className="btn-primary">
+                  Use template
+                </Link>
+              )}
             </div>
           ) : undefined
         }

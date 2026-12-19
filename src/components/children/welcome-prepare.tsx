@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { cancelWelcome, saveRoomTeam, saveWelcomeDraft, saveWelcomePhones, setStaffInFamilyEmails, applyUpdatedWelcomeWording } from "@/lib/actions/onboarding";
 import { sendWelcome, sendWelcomeTest, type WelcomeCopyResult } from "@/lib/actions/onboarding-send";
@@ -42,6 +42,7 @@ const box = "rounded-2xl border border-charcoal/10 bg-white px-5 py-4";
 const field = "rounded-xl border border-charcoal/15 px-3 py-2 text-sm";
 const h2 = "text-sm font-semibold text-charcoal";
 const hint = "text-xs text-charcoal/70";
+const timeOf = (iso: string) => { try { return new Date(iso).toLocaleTimeString("en-NZ", { hour: "numeric", minute: "2-digit" }); } catch { return "earlier"; } };
 
 export function WelcomePrepare({ data }: { data: Ready }) {
   const router = useRouter();
@@ -90,6 +91,19 @@ export function WelcomePrepare({ data }: { data: Ready }) {
   const [confirming, setConfirming] = useState(false);
   const [testTo, setTestTo] = useState(data.testAddresses[0] ?? "");
   const [testNote, setTestNote] = useState<string | null>(null);
+  // Tests sent from this browser: whose copy, exactly what it said (its fingerprint) and when. Used to say,
+  // before approving, whether each copy is still what was tested. Never holds a sign-in code.
+  const testedKey = `welcome-tested:${data.family.id}`;
+  const [tested, setTested] = useState<Record<string, { fp: string; at: string; to: string }>>({});
+  useEffect(() => {
+    try { const raw = window.sessionStorage.getItem(testedKey); if (raw) setTested(JSON.parse(raw)); } catch { /* no storage: tests are remembered for this visit only */ }
+  }, [testedKey]);
+  const rememberTest = (key: string, fp: string, to: string) =>
+    setTested((t) => {
+      const next = { ...t, [key]: { fp, at: new Date().toISOString(), to } };
+      try { window.sessionStorage.setItem(testedKey, JSON.stringify(next)); } catch { /* as above */ }
+      return next;
+    });
   const [results, setResults] = useState<WelcomeCopyResult[] | null>(null);
 
   const chosen = childIds.map((id) => data.details[id]).filter(Boolean);
@@ -156,11 +170,15 @@ export function WelcomePrepare({ data }: { data: Ready }) {
     start(async () => {
       setError(null); setTestNote(null);
       if (!recipient) return;
+      // A test must be this preview, exactly. Things shown here but not saved would be missing from it.
+      if (notSaved.length) { setTestNote(`No test was sent, because it wouldn't match this preview. ${notSaved.join(" ")}`); return; }
       const saved = await saveNow();
       if (!saved) return;
       // The code is never in a test: where it would be, the test shows dots.
-      const res = await sendWelcomeTest({ emailId: saved.id, to: testTo, recipientKey: recipient.key, maskedCode: pinReady && recipient.key === pin.key });
-      setTestNote(res.ok ? `Test of ${firstName(recipient.name)}'s copy sent to ${res.to}. Nothing went to the family.` : res.error);
+      const fingerprint = copyFingerprint(copyFor(recipient, false), recipient.email);
+      const res = await sendWelcomeTest({ emailId: saved.id, to: testTo, recipientKey: recipient.key, maskedCode: pinReady && recipient.key === pin.key, fingerprint });
+      if (res.ok) rememberTest(recipient.key, fingerprint, res.to);
+      setTestNote(res.ok ? `Test of ${firstName(recipient.name)}'s copy sent to ${res.to}, exactly as previewed${pinReady && recipient.key === pin.key ? " (sign-in code shown as dots)" : ""}. Nothing went to the family.` : res.error);
       router.replace(`/children/welcome?email=${saved.id}`);
       router.refresh();
     });
@@ -524,6 +542,15 @@ export function WelcomePrepare({ data }: { data: Ready }) {
                       About {listNames(r.childIds.map((id) => data.details[id]?.name ?? ""))} · {includeFees && r.billing && !sections.some((x) => x.hasFees && offSet.has(x.id)) ? "with weekly fees" : "no fees"}
                       {pinReady && pin.confirmed && r.key === pin.key ? ` · includes ${firstName(r.name)}'s sign-in code` : ""}
                     </span>
+                    {(() => {
+                      const t = tested[r.key];
+                      const state = !t ? "none" : t.fp === copyFingerprint(copyFor(r, false), r.email) ? "same" : "changed";
+                      return (
+                        <span className={cn("block text-xs", state === "changed" ? "font-medium text-charcoal" : "text-charcoal/70")} data-welcome-tested={state}>
+                          {state === "none" ? "No test of this copy has been sent from this browser." : state === "same" ? `Same as the test sent at ${timeOf(t!.at)}.` : `Changed since the test sent at ${timeOf(t!.at)}. Send another test if you want to see it first.`}
+                        </span>
+                      );
+                    })()}
                   </li>
                 ))}
               </ul>
@@ -532,18 +559,6 @@ export function WelcomePrepare({ data }: { data: Ready }) {
                 <button type="button" className="btn-primary min-h-[44px]" disabled={pending || !canSend} onClick={approveAndSend} data-welcome-send-go>{pending ? "Sending…" : `Approve & send ${recipients.length === 1 ? "1 email" : `${recipients.length} emails`}`}</button>
                 <button type="button" className="btn-ghost min-h-[44px]" disabled={pending} onClick={() => setConfirming(false)} data-welcome-send-back>Not yet</button>
               </div>
-            </div>
-          )}
-          {data.testAddresses.length > 0 && recipient && (
-            <div className="mt-3 flex flex-wrap items-end gap-2 border-t border-charcoal/10 pt-3" data-welcome-test>
-              <label className="flex flex-col gap-1 text-xs">Send a test of {firstName(recipient.name)}&apos;s copy to
-                <select className={field} value={testTo} onChange={(e) => setTestTo(e.target.value)} data-welcome-test-to>
-                  {data.testAddresses.map((a) => <option key={a} value={a}>{a}</option>)}
-                </select>
-              </label>
-              <button type="button" className="btn-ghost min-h-[40px]" disabled={pending || !childIds.length || !recipients.length} onClick={sendTest} data-welcome-test-go>Send test</button>
-              <p className="w-full text-xs text-charcoal/60">Saves the draft first. A test only goes to an Earlydesk account address, is marked [Test], and never shows a sign-in code.</p>
-              {testNote && <p role="status" className="w-full text-sm text-charcoal" data-welcome-test-note>{testNote}</p>}
             </div>
           )}
           {editing && cancelling && (
@@ -561,8 +576,17 @@ export function WelcomePrepare({ data }: { data: Ready }) {
       </div>
 
       <section className={cn(box, "flex flex-col gap-3 xl:sticky xl:top-4")} data-welcome-preview>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className={h2}>{copy ? copy.subject : "Preview"}</h2>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          {recipient && copy ? (
+            <div className="min-w-0" data-welcome-previewing>
+              <p className="text-xs font-semibold uppercase tracking-wider text-lilac-700">Personalised preview</p>
+              <h2 className="mt-0.5 text-base font-semibold text-charcoal">Previewing {firstName(recipient.name)}&apos;s welcome email</h2>
+              <p className="text-sm text-charcoal">{listNames(recipient.childIds.map((id) => firstName(data.details[id]?.name ?? "")).filter(Boolean))}</p>
+              <p className="text-xs text-charcoal/70">Using actual enrolment information · Subject: <span data-welcome-subject>{copy.subject}</span></p>
+            </div>
+          ) : (
+            <h2 className={h2}>Preview</h2>
+          )}
           <div className="flex flex-wrap items-center gap-2">
             {recipients.length > 1 && (
               <select className="rounded-xl border border-charcoal/15 px-2 py-1.5 text-sm" value={recipient?.key ?? ""} onChange={(e) => setPreviewKey(e.target.value)} data-welcome-preview-as>
@@ -571,11 +595,26 @@ export function WelcomePrepare({ data }: { data: Ready }) {
             )}
             <div className="flex rounded-xl border border-charcoal/15 p-0.5 text-sm">
               {(["desktop", "phone"] as const).map((v) => (
-                <button key={v} type="button" className={cn("rounded-lg px-3 py-1", view === v ? "bg-charcoal text-white" : "text-charcoal")} onClick={() => setView(v)} data-welcome-view={v}>{v === "desktop" ? "Desktop" : "Phone"}</button>
+                <button key={v} type="button" className={cn("rounded-lg px-3 py-1", view === v ? "bg-charcoal text-white" : "text-charcoal")} onClick={() => setView(v)} aria-pressed={view === v} data-welcome-view={v}>{v === "desktop" ? "Desktop" : "Mobile"}</button>
               ))}
             </div>
           </div>
         </div>
+        {data.testAddresses.length > 0 && recipient && (
+          <div className="flex flex-wrap items-center gap-2 rounded-xl bg-[#f5f3ee] px-3 py-2" data-welcome-test>
+            <button type="button" className="btn-secondary min-h-[40px]" disabled={pending || !childIds.length || !recipients.length} onClick={sendTest} data-welcome-test-go>{pending ? "Working…" : "Send test to myself"}</button>
+            <label className="flex items-center gap-1.5 text-xs text-charcoal/80">to
+              <select className="rounded-xl border border-charcoal/15 bg-white px-2 py-1.5 text-sm text-charcoal" value={testTo} onChange={(e) => setTestTo(e.target.value)} data-welcome-test-to>
+                {data.testAddresses.map((a) => <option key={a} value={a}>{a}</option>)}
+              </select>
+            </label>
+            <p className="w-full text-xs text-charcoal/70">
+              Sends {firstName(recipient.name)}&apos;s copy exactly as shown here, marked [Test], to an Earlydesk account address only. The draft is saved first. A sign-in code always shows as dots.
+              {tested[recipient.key] ? ` Last test of this copy: ${timeOf(tested[recipient.key].at)}${tested[recipient.key].fp === copyFingerprint(copyFor(recipient, false), recipient.email) ? ", same as now." : ", and it has changed since."}` : ""}
+            </p>
+            {testNote && <p role="status" className="w-full text-sm text-charcoal" data-welcome-test-note>{testNote}</p>}
+          </div>
+        )}
         {html && recipient ? (
           <>
             {/* This label is part of the page, never of the email. */}

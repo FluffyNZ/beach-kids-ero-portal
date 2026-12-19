@@ -4,7 +4,7 @@ import { EmailPage } from "@/components/email/email-page";
 import { Panel } from "@/components/ui/panel";
 import { StatusPill } from "@/components/ui/status-pill";
 import { getEmailOverview } from "@/lib/data/email-hub";
-import { EMAIL_REMINDER_TEMPLATE_KEY } from "@/lib/constants";
+import { familyReminderHref } from "@/lib/email-reminders";
 import { messageStatus } from "@/lib/email-format";
 import { fmtDate, fmtDateTime } from "@/lib/finance-format";
 import { formatNzDateTime } from "@/lib/nz-time";
@@ -29,10 +29,7 @@ export default async function EmailOverviewPage({ searchParams }: { searchParams
         <Panel title="Coming up this week" count={o.reminders.length} description="Birthdays, first days and last days in the next 7 days" bodyClassName="">
           <ul className="divide-y divide-charcoal/10 border-t border-charcoal/10">
             {o.reminders.map((r) => {
-              const href =
-                (r.alreadyHandled === "draft" || r.alreadyHandled === "scheduled") && r.draftEmailId
-                  ? `/email/compose?draftId=${r.draftEmailId}`
-                  : `/email/compose?template=${EMAIL_REMINDER_TEMPLATE_KEY[r.kind]}&childId=${r.childId}&reminderKind=${r.kind}&reminderDate=${r.date}`;
+              const href = familyReminderHref(r);
               return (
                 <li key={`${r.kind}-${r.childId}-${r.date}`} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
                   <span className="min-w-0 text-sm">

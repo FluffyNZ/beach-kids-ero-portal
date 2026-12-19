@@ -11,6 +11,8 @@ import { JobsStrip, JobsStripLoading } from "@/components/home/jobs-strip";
 import { AttentionList } from "@/components/home/attention-list";
 import { TodayCard } from "@/components/home/today-card";
 import { ComingUp } from "@/components/home/coming-up";
+import { NewFamilies } from "@/components/home/new-families";
+import { getWelcomeWork } from "@/lib/data/welcome-families";
 import { CertificateAlerts } from "@/components/staff/certificate-renewals";
 import { getPayParityHome } from "@/lib/data/pay-parity-home";
 import type { PpComingUpItem } from "@/lib/pay-parity/home";
@@ -62,6 +64,8 @@ export default async function DashboardPage() {
     .catch(() => needsYouUnreadable());
   const jobsP = getJobs(today, feeWeekP).catch(() => jobsUnreadable(today));
   const comingUpP = (async () => getComingUp(today))().catch(() => null);
+  // New families (welcome emails): manager and admin logins; nothing is read for anyone else.
+  const newFamiliesP = getWelcomeWork().catch((): Awaited<ReturnType<typeof getWelcomeWork>> => ({ state: "hidden" }));
   // Pay parity reminders (0119+): admin (payroll) logins only; nothing is even read for anyone else.
   const payParityP = profileP.then((me) => (me?.role === "admin" && (me as { active?: boolean }).active !== false ? getPayParityHome().then((h) => h.comingUp) : [])).catch(() => []);
   const tasksP = getHomeTasks(5).catch((): HomeTasks => ({ items: [], total: 0, failed: true }));
@@ -103,6 +107,12 @@ export default async function DashboardPage() {
               <NeedsYouSection data={needsYouP} />
             </Suspense>
           </div>
+          {/* Only there when a family needs a welcome, a draft is unfinished or a delivery needs a look. */}
+          <div className="order-1 min-w-0 empty:hidden lg:order-none">
+            <Suspense fallback={null}>
+              <NewFamiliesSection data={newFamiliesP} />
+            </Suspense>
+          </div>
           <div className="order-3 min-w-0 empty:hidden lg:order-none">
             <Suspense fallback={null}>
               <MomentsBlock data={momentsP} />
@@ -131,6 +141,11 @@ export default async function DashboardPage() {
       </div>
     </div>
   );
+}
+
+async function NewFamiliesSection({ data }: { data: Promise<Awaited<ReturnType<typeof getWelcomeWork>>> }) {
+  const work = await data;
+  return work.state === "ready" ? <NewFamilies rows={work.attention} /> : null;
 }
 
 async function JobsSection({ jobs }: { jobs: Promise<JobTile[]> }) {
