@@ -4,7 +4,6 @@ import { useMemo, useState, useTransition } from "react";
 import { Modal } from "@/components/ui/modal";
 import { linkEvidenceToCriterion } from "@/lib/actions/evidence";
 import { SearchIcon } from "@/components/icons";
-import { formatDate } from "@/lib/utils";
 import type { EvidenceItem } from "@/lib/types";
 
 export function LinkEvidenceModal({
@@ -65,7 +64,7 @@ export function LinkEvidenceModal({
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium text-charcoal">{e.title}</p>
                   <p className="truncate text-xs text-charcoal/60">
-                    {e.category ?? "Uncategorised"} · uploaded {formatDate(e.uploaded_at)}
+                    {e.category ?? "Uncategorised"}
                   </p>
                 </div>
                 <button

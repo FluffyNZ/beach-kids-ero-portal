@@ -6,7 +6,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { EyeIcon, DownloadIcon } from "@/components/icons";
 import { getSignedUrlForEvidence } from "@/lib/actions/evidence";
 import { getDeadlineAlert } from "@/lib/evidence-deadline";
-import { formatDate, formatFileSize } from "@/lib/utils";
+import { formatFileSize } from "@/lib/utils";
 import { EvidenceDetailModal } from "./evidence-detail-modal";
 import type { EvidenceItem } from "@/lib/types";
 
@@ -52,7 +52,7 @@ export function EvidenceTable({ evidence, filtered = false }: { evidence: Eviden
                   {e.title}
                 </button>
                 <p className="mt-0.5 text-xs text-charcoal/70 [overflow-wrap:anywhere]">
-                  {e.category ?? "Uncategorised"} · {formatFileSize(e.file_size_bytes)} · uploaded {formatDate(e.uploaded_at)}
+                  {e.category ?? "Uncategorised"} · {formatFileSize(e.file_size_bytes)}
                   {e.uploaded_by_name ? ` by ${e.uploaded_by_name}` : ""}
                 </p>
                 <div className="mt-2 flex flex-wrap items-center gap-1.5">

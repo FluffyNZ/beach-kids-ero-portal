@@ -139,7 +139,7 @@ export function SafetyCheckingPanel({ person, meName, isDirector, today }: { per
                 <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm" data-safety-unlinked-row={d.id}>
                   <span className="min-w-0">
                     <span className="break-all font-medium text-charcoal">{d.filename}</span>
-                    <span className="block text-xs text-charcoal/60">Uploaded {longDate(d.uploadedAt.slice(0, 10))}{d.documentDate ? ` · dated ${longDate(d.documentDate)}` : ""}</span>
+                    {d.documentDate && <span className="block text-xs text-charcoal/60">Dated {longDate(d.documentDate)}</span>}
                   </span>
                   <span className="flex flex-wrap items-center gap-2">
                     <StaffDocumentRowActions storagePath={d.storagePath} filename={d.filename} />

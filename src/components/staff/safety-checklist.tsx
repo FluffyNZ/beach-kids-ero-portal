@@ -420,7 +420,7 @@ function DocField({
   const others = documents.filter((d) => !cats.includes(d.category));
   const chosen = documents.find((d) => d.id === value) ?? null;
   const catLabel = (c: string) => (c === "police_vet" ? "Police vet result" : c === "overseas_police_certificate" ? "Overseas police certificate" : STAFF_DOCUMENT_CATEGORY_LABEL[c as StaffDocumentCategory] ?? c);
-  const name = (d: ChecklistDoc) => [d.filename, catLabel(d.category), d.uploadedAt && d.category !== "safety_check" ? `uploaded ${longDate(d.uploadedAt.slice(0, 10))}` : null].filter(Boolean).join(" · ");
+  const name = (d: ChecklistDoc) => [d.filename, catLabel(d.category)].join(" · ");
   return (
     <div className="flex flex-col gap-1.5" data-field={f.key}>
       <label htmlFor={id}>{label}</label>

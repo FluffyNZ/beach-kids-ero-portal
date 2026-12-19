@@ -8,7 +8,7 @@ import { EyeIcon, DownloadIcon, TrashIcon } from "@/components/icons";
 import { updateEvidenceDetails, unlinkEvidenceFromCriterion, getSignedUrlForEvidence } from "@/lib/actions/evidence";
 import { getDeadlineAlert } from "@/lib/evidence-deadline";
 import { EVIDENCE_CATEGORIES } from "@/lib/constants";
-import { formatDate, formatFileSize } from "@/lib/utils";
+import { formatFileSize } from "@/lib/utils";
 import { EvidencePreview } from "./evidence-preview";
 import type { EvidenceItem } from "@/lib/types";
 
@@ -172,10 +172,6 @@ export function EvidenceDetailModal({
             </ul>
           )}
         </div>
-
-        <p className="text-xs text-charcoal/70">
-          Uploaded {formatDate(evidence.uploaded_at)}{evidence.uploaded_by_name ? ` by ${evidence.uploaded_by_name}` : ""}
-        </p>
       </div>
     </Modal>
   );

@@ -183,9 +183,7 @@ function ResultRow({ staffId, r, due }: { staffId: string; r: PoliceVetResult; d
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="text-sm font-medium text-charcoal">{resultTitle(r)}</p>
-          <p className="text-xs text-charcoal/70">
-            {[r.receivedOn ? `Received ${shortDate(r.receivedOn)}` : null, `${r.movedFromDocumentId ? "Moved" : "Uploaded"} ${shortDate(r.uploadedAt)}${r.uploadedByName ? ` by ${r.uploadedByName}` : ""}`].filter(Boolean).join(" · ")}
-          </p>
+          {r.receivedOn && <p className="text-xs text-charcoal/70">Received {shortDate(r.receivedOn)}</p>}
           <div className="mt-1 flex flex-wrap gap-1.5">
             {r.outcome ? <StatusPill tone={r.outcome === "no_information" ? "ready" : "attention"}>{OUTCOME_LABEL[r.outcome]}</StatusPill> : <StatusPill tone="neutral">Result not recorded</StatusPill>}
             {due && <StatusPill tone="action">Due for destruction</StatusPill>}
@@ -282,7 +280,6 @@ function LegacyRow({ staffId, doc }: { staffId: string; doc: Ready["legacy"][num
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-sm text-charcoal">
           {doc.filename}
-          {doc.uploadedAt && <span className="text-xs text-charcoal/70"> · uploaded {shortDate(doc.uploadedAt)}</span>}
         </span>
         <button type="button" className="btn-secondary min-h-[40px] text-sm" onClick={() => setOpen((v) => !v)} aria-expanded={open} data-pv-move>
           Move to protected storage

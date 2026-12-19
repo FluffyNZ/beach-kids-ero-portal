@@ -35,7 +35,7 @@ export function StaffDocumentsSummary({ documents, missingRequired = 0 }: { docu
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-charcoal">{STAFF_DOCUMENT_CATEGORY_LABEL[doc.category]}</p>
                   <p className="break-all text-xs text-charcoal/80">{doc.original_filename}</p>
-                  <p className="text-xs text-charcoal/70">{doc.category === "safety_check" && doc.document_date ? `Completed ${formatDate(doc.document_date)}` : `Uploaded ${formatDate(doc.uploaded_at)}`}</p>
+                  {doc.category === "safety_check" && doc.document_date && <p className="text-xs text-charcoal/70">Completed {formatDate(doc.document_date)}</p>}
                   {status.kind !== "on_file" && (
                     <StatusPill tone={status.tone} className="mt-1">
                       {status.label}
