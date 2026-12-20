@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { ChevronDownIcon, CloseIcon } from "@/components/icons";
 import { useRecordEdit, useRecordTab } from "@/components/ui/record-shell";
-import { groupOf, type ProfileGroup, type ProfileLeaf } from "@/lib/staff-profile/sections";
+import { groupOf, HASH_LEAVES, type ProfileGroup, type ProfileLeaf } from "@/lib/staff-profile/sections";
 import type { AttentionTarget } from "@/lib/staff-profile/overview";
 
 /** Go to a profile section (and a place in it), or open Edit profile. Used by
@@ -55,7 +55,7 @@ export function ProfileTargetButton({
       className={cn(
         variant === "secondary"
           ? "btn-secondary shrink-0 px-3.5 py-2 text-sm"
-          : "inline-flex shrink-0 items-center gap-1 rounded text-sm font-semibold text-lilac-700 underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lilac-700",
+          : "inline-flex shrink-0 items-center gap-1 rounded text-sm font-semibold text-lilac-700 underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lilac-700 max-sm:min-h-[44px]",
         className
       )}
     >
@@ -101,6 +101,17 @@ export function ProfileNav({
   useEffect(() => {
     if (moreOpen) moreRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
   }, [moreOpen]);
+
+  // An older link like ?tab=documents#panel-safety-checking: open the part that now holds that place.
+  useEffect(() => {
+    const id = window.location.hash.slice(1);
+    const leaf = HASH_LEAVES[id];
+    if (!leaf || leaf === tab || !groups.some((g) => g.leaves.some((l) => l.key === leaf))) return;
+    setTab(leaf);
+    window.setTimeout(() => document.getElementById(id)?.scrollIntoView({ block: "start" }), 80);
+    // Only on arrival.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   function go(leaf: ProfileLeaf) {
     setMoreOpen(false);

@@ -26,7 +26,11 @@ Status words, used in every shared file:
 | Work | State |
 |---|---|
 | Staff profile redesign stage 1: header, navigation (six sections, phone Sections menu), Overview | Live (p189) | — |
-| Staff profile redesign stage 2: Employment details (Role & hours, contact, emergency contact, induction, family emails), Pay & payroll part | Built (p190) | Ethan reviews; then stage 3 |
+| Staff profile redesign stage 2: Employment details (Role & hours, contact, emergency contact, induction, family emails), Pay & payroll part | Committed (p190, 7bc7a6f) | Done |
+| Staff profile redesign stage 3: Documents (search, filters, missing, earlier versions), Safety checking part, Qualifications layout | Built (p191) | Ethan reviews |
+| Staff profile redesign stage 4: roster history, usual availability, leave | Built (p192) | Ethan reviews |
+| Staff profile redesign stage 5: pay parity, pay (hidden until revealed), payroll, professional growth, notes | Built (p193) | Ethan reviews |
+| Staff profile redesign stage 6: phone refinement (44px tap targets) and full regression | Built (p194) | Ethan reviews |
 | Staff profile redesign stages 2–6: employment and contacts; qualifications, documents and safety checking; schedule and leave; pay parity, payroll, growth and notes; phone refinement and full regression | Approved in principle, one stage at a time |
 | Document management stage 2: Evidence Library and Policies | Proposed |
 | Document management stage 3: safety checking and registration file lists, finance receipts (name only; receipts can't be replaced or removed) | Proposed |

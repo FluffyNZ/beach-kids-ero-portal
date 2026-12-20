@@ -61,8 +61,21 @@ export function StaffRosterHistory({
 }) {
   const backWeek = range.openWeek;
 
+  const shortRange = (from: string, to: string) => {
+    const [, m1, d1] = from.split("-").map(Number);
+    const [, m2, d2] = to.split("-").map(Number);
+    const mon = (m: number) => new Intl.DateTimeFormat("en-NZ", { month: "short", timeZone: "UTC" }).format(new Date(Date.UTC(2000, m - 1, 1)));
+    return m1 === m2 ? `${d1}–${d2} ${mon(m2)}` : `${d1} ${mon(m1)} – ${d2} ${mon(m2)}`;
+  };
+  const leaveBits = (w: HistoryWeek) =>
+    [
+      w.paidLeave.days || w.paidLeave.minutes ? `${formatAmount(w.paidLeave)} paid leave` : null,
+      w.unpaidLeave.days || w.unpaidLeave.minutes ? `${formatAmount(w.unpaidLeave)} unpaid leave` : null,
+      w.otherLeave.days || w.otherLeave.minutes ? `${formatAmount(w.otherLeave)} other leave` : null,
+    ].filter(Boolean);
+
   return (
-    <div className="flex flex-col gap-5" data-roster-history>
+    <div className="flex flex-col gap-4" data-roster-history>
       {backWeek && (
         <Link
           href={rosterHref("/roster", backWeek, roomId)}
@@ -73,21 +86,27 @@ export function StaffRosterHistory({
         </Link>
       )}
 
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <RosterHistoryRange staffId={staffId} active={range.key} from={range.from} to={range.to} roomId={roomId} weekView={Boolean(range.openWeek)} />
-        <p className="text-sm text-charcoal/70 sm:pt-2" data-range>
-          {longDate(range.from)} – {longDate(range.to)}
-        </p>
-      </div>
-      {range.note && <p className="text-sm text-charcoal/70">{range.note}</p>}
+      <section className="rounded-[1.25rem] border border-charcoal/10 bg-white" aria-labelledby="roster-history-heading">
+        <div className="flex flex-col gap-3 px-5 pb-3 pt-5 sm:px-6">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 id="roster-history-heading" className="text-lg font-semibold text-charcoal">
+              Roster history
+            </h2>
+            <p className="text-sm text-charcoal/70" data-range>
+              {longDate(range.from)} – {longDate(range.to)}
+            </p>
+          </div>
+          <RosterHistoryRange staffId={staffId} active={range.key} from={range.from} to={range.to} roomId={roomId} weekView={Boolean(range.openWeek)} />
+          {range.note && <p className="text-sm text-charcoal/70">{range.note}</p>}
+        </div>
 
       {!history.ok ? (
-        <p className="rounded-xl border border-status-action/30 bg-status-actionBg px-4 py-3 text-sm text-status-action">
+        <p className="mx-5 mb-5 rounded-xl border border-status-action/30 bg-status-actionBg px-4 py-3 text-sm text-status-action sm:mx-6">
           Roster history couldn&apos;t be loaded ({history.error}). Nothing is shown rather than totals that might be wrong.
         </p>
       ) : (
         <>
-          <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4" data-summary>
+          <dl className="mx-5 grid grid-cols-2 gap-y-3 rounded-2xl bg-lilac-50 px-1 py-3 sm:mx-6 lg:grid-cols-4" data-summary>
             {[
               {
                 label: "Rostered hours",
@@ -116,10 +135,10 @@ export function StaffRosterHistory({
                 hint: "Unpaid leave records",
                 key: "unpaid",
               },
-            ].map((t) => (
-              <div key={t.key} className="rounded-2xl border border-charcoal/10 bg-white px-4 py-3" data-tile={t.key}>
-                <dt className="text-xs font-medium text-charcoal/70">{t.label}</dt>
-                <dd className="mt-1 text-xl font-semibold tabular-nums text-charcoal" data-value>
+            ].map((t, i) => (
+              <div key={t.key} className={`px-4 ${i % 2 === 1 ? "border-l border-charcoal/10" : ""} ${i === 2 ? "lg:border-l lg:border-charcoal/10" : ""}`} data-tile={t.key}>
+                <dt className="text-sm text-charcoal/70">{t.label}</dt>
+                <dd className="mt-0.5 text-2xl font-semibold tabular-nums text-charcoal" data-value>
                   {t.value}
                 </dd>
                 <dd className="text-xs text-charcoal/60" data-hint>
@@ -129,6 +148,7 @@ export function StaffRosterHistory({
             ))}
           </dl>
 
+          <div className="px-5 pt-3 sm:px-6">
           {history.summary.onlyDrafts ? (
             <p className="rounded-xl border-l-4 border-status-attention bg-status-attentionBg px-4 py-3 text-sm text-charcoal" data-only-drafts>
               Only draft rosters in this period — none of {firstName}&apos;s shifts are in an approved roster yet, so they
@@ -146,28 +166,30 @@ export function StaffRosterHistory({
               Other leave: {formatAmount(history.summary.otherLeave)} — listed below, not counted as paid or unpaid.
             </p>
           )}
+          </div>
 
-          <ul className="flex flex-col gap-2" data-weeks>
+          <ul className="mt-2 divide-y divide-charcoal/10 border-t border-charcoal/10" data-weeks>
             {history.weeks.map((w) => (
               <li key={w.weekStart}>
-                <details open={w.weekStart === range.openWeek} className="group rounded-2xl border border-charcoal/10 bg-white" data-week={w.weekStart}>
-                  <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl px-4 py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-charcoal [&::-webkit-details-marker]:hidden">
-                    <span aria-hidden="true" className="text-charcoal/50 transition-transform group-open:rotate-90">
+                <details open={w.weekStart === range.openWeek} className="group" data-week={w.weekStart}>
+                  <summary className="grid cursor-pointer list-none grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 px-5 py-3.5 hover:bg-charcoal/[0.02] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-charcoal sm:grid-cols-[6.5rem_auto_1fr_auto_auto] sm:px-6 [&::-webkit-details-marker]:hidden">
+                    <span className="font-semibold text-charcoal">{shortRange(w.from, w.to)}</span>
+                    <span className="justify-self-end sm:justify-self-start">
+                      <WeekStatus status={w.status} />
+                    </span>
+                    <span className="text-sm text-charcoal/70" data-week-totals>
+                      {w.shiftCount === 0 ? "No shifts" : `${plural(w.shiftCount, "shift")} · ${plural(w.daysRostered, "day")}`}
+                      {w.status === "draft" && w.shiftCount > 0 ? " (draft — not in totals)" : ""}
+                      {leaveBits(w).length > 0 ? ` · ${leaveBits(w).join(" · ")}` : ""}
+                    </span>
+                    <span className="text-right font-semibold tabular-nums text-charcoal" data-week-hours>
+                      {w.shiftCount === 0 ? "" : formatMinutes(w.rosteredMinutes)}
+                    </span>
+                    <span aria-hidden="true" className="hidden text-charcoal/50 transition-transform group-open:rotate-90 sm:inline">
                       ›
                     </span>
-                    <span className="font-medium text-charcoal">Week of {formatShortDate(w.weekStart)}</span>
-                    <WeekStatus status={w.status} />
-                    <span className="text-sm text-charcoal/70" data-week-totals>
-                      {w.shiftCount === 0
-                        ? "No shifts"
-                        : `${formatMinutes(w.rosteredMinutes)} · ${plural(w.daysRostered, "day")} · ${plural(w.shiftCount, "shift")}`}
-                      {w.status === "draft" && w.shiftCount > 0 ? " (draft — not in totals)" : ""}
-                      {(w.paidLeave.days || w.paidLeave.minutes) ? ` · paid leave ${formatAmount(w.paidLeave)}` : ""}
-                      {(w.unpaidLeave.days || w.unpaidLeave.minutes) ? ` · unpaid leave ${formatAmount(w.unpaidLeave)}` : ""}
-                      {(w.otherLeave.days || w.otherLeave.minutes) ? ` · other leave ${formatAmount(w.otherLeave)}` : ""}
-                    </span>
                   </summary>
-                  <div className="border-t border-charcoal/10 px-4 pb-3 pt-2">
+                  <div className="border-t border-charcoal/10 bg-canvas/40 px-5 pb-3 pt-2 sm:px-6">
                     {w.partial && (
                       <p className="pb-1 text-xs text-charcoal/60">
                         Only {formatShortDate(w.from)} – {formatShortDate(w.to)} are inside the dates chosen.
@@ -216,14 +238,15 @@ export function StaffRosterHistory({
             ))}
           </ul>
 
-          <p className="text-xs text-charcoal/60">
-            Rostered time is scheduled time from saved rosters — Float, Admin and Event shifts count towards hours without
+          <p className="border-t border-charcoal/10 px-5 py-4 text-xs text-charcoal/60 sm:px-6">
+            Approved shifts only: these are planned hours, not clocked hours. Rostered time is scheduled time from saved rosters — Float, Admin and Event shifts count towards hours without
             being assigned to a room, and each shift shows the room or role it was saved with. Hours worked aren&apos;t shown:
             Earlydesk has no attendance or timesheet record for staff. Leave counts approved leave records on weekdays; leave
             saved as whole days shows as days, not hours.
           </p>
         </>
       )}
+      </section>
     </div>
   );
 }

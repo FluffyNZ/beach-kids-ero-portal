@@ -12,7 +12,7 @@ import type { StaffAvailability } from "@/lib/types";
 
 /** Where an action goes: a profile section (and optionally a place in it), or the Edit profile drawer. */
 /** `open` asks a section card to open its editor on arrival (Employment details). */
-export type AttentionTarget = { kind: "tab"; tab: string; anchor?: string; open?: "role" | "contact" | "emergency" } | { kind: "edit" } | { kind: "link"; href: string };
+export type AttentionTarget = { kind: "tab"; tab: string; anchor?: string; open?: "role" | "contact" | "emergency" | "availability" } | { kind: "edit" } | { kind: "link"; href: string };
 
 export type AttentionIcon = "document" | "clock" | "shield" | "person" | "check" | "info";
 
@@ -146,7 +146,7 @@ export function buildAttention(i: AttentionInput): { items: AttentionItem[]; unc
   if (i.safety === null) unchecked.push("Safety checking");
   else if (i.safety) {
     const s = i.safety;
-    const target: AttentionTarget = { kind: "tab", tab: "documents", anchor: "panel-safety-checking" };
+    const target: AttentionTarget = { kind: "tab", tab: "safety", anchor: "panel-safety-checking" };
     if (s.status === "missing") {
       items.push({ key: "safety", icon: "shield", tone: "action", title: "Safety check", detail: "No completed safety check recorded", action: { label: "Open safety checks", target }, order: -10 });
     } else if (s.status === "overdue" || s.status === "due_soon") {

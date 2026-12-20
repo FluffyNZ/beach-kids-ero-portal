@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useState, useTransition } from "react";
+import { createContext, useContext, useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AddStaffDocumentModal } from "./add-staff-document-modal";
 import { DocumentMenu, type DocumentMenuAction } from "./document-menu";
@@ -8,7 +8,7 @@ import { EditDocumentModal, ImpactList, type EditFocus } from "./edit-document-m
 import { StatusPill } from "@/components/ui/status-pill";
 import { UploadIcon, DocumentIcon } from "@/components/icons";
 import { categoryChoices, documentName, type Impact } from "@/lib/documents/details";
-import { STAFF_EDITABLE_DOCUMENT_CATEGORIES } from "@/lib/documents/staff-categories";
+import { STAFF_EDITABLE_DOCUMENT_CATEGORIES, matchesDocFilter, type DocFilter } from "@/lib/documents/staff-categories";
 import { setStaffDocumentsCategory, staffDocumentChangeImpact } from "@/lib/actions/staff-document-details";
 import { STAFF_DOCUMENT_CATEGORY_LABEL, STAFF_DOCUMENT_CATEGORIES } from "@/lib/constants";
 import { documentStatus } from "@/lib/staff-format";
@@ -143,7 +143,13 @@ export function RequiredDocumentsPanel({
   recordedSlots = {},
   staffId,
   canUseContract = false,
+  filter,
+  showOptionalAdd = true,
 }: {
+  /** The Documents toolbar's search, group and Missing filter (stage 3). */
+  filter?: DocFilter;
+  /** The "Add document" button beside the optional list (the Documents toolbar has its own). */
+  showOptionalAdd?: boolean;
   /** Turns on the document menu's editing and the tick boxes (0151). */
   staffId?: string;
   /** Admin logins: contracts can be changed and documents moved into Contract. */
@@ -167,6 +173,28 @@ export function RequiredDocumentsPanel({
   const [bulkImpacts, setBulkImpacts] = useState<Impact[] | null>(null);
   const [bulkError, setBulkError] = useState<string | null>(null);
   const [bulkPending, startBulk] = useTransition();
+  const [olderOpen, setOlderOpen] = useState<Set<string>>(new Set());
+  const [addAllOpen, setAddAllOpen] = useState(false);
+
+  // The Documents toolbar, the Missing card and the Overview ask for an upload by event.
+  useEffect(() => {
+    const onUpload = (e: Event) => setUploadCategory((e as CustomEvent).detail as StaffDocumentCategory);
+    const onAdd = () => setAddAllOpen(true);
+    window.addEventListener("staff-doc-upload", onUpload);
+    window.addEventListener("staff-doc-add", onAdd);
+    return () => {
+      window.removeEventListener("staff-doc-upload", onUpload);
+      window.removeEventListener("staff-doc-add", onAdd);
+    };
+  }, []);
+
+  const slotMissing = (category: StaffDocumentCategory, documents: StaffDocument[]) =>
+    documents.length === 0 && !protectedSlots[category]?.onFile && !recordedSlots[category];
+  const visibleSlots = slots.filter(({ category, documents }) =>
+    matchesDocFilter(filter, category, STAFF_DOCUMENT_CATEGORY_LABEL[category], documents.map((d) => documentName(d)), slotMissing(category, documents))
+  );
+  const visibleOther = otherDocuments.filter((d) => matchesDocFilter(filter, d.category, STAFF_DOCUMENT_CATEGORY_LABEL[d.category], [documentName(d)], false));
+  const filtering = Boolean(filter && (filter.query.trim() || (filter.group && filter.group !== "all") || filter.missingOnly));
   const tools: RowTools | null = staffId
     ? {
         canUseContract,
@@ -289,8 +317,35 @@ export function RequiredDocumentsPanel({
             </div>
           </div>
 
-          <ul className="divide-y divide-charcoal/10 rounded-xl border border-charcoal/10">
-            {slots.map(({ category, documents }) => {
+          {visibleSlots.length === 0 && (
+            <p className="rounded-xl border border-dashed border-charcoal/15 px-4 py-3 text-sm text-charcoal/70" data-no-match>
+              {filter?.missingOnly ? "Nothing required is missing." : "No required documents match."}
+            </p>
+          )}
+          <ul className="divide-y divide-charcoal/10 rounded-xl border border-charcoal/10 empty:hidden">
+            {visibleSlots.map(({ category, documents: allDocs }) => {
+              // The newest file shows; earlier versions are kept and listed on request.
+              const documents = olderOpen.has(category) ? allDocs : allDocs.slice(0, 1);
+              const older = allDocs.length - 1;
+              const olderToggle =
+                older > 0 ? (
+                  <button
+                    type="button"
+                    className="border-t border-charcoal/10 px-4 py-2 text-left text-xs font-semibold text-lilac-700 hover:underline"
+                    aria-expanded={olderOpen.has(category)}
+                    onClick={() =>
+                      setOlderOpen((s) => {
+                        const n = new Set(s);
+                        if (n.has(category)) n.delete(category);
+                        else n.add(category);
+                        return n;
+                      })
+                    }
+                    data-older-toggle={category}
+                  >
+                    {olderOpen.has(category) ? "Hide earlier versions" : `Show ${older} earlier ${older === 1 ? "version" : "versions"}`}
+                  </button>
+                ) : null;
               const newest = documents[0];
               const status = newest ? documentStatus(newest.expiry_date) : null;
               const guarded = protectedSlots[category];
@@ -316,6 +371,7 @@ export function RequiredDocumentsPanel({
                         ))}
                       </ul>
                     )}
+                    {olderToggle}
                   </li>
                 );
               }
@@ -334,11 +390,11 @@ export function RequiredDocumentsPanel({
                       ) : (
                         <StatusPill tone="ready">On file</StatusPill>
                       )}
-                      {documents.length > 1 && <span className="text-xs text-charcoal/70">{documents.length} files</span>}
+                      {allDocs.length > 1 && <span className="text-xs text-charcoal/70">{allDocs.length} versions</span>}
                     </div>
                     <button type="button" className="btn-secondary px-3 py-1.5" onClick={() => setUploadCategory(category)}>
                       <UploadIcon className="h-4 w-4" />
-                      {documents.length > 0 ? "Add new version" : "Upload"}
+                      {allDocs.length > 0 ? "Add new version" : "Upload"}
                       <span className="sr-only"> — {STAFF_DOCUMENT_CATEGORY_LABEL[category]}</span>
                     </button>
                   </div>
@@ -362,6 +418,7 @@ export function RequiredDocumentsPanel({
                       ))}
                     </ul>
                   )}
+                  {olderToggle}
                 </li>
               );
             })}
@@ -369,7 +426,7 @@ export function RequiredDocumentsPanel({
         </section>
       )}
 
-      <section aria-labelledby="other-docs-heading" className="flex flex-col gap-3">
+      {!filter?.missingOnly && <section aria-labelledby="other-docs-heading" className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 id="other-docs-heading" className="text-base font-semibold text-charcoal">
@@ -377,28 +434,36 @@ export function RequiredDocumentsPanel({
             </h3>
             <p className="text-sm text-charcoal/70">Optional — not counted towards required documents.</p>
           </div>
-          <button type="button" className="btn-secondary px-3 py-1.5" onClick={() => setAddOtherOpen(true)}>
-            <UploadIcon className="h-4 w-4" />
-            Add document
-          </button>
+          {showOptionalAdd && (
+            <button type="button" className="btn-secondary px-3 py-1.5" onClick={() => setAddOtherOpen(true)}>
+              <UploadIcon className="h-4 w-4" />
+              Add document
+            </button>
+          )}
         </div>
-        {otherDocuments.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-charcoal/15 px-4 py-3 text-sm text-charcoal/70">None on file.</p>
+        {visibleOther.length === 0 ? (
+          <p className="rounded-xl border border-dashed border-charcoal/15 px-4 py-3 text-sm text-charcoal/70">{filtering ? "No optional documents match." : "None on file."}</p>
         ) : (
           <ul className="divide-y divide-charcoal/10 rounded-xl border border-charcoal/10">
-            {otherDocuments.map((d, i) => (
+            {visibleOther.map((d, i) => (
               <DocumentRow
                 key={d.id}
                 document={d}
                 onDelete={onDelete}
                 showType
-                anchorId={otherDocuments.findIndex((x) => x.category === d.category) === i ? `doc-slot-${d.category}` : undefined}
+                anchorId={visibleOther.findIndex((x) => x.category === d.category) === i ? `doc-slot-${d.category}` : undefined}
               />
             ))}
           </ul>
         )}
-      </section>
+      </section>}
 
+      <AddStaffDocumentModal
+        open={addAllOpen}
+        onClose={() => setAddAllOpen(false)}
+        onUpload={onUpload}
+        categories={STAFF_EDITABLE_DOCUMENT_CATEGORIES.filter((c) => c !== "contract" || canUseContract)}
+      />
       <AddStaffDocumentModal
         open={uploadCategory !== null}
         onClose={() => setUploadCategory(null)}

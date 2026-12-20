@@ -22,6 +22,7 @@ export const STAFF_TAB_TITLES: Record<string, string> = {
   roster: "Staff roster history",
   qualifications: "Staff qualifications",
   documents: "Staff documents",
+  safety: "Staff safety checking",
   growth: "Professional growth",
   notes: "Staff notes",
 };

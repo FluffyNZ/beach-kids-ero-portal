@@ -21,14 +21,18 @@ export function StaffLeavePanel({ view, firstName }: { view: StaffLeaveView; fir
   }
   const c = view.current;
   return (
-    <div className="flex flex-col gap-5" data-staff-leave>
+    <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]" data-staff-leave>
       <Panel
+        className="rounded-[1.25rem]"
         title="Leave balances"
         description={view.link ? `Smartly code ${view.link.code}${view.link.position ? ` · ${view.link.position}` : ""}${view.link.tenure ? ` · ${view.link.tenure}` : ""} (payroll reference only)` : "Not linked to Smartly yet."}
         headerAction={
-          <Link href="/staff/import" className="text-sm font-medium text-lilac-700 underline-offset-4 hover:underline">
-            Import from Smartly
-          </Link>
+          <span className="flex items-center gap-3">
+            <span className="rounded-full bg-lilac-100 px-2.5 py-0.5 text-xs font-semibold text-lilac-700">Smartly</span>
+            <Link href="/staff/import" className="text-sm font-medium text-lilac-700 underline-offset-4 hover:underline">
+              Import from Smartly
+            </Link>
+          </span>
         }
         bodyClassName="px-5 pb-5"
       >
@@ -51,26 +55,37 @@ export function StaffLeavePanel({ view, firstName }: { view: StaffLeaveView; fir
         )}
       </Panel>
 
-      <Panel title="Approved leave coming up" description="From the roster. Shown separately: it's never taken off the Smartly balance here." bodyClassName="px-5 pb-5">
+      <div className="flex flex-col gap-5">
+      <Panel className="rounded-[1.25rem]" title="Approved leave coming up" description="From the roster. Shown separately from the Smartly balance: it's never taken off it here." bodyClassName="border-t border-charcoal/10">
         {view.upcoming.length === 0 ? (
-          <p className="text-sm text-charcoal/70">None booked.</p>
+          <p className="px-5 py-4 text-sm text-charcoal/70">None booked.</p>
         ) : (
           <ul className="flex flex-col divide-y divide-charcoal/10 text-sm" data-leave-upcoming>
-            {view.upcoming.map((l) => (
-              <li key={l.id} className="flex justify-between gap-3 py-2">
-                <span className="font-medium text-charcoal">{leaveDatesLabel(l.start, l.end)}</span>
-                <span className="text-charcoal/70">
-                  {MY_LEAVE_TYPE_LABEL[l.type] ?? "Leave"}
-                  {l.startTime && l.endTime ? ` · ${formatTime(l.startTime)}–${formatTime(l.endTime)}` : ""}
-                </span>
-              </li>
-            ))}
+            {view.upcoming.map((l) => {
+              const [, m, d] = l.start.split("-").map(Number);
+              const month = new Intl.DateTimeFormat("en-NZ", { month: "short", timeZone: "UTC" }).format(new Date(Date.UTC(2000, m - 1, 1)));
+              return (
+                <li key={l.id} className="flex items-center gap-4 px-5 py-3">
+                  <span className="flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-xl bg-lilac-50 text-lilac-700" aria-hidden="true">
+                    <span className="text-[0.65rem] font-semibold uppercase tracking-wide">{month}</span>
+                    <span className="text-lg font-semibold leading-none">{d}</span>
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block font-semibold text-charcoal">{leaveDatesLabel(l.start, l.end)}</span>
+                    <span className="block text-charcoal/70">
+                      {MY_LEAVE_TYPE_LABEL[l.type] ?? "Leave"}
+                      {l.startTime && l.endTime ? ` · ${formatTime(l.startTime)}–${formatTime(l.endTime)}` : ""}
+                    </span>
+                  </span>
+                </li>
+              );
+            })}
           </ul>
         )}
       </Panel>
 
       {view.history.length > 0 && (
-        <Panel title="Pay periods imported" description="Every set of Smartly figures, newest first. Corrections keep the earlier figures." bodyClassName="px-5 pb-5">
+        <Panel className="rounded-[1.25rem]" title="Imported pay periods" description="Every set of Smartly figures, newest first. Corrections keep the earlier figures." bodyClassName="px-5 pb-5">
           <div className="overflow-x-auto">
             <table className="w-full min-w-[34rem] text-sm" data-leave-history>
               <thead>
@@ -97,6 +112,10 @@ export function StaffLeavePanel({ view, firstName }: { view: StaffLeaveView; fir
           </div>
         </Panel>
       )}
+      </div>
+      <p className="flex items-start gap-1.5 text-sm text-charcoal/70 lg:col-span-2">
+        If a balance is missing from a pay period it shows as &ldquo;Not reported&rdquo;, never zero. Earlydesk never changes Smartly.
+      </p>
     </div>
   );
 }

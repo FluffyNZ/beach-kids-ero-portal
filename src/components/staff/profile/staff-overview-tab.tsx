@@ -112,7 +112,7 @@ export function StaffOverviewTab(p: OverviewProps) {
             </h2>
             <span className="text-sm text-charcoal/70">{w.label}</span>
           </div>
-          <Link href={w.rosterHref} className="inline-flex items-center gap-1 text-sm font-semibold text-lilac-700 hover:underline">
+          <Link href={w.rosterHref} className="inline-flex items-center gap-1 text-sm font-semibold text-lilac-700 hover:underline max-sm:min-h-[44px]">
             Open roster
             <ChevronRightIcon className="h-4 w-4" />
           </Link>
@@ -179,7 +179,7 @@ export function StaffOverviewTab(p: OverviewProps) {
               <p className="text-sm text-charcoal/70">Not recorded yet.</p>
             )}
           </div>
-          <ProfileTargetButton target={{ kind: "tab", tab: "roster", anchor: "panel-availability" }}>
+          <ProfileTargetButton target={{ kind: "tab", tab: "roster", anchor: "panel-availability", open: "availability" }}>
             <EditIcon className="h-4 w-4" />
             {p.availability.recorded ? "Edit availability" : "Add availability"}
           </ProfileTargetButton>

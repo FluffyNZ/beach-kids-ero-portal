@@ -3,7 +3,8 @@
 import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronRightIcon, EditIcon, EyeIcon, PersonIcon, PhoneIcon, CheckCircleIcon, ClockIcon, MailIcon } from "@/components/icons";
+import { ChevronRightIcon, EditIcon, EyeIcon, PersonIcon, PhoneIcon, CheckCircleIcon, ClockIcon, MailIcon, LockIcon } from "@/components/icons";
+import { useRecordEdit } from "@/components/ui/record-shell";
 import { ProfileTargetButton } from "./profile-nav";
 import { STAFF_CONTRACT_TYPES, STAFF_CONTRACT_TYPE_LABEL } from "@/lib/constants";
 import { MASKED_DATE, checkContactForm, checkEmergencyForm, checkRoleForm, maskPhone, type ContactForm, type EmergencyForm, type RoleForm } from "@/lib/staff-profile/employment";
@@ -13,7 +14,7 @@ import type { UpdateStaffDetailsFields } from "@/lib/actions/staff";
 import type { StaffContractType } from "@/lib/supabase/database.types";
 
 type Save = (fields: UpdateStaffDetailsFields) => Promise<void>;
-type Section = "role" | "contact" | "emergency";
+type Section = "role" | "contact" | "emergency" | "notes";
 
 const label = "mb-1.5 block text-sm font-medium text-charcoal";
 
@@ -544,11 +545,75 @@ export function InductionCard({ staffId, completedOn, checked, total, signedOn }
             </p>
           </div>
         </div>
-        <Link href={`/staff/${staffId}/induction`} className="inline-flex shrink-0 items-center gap-1 text-sm font-semibold text-lilac-700 hover:underline">
+        <Link href={`/staff/${staffId}/induction`} className="inline-flex shrink-0 items-center gap-1 text-sm font-semibold text-lilac-700 hover:underline max-sm:min-h-[44px]">
           {done ? "Open pack" : checked > 0 ? "Continue" : "Start"}
           <ChevronRightIcon className="h-4 w-4" />
         </Link>
       </div>
+    </ProfileCard>
+  );
+}
+
+/** General notes: visible to anyone who can view the profile, edited in place. */
+export function GeneralNotesCard({ notes, onSave }: { notes: string | null; onSave: Save }) {
+  const ed = useCardEditor<{ text: string }>("notes", () => ({ text: notes ?? "" }));
+  return (
+    <ProfileCard id="panel-general-notes" highlight={ed.open} data-card="notes">
+      <CardHead title="General notes" action={!ed.open && <EditButton onClick={ed.begin}>Edit</EditButton>} />
+      <p className="-mt-1 px-5 pb-3 text-sm text-charcoal/70 sm:px-6">Visible to anyone who can view this profile.</p>
+      {ed.open ? (
+        <form
+          className="flex flex-col gap-3 border-t border-charcoal/10 px-5 py-4 sm:px-6"
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault();
+            ed.submit(ed.form.text.length > 4000 ? "Keep notes under 4,000 characters." : null, () => onSave({ notes: ed.form.text.trim() || null }));
+          }}
+          data-editor="notes"
+        >
+          <label className="sr-only" htmlFor="general-notes">General notes</label>
+          <textarea id="general-notes" className="input min-h-[120px]" value={ed.form.text} onChange={(e) => ed.set("text", e.target.value)} />
+          <EditorButtons dirty={ed.dirty} pending={ed.pending} onCancel={ed.cancel} error={ed.error} />
+        </form>
+      ) : (
+        <p className={cn("whitespace-pre-line break-words border-t border-charcoal/10 px-5 py-4 text-[0.95rem] sm:px-6", notes ? "text-charcoal" : "text-charcoal/60")} data-general-notes>
+          {notes || "No general notes recorded."}
+        </p>
+      )}
+      <Saved show={ed.saved} />
+    </ProfileCard>
+  );
+}
+
+/** Pay (admin logins): hidden until Show, for a shared screen. Changed in Edit profile, as before. */
+export function PayCard({ payRate, taxCode, step, recognisedService }: { payRate: number | null; taxCode: string | null; step: string | null; recognisedService: string | null }) {
+  const [reveal, setReveal] = useState(false);
+  const { openEdit } = useRecordEdit();
+  const hide = (v: string) => (reveal ? v : v.replace(/[0-9A-Za-z]/g, "•"));
+  return (
+    <ProfileCard id="panel-pay" data-card="pay">
+      <CardHead title="Pay" action={<EditButton onClick={openEdit}>Edit</EditButton>} />
+      <Rows
+        rows={[
+          { label: "Hourly rate", key: "rate", value: payRate !== null ? <span className="tabular-nums">{hide(`$${payRate.toFixed(2)}`)}</span> : "Not recorded", muted: payRate === null },
+          { label: "Tax code", key: "tax", value: taxCode ? hide(taxCode) : "Not recorded", muted: !taxCode },
+          { label: "Pay parity step", key: "step", value: step ?? "Not recorded", muted: !step },
+          { label: "Recognised service", key: "service", value: recognisedService ?? "Not recorded", muted: !recognisedService },
+        ]}
+      />
+      <div className="flex items-center justify-between border-t border-charcoal/10 px-5 py-3 sm:px-6">
+        <span className="flex items-center gap-1.5 text-sm text-charcoal/60">
+          <LockIcon className="h-4 w-4" />
+          Private
+        </span>
+        {(payRate !== null || taxCode) && (
+          <button type="button" className="inline-flex items-center gap-1 text-sm font-semibold text-lilac-700 hover:underline max-sm:min-h-[44px]" onClick={() => setReveal((r) => !r)} aria-pressed={reveal} data-pay-reveal>
+            {reveal ? "Hide details" : "Reveal details"}
+            <ChevronRightIcon className="h-4 w-4" />
+          </button>
+        )}
+      </div>
+      <p className="border-t border-charcoal/10 px-5 py-3 text-xs text-charcoal/60 sm:px-6">Pay rate and tax code are changed in Edit profile; step and recognised service under Qualifications.</p>
     </ProfileCard>
   );
 }

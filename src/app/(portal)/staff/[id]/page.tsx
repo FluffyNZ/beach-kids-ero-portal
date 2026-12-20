@@ -13,13 +13,19 @@ import {
 } from "@/lib/actions/staff";
 import { availabilityFieldsReady } from "@/lib/data/staff-availability";
 import { Panel } from "@/components/ui/panel";
-import { RecordShell, RecordEditButton } from "@/components/ui/record-shell";
+import { RecordShell } from "@/components/ui/record-shell";
 import { ProfileHeader } from "@/components/staff/profile/profile-header";
 import { ProfileNav } from "@/components/staff/profile/profile-nav";
 import { StaffOverviewTab } from "@/components/staff/profile/staff-overview-tab";
-import { RoleHoursCard, ContactCard, EmergencyCard, FamilyEmailsCard, InductionCard } from "@/components/staff/profile/employment-details";
+import { RoleHoursCard, ContactCard, EmergencyCard, FamilyEmailsCard, InductionCard, GeneralNotesCard, PayCard } from "@/components/staff/profile/employment-details";
+import Link from "next/link";
 import { ProfileTargetButton } from "@/components/staff/profile/profile-nav";
 import { tenureText } from "@/lib/staff-profile/employment";
+import { DocumentsWorkspace } from "@/components/staff/profile/documents-workspace";
+import { MissingDocumentsCard, SafetySummaryCard, PoliceVetCard, type SafetySummary } from "@/components/staff/profile/documents-side";
+import { AddQualificationButton, FirstAidActions } from "@/components/staff/profile/qualifications-parts";
+import { KIND_LABEL } from "@/lib/safety-checks/status";
+import { documentStatus } from "@/lib/staff-format";
 import { buildAttention, weekCards, weekRangeLabel, availabilitySummary, longDate, relativeDays, type UpcomingLeave } from "@/lib/staff-profile/overview";
 import { visibleGroups, resolveLeaf, type ProfileLeaf } from "@/lib/staff-profile/sections";
 import { getStaffLeaveBetween } from "@/lib/data/staff-profile";
@@ -36,12 +42,13 @@ import { RegistrationCard } from "@/components/staff/registration-card";
 import { TeachingQualifications } from "@/components/staff/teaching-qualifications";
 import { getRegistrationPanel } from "@/lib/data/registration";
 import { getPoliceVetPanel, policeVetOnFile } from "@/lib/data/police-vets";
-import { StaffGrowthPanel } from "@/components/staff/staff-growth-panel";
+import { StaffGrowthPanel, StartCycleButton } from "@/components/staff/staff-growth-panel";
 import { StaffNotesPanel } from "@/components/staff/staff-notes-panel";
 import { StaffRosterHistory } from "@/components/staff/staff-roster-history";
 import { getStaffRosterHistory } from "@/lib/data/roster-history";
 import { resolveHistoryRange } from "@/lib/roster-history";
-import { ChevronRightIcon, LinkIcon, LockIcon } from "@/components/icons";
+import { AlertIcon, ChevronRightIcon, LinkIcon, LockIcon } from "@/components/icons";
+import { StatusPill } from "@/components/ui/status-pill";
 import {
   STAFF_CONTRACT_TYPE_LABEL,
   STAFF_DOCUMENT_CATEGORY_LABEL,
@@ -66,7 +73,7 @@ export async function generateMetadata({ searchParams }: { searchParams: { tab?:
 
 export const dynamic = "force-dynamic";
 
-const TAB_KEYS = ["overview", "employment", "pay", "leave", "roster", "qualifications", "documents", "growth", "notes"];
+const TAB_KEYS = ["overview", "employment", "pay", "leave", "roster", "qualifications", "documents", "safety", "growth", "notes"];
 
 export default async function StaffDetailPage({
   params,
@@ -118,7 +125,7 @@ export default async function StaffDetailPage({
             accessLevel === "full"
               ? "A completed safety check is recorded in Earlydesk, under Safety checking. No file is needed; you can still upload one."
               : "A completed safety check is recorded in Earlydesk. Safety checking records are admin only.",
-          href: accessLevel === "full" ? "#panel-safety-checking" : undefined,
+          href: accessLevel === "full" ? "?tab=safety#panel-safety-checking" : undefined,
         },
       }
     : {};
@@ -134,7 +141,7 @@ export default async function StaffDetailPage({
             accessLevel === "full"
               ? "Police vet results are kept in protected storage, under Police vet results. Admin logins only; every view is logged."
               : "Police vet results are kept in protected storage that only admin logins can open.",
-          href: accessLevel === "full" ? "#panel-police-vets" : undefined,
+          href: accessLevel === "full" ? "?tab=safety#panel-police-vets" : undefined,
         },
       }
     : {};
@@ -154,8 +161,6 @@ export default async function StaffDetailPage({
   const isQualTab = (c: string) => (STAFF_QUALIFICATION_TAB_DOCUMENT_CATEGORIES as string[]).includes(c);
   const qualificationSlots = requiredSlots.filter((s) => isQualTab(s.category));
   const qualificationOtherDocs = otherDocuments.filter((d) => isQualTab(d.category));
-  const documentsSlots = requiredSlots.filter((s) => !isQualTab(s.category));
-  const documentsOtherDocs = otherDocuments.filter((d) => !isQualTab(d.category));
 
   // Rostered hours this week (NZ week): start-to-finish of each of this
   // person's shifts. null = no roster entered for the week.
@@ -307,79 +312,121 @@ export default async function StaffDetailPage({
 
   // Pay & payroll (admin logins): pay rate, tax code, pay parity step and payroll details.
   const pay = (
-    <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
-      <Panel
-        id="panel-pay"
-        title="Pay and pay parity"
-        description="Restricted to authorised management"
-        bodyClassName="border-t border-charcoal/10"
-      >
-        {accessLevel === "full" ? (
-          <dl className="divide-y divide-charcoal/10">
-            {[
-              ["Pay rate", staff.pay_rate !== null ? `$${staff.pay_rate.toFixed(2)} an hour` : null, "Edit profile"],
-              ["Tax code", staff.tax_code, "Edit profile"],
-              ["Pay parity step", staff.qualification.pay_parity_step, "Qualifications tab"],
-              ["Recognised service", staff.qualification.recognised_service, "Qualifications tab"],
-            ].map(([label, value, where]) => (
-              <div key={label as string} className="grid grid-cols-[9rem_1fr] gap-3 px-5 py-2.5 text-sm sm:grid-cols-[11rem_1fr]">
-                <dt className="text-charcoal/70">{label}</dt>
-                <dd className="text-charcoal">
-                  {value ?? <span className="text-charcoal/70">Not recorded</span>}
-                  <span className="block text-xs text-charcoal/60">Edited in {where}</span>
-                </dd>
+    <div className="flex flex-col gap-5">
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
+        <div className="flex flex-col gap-5">
+          {payParityTeacher && payParity ? (
+            <div id="panel-pay-parity" className="scroll-mt-6">
+              <PayParityProfilePanel t={payParityTeacher} alerts={payParity.alerts} letters={payParityLetters} />
+            </div>
+          ) : (
+            <section className="rounded-[1.25rem] border border-charcoal/10 bg-white px-5 py-5 sm:px-6" id="panel-pay-parity" data-pp-not-tracked>
+              <h2 className="text-lg font-semibold text-charcoal">Pay parity</h2>
+              <p className="mt-1 text-sm text-charcoal/70">{firstName} isn&apos;t tracked in Pay parity.</p>
+              <Link href="/staff/pay-parity" className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-lilac-700 hover:underline max-sm:min-h-[44px]">
+                Open Pay parity
+                <ChevronRightIcon className="h-4 w-4" />
+              </Link>
+            </section>
+          )}
+        </div>
+        <div className="flex flex-col gap-5">
+          <PayCard payRate={staff.pay_rate} taxCode={staff.tax_code} step={staff.qualification.pay_parity_step} recognisedService={staff.qualification.recognised_service} />
+          {payrollDetails && <PayrollDetailsPanel staffId={staff.id} ready={payrollDetails.ready} ird={payrollDetails.ird} bank={payrollDetails.bank} />}
+          {leaveView && (
+            <section className="flex items-center justify-between gap-3 rounded-[1.25rem] border border-charcoal/10 bg-white px-5 py-4 sm:px-6" data-leave-link>
+              <div>
+                <p className="font-semibold text-charcoal">Leave balances</p>
+                <p className="text-sm text-charcoal/70">From Smartly</p>
               </div>
-            ))}
-          </dl>
-        ) : (
-          <p className="px-5 py-4 text-sm text-charcoal/70">
-            Pay, pay parity and recognised service are only shown to authorised management.
-          </p>
-        )}
-      </Panel>
-      {payrollDetails && <PayrollDetailsPanel staffId={staff.id} ready={payrollDetails.ready} ird={payrollDetails.ird} bank={payrollDetails.bank} />}
+              <ProfileTargetButton variant="link" target={{ kind: "tab", tab: "leave" }}>
+                View leave
+                <ChevronRightIcon className="h-4 w-4" />
+              </ProfileTargetButton>
+            </section>
+          )}
+        </div>
+      </div>
+      <p className="flex items-start gap-1.5 text-sm text-charcoal/70">
+        <LockIcon className="mt-0.5 h-4 w-4 shrink-0" />
+        Admin only. Reaching the hours target prompts a review; it doesn&apos;t approve a step change or change pay in Smartly.
+      </p>
     </div>
   );
 
+  // ---- Qualifications (stage 3): registration, teaching qualifications, first aid, details and files ----
+  const firstAid = newestByCategory.get("first_aid") ?? null;
+  const firstAidStatus = firstAid ? documentStatus(firstAid.expiry_date) : null;
+  const qualStatusLabel: Record<string, string> = { qualified: "Qualified", studying: "Studying", not_qualified: "Not qualified" };
   const qualifications = (
-    <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
-      <div className="flex flex-col gap-5">
-        {accessLevel === "full" && staff.status === "active" && (
-          <Suspense fallback={null}>
-            <CertificateAlerts staffId={staff.id} />
-          </Suspense>
-        )}
-        {registration?.state === "ready" && <RegistrationCard data={registration} />}
-        {registration?.state === "ready" && <TeachingQualifications data={registration} />}
-        {registration?.state === "needs_update" && (
-          <p className="rounded-xl border border-charcoal/10 bg-white px-4 py-3 text-sm text-charcoal/80" data-reg-needs-update>
-            Teaching Council registration records need the latest database update (0140).
-          </p>
-        )}
-        <Panel id="panel-qualification" title="Qualification and pay parity" bodyClassName="border-t border-charcoal/10 px-5 py-5">
-          <StaffQualificationForm
-            qualification={staff.qualification}
-            accessLevel={accessLevel}
-            onSave={updateStaffQualification.bind(null, staff.id)}
-          />
-        </Panel>
-        {payParityTeacher && payParity && <PayParityProfilePanel t={payParityTeacher} alerts={payParity.alerts} letters={payParityLetters} />}
-        {registration?.state !== "ready" && <a
-          href={teachingCouncilSearchUrl(staff.full_name)}
-          target="_blank"
-          rel="noreferrer"
-          className="flex items-start gap-3 rounded-2xl border border-charcoal/10 bg-white px-5 py-4 text-sm transition-colors hover:bg-lilac-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-charcoal"
-        >
-          <LinkIcon className="mt-0.5 h-4 w-4 shrink-0 text-charcoal" />
-          <span>
-            <span className="font-medium text-lilac-700">Check {firstName}&apos;s Teaching Council registration ↗</span>
-            <span className="mt-0.5 block text-charcoal/70">
-              Opens the Teaching Council register with this name filled in. Compare the result with the records on file.
-            </span>
-          </span>
-        </a>}
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <StatusPill tone={staff.qualification.qualification_status === "qualified" ? "ready" : "neutral"}>
+          {qualStatusLabel[staff.qualification.qualification_status] ?? "Not recorded"}
+        </StatusPill>
+        <div className="flex flex-wrap items-center gap-4">
+          {payParityTeacher && (
+            <ProfileTargetButton variant="link" target={{ kind: "tab", tab: "pay", anchor: "panel-pay-parity" }}>
+              View pay parity
+              <ChevronRightIcon className="h-4 w-4" />
+            </ProfileTargetButton>
+          )}
+          {registration?.state === "ready" && <AddQualificationButton />}
+        </div>
       </div>
-      <Panel id="panel-qual-docs" title="Qualification and first aid records" bodyClassName="border-t border-charcoal/10 px-5 py-5">
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
+        <div className="flex flex-col gap-5">
+          {registration?.state === "ready" && <RegistrationCard data={registration} />}
+          {registration?.state === "needs_update" && (
+            <p className="rounded-xl border border-charcoal/10 bg-white px-4 py-3 text-sm text-charcoal/80" data-reg-needs-update>
+              Teaching Council registration records need the latest database update (0140).
+            </p>
+          )}
+          {accessLevel === "full" && staff.status === "active" && (
+            <Suspense fallback={null}>
+              <CertificateAlerts staffId={staff.id} />
+            </Suspense>
+          )}
+          {registration?.state !== "ready" && (
+            <a
+              href={teachingCouncilSearchUrl(staff.full_name)}
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-start gap-3 rounded-[1.25rem] border border-charcoal/10 bg-white px-5 py-4 text-sm transition-colors hover:bg-lilac-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-charcoal"
+            >
+              <LinkIcon className="mt-0.5 h-4 w-4 shrink-0 text-charcoal" />
+              <span>
+                <span className="font-medium text-lilac-700">Check {firstName}&apos;s Teaching Council registration ↗</span>
+                <span className="mt-0.5 block text-charcoal/70">
+                  Opens the Teaching Council register with this name filled in. Compare the result with the records on file.
+                </span>
+              </span>
+            </a>
+          )}
+        </div>
+        <div className="flex flex-col gap-5">
+          {registration?.state === "ready" && <TeachingQualifications data={registration} />}
+          <section className="rounded-[1.25rem] border border-charcoal/10 bg-white" id="panel-first-aid" data-first-aid>
+            <div className="flex items-center justify-between gap-3 px-5 pb-3 pt-5 sm:px-6">
+              <h2 className="text-lg font-semibold text-charcoal">First aid</h2>
+              {firstAidStatus ? <StatusPill tone={firstAidStatus.tone}>{firstAidStatus.label}</StatusPill> : <StatusPill tone="neutral">Not on file</StatusPill>}
+            </div>
+            <div className="flex items-baseline justify-between gap-3 border-t border-charcoal/10 px-5 py-3.5 text-[0.95rem] sm:px-6">
+              <span className="text-charcoal/70">First aid certificate</span>
+              <span className="text-charcoal">{firstAid ? (firstAid.expiry_date ? `Expires ${longDate(firstAid.expiry_date)}` : "No expiry date") : "Not recorded"}</span>
+            </div>
+            <FirstAidActions hasFile={Boolean(firstAid)} />
+          </section>
+          <Panel id="panel-qualification" title="Qualification details" description="Status, level, study and review date" bodyClassName="border-t border-charcoal/10 px-5 py-5">
+            <StaffQualificationForm
+              qualification={staff.qualification}
+              accessLevel={accessLevel}
+              onSave={updateStaffQualification.bind(null, staff.id)}
+            />
+          </Panel>
+        </div>
+      </div>
+      <Panel id="panel-qual-docs" title="Supporting documents" description="Qualification, registration and first aid files. The same files are listed under Documents." bodyClassName="border-t border-charcoal/10 px-5 py-5">
         <RequiredDocumentsPanel
           staffId={staff.id}
           canUseContract={accessLevel === "full"}
@@ -390,72 +437,110 @@ export default async function StaffDetailPage({
           otherLabel="First aid and other records"
         />
       </Panel>
+      <p className="flex items-start gap-1.5 text-sm text-charcoal/70">
+        <AlertIcon className="mt-0.5 h-4 w-4 shrink-0" />
+        Recording a qualification, uploading a document and checking the register are separate actions. None of them verifies the others.
+      </p>
     </div>
   );
 
+  // ---- Documents (stage 3): every staff document in one list, with search and filters ----
+  const safetySummary: SafetySummary =
+    accessLevel !== "full"
+      ? { kind: "restricted", recorded: checkRecorded }
+      : safetyPerson
+        ? {
+            kind: "admin",
+            status: safetyPerson.status,
+            checkType: safetyPerson.current ? KIND_LABEL[safetyPerson.current.kind] : null,
+            completedOn: safetyPerson.current?.completed_on ?? null,
+            completedBy: safetyPerson.current?.completed_by_name ?? null,
+            nextDue: safetyPerson.current?.next_due ?? null,
+          }
+        : { kind: "unavailable" };
   const documents = (
-    <div className="flex flex-col gap-4">
-      {accessLevel !== "full" && (
-        <p className="rounded-xl border border-charcoal/10 bg-white px-4 py-3 text-sm text-charcoal/80">
-          Contracts are restricted to authorised management, so any on file aren&apos;t listed for your account.
-        </p>
-      )}
-      {safetyPerson && safety?.state === "ready" && (
-        <SafetyCheckingPanel person={safetyPerson} meName={safety.meName} isDirector={staff.contract_type === "director"} today={safety.today} />
-      )}
-      {/* Qualified teachers are Police vetted by the Teaching Council: no panel unless something is already on file. */}
-      {policeVets?.state === "ready" && !(vetNotNeeded && policeVets.results.length === 0 && policeVets.legacy.length === 0) && (
-        <PoliceVetPanel staffId={staff.id} name={staff.full_name} data={policeVets} notNeeded={vetNotNeeded} />
-      )}
+    <DocumentsWorkspace
+      restricted={accessLevel !== "full"}
+      missingCount={missingList.length}
+      panel={{
+        staffId: staff.id,
+        canUseContract: accessLevel === "full",
+        slots: requiredSlots,
+        protectedSlots,
+        recordedSlots,
+        otherDocuments,
+        onUpload: recordStaffDocumentUpload.bind(null, staff.id),
+        onDelete: deleteStaffDocument.bind(null, staff.id),
+        otherLabel: "Other documents",
+      }}
+      side={
+        <>
+          <MissingDocumentsCard missing={missingList.map((c) => ({ category: c, label: STAFF_DOCUMENT_CATEGORY_LABEL[c] }))} />
+          {safety?.state !== "needs_update" && <SafetySummaryCard s={safetySummary} />}
+          {accessLevel === "full" && policeVets?.state === "ready" && !(vetNotNeeded && policeVets.results.length === 0 && policeVets.legacy.length === 0) && (
+            <PoliceVetCard onFile={vetOnFile?.has(staff.id) ?? false} />
+          )}
+        </>
+      }
+    />
+  );
+
+  // ---- Safety checking (stage 3, admin logins): checks, history, PDFs and Police vet results ----
+  const safetyLeaf = (
+    <div className="flex flex-col gap-5">
       {safety?.state === "needs_update" && (
         <p className="rounded-xl border border-charcoal/10 bg-white px-4 py-3 text-sm text-charcoal/80" data-safety-needs-update>
           Safety checking records need the latest database update (0134).
         </p>
       )}
-      <Panel
-        id="panel-documents"
-        title="Documents"
-        description="Required documents follow this person's employment type and qualification status."
-        bodyClassName="border-t border-charcoal/10 px-5 py-5"
-      >
-        <RequiredDocumentsPanel
-          staffId={staff.id}
-          canUseContract={accessLevel === "full"}
-          slots={documentsSlots}
-          protectedSlots={protectedSlots}
-          recordedSlots={recordedSlots}
-          otherDocuments={documentsOtherDocs}
-          onUpload={recordStaffDocumentUpload.bind(null, staff.id)}
-          onDelete={deleteStaffDocument.bind(null, staff.id)}
-        />
-      </Panel>
+      {safetyPerson && safety?.state === "ready" && (
+        <SafetyCheckingPanel person={safetyPerson} meName={safety.meName} isDirector={staff.contract_type === "director"} today={safety.today} />
+      )}
+      {!safetyPerson && safety?.state !== "needs_update" && (
+        <p className="rounded-xl border border-charcoal/10 bg-white px-4 py-3 text-sm text-charcoal/80">Couldn&apos;t load safety checking just now. Refresh the page to try again.</p>
+      )}
+      {/* Qualified teachers are Police vetted by the Teaching Council: no panel unless something is already on file. */}
+      {policeVets?.state === "ready" && !(vetNotNeeded && policeVets.results.length === 0 && policeVets.legacy.length === 0) && (
+        <PoliceVetPanel staffId={staff.id} name={staff.full_name} data={policeVets} notNeeded={vetNotNeeded} />
+      )}
+      <p className="flex items-start gap-1.5 text-sm text-charcoal/70">
+        <LockIcon className="mt-0.5 h-4 w-4 shrink-0" />
+        Admin only. Completed checks and earlier PDFs stay in the history. A document on file never completes a check; only a recorded decision does.
+      </p>
     </div>
   );
 
   const notes = (
-    <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
-      <Panel
-        id="panel-general-notes"
-        title="General notes"
-        description="Visible to anyone with access"
-        headerAction={<RecordEditButton variant="link">Edit</RecordEditButton>}
-        bodyClassName="border-t border-charcoal/10 px-5 py-4"
-      >
-        {staff.notes ? (
-          <p className="whitespace-pre-line break-words text-sm text-charcoal">{staff.notes}</p>
-        ) : (
-          <p className="text-sm text-charcoal/70">No general notes recorded.</p>
-        )}
-      </Panel>
-      <section aria-labelledby="confidential-notes-heading" className="flex flex-col gap-3">
-        <div>
-          <h2 id="confidential-notes-heading" className="text-base font-semibold text-charcoal">
-            Confidential notes
-          </h2>
-          <p className="text-sm text-charcoal/70">Restricted to authorised management.</p>
+    <div className="flex flex-col gap-5">
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
+        <div className="flex flex-col gap-5">
+          <GeneralNotesCard notes={staff.notes} onSave={updateStaffDetails.bind(null, staff.id)} />
+          <section className="flex items-center justify-between gap-3 rounded-[1.25rem] border border-charcoal/10 bg-white px-5 py-4 sm:px-6">
+            <div>
+              <p className="font-semibold text-charcoal">Looking for a document?</p>
+              <p className="text-sm text-charcoal/70">Search staff records by name or category.</p>
+            </div>
+            <ProfileTargetButton variant="link" target={{ kind: "tab", tab: "documents" }}>
+              View files
+              <ChevronRightIcon className="h-4 w-4" />
+            </ProfileTargetButton>
+          </section>
         </div>
-        <StaffNotesPanel staffId={staff.id} notes={staff.notes_log} accessLevel={accessLevel} />
-      </section>
+        <section aria-labelledby="confidential-notes-heading" className="rounded-[1.25rem] border border-charcoal/10 bg-white" id="panel-confidential-notes">
+          <div className="flex items-center justify-between gap-3 px-5 pb-1 pt-5 sm:px-6">
+            <h2 id="confidential-notes-heading" className="text-lg font-semibold text-charcoal">
+              Confidential notes
+            </h2>
+            <LockIcon className="h-4 w-4 text-charcoal/60" />
+          </div>
+          <p className="px-5 pb-3 text-sm text-charcoal/70 sm:px-6">Only authorised administrators can read these notes.</p>
+          <StaffNotesPanel staffId={staff.id} notes={staff.notes_log} accessLevel={accessLevel} />
+        </section>
+      </div>
+      <p className="flex items-start gap-1.5 text-sm text-charcoal/70">
+        <LockIcon className="mt-0.5 h-4 w-4 shrink-0" />
+        Other viewers see General notes only. Confidential notes, their attachments and how many there are stay private.
+      </p>
     </div>
   );
 
@@ -479,13 +564,14 @@ export default async function StaffDetailPage({
         }
       : {}),
     documents,
+    ...(accessLevel === "full" ? { safety: safetyLeaf } : {}),
     qualifications,
     employment,
     ...(accessLevel === "full" ? { pay } : {}),
     growth: <StaffGrowthPanel staffId={staff.id} cycles={staff.growthCycles} />,
     notes,
   };
-  const available = (TAB_KEYS as ProfileLeaf[]).filter((k) => (k !== "leave" || leaveView) && (k !== "pay" || accessLevel === "full"));
+  const available = (TAB_KEYS as ProfileLeaf[]).filter((k) => (k !== "leave" || leaveView) && ((k !== "pay" && k !== "safety") || accessLevel === "full"));
   const groups = visibleGroups(available);
   const initialLeaf = resolveLeaf(searchParams.tab ?? (searchParams.week ? "roster" : undefined), available);
 
@@ -510,6 +596,7 @@ export default async function StaffDetailPage({
           groups={groups}
           contents={contents}
           asides={{
+            growth: <StartCycleButton />,
             employment: (
               <ProfileTargetButton variant="link" target={{ kind: "tab", tab: "roster" }}>
                 Roster history

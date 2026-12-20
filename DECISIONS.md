@@ -24,6 +24,7 @@ Decisions Ethan has made. Add new ones at the top of the right table with the da
 
 | Date | Area | Decision |
 |---|---|---|
+| 21 Dec 2026 | Staff profiles (Claude's calls overnight, for Ethan to confirm) | Documents lists every staff document, qualification ones too (the same file is also under Qualifications). Safety checking is a second part of Documents, admin only. Earlier versions of a document are kept and shown on request. Pay parity and payroll details live under Employment › Pay & payroll. Pay rate, tax code, mobile and date of birth are hidden until shown. General notes edit in place. On a phone, contact details come first. |
 | 20 Dec 2026 | Staff profiles | Redesign to Ethan's 15-page concept in six stages, each shown before the next. Sections: Overview, Schedule & availability, Documents, Qualifications, Employment, More (Professional growth, Notes). Every existing ?tab= link keeps working. No business rule changes; no upload dates shown. |
 | 20 Dec 2026 | Documents | Documents can be renamed and moved between categories without re-uploading. The stored file, original name, ids and upload date never change; every change is in a permanent history; contracts admin only; moving a file never completes a safety check. Claude doesn't rename or recategorise live documents; ChatGPT does a separate organisation review. |
 | 20 Dec 2026 | Safety checking | A completed safety check recorded in Earlydesk counts as "Safety Checking" on file, even with no PDF attached. In-progress, abandoned, "not suitable" and amended-away checks don't count. |

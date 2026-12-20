@@ -49,7 +49,7 @@ export function StaffNotesPanel({
 
   if (accessLevel !== "full") {
     return (
-      <div className="card flex flex-col items-center gap-2 p-8 text-center">
+      <div className="flex flex-col items-center gap-2 px-6 py-8 text-center">
         <p className="text-sm font-medium text-charcoal">Restricted — authorised management only</p>
         <p className="max-w-sm text-sm text-charcoal/70">
           Notes on this profile are confidential and only visible to authorised management accounts.
@@ -110,10 +110,10 @@ export function StaffNotesPanel({
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <form ref={formRef} className="card flex flex-col gap-2 p-4" onSubmit={handleSubmit}>
-        <label className="mb-1.5 block text-sm font-medium text-charcoal">Add a note</label>
-        <textarea className="input min-h-[70px]" value={body} onChange={(e) => setBody(e.target.value)} />
+    <div className="flex flex-col">
+      <form ref={formRef} className="flex flex-col gap-2 px-5 pb-4 sm:px-6" onSubmit={handleSubmit}>
+        <label className="sr-only" htmlFor="confidential-note">Add a confidential note</label>
+        <textarea id="confidential-note" className="input min-h-[96px]" placeholder="Add a confidential note…" value={body} onChange={(e) => setBody(e.target.value)} />
 
         <div>
           <label className="mb-1.5 block text-sm font-medium text-charcoal" htmlFor="note-attachment">
@@ -138,11 +138,11 @@ export function StaffNotesPanel({
       </form>
 
       {notes.length === 0 ? (
-        <p className="text-sm text-charcoal/70">No notes recorded yet.</p>
+        <p className="border-t border-charcoal/10 px-5 py-4 text-sm text-charcoal/70 sm:px-6">No notes recorded yet.</p>
       ) : (
-        <ul className="flex flex-col gap-3">
+        <ul className="divide-y divide-charcoal/10 border-t border-charcoal/10">
           {notes.map((n) => (
-            <li key={n.id} className="card flex items-start justify-between gap-3 p-4">
+            <li key={n.id} className="flex items-start justify-between gap-3 px-5 py-4 sm:px-6">
               <div className="min-w-0 flex-1">
                 <p className="whitespace-pre-wrap text-sm text-charcoal">{n.body}</p>
                 <p className="mt-1.5 text-xs text-charcoal/70">

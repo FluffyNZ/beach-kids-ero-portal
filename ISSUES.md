@@ -16,6 +16,8 @@ No personal staff, child or family details here: describe the problem, not the p
 | I-6 | Ethan, 18 Dec 2026 | Content | Live welcome template says "egg-free and nut-free"; Ethan wants nut-free only. A live data change, needs his yes. | Ethan |
 | I-7 | Claude, 18 Dec 2026 | Content | Handbook wording missing before it can be published: opening hours, how families get fees information, complaints procedure and ERO contact. | Ethan |
 
+| I-8 | Claude, 21 Dec 2026 | Low | A few older controls inside the staff profile are still under 44px tall on a phone: Safety checking panel's "Change" and "Record it", the Payroll details "Add", the Police vet results link in Documents and "Import from Smartly" on Leave. | Claude |
+
 ## Recently fixed
 
 | Fixed | Issue | Where |
