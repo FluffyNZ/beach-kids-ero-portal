@@ -318,6 +318,8 @@ export default async function StaffDetailPage({
       </div>
       <Panel id="panel-qual-docs" title="Qualification and first aid records" bodyClassName="border-t border-charcoal/10 px-5 py-5">
         <RequiredDocumentsPanel
+          staffId={staff.id}
+          canUseContract={accessLevel === "full"}
           slots={qualificationSlots}
           otherDocuments={qualificationOtherDocs}
           onUpload={recordStaffDocumentUpload.bind(null, staff.id)}
@@ -354,6 +356,8 @@ export default async function StaffDetailPage({
         bodyClassName="border-t border-charcoal/10 px-5 py-5"
       >
         <RequiredDocumentsPanel
+          staffId={staff.id}
+          canUseContract={accessLevel === "full"}
           slots={documentsSlots}
           protectedSlots={protectedSlots}
           recordedSlots={recordedSlots}

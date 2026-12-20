@@ -285,6 +285,10 @@ type StaffDocumentsRow = {
   notes: string | null;
   uploaded_by: string | null;
   uploaded_at: string;
+  display_name?: string | null;
+  version?: number;
+  details_updated_at?: string | null;
+  details_updated_by?: string | null;
 };
 
 type StaffQualificationsRow = {

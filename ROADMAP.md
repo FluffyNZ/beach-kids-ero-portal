@@ -16,14 +16,17 @@ Status words, used in every shared file:
 | Work | State | Next step |
 |---|---|---|
 | Settling-in plans, stages 1–3 | Live (0146–0148 applied) | — |
-| Overnight package p183: settling visits on My day, sign-in code email, handbook editor, statements due | Built | Ethan pushes; then approves 0144 and 0149 |
-| Safety check counts as "on file" without a PDF | Built (p185, migration 0150) | Ethan pushes; then approves 0150 |
-| Shared AI coordination docs (this set) | Built (p184) | Ethan pushes |
+| p183: settling visits on My day, sign-in code email, handbook editor, statements due | Live (0144, 0149 applied) | Import sign-in codes; handbook wording, then publish |
+| Safety check counts as "on file" without a PDF | Live (p185, 0150) | — |
+| Shared AI coordination docs | Committed (p184) | ChatGPT reads them |
+| Document management stage 1: staff profiles (menu, rename, change category, details, bulk move, history) | Built (p187, 0151) | Ethan pushes and approves 0151; then ChatGPT's document organisation review |
 
 ## Next (approved or waiting for Ethan's choice)
 
 | Work | State |
 |---|---|
+| Document management stage 2: Evidence Library and Policies | Proposed |
+| Document management stage 3: safety checking and registration file lists, finance receipts (name only; receipts can't be replaced or removed) | Proposed |
 | Handbook link in the welcome email | Proposed; needs the handbook published first |
 | Home line for partly-sent welcome emails | Proposed |
 | Handbook editor: add, remove and reorder sections | Proposed |

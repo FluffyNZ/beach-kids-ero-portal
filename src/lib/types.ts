@@ -165,6 +165,10 @@ export type StaffDocument = {
   notes: string | null;
   uploaded_by_name: string | null;
   uploaded_at: string;
+  /** The name it's shown and downloaded as (0151); null = original_filename. */
+  display_name: string | null;
+  /** Goes up with every details change (0151); null before 0151. */
+  version: number | null;
 };
 
 /** What the AI photo reader guesses about a staff document photo before

@@ -97,6 +97,8 @@ function mapDocument(
     notes: d.notes,
     uploaded_by_name: d.uploaded_by ? profiles.get(d.uploaded_by)?.full_name ?? null : null,
     uploaded_at: d.uploaded_at,
+    display_name: (d as { display_name?: string | null }).display_name ?? null,
+    version: (d as { version?: number }).version ?? null,
   };
 }
 

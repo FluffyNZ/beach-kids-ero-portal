@@ -918,5 +918,9 @@ export async function getSignedUrlForStaffDocument(storagePath: string, download
     ]);
     if (note || !doc || doc.category === "contract") return null;
   }
-  return getSignedStaffDocumentUrl(storagePath, download ? { download: true } : undefined);
+  if (!download) return getSignedStaffDocumentUrl(storagePath);
+  // Downloads use the document's current name (0151), with its original extension.
+  const { data: named } = await (createClient() as any).from("staff_documents").select("display_name").eq("storage_path", storagePath).maybeSingle();
+  const name = typeof named?.display_name === "string" && named.display_name.trim() ? named.display_name.trim() : null;
+  return getSignedStaffDocumentUrl(storagePath, { download: name ?? true });
 }

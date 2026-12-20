@@ -13,4 +13,3 @@ Claude's role: **primary developer**. ChatGPT (Codex) reviews, tests, researches
 - Database writes only after Ethan's explicit yes for that migration; afterwards confirm the live function matches the tested copy.
 - Update `HANDOVER.md` in every package that changes the project's state.
 
-**Next package number: p186.**

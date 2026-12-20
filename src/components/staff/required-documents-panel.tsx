@@ -1,10 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { createContext, useContext, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { AddStaffDocumentModal } from "./add-staff-document-modal";
-import { StaffDocumentRowActions } from "./staff-document-row-actions";
+import { DocumentMenu, type DocumentMenuAction } from "./document-menu";
+import { EditDocumentModal, ImpactList, type EditFocus } from "./edit-document-modal";
 import { StatusPill } from "@/components/ui/status-pill";
-import { UploadIcon, TrashIcon, DocumentIcon } from "@/components/icons";
+import { UploadIcon, DocumentIcon } from "@/components/icons";
+import { categoryChoices, documentName, type Impact } from "@/lib/documents/details";
+import { STAFF_EDITABLE_DOCUMENT_CATEGORIES } from "@/lib/documents/staff-categories";
+import { setStaffDocumentsCategory, staffDocumentChangeImpact } from "@/lib/actions/staff-document-details";
 import { STAFF_DOCUMENT_CATEGORY_LABEL, STAFF_DOCUMENT_CATEGORIES } from "@/lib/constants";
 import { documentStatus } from "@/lib/staff-format";
 import { formatDate, formatFileSize } from "@/lib/utils";
@@ -13,8 +18,20 @@ import type { StaffDocument } from "@/lib/types";
 import type { RecordStaffDocumentFields, RecordStaffDocumentResult, DeleteStaffDocumentResult } from "@/lib/actions/staff";
 import type { StaffDocumentCategory } from "@/lib/supabase/database.types";
 
-/** One stored file: type (when not given by a heading above), filename,
- * dates, status, and Preview / Download / Remove. Removing asks first and
+/** What every row needs from the panel: who may edit, the ticked documents,
+ * and the windows the menu opens. Null when editing isn't offered (no staff id). */
+type RowTools = {
+  canUseContract: boolean;
+  selected: Set<string>;
+  toggle: (d: StaffDocument) => void;
+  edit: (d: StaffDocument, focus: EditFocus) => void;
+  uploadVersion: (category: StaffDocumentCategory) => void;
+};
+const RowToolsContext = createContext<RowTools | null>(null);
+
+/** One stored file: type (when not given by a heading above), name, dates,
+ * status, and a menu: Preview, Download, Rename, Change category, Edit
+ * document details, Upload new version, Remove. Removing asks first and
  * only ever takes this one file. */
 function DocumentRow({
   document,
@@ -25,8 +42,12 @@ function DocumentRow({
   onDelete: (documentId: string) => Promise<DeleteStaffDocumentResult>;
   showType?: boolean;
 }) {
+  const tools = useContext(RowToolsContext);
   const [confirming, setConfirming] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const name = documentName(document);
+  // A manager can't change a contract (the database refuses it too).
+  const editable = !!tools && (document.category !== "contract" || tools.canUseContract);
   const [removeError, setRemoveError] = useState<string | null>(null);
   const status = documentStatus(document.expiry_date);
 
@@ -47,12 +68,23 @@ function DocumentRow({
   ].filter(Boolean);
 
   return (
-    <li className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+    <li className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4" data-doc-row={document.id}>
       <div className="flex min-w-0 flex-1 gap-3">
-        <DocumentIcon className="mt-0.5 h-4 w-4 shrink-0 text-charcoal/60" />
+        {editable && tools ? (
+          <input
+            type="checkbox"
+            className="mt-0.5 h-4 w-4 shrink-0 rounded border-charcoal/30"
+            checked={tools.selected.has(document.id)}
+            onChange={() => tools.toggle(document)}
+            aria-label={`Select ${name}`}
+            data-doc-select
+          />
+        ) : (
+          <DocumentIcon className="mt-0.5 h-4 w-4 shrink-0 text-charcoal/60" />
+        )}
         <div className="min-w-0">
           {showType && <p className="text-sm font-medium text-charcoal">{STAFF_DOCUMENT_CATEGORY_LABEL[document.category]}</p>}
-          <p className={`break-all text-sm ${showType ? "text-charcoal/80" : "font-medium text-charcoal"}`}>{document.original_filename}</p>
+          <p className={`break-all text-sm ${showType ? "text-charcoal/80" : "font-medium text-charcoal"}`} data-doc-name-text>{name}</p>
           <p className="mt-0.5 text-xs text-charcoal/70">{dates.join(" · ")}</p>
           {document.notes && <p className="mt-0.5 text-xs text-charcoal/70">{document.notes}</p>}
           <StatusPill tone={status.tone} className="mt-1.5">
@@ -77,16 +109,17 @@ function DocumentRow({
         </div>
       ) : (
         <div className="flex items-center gap-0.5 self-start sm:self-center">
-          <StaffDocumentRowActions storagePath={document.storage_path} filename={document.original_filename} />
-          <button
-            type="button"
-            className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-charcoal transition-colors hover:bg-status-actionBg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-charcoal"
-            onClick={() => setConfirming(true)}
-          >
-            <TrashIcon className="h-4 w-4" />
-            <span className="sr-only sm:not-sr-only">Remove</span>
-            <span className="sr-only"> {document.original_filename}</span>
-          </button>
+          <DocumentMenu
+            storagePath={document.storage_path}
+            name={name}
+            canEdit={editable}
+            onChoose={(a: DocumentMenuAction) => {
+              if (!tools) return;
+              if (a === "remove") setConfirming(true);
+              else if (a === "version") tools.uploadVersion(document.category);
+              else tools.edit(document, a === "rename" ? "name" : a);
+            }}
+          />
         </div>
       )}
     </li>
@@ -105,7 +138,13 @@ export function RequiredDocumentsPanel({
   otherLabel = "Other documents",
   protectedSlots = {},
   recordedSlots = {},
+  staffId,
+  canUseContract = false,
 }: {
+  /** Turns on the document menu's editing and the tick boxes (0151). */
+  staffId?: string;
+  /** Admin logins: contracts can be changed and documents moved into Contract. */
+  canUseContract?: boolean;
   /** Required items recorded in Earlydesk itself rather than as a file (a completed safety check, 0150): on file with no upload needed. */
   recordedSlots?: Partial<Record<StaffDocumentCategory, { note: string; href?: string }>>;
   /** Required documents kept somewhere protected instead (Police vet results, 0137): whether one is on file, and where they're managed. */
@@ -118,11 +157,115 @@ export function RequiredDocumentsPanel({
 }) {
   const [uploadCategory, setUploadCategory] = useState<StaffDocumentCategory | null>(null);
   const [addOtherOpen, setAddOtherOpen] = useState(false);
+  const router = useRouter();
+  const [editing, setEditing] = useState<{ document: StaffDocument; focus: EditFocus } | null>(null);
+  const [selected, setSelected] = useState<Map<string, StaffDocument>>(new Map());
+  const [bulkCategory, setBulkCategory] = useState("");
+  const [bulkImpacts, setBulkImpacts] = useState<Impact[] | null>(null);
+  const [bulkError, setBulkError] = useState<string | null>(null);
+  const [bulkPending, startBulk] = useTransition();
+  const tools: RowTools | null = staffId
+    ? {
+        canUseContract,
+        selected: new Set(selected.keys()),
+        toggle: (d) =>
+          setSelected((m) => {
+            const next = new Map(m);
+            if (next.has(d.id)) next.delete(d.id);
+            else next.set(d.id, d);
+            setBulkImpacts(null);
+            return next;
+          }),
+        edit: (d, focus) => setEditing({ document: d, focus }),
+        uploadVersion: (c) => setUploadCategory(c),
+      }
+    : null;
+  const bulkChoices = categoryChoices(STAFF_EDITABLE_DOCUMENT_CATEGORIES, null, canUseContract);
+
+  function clearSelection() {
+    setSelected(new Map());
+    setBulkCategory("");
+    setBulkImpacts(null);
+    setBulkError(null);
+  }
+
+  function reviewBulk() {
+    if (!staffId || !bulkCategory) return;
+    setBulkError(null);
+    startBulk(async () => {
+      setBulkImpacts(await staffDocumentChangeImpact(staffId, Array.from(selected.keys()), bulkCategory).catch(() => []));
+    });
+  }
+
+  function applyBulk() {
+    if (!staffId || !bulkCategory) return;
+    setBulkError(null);
+    startBulk(async () => {
+      const docs = Array.from(selected.values());
+      if (docs.some((d) => d.version === null)) {
+        setBulkError("Changing categories needs the latest database update (0151).");
+        return;
+      }
+      const r = await setStaffDocumentsCategory(staffId, docs.map((d) => ({ id: d.id, version: d.version ?? 1 })), bulkCategory);
+      if (!r.ok) {
+        setBulkError(r.error);
+        return;
+      }
+      clearSelection();
+      router.refresh();
+    });
+  }
 
   const completed = slots.filter((s) => s.documents.length > 0 || protectedSlots[s.category]?.onFile || recordedSlots[s.category]).length;
 
   return (
+    <RowToolsContext.Provider value={tools}>
     <div className="flex flex-col gap-6">
+      {tools && selected.size > 0 && (
+        <div className="flex flex-col gap-2 rounded-xl border border-charcoal/15 bg-canvas/60 px-4 py-3" data-doc-bulk>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-sm font-medium text-charcoal">{selected.size} selected</p>
+            <label className="sr-only" htmlFor="bulk-category">
+              Move to category
+            </label>
+            <select
+              id="bulk-category"
+              className="input w-auto py-1.5 text-sm"
+              value={bulkCategory}
+              onChange={(e) => {
+                setBulkCategory(e.target.value);
+                setBulkImpacts(null);
+              }}
+              data-doc-bulk-category
+            >
+              <option value="">Change category to…</option>
+              {bulkChoices.map((c) => (
+                <option key={c} value={c}>
+                  {STAFF_DOCUMENT_CATEGORY_LABEL[c as StaffDocumentCategory] ?? c}
+                </option>
+              ))}
+            </select>
+            {bulkImpacts === null ? (
+              <button type="button" className="btn-secondary px-3 py-1.5" disabled={!bulkCategory || bulkPending} onClick={reviewBulk} data-doc-bulk-review>
+                {bulkPending ? "Checking…" : "Review"}
+              </button>
+            ) : (
+              <button type="button" className="btn-primary px-3 py-1.5" disabled={bulkPending} onClick={applyBulk} data-doc-bulk-apply>
+                {bulkPending ? "Moving…" : `Move ${selected.size} ${selected.size === 1 ? "document" : "documents"}`}
+              </button>
+            )}
+            <button type="button" className="btn-ghost px-3 py-1.5" disabled={bulkPending} onClick={clearSelection}>
+              Clear
+            </button>
+          </div>
+          {bulkImpacts !== null && (bulkImpacts.length > 0 ? <ImpactList impacts={bulkImpacts} /> : <p className="text-xs text-charcoal/70">No required documents or linked records are affected.</p>)}
+          {bulkError && (
+            <p role="alert" className="rounded-lg bg-status-actionBg px-3 py-2 text-sm text-charcoal">
+              {bulkError}
+            </p>
+          )}
+        </div>
+      )}
       {slots.length > 0 && (
         <section aria-labelledby="required-docs-heading" className="flex flex-col gap-3">
           <div className="flex flex-wrap items-end justify-between gap-2">
@@ -259,6 +402,16 @@ export function RequiredDocumentsPanel({
         onUpload={onUpload}
         categories={STAFF_DOCUMENT_CATEGORIES}
       />
+      {editing && staffId && (
+        <EditDocumentModal
+          staffId={staffId}
+          document={editing.document}
+          focus={editing.focus}
+          canUseContract={canUseContract}
+          onClose={() => setEditing(null)}
+        />
+      )}
     </div>
+    </RowToolsContext.Provider>
   );
 }
