@@ -19,12 +19,14 @@ Status words, used in every shared file:
 | p183: settling visits on My day, sign-in code email, handbook editor, statements due | Live (0144, 0149 applied) | Import sign-in codes; handbook wording, then publish |
 | Safety check counts as "on file" without a PDF | Live (p185, 0150) | — |
 | Shared AI coordination docs | Committed (p184) | ChatGPT reads them |
-| Document management stage 1: staff profiles (menu, rename, change category, details, bulk move, history) | Committed locally (p187); 0151 live | Ethan pushes; then ChatGPT's document organisation review |
+| Document management stage 1: staff profiles (menu, rename, change category, details, bulk move, history) | Live (p187, 0151) | ChatGPT's document organisation review |
 
 ## Next (approved or waiting for Ethan's choice)
 
 | Work | State |
 |---|---|
+| Staff profile redesign stage 1: header, navigation (six sections, phone Sections menu), Overview | Built (p189) | Ethan reviews; then stage 2 |
+| Staff profile redesign stages 2–6: employment and contacts; qualifications, documents and safety checking; schedule and leave; pay parity, payroll, growth and notes; phone refinement and full regression | Approved in principle, one stage at a time |
 | Document management stage 2: Evidence Library and Policies | Proposed |
 | Document management stage 3: safety checking and registration file lists, finance receipts (name only; receipts can't be replaced or removed) | Proposed |
 | Handbook link in the welcome email | Proposed; needs the handbook published first |

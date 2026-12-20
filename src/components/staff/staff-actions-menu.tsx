@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Modal } from "@/components/ui/modal";
-import { MoreIcon } from "@/components/icons";
+import { DotsIcon } from "@/components/icons";
 import { useRecordEdit } from "@/components/ui/record-shell";
 import { DeleteStaffButton } from "./delete-staff-button";
 import { setStaffStatus } from "@/lib/actions/staff";
@@ -85,8 +85,8 @@ export function StaffActionsMenu({
           aria-controls={menuId}
           onClick={() => setOpen((o) => !o)}
         >
-          <MoreIcon className="h-4 w-4" />
-          <span className="sr-only sm:not-sr-only">More</span>
+          <DotsIcon className="h-5 w-5" />
+          <span className="sr-only">More actions</span>
         </button>
         {open && (
           <>

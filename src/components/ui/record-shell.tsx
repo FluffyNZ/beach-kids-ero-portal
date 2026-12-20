@@ -179,3 +179,9 @@ export function RecordEditButton({
     </button>
   );
 }
+
+/** Which tab is showing, and a way to change it, for custom record navigation. */
+export function useRecordTab() {
+  const { tab, setTab } = useProfile();
+  return { tab, setTab };
+}

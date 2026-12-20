@@ -15,15 +15,17 @@ import {
 import { availabilityFieldsReady } from "@/lib/data/staff-availability";
 import { Panel } from "@/components/ui/panel";
 import { StatusPill } from "@/components/ui/status-pill";
-import { RecordShell, RecordTabs, RecordEditButton } from "@/components/ui/record-shell";
-import { StaffAvatar } from "@/components/staff/staff-avatar";
+import { RecordShell, RecordEditButton } from "@/components/ui/record-shell";
+import { ProfileHeader } from "@/components/staff/profile/profile-header";
+import { ProfileNav } from "@/components/staff/profile/profile-nav";
+import { StaffOverviewTab } from "@/components/staff/profile/staff-overview-tab";
+import { buildAttention, weekCards, weekRangeLabel, availabilitySummary, longDate, relativeDays, type UpcomingLeave } from "@/lib/staff-profile/overview";
+import { visibleGroups, resolveLeaf, type ProfileLeaf } from "@/lib/staff-profile/sections";
+import { getStaffLeaveBetween } from "@/lib/data/staff-profile";
+import { awaitingVerification, currentCertificate, daysBetween } from "@/lib/registration/rules";
 import { StaffEditDrawer } from "@/components/staff/staff-edit-drawer";
-import { StaffActionsMenu } from "@/components/staff/staff-actions-menu";
-import { StaffEmploymentPanel, StaffContactPanel, StaffRenewalsPanel, type RenewalItem } from "@/components/staff/staff-overview";
+import { StaffEmploymentPanel, StaffContactPanel } from "@/components/staff/staff-overview";
 import { StaffAvailabilitySection } from "@/components/staff/staff-availability-section";
-import { StaffDocumentsSummary } from "@/components/staff/staff-documents-summary";
-import { StaffQualificationsSummary } from "@/components/staff/staff-qualifications-summary";
-import { StaffGrowthSummary } from "@/components/staff/staff-growth-summary";
 import { StaffQualificationForm } from "@/components/staff/staff-qualification-form";
 import { CertificateAlerts } from "@/components/staff/certificate-renewals";
 import { RequiredDocumentsPanel } from "@/components/staff/required-documents-panel";
@@ -31,7 +33,6 @@ import { SafetyCheckingPanel } from "@/components/staff/safety-checking-panel";
 import { getSafetyData, safetyCheckOnFile } from "@/lib/data/safety-checks";
 import { PoliceVetPanel } from "@/components/staff/police-vet-panel";
 import { RegistrationCard } from "@/components/staff/registration-card";
-import { RegistrationSummary } from "@/components/staff/registration-summary";
 import { FamilyEmailToggle } from "@/components/staff/family-email-toggle";
 import { TeachingQualifications } from "@/components/staff/teaching-qualifications";
 import { getRegistrationPanel } from "@/lib/data/registration";
@@ -41,17 +42,17 @@ import { StaffNotesPanel } from "@/components/staff/staff-notes-panel";
 import { StaffRosterHistory } from "@/components/staff/staff-roster-history";
 import { getStaffRosterHistory } from "@/lib/data/roster-history";
 import { resolveHistoryRange } from "@/lib/roster-history";
-import { ChevronRightIcon, EditIcon, LinkIcon, MailIcon } from "@/components/icons";
+import { LinkIcon } from "@/components/icons";
 import {
   STAFF_CONTRACT_TYPE_LABEL,
   STAFF_DOCUMENT_CATEGORY_LABEL,
+  STAFF_LEAVE_TYPE_LABEL,
   STAFF_QUALIFICATION_TAB_DOCUMENT_CATEGORIES,
 } from "@/lib/constants";
 import { categoriesOnFile, getRequiredDocumentSlots, getOtherDocuments, requiredDocumentStatus } from "@/lib/staff-required-documents";
-import { getDeadlineAlert } from "@/lib/evidence-deadline";
-import { alertWords, documentStatus, hoursBetweenTimes } from "@/lib/staff-format";
+import { hoursBetweenTimes } from "@/lib/staff-format";
 import { formatNzDate } from "@/lib/child-format";
-import { formatDate, mondayOfDateString, nzTodayDateString, teachingCouncilSearchUrl } from "@/lib/utils";
+import { mondayOfDateString, nzTodayDateString, teachingCouncilSearchUrl } from "@/lib/utils";
 import { STAFF_TAB_TITLES, tabTitle } from "@/lib/page-titles";
 import { StaffLeavePanel } from "@/components/staff/staff-leave-panel";
 import { getPayrollDetails, getStaffLeaveView } from "@/lib/data/payroll";
@@ -157,13 +158,6 @@ export default async function StaffDetailPage({
   const qualificationOtherDocs = otherDocuments.filter((d) => isQualTab(d.category));
   const documentsSlots = requiredSlots.filter((s) => !isQualTab(s.category));
   const documentsOtherDocs = otherDocuments.filter((d) => !isQualTab(d.category));
-  // The same calculation the Staff list uses (a restricted viewer isn't sent
-  // contracts, so that slot is left out for them, as above).
-  const missingRequired = requiredDocumentStatus(
-    staff.qualification.qualification_status,
-    staff.contract_type,
-    categoriesOnFile(staff.documents.map((d) => d.category), vetOnFile?.has(staff.id) ?? false, checkRecorded)
-  ).missing.filter((c) => accessLevel === "full" || c !== "contract").length;
 
   // Rostered hours this week (NZ week): start-to-finish of each of this
   // person's shifts. null = no roster entered for the week.
@@ -171,57 +165,105 @@ export default async function StaffDetailPage({
     ? rosterWeek.shifts.filter((s) => s.staff_id === staff.id).reduce((sum, s) => sum + hoursBetweenTimes(s.start_time, s.end_time), 0)
     : null;
 
-  // Upcoming renewals — qualification review date and document expiries
-  // inside the existing 90-day window (getDeadlineAlert).
-  const renewals: (RenewalItem & { days: number })[] = [];
-  const reviewAlert = getDeadlineAlert(staff.qualification.next_review_date, null);
-  if (reviewAlert) renewals.push({ label: "Qualification / registration review", when: alertWords(reviewAlert), tone: reviewAlert.tone, days: reviewAlert.days });
-  staff.documents.forEach((d) => {
-    const alert = getDeadlineAlert(null, d.expiry_date);
-    if (alert) {
-      const status = documentStatus(d.expiry_date);
-      renewals.push({ label: STAFF_DOCUMENT_CATEGORY_LABEL[d.category], when: status.label, tone: status.tone, days: alert.days });
-    }
+  // ---- Overview (staff profile redesign, stage 1) ----
+  const tabFor = (c: string): "documents" | "qualifications" => (isQualTab(c) ? "qualifications" : "documents");
+  const missingList = requiredDocumentStatus(
+    staff.qualification.qualification_status,
+    staff.contract_type,
+    categoriesOnFile(staff.documents.map((d) => d.category), vetOnFile?.has(staff.id) ?? false, checkRecorded)
+  ).missing.filter((c) => accessLevel === "full" || c !== "contract");
+  // The newest file in each category: an older, replaced version never raises an alert.
+  const newestByCategory = new Map<string, (typeof staff.documents)[number]>();
+  for (const d of staff.documents) {
+    const had = newestByCategory.get(d.category);
+    if (!had || d.uploaded_at > had.uploaded_at) newestByCategory.set(d.category, d);
+  }
+  const currentCert = registration?.state === "ready" ? currentCertificate(registration.certificates) : null;
+  const attention = buildAttention({
+    today,
+    isActive: staff.status === "active",
+    missingDocuments: missingList.map((c) => ({ category: c, label: STAFF_DOCUMENT_CATEGORY_LABEL[c], tab: tabFor(c) })),
+    expiringDocuments: Array.from(newestByCategory.values())
+      .filter((d) => d.expiry_date)
+      .map((d) => ({ category: d.category, label: STAFF_DOCUMENT_CATEGORY_LABEL[d.category], expiry: d.expiry_date as string, tab: tabFor(d.category) })),
+    practisingCertificate: currentCert && currentCert.category !== "not_held" ? { expiresOn: currentCert.expiresOn, label: currentCert.category } : undefined,
+    certificateLookupFailed: registration === null || registration?.state === "error",
+    registrationAwaiting: registration?.state === "ready" && currentCert !== null && currentCert.category !== "not_held" && awaitingVerification(currentCert, registration.checks),
+    safety:
+      accessLevel !== "full"
+        ? undefined
+        : safety === null || (safety && safety.state !== "ready" && safety.state !== "needs_update")
+          ? null
+          : safetyPerson
+            ? { status: safetyPerson.status, nextDue: safetyPerson.current?.next_due ?? null, daysLeft: safetyPerson.daysLeft }
+            : undefined,
+    qualificationReview: staff.qualification.next_review_date,
+    induction: { complete: Boolean(induction.completed_at), started: induction.checkedItemKeys.size > 0 },
+    contact: { mobile: Boolean(staff.mobile_phone), email: Boolean(staff.email), emergency: Boolean(staff.emergency_contact_name || staff.emergency_contact_phone) },
   });
-  renewals.sort((a, b) => a.days - b.days);
+  const roomName = new Map(rooms.map((r) => [r.id, r.name]));
+  const leaveLabel = (t: string) => {
+    const l = STAFF_LEAVE_TYPE_LABEL[t as keyof typeof STAFF_LEAVE_TYPE_LABEL] ?? t;
+    return t === "unavailable" || t === "day_off" ? l : `${l} leave`;
+  };
+  const weekEnd = new Date(Date.parse(`${rosterWeekStart}T00:00:00Z`) + 4 * 86400000).toISOString().slice(0, 10);
+  const comingEnd = new Date(Date.parse(`${today}T00:00:00Z`) + 56 * 86400000).toISOString().slice(0, 10);
+  const leaveRows = await getStaffLeaveBetween(staff.id, rosterWeekStart < today ? rosterWeekStart : today, comingEnd).catch(() => null);
+  const ownShifts = (rosterWeek?.shifts ?? []).filter((x) => x.staff_id === staff.id);
+  const cards = weekCards(
+    rosterWeekStart,
+    today,
+    ownShifts.map((x) => ({ date: x.shift_date, start: x.start_time, end: x.end_time, room: x.room_id ? roomName.get(x.room_id) ?? null : null })),
+    (leaveRows ?? [])
+      .filter((l) => l.status === "approved" && l.leave_type !== "ph_worked" && l.start_date <= weekEnd && l.end_date >= rosterWeekStart)
+      .map((l) => ({ start: l.start_date, end: l.end_date, label: leaveLabel(l.leave_type), partDay: Boolean(l.start_time) }))
+  );
+  const upcomingLeave: UpcomingLeave[] | null =
+    leaveRows === null
+      ? null
+      : leaveRows
+          .filter((l) => l.end_date >= today && !["unavailable", "day_off", "ph_worked"].includes(l.leave_type))
+          .slice(0, 5)
+          .map((l) => ({ id: l.id, start: l.start_date, end: l.end_date, type: l.leave_type, status: l.status, partDay: l.start_time && l.end_time ? `${l.start_time.slice(0, 5)}–${l.end_time.slice(0, 5)}` : null }));
+  const openCycle = staff.growthCycles.find((c) => c.status === "open" && c.review_date);
+  const growthDays = openCycle?.review_date ? daysBetween(today, openCycle.review_date) : null;
+  const growthReview =
+    openCycle?.review_date && growthDays !== null && growthDays <= 56
+      ? { date: openCycle.review_date, label: `${growthDays < 0 ? "Was due" : "Due"} ${longDate(openCycle.review_date)} · ${relativeDays(growthDays)}`, overdue: growthDays < 0 }
+      : null;
 
   const inductionTotal = getStaffInductionTotalItemCount();
   const inductionChecked = induction.checkedItemKeys.size;
 
   const overview = (
-    <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
-      <div className="flex flex-col gap-5">
-        <StaffEmploymentPanel
-          staff={staff}
-          rosteredHours={rosteredHours}
-          rosterWeekStart={rosterWeekStart}
-          rosterWeekStatus={rosterWeek?.status ?? null}
-          showHistoryLink
-        />
-        <StaffContactPanel staff={staff} />
-        {registration?.state === "ready" && typeof staff.show_in_family_emails === "boolean" && (
-          <FamilyEmailToggle staffId={staff.id} firstName={firstName} on={staff.show_in_family_emails} hasRoom={Boolean(staff.room_id)} hasPhoto={Boolean(staff.photo_storage_path)} />
-        )}
-        <StaffAvailabilitySection availability={staff.availability} onSave={saveStaffAvailability.bind(null, staff.id)} fortnightlyReady={fortnightlyReady} today={nzTodayDateString()} />
-      </div>
-      <div className="flex flex-col gap-5">
-        {registration?.state === "ready" && <RegistrationSummary data={registration} />}
-        <StaffQualificationsSummary
-          role={staff.role}
-          qualification={staff.qualification}
-          slots={qualificationSlots}
-          otherDocuments={qualificationOtherDocs}
-        />
-        <StaffRenewalsPanel items={renewals} />
-        <StaffDocumentsSummary documents={staff.documents} missingRequired={missingRequired} />
-        <StaffGrowthSummary cycles={staff.growthCycles} />
-      </div>
-    </div>
+    <StaffOverviewTab
+      firstName={firstName}
+      attention={attention}
+      week={{
+        label: weekRangeLabel(rosterWeekStart),
+        cards,
+        rosteredHours,
+        status: rosterWeek?.status ?? null,
+        needsReview: Boolean(rosterWeek?.needs_review),
+        minHours: staff.min_hours,
+        rosterHref: `/roster?week=${rosterWeekStart}`,
+      }}
+      availability={{ ...availabilitySummary(staff.availability), failed: false }}
+      leave={upcomingLeave}
+      leaveTypeLabel={STAFF_LEAVE_TYPE_LABEL as Record<string, string>}
+      growthReview={growthReview}
+    />
   );
 
   const employment = (
     <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
-      <StaffEmploymentPanel staff={staff} rosteredHours={rosteredHours} rosterWeekStart={rosterWeekStart} rosterWeekStatus={rosterWeek?.status ?? null} />
+      <div className="flex flex-col gap-5">
+        <StaffEmploymentPanel staff={staff} rosteredHours={rosteredHours} rosterWeekStart={rosterWeekStart} rosterWeekStatus={rosterWeek?.status ?? null} showHistoryLink />
+        <StaffContactPanel staff={staff} />
+        {registration?.state === "ready" && typeof staff.show_in_family_emails === "boolean" && (
+          <FamilyEmailToggle staffId={staff.id} firstName={firstName} on={staff.show_in_family_emails} hasRoom={Boolean(staff.room_id)} hasPhoto={Boolean(staff.photo_storage_path)} />
+        )}
+      </div>
       <div className="flex flex-col gap-5">
         <Panel
           id="panel-pay"
@@ -396,88 +438,56 @@ export default async function StaffDetailPage({
     </div>
   );
 
-  const tabs = [
-    { key: "overview", label: "Overview", content: overview },
-    { key: "employment", label: "Employment", content: employment },
-    ...(leaveView
-      ? [
-          {
-            key: "leave",
-            label: "Leave",
-            content: (
-              <div className="flex flex-col gap-5">
-                {payrollDetails && <PayrollDetailsPanel staffId={staff.id} ready={payrollDetails.ready} ird={payrollDetails.ird} bank={payrollDetails.bank} />}
-                <StaffLeavePanel view={leaveView} firstName={firstName} />
-              </div>
-            ),
-          },
-        ]
-      : []),
-    {
-      key: "roster",
-      label: "Roster history",
-      content: (
+  const contents: Partial<Record<ProfileLeaf, React.ReactNode>> = {
+    overview,
+    roster: (
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
         <StaffRosterHistory staffId={staff.id} firstName={firstName} range={historyRange} history={rosterHistory} roomId={historyRoomId} />
-      ),
-    },
-    { key: "qualifications", label: "Qualifications", content: qualifications },
-    { key: "documents", label: "Documents", count: staff.documents.length || undefined, content: documents },
-    { key: "growth", label: "Professional growth", count: staff.growthCycles.length || undefined, content: <StaffGrowthPanel staffId={staff.id} cycles={staff.growthCycles} /> },
-    { key: "notes", label: "Notes", count: accessLevel === "full" ? staff.notes_log.length || undefined : undefined, content: notes },
-  ];
+        <div className="scroll-mt-6">
+          <StaffAvailabilitySection availability={staff.availability} onSave={saveStaffAvailability.bind(null, staff.id)} fortnightlyReady={fortnightlyReady} today={today} />
+        </div>
+      </div>
+    ),
+    ...(leaveView
+      ? {
+          leave: (
+            <div className="flex flex-col gap-5">
+              {payrollDetails && <PayrollDetailsPanel staffId={staff.id} ready={payrollDetails.ready} ird={payrollDetails.ird} bank={payrollDetails.bank} />}
+              <StaffLeavePanel view={leaveView} firstName={firstName} />
+            </div>
+          ),
+        }
+      : {}),
+    documents,
+    qualifications,
+    employment,
+    growth: <StaffGrowthPanel staffId={staff.id} cycles={staff.growthCycles} />,
+    notes,
+  };
+  const available = (TAB_KEYS as ProfileLeaf[]).filter((k) => k !== "leave" || leaveView);
+  const groups = visibleGroups(available);
+  const initialLeaf = resolveLeaf(searchParams.tab ?? (searchParams.week ? "roster" : undefined), available);
 
   return (
-    <RecordShell initialTab={searchParams.tab ?? (searchParams.week ? "roster" : "overview")} tabKeys={TAB_KEYS.filter((k) => k !== "leave" || leaveView)} tabTitles={STAFF_TAB_TITLES}>
-      <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
-        <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-sm text-charcoal/70">
-          <Link href="/staff" className="rounded hover:text-charcoal hover:underline">
-            Staff
-          </Link>
-          <ChevronRightIcon className="h-3.5 w-3.5" />
-          <span aria-current="page" className="font-medium text-charcoal">
-            {staff.full_name}
-          </span>
-        </nav>
+    <RecordShell initialTab={initialLeaf} tabKeys={available} tabTitles={STAFF_TAB_TITLES}>
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 sm:gap-8">
+        <ProfileHeader
+          staffId={staff.id}
+          fullName={staff.full_name}
+          photoUrl={staff.photo_url}
+          status={staff.status}
+          subtitle={[
+            staff.role ?? "Role not recorded",
+            staff.room_name ?? (staff.is_relief ? "Relief" : "No room"),
+            ...(staff.contract_type ? [STAFF_CONTRACT_TYPE_LABEL[staff.contract_type]] : []),
+          ]}
+          mobile={staff.mobile_phone}
+          emergency={{ name: staff.emergency_contact_name, relationship: staff.emergency_contact_relationship, phone: staff.emergency_contact_phone }}
+        />
 
-        <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex min-w-0 items-center gap-4">
-            <StaffAvatar fullName={staff.full_name} photoUrl={staff.photo_url} size="xl" decorative />
-            <div className="min-w-0">
-              <h1 className="break-words text-2xl font-semibold tracking-tight text-charcoal md:text-[1.75rem]">{staff.full_name}</h1>
-              <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-charcoal/70">
-                <span>{staff.role ?? "Role not recorded"}</span>
-                <span aria-hidden="true">·</span>
-                <span>{staff.room_name ?? (staff.is_relief ? "Relief" : "No room")}</span>
-                {staff.contract_type && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span>{STAFF_CONTRACT_TYPE_LABEL[staff.contract_type]}</span>
-                  </>
-                )}
-                <span aria-hidden="true">·</span>
-                <StatusPill tone={staff.status === "active" ? "ready" : "neutral"}>
-                  {staff.status === "active" ? "Active" : "Former staff"}
-                </StatusPill>
-              </p>
-              {staff.start_date && <p className="mt-1 text-xs text-charcoal/70">Started {formatDate(staff.start_date)}</p>}
-            </div>
-          </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
-            <RecordEditButton>
-              <EditIcon className="h-4 w-4" />
-              Edit profile
-            </RecordEditButton>
-            <Link href={`/email/compose?staffId=${staff.id}`} className="btn-secondary">
-              <MailIcon className="h-4 w-4" />
-              Email staff
-            </Link>
-            <StaffActionsMenu staffId={staff.id} fullName={staff.full_name} status={staff.status} />
-          </div>
-        </header>
+        <ProfileNav groups={groups} contents={contents} />
 
-        <RecordTabs tabs={tabs} label="Staff profile sections" />
-
-        <p className="pb-2 text-center text-xs text-charcoal/70">
+        <p className="flex items-center justify-center gap-1.5 pb-2 text-center text-xs text-charcoal/70">
           Pay, contracts and confidential notes are only shown to authorised management.
         </p>
       </div>

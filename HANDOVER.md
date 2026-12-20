@@ -1,24 +1,24 @@
 # Earlydesk handover
 
-**Last updated:** Sunday 20 December 2026, by Claude (0151 applied live with Ethan's yes).
+**Last updated:** Sunday 20 December 2026, by Claude (staff profile redesign, stage 1 built).
 
 Update this file at the end of every piece of work. Keep it to the current state; history belongs in git and `EARLYDESK_ROADMAP.md`. No personal staff, child or family details, passwords or confidential records here.
 
 ## Where `main` is
 
-- GitHub `main` = commit `b379f63` (p183, p184, p185). Vercel deploys `main`.
+- GitHub `main` = commit `ac8a3fc` (up to p188: staff document details live). Vercel deploys `main`.
 - Live database: migrations up to **0151** all applied (0151 applied 20 Dec 2026; no existing document changed; live functions match the tested copies).
-- p186 and p187 are committed on Ethan's computer (`d6a8eea`) but **not yet pushed**. Until pushed, the live site doesn't have the document menu.
-- Next Claude package number: **p189**.
+- Built locally, **not yet committed**: p189 (staff profile redesign, stage 1). Waiting for Ethan to review before stage 2.
+- Next Claude package number: **p190**.
 
 ## Work in progress
 
 | Task | Owner | State | Areas and files |
 |---|---|---|---|
-| Document management, stage 1 (staff profiles): menu, rename, change category, edit details, bulk category change, history | Claude | Built and tested (p187); 0151 applied live. Waiting for Ethan to push | `supabase/migrations/0151_staff_document_details.sql`, `src/lib/documents/*`, `src/lib/actions/staff-document-details.ts`, `src/components/staff/{document-menu,edit-document-modal,required-documents-panel}.tsx`, `src/lib/actions/staff.ts` (download name), `src/lib/data/staff.ts`, `src/lib/types.ts`, `src/lib/supabase/database.types.ts`, `src/app/(portal)/staff/[id]/page.tsx` |
-| Document organisation review of live documents | ChatGPT | Not started. Can start once p187 is pushed and live. Claude must not rename or recategorise live documents | Live data only, through the new screens |
+| Staff profile redesign (6 stages). Stage 1: header, navigation, Overview | Claude | Built and tested (p189); Ethan reviewing before stage 2 | `src/app/(portal)/staff/[id]/page.tsx`, `src/components/staff/profile/*`, `src/lib/staff-profile/*`, `src/lib/data/staff-profile.ts`, `src/components/ui/record-shell.tsx`, `src/components/icons.tsx`, `src/components/staff/{staff-actions-menu,document-menu,required-documents-panel}.tsx`, `src/app/globals.css`. Stages 2–6 will touch every `src/components/staff/*` profile panel |
+| Document organisation review of live documents | ChatGPT | Can start: p187 is live. Claude must not rename or recategorise live documents | Live data only, through the new screens |
 
-ChatGPT: p183–p185 are on `main` and ready for independent review. Don't change the p187 files until they're on `main`.
+ChatGPT: p183–p188 are on `main` and ready for independent review. Please don't change staff profile files (`src/components/staff/*`, the staff profile page) while the redesign is in progress; send findings instead.
 
 ## Database migrations not yet applied live
 
@@ -38,6 +38,8 @@ None.
 | p177 | Sign-in codes storage and import review; 0145 | Committed, migration applied. **No codes imported yet** |
 
 ## Testing done (on fictional data in Claude's workspace)
+
+- p189: unit tests (Overview rules and sections) 38/38; new browser test `profile1` 52/52 (desktop and phone); every staff profile suite passes after updating three tests for moved content (availability, regstage2, staffdocs/safetyonfile Overview counts); Home, kaiako and welcome suites pass; type check and build clean.
 
 - p187: database test 0151 35/35; unit tests (naming and warnings) 27/27; browser test `docedit` 40/40; staff documents, safety check on file, Police vets, safety 1–4, upload dates, registration, Home and kaiako suites all pass; type check and build clean.
 

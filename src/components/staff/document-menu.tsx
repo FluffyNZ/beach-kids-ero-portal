@@ -2,17 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { getSignedUrlForStaffDocument } from "@/lib/actions/staff";
-
-/** Three dots in a row (the shared MoreIcon is a grid of squares). */
-function DotsIcon({ className = "h-4 w-4" }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-      <circle cx="5" cy="12" r="1.8" fill="currentColor" />
-      <circle cx="12" cy="12" r="1.8" fill="currentColor" />
-      <circle cx="19" cy="12" r="1.8" fill="currentColor" />
-    </svg>
-  );
-}
+import { DotsIcon } from "@/components/icons";
 
 export type DocumentMenuAction = "rename" | "category" | "details" | "version" | "remove";
 

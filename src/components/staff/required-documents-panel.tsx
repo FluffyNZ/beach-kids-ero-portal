@@ -37,7 +37,10 @@ function DocumentRow({
   document,
   onDelete,
   showType,
+  anchorId,
 }: {
+  /** An id to scroll to from the Overview (the newest file of its category). */
+  anchorId?: string;
   document: StaffDocument;
   onDelete: (documentId: string) => Promise<DeleteStaffDocumentResult>;
   showType?: boolean;
@@ -68,7 +71,7 @@ function DocumentRow({
   ].filter(Boolean);
 
   return (
-    <li className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4" data-doc-row={document.id}>
+    <li id={anchorId} className="flex scroll-mt-6 flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4" data-doc-row={document.id}>
       <div className="flex min-w-0 flex-1 gap-3">
         {editable && tools ? (
           <input
@@ -293,7 +296,7 @@ export function RequiredDocumentsPanel({
               const guarded = protectedSlots[category];
               if (guarded) {
                 return (
-                  <li key={category} className="flex flex-col" data-protected-slot={category}>
+                  <li key={category} id={`doc-slot-${category}`} className="flex scroll-mt-6 flex-col" data-protected-slot={category}>
                     <div className="flex flex-wrap items-center justify-between gap-2 bg-canvas/60 px-4 py-3">
                       <div className="flex flex-wrap items-center gap-2">
                         <p className="text-sm font-semibold text-charcoal">{STAFF_DOCUMENT_CATEGORY_LABEL[category]}</p>
@@ -318,7 +321,7 @@ export function RequiredDocumentsPanel({
               }
               const recorded = recordedSlots[category];
               return (
-                <li key={category} className="flex flex-col" data-recorded-slot={recorded && !newest ? category : undefined}>
+                <li key={category} id={`doc-slot-${category}`} className="flex scroll-mt-6 flex-col" data-recorded-slot={recorded && !newest ? category : undefined}>
                   <div className="flex flex-wrap items-center justify-between gap-2 bg-canvas/60 px-4 py-3">
                     <div className="flex flex-wrap items-center gap-2">
                       <p className="text-sm font-semibold text-charcoal">{STAFF_DOCUMENT_CATEGORY_LABEL[category]}</p>
@@ -383,8 +386,14 @@ export function RequiredDocumentsPanel({
           <p className="rounded-xl border border-dashed border-charcoal/15 px-4 py-3 text-sm text-charcoal/70">None on file.</p>
         ) : (
           <ul className="divide-y divide-charcoal/10 rounded-xl border border-charcoal/10">
-            {otherDocuments.map((d) => (
-              <DocumentRow key={d.id} document={d} onDelete={onDelete} showType />
+            {otherDocuments.map((d, i) => (
+              <DocumentRow
+                key={d.id}
+                document={d}
+                onDelete={onDelete}
+                showType
+                anchorId={otherDocuments.findIndex((x) => x.category === d.category) === i ? `doc-slot-${d.category}` : undefined}
+              />
             ))}
           </ul>
         )}
