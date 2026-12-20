@@ -36,6 +36,7 @@ Status words, used in every shared file:
 | Document management stage 3: safety checking and registration file lists, finance receipts (name only; receipts can't be replaced or removed) | Proposed |
 | Handbook link in the welcome email | Proposed; needs the handbook published first |
 | Home line for partly-sent welcome emails | Proposed |
+| Statements: cancelled invoices listed, optional note when sending | Built (p195); Ethan to commit |
 | Handbook editor: add, remove and reorder sections | Proposed |
 | FamilyBoost quarter-end reminder test failure | To investigate (`ISSUES.md`) |
 | Family access (whānau app) Stage C | Proposed; plan written, six decisions open |

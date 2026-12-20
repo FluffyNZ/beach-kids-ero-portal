@@ -112,6 +112,39 @@ export function InvoiceDocument({ invoice, payment }: { invoice: Invoice; paymen
   );
 }
 
+/** Invoices that were cancelled (voided). Information only: nothing is owed
+ * on them and they aren't in any total or balance above. */
+function VoidedInvoices({ lines }: { lines: StatementSummary["voided"] }) {
+  return (
+    <section className="flex flex-col gap-2 text-sm" aria-labelledby="statement-voided" data-statement-voided>
+      <h3 id="statement-voided" className="font-semibold">Cancelled invoices</h3>
+      <p className="text-charcoal/80">These invoices were voided. Nothing is owed on them, and they aren&apos;t included in the balances above.</p>
+      <div className="overflow-x-auto print:overflow-visible">
+        <table className="w-full min-w-[30rem] text-sm print:min-w-0">
+          <thead>
+            <tr className="border-b border-charcoal text-left">
+              <th scope="col" className="py-2 pr-2 font-semibold">Issued</th>
+              <th scope="col" className="px-2 py-2 font-semibold">Details</th>
+              <th scope="col" className="px-2 py-2 text-right font-semibold">Was</th>
+              <th scope="col" className="py-2 pl-2 text-right font-semibold">To pay</th>
+            </tr>
+          </thead>
+          <tbody>
+            {lines.map((v) => (
+              <tr key={v.invoiceId} className="border-b border-charcoal/20" data-voided-line={v.invoiceNumber}>
+                <td className="py-2 pr-2 whitespace-nowrap">{fmtDate(v.date)}</td>
+                <td className="px-2 py-2">{v.description} · <span className="font-semibold">Voided</span></td>
+                <td className="px-2 py-2 text-right tabular-nums text-charcoal/70 line-through">{formatCurrency(v.originalAmount)}</td>
+                <td className="py-2 pl-2 text-right tabular-nums">{formatCurrency(0)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
 export function StatementDocument({
   accountName,
   recipient,
@@ -203,6 +236,7 @@ export function StatementDocument({
         </table>
         </div>
       )}
+      {statement.voided.length > 0 && <VoidedInvoices lines={statement.voided} />}
       {payment}
     </article>
   );

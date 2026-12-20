@@ -93,7 +93,35 @@ export type StatementSummary = {
   totalPayments: number;
   closingBalance: number;
   entries: LedgerEntry[];
+  /** Invoices the family was sent and that were later voided, issued in the
+   * period. Shown for information only: they are never charges, so they
+   * don't change any total or balance. */
+  voided: VoidedInvoiceLine[];
 };
+
+export type VoidedInvoiceLine = {
+  date: string;
+  invoiceId: string;
+  invoiceNumber: string;
+  description: string;
+  /** What the invoice was for before it was voided. Nothing is owed on it. */
+  originalAmount: number;
+};
+
+/** Voided invoices the family actually received (sent for real, not as a
+ * test, and not a draft that was voided before sending), issued `from`…`to`. */
+export function voidedInvoiceLines(invoices: Invoice[], from: string, to: string): VoidedInvoiceLine[] {
+  return invoices
+    .filter((inv) => inv.status === "void" && Boolean(inv.sent_at) && !sentAsTest(inv) && inv.issued_date >= from && inv.issued_date <= to)
+    .map((inv) => ({
+      date: inv.issued_date,
+      invoiceId: inv.id,
+      invoiceNumber: inv.invoice_number,
+      description: `Invoice ${inv.invoice_number} · week of ${fmtWeek(inv.week_start_date)}`,
+      originalAmount: inv.total_due,
+    }))
+    .sort((a, b) => (a.date !== b.date ? (a.date < b.date ? -1 : 1) : a.invoiceNumber.localeCompare(b.invoiceNumber)));
+}
 
 /** Opening balance at the start of `from`, the charges and payments dated
  * `from`…`to` (inclusive) and the closing balance at the end of `to`. */
@@ -112,6 +140,7 @@ export function buildStatement(invoices: Invoice[], from: string, to: string, cr
     totalPayments,
     closingBalance: round2(openingBalance + totalCharges - totalPayments),
     entries: within,
+    voided: voidedInvoiceLines(invoices, from, to),
   };
 }
 

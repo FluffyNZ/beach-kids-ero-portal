@@ -1,6 +1,6 @@
 # Earlydesk handover
 
-**Last updated:** Monday 21 December 2026 (overnight), by Claude (staff profile redesign stages 3–6 built as p191–p194).
+**Last updated:** Monday 21 December 2026, by Claude (statements: cancelled invoices and an optional note, p195).
 
 Update this file at the end of every piece of work. Keep it to the current state; history belongs in git and `EARLYDESK_ROADMAP.md`. No personal staff, child or family details, passwords or confidential records here.
 
@@ -8,14 +8,16 @@ Update this file at the end of every piece of work. Keep it to the current state
 
 - GitHub `main` = commit `a40a9ff` (up to p189: staff profile redesign stage 1). Vercel deploys `main`.
 - Live database: migrations up to **0151** all applied (0151 applied 20 Dec 2026; no existing document changed; live functions match the tested copies).
-- p190 (stage 2) committed in 7bc7a6f. Written to Ethan's computer, **not yet committed**: stages 3–6 (p191–p194). The device holds their combined final state, so they go in as one commit.
-- Next Claude package number: **p195**.
+- Staff profile redesign stages 2–6 (p190–p194) committed (main f73e19b).
+- Written to Ethan's computer, **not yet committed**: p195 (statements list cancelled invoices; optional note when sending a statement).
+- Next Claude package number: **p196**.
 
 ## Work in progress
 
 | Task | Owner | State | Areas and files |
 |---|---|---|---|
-| Staff profile redesign (6 stages). Stage 1 live (p189). Stage 2 committed (p190, 7bc7a6f). Stages 3–6 built overnight as p191–p194 | Claude | Built and tested; Ethan reviewing | `src/app/(portal)/staff/[id]/page.tsx`, `src/components/staff/profile/*` (stage 2: `employment-details.tsx`), `src/lib/staff-profile/employment.ts`, `src/lib/page-titles.ts`, `src/lib/staff-profile/*`, `src/lib/data/staff-profile.ts`, `src/components/ui/record-shell.tsx`, `src/components/icons.tsx`, `src/components/staff/{staff-actions-menu,document-menu,required-documents-panel}.tsx`, `src/app/globals.css`. Stages 2–6 will touch every `src/components/staff/*` profile panel |
+| Staff profile redesign (6 stages). Stage 1 live (p189). Stages 2–6 committed (p190–p194, main f73e19b) | Claude | Done; Ethan reviewing in use | `src/app/(portal)/staff/[id]/page.tsx`, `src/components/staff/profile/*` (stage 2: `employment-details.tsx`), `src/lib/staff-profile/employment.ts`, `src/lib/page-titles.ts`, `src/lib/staff-profile/*`, `src/lib/data/staff-profile.ts`, `src/components/ui/record-shell.tsx`, `src/components/icons.tsx`, `src/components/staff/{staff-actions-menu,document-menu,required-documents-panel}.tsx`, `src/app/globals.css`. Stages 2–6 will touch every `src/components/staff/*` profile panel |
+| Statements: a "Cancelled invoices" list (voided invoices the family was sent, marked Voided, $0 to pay, never in totals or balances) and an optional note when sending a statement | Claude | Built and tested (p195); not committed | `src/lib/finance-ledger.ts` (`voidedInvoiceLines`, `StatementSummary.voided`), `src/components/finances/{finance-documents,send-statement-panel}.tsx`, `src/lib/email/invoice-email.ts`, `src/lib/actions/statements.ts`, `src/app/(portal)/finances/statements/page.tsx` |
 | Document organisation review of live documents | ChatGPT | Can start: p187 is live. Claude must not rename or recategorise live documents | Live data only, through the new screens |
 
 ChatGPT: p183–p188 are on `main` and ready for independent review. Please don't change staff profile files (`src/components/staff/*`, the staff profile page) while the redesign is in progress; send findings instead.
@@ -39,6 +41,7 @@ None.
 
 ## Testing done (on fictional data in Claude's workspace)
 
+- p195: unit test `voidedlines` 10/10 (totals and balances identical with or without voided invoices; only voided invoices actually sent to the family in the period are listed, not voided drafts or test sends; note escaped); new browser test `voidstatement` 17/17 (preview, send dialog, emails sent to the fake email service, no invoice changed); `feepayments` 62/62, `invoicing` 57/57, `statementsdue` 7/7, `families` 39/39, `feesf1` 18/18; type check and production build pass. `feeagree` 17/23: its failures are about the weeks of 28 December (it has no fixed test date) and it doesn't use statements; logged in ISSUES.
 - p192–p194 (stages 4–6): new browser test `profile45` 31/31 (roster history, availability, leave, pay, growth, notes, manager view, phone); small-phone check of every section: no sideways scrolling; the full regression run below.
 - p191 (stage 3): unit tests (document groups and search) 9/9; new browser test `profile3` 36/36; safety, Police vet, documents, registration and pay parity suites updated for moved content and passing.
 

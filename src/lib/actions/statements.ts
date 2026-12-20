@@ -11,6 +11,7 @@ import { bankReferenceFor } from "@/lib/billing/bank-reference-store";
 export type SendStatementResult = { success: true; recipient: string } | { success: false; error: string };
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const NOTE_MAX = 1000;
 
 /** Emails one family account its statement for `from`…`to`. The statement
  * is rebuilt here from the invoices on file (not taken from the browser),
@@ -23,12 +24,16 @@ export async function sendPeriodStatement(input: {
   to: string;
   expectedRecipient: string;
   expectedClosing: number;
+  /** Optional note in the sender's own words, shown under the greeting. Plain text, up to 1000 characters. */
+  note?: string | null;
   /** Bulk sends: don't send the same period to this family again within this many minutes. */
   noRepeatMinutes?: number;
 }): Promise<SendStatementResult> {
   if (!DATE.test(input.from) || !DATE.test(input.to) || input.from > input.to) {
     return { success: false, error: "Choose a valid statement period." };
   }
+  const note = (input.note ?? "").replace(/\r\n?/g, "\n").trim();
+  if (note.length > NOTE_MAX) return { success: false, error: `Keep the note to ${NOTE_MAX} characters or fewer.` };
   const data = await getStatementData(input.billPayerId, input.from, input.to);
   if (!data) return { success: false, error: "This family account couldn't be found." };
   if (data.statementsOff) return { success: false, error: "Statements are switched off for this family (Billing & payment settings on their account page). Turn them back on to send one." };
@@ -60,7 +65,7 @@ export async function sendPeriodStatement(input: {
   }
   // The family's bank reference: given to them now if they don't have one yet, so it stays the same from here on.
   const reference = await bankReferenceFor(supabase, input.billPayerId, { save: true }).catch(() => data.reference);
-  const html = renderPeriodStatementEmail({ ...data.account, bank_reference: reference }, data.statement);
+  const html = renderPeriodStatementEmail({ ...data.account, bank_reference: reference }, data.statement, note || null);
 
   const { data: logRow, error: logError } = await (supabase.from("email_messages") as any)
     .insert({

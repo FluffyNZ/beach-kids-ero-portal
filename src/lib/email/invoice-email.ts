@@ -4,7 +4,7 @@ import type { BillPayer, FamilyStatement, Invoice } from "@/lib/types";
 import type { StatementSummary } from "@/lib/finance-ledger";
 import { invoiceBalance, fmtDate, fmtRange } from "@/lib/finance-format";
 import { formatCurrency, formatShortDate } from "@/lib/utils";
-import { amountPanel, bankDetails, closing, dataTable, greeting, keyValueRows, renderEmailDocument, row, small } from "@/lib/email/brand";
+import { amountPanel, bankDetails, closing, dataTable, esc, greeting, keyValueRows, para, renderEmailDocument, row, small } from "@/lib/email/brand";
 
 // Plain, email-client-safe inline styles — no external stylesheet, since
 // most email clients strip <style> blocks or ignore them unpredictably.
@@ -202,12 +202,18 @@ export function renderStatementEmail(statement: FamilyStatement): string {
 /** A statement for a chosen period: opening balance, the charges and
  * payments dated in the period, and the closing balance. In the Earlydesk
  * design (shared pieces in ./brand). */
-export function renderPeriodStatementEmail(account: Pick<BillPayer, "full_name"> & { payment_reference?: string | null; bank_reference?: string | null }, statement: StatementSummary): string {
+export function renderPeriodStatementEmail(
+  account: Pick<BillPayer, "full_name"> & { payment_reference?: string | null; bank_reference?: string | null },
+  statement: StatementSummary,
+  /** An optional note in the sender's own words, shown under the greeting (plain text). */
+  note?: string | null
+): string {
   const reference = bankReferenceOf(account);
   const range = fmtRange(statement.from, statement.to);
   const closingBal = statement.closingBalance;
   const body = [
     greeting(firstName(account.full_name), `Here’s your statement for <strong>${escapeHtml(range)}</strong>.`),
+    note?.trim() ? row(note.trim().split(/\n{2,}/).map((p, i) => para(esc(p).replace(/\n/g, "<br>"), i ? "margin:12px 0 0;" : "")).join(""), "padding:0 0 18px;") : "",
     amountPanel({ label: closingBal > 0 ? "Balance owing" : closingBal < 0 ? "In credit" : "Balance", figure: formatCurrency(Math.abs(closingBal)), hint: `At ${fmtDate(statement.to)}` }),
     row(
       keyValueRows([
@@ -228,6 +234,18 @@ export function renderPeriodStatementEmail(account: Pick<BillPayer, "full_name">
           "padding:22px 0 0;"
         )
       : row(small("No charges or payments in this period."), "padding:16px 0 0;"),
+    statement.voided.length
+      ? row(
+          para("<strong>Cancelled invoices</strong>", "font-size:15px;") +
+            small("These invoices were voided. Nothing is owed on them, and they aren’t included in the balances above.", "margin:4px 0 10px;") +
+            dataTable(
+              ["Issued", "Details", "Was", "To pay"],
+              statement.voided.map((v) => [fmtDate(v.date), `${v.description} · Voided`, formatCurrency(v.originalAmount), formatCurrency(0)]),
+              { alignRight: [2, 3] }
+            ),
+          "padding:22px 0 0;"
+        )
+      : "",
     closingBal > 0
       ? bankDetails({ payee: BANK_ACCOUNT_NAME, account: bankAccountShown(BANK_ACCOUNT_NUMBER), reference: reference || "Your child’s first name" })
       : reference

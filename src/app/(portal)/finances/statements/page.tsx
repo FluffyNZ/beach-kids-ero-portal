@@ -114,6 +114,7 @@ export default async function StatementsPage({ searchParams }: { searchParams: {
               to={to}
               closing={data.statement.closingBalance}
               entryCount={data.statement.entries.length}
+              voidedCount={data.statement.voided.length}
             />
             <Link href={`/finances/clients/${data.account.id}`} className="text-sm font-medium text-lilac-700 underline-offset-4 hover:underline print:hidden">
               Open family account
