@@ -92,6 +92,25 @@ export default async function MyDayPage({ searchParams }: { searchParams?: { roo
         </section>
       )}
 
+      {!data.isWeekend && !closed && (data.visits ?? []).length > 0 && (
+        <section aria-labelledby="visits-title" className="card overflow-hidden" data-my-visits>
+          <h2 id="visits-title" className="border-b border-charcoal/10 px-4 py-2.5 text-sm font-semibold text-charcoal">Settling visits today</h2>
+          <ul className="divide-y divide-charcoal/10">
+            {(data.visits ?? []).map((v) => (
+              <li key={`${v.childId}-${v.start}`} className="px-4 py-3 text-sm" data-my-visit={v.childId}>
+                <p className="font-medium text-charcoal">
+                  {v.name} <span className="font-normal text-charcoal/70">· {visitTimes(v.start, v.end)}{v.roomName ? ` · ${v.roomName}` : ""}{v.status === "attended" ? " · here" : ""}</span>
+                </p>
+                {v.allergens.length > 0 && <p className="mt-0.5 font-medium text-charcoal">Allergies: {v.allergens.join(", ")}</p>}
+                {v.parentNote && <p className="mt-0.5 text-charcoal/80">{v.parentNote}</p>}
+                {v.teacherNote && <p className="mt-0.5 text-charcoal/80"><span className="font-medium">For teachers:</span> {v.teacherNote}</p>}
+              </li>
+            ))}
+          </ul>
+          <p className="border-t border-charcoal/10 px-4 py-2 text-xs text-charcoal/70">Children coming in for a visit before they start. They aren&apos;t in the booked list below.</p>
+        </section>
+      )}
+
       <section aria-labelledby="children-title" className="flex flex-col gap-3">
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
           <h2 id="children-title" className="text-lg font-semibold text-charcoal">
@@ -154,6 +173,11 @@ export default async function MyDayPage({ searchParams }: { searchParams?: { roo
       </section>
     </div>
   );
+}
+
+function visitTimes(start: string | null, end: string | null): string {
+  const t = (x: string) => { const [h, m] = x.split(":").map(Number); return `${h % 12 || 12}${m ? `:${String(m).padStart(2, "0")}` : ""}${h < 12 ? "am" : "pm"}`; };
+  return start && end ? `${t(start)} to ${t(end)}` : start ? `from ${t(start)}` : "times not set";
 }
 
 function RoomChip({ href, active, label, count }: { href: string; active: boolean; label: string; count: number }) {

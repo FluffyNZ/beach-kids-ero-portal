@@ -1,0 +1,23 @@
+# Earlydesk known issues
+
+Bugs, gaps and risks. Mark the source (Claude, ChatGPT or Ethan) and the date. Move fixed items to "Recently fixed" with the package or commit, and clear that list now and then.
+
+No personal staff, child or family details here: describe the problem, not the person.
+
+## Open
+
+| # | Found | Severity | Issue | Owner |
+|---|---|---|---|---|
+| I-1 | Claude, 20 Dec 2026 | Medium | Browser test `stage5d` (FamilyBoost quarter-end reminder on Home) fails 1 of 15 in Claude's test harness. Not yet confirmed whether it was already failing before 19 Dec. | Claude |
+| I-2 | Claude, 20 Dec 2026 | Low | Type check shows four "implicitly any" warnings in `src/lib/actions/email-compose.ts` and `src/lib/actions/fees.ts` (files not changed recently). The production build is the gate; to be confirmed and tidied. | Unassigned |
+| I-3 | Claude, 20 Dec 2026 | Low | Most tests (browser, database, unit) live in Claude's workspace, not the repo. Only four small unit tests are in `tests/`. ChatGPT can't rerun the others. | Proposed: move a portable subset into the repo |
+| I-4 | Claude, 20 Dec 2026 | Low | `README.md` is out of date (describes the first ERO-portal build and says it was never built). | Unassigned |
+| I-5 | Claude, 20 Dec 2026 | Low | Some browser tests depend on today's date and fail on certain days (`combined.js`). | Claude |
+| I-6 | Ethan, 18 Dec 2026 | Content | Live welcome template says "egg-free and nut-free"; Ethan wants nut-free only. A live data change, needs his yes. | Ethan |
+| I-7 | Claude, 18 Dec 2026 | Content | Handbook wording missing before it can be published: opening hours, how families get fees information, complaints procedure and ERO contact. | Ethan |
+
+## Recently fixed
+
+| Fixed | Issue | Where |
+|---|---|---|
+| 18 Dec 2026 | Staff list counted a protected Police vet result as missing | p175 |

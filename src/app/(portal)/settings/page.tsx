@@ -327,6 +327,10 @@ export default async function SettingsPage() {
         </Section>
 
         <Section id="centre" title="Centre details" scope="Centre-wide — changes apply for everyone.">
+          <p className="card flex flex-wrap items-center justify-between gap-3 p-4 text-sm text-charcoal" data-handbook-link>
+            <span>Whānau handbook: the public guide for families at earlydesk.nz/handbook.</span>
+            <Link href="/settings/handbook" className="btn-secondary min-h-[40px]">Edit handbook</Link>
+          </p>
           <Card
             title="Christmas closure"
             description={

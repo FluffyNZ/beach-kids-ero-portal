@@ -1,5 +1,7 @@
 "use server";
 
+import { canManageSignInCodes } from "@/lib/data/sign-in-codes";
+import { SETTLING_UPDATE_TEMPLATE_KEY } from "@/lib/email-design/presets";
 import { visitsFingerprint } from "@/lib/settling/plan";
 import { randomUUID } from "crypto";
 import { revalidatePath } from "next/cache";
@@ -22,6 +24,7 @@ import {
   recipientOptions,
   savedWelcomeCopy,
   visitsFor,
+  codePersonFor,
   sectionsOf,
   teamFor,
   welcomeChecks,
@@ -74,7 +77,7 @@ export type WelcomeSendInput = {
   /** The fingerprint of each person's copy as shown on screen (code hidden), by recipient key. Needed for every send, first or again. */
   fingerprints: Record<string, string>;
   /** The code and whose copy it goes in. Used once, never stored. */
-  pin: { recipientKey: string; code: string } | null;
+  pin: { recipientKey: string; code?: string; /** Use the code on file for this person (0145, admin logins): read here, at sending, never sent to the page. */ stored?: boolean } | null;
   /** Trying again: just these recipients. */
   only?: string[];
   /** Trying again for the person whose copy had a code: send it without one. */
@@ -170,6 +173,15 @@ export async function sendWelcome(input: WelcomeSendInput): Promise<WelcomeSendR
 
   // The sign-in code: one adult, on the pick-up list, their own address. Checked here whatever the page said.
   let pin: { key: string; code: string } | null = null;
+  if (input.pin?.stored) {
+    // The code on file: only an admin login, only for the one person this address belongs to, read now and used once.
+    if (!(await canManageSignInCodes())) return { ok: false, error: "Only admin logins can use sign-in codes on file. Nothing was sent." };
+    const person = codePersonFor(input.pin.recipientKey, e.childIds, data.contacts);
+    if (!person) return { ok: false, error: "That address isn't one person's own (it's shared, restricted or not linked), so no code can go in it. Nothing was sent.", changed: true };
+    const rev = await db.rpc("sign_in_code_reveal", { p_person: person, p_purpose: "Welcome email" });
+    if (rev.error || !pinOk(String(rev.data ?? ""))) return { ok: false, error: "There's no current sign-in code on file for that person any more. Nothing was sent.", changed: true };
+    input = { ...input, pin: { recipientKey: input.pin.recipientKey, code: String(rev.data) } };
+  }
   if (input.pin) {
     const r = recipients.find((x) => x.key === input.pin!.recipientKey);
     if (!pinOk(String(input.pin.code ?? ""))) return { ok: false, error: "The sign-in code needs to be 4 digits. Nothing was sent." };
@@ -223,6 +235,7 @@ export async function sendWelcome(input: WelcomeSendInput): Promise<WelcomeSendR
       onboardingId: e.id, familyId: data.family.id, childId: mine.length === 1 ? mine[0].id : null, userId, recipient: { name: r.name, email: r.email },
       stored: { subject: stored.subject, previewText: stored.previewText, design: stored.design },
       ...(pin?.key === r.key ? { liveDesign: build(r, photos.children, teachers, pin.code).design } : {}),
+      ...(e.step === "settling_update" ? { templateKey: SETTLING_UPDATE_TEMPLATE_KEY } : {}),
     });
     results.push({ key: r.key, name: r.name, email: r.email, ok: delivery.ok, ...(delivery.ok ? {} : { error: delivery.error }) });
     if (i < targets.length - 1) await pause(400);

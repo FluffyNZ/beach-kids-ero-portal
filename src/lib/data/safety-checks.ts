@@ -201,3 +201,12 @@ export async function getSafetyChecklist(staffId: string, checkId: string): Prom
     ],
   };
 }
+
+/** Staff with a completed safety check recorded (0150), so "Safety Checking"
+ * counts as on file without a PDF. Management logins; says only whether one
+ * exists. null before 0150 is applied (then only uploaded files count). */
+export async function safetyCheckOnFile(): Promise<Set<string> | null> {
+  const { data, error } = await (createClient() as any).rpc("safety_check_staff_on_file");
+  if (error) return null;
+  return new Set(((data ?? []) as Array<string | { safety_check_staff_on_file: string }>).map((x) => (typeof x === "string" ? x : x.safety_check_staff_on_file)));
+}

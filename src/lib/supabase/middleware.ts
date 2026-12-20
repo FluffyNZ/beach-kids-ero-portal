@@ -38,6 +38,17 @@ import { ROLE_COOKIE, ROLE_TTL_SECONDS, makeRoleCookie, readRoleCookie } from "@
 // until the family presses Accept.
 const PUBLIC_PATHS = ["/login", "/api/cron", "/staffroom", "/forgot-password", "/auth/confirm", "/reset-password", "/manifest.webmanifest", "/pay/", "/api/stripe/webhook", "/whanau/accept"];
 
+// "/handbook" is the whānau handbook: one standalone page anyone with the
+// link can read. It is matched EXACTLY (itself and what's under it), so a
+// similar-looking address such as /handbook-admin or /handbooks is still
+// behind sign-in. Its pages (src/app/handbook) show only the published copy,
+// which they read as a signed-out visitor; the database refuses that
+// visitor everything else. Opening it never unlocks any other page.
+const HANDBOOK_PATH = "/handbook";
+export function isHandbookPath(pathname: string): boolean {
+  return pathname === HANDBOOK_PATH || pathname.startsWith(`${HANDBOOK_PATH}/`);
+}
+
 // "/" (exactly — not every path, which a prefix match on "/" would be) is
 // the public homepage. Signed-out visitors see it; signed-in staff are sent
 // straight on to /dashboard, as before.
@@ -52,6 +63,12 @@ export function hasAuthCookie(request: NextRequest) {
 }
 
 export async function updateSession(request: NextRequest) {
+  // The handbook is the same for everyone and needs no session at all, so
+  // it is answered without reading, refreshing or setting any cookie.
+  if (isHandbookPath(request.nextUrl.pathname)) {
+    return NextResponse.next({ request });
+  }
+
   // Fast path for first-time visitors to the homepage: no session cookie,
   // so there is no session to refresh and no one to redirect.
   if (request.nextUrl.pathname === HOME_PATH && !hasAuthCookie(request)) {

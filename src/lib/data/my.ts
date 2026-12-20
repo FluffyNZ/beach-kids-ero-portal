@@ -103,7 +103,11 @@ export type MyDayData = {
   rooms: DayRoomRow[];
   /** Booked today but away (planned time away, 0114): first names only. */
   awayToday?: string[];
+  /** Settling visits today (0149): first name, room, times, notes and any allergies on file. */
+  visits?: MyVisit[];
 };
+
+export type MyVisit = { childId: string; name: string; roomName: string | null; start: string | null; end: string | null; status: string; parentNote: string | null; teacherNote: string | null; allergens: string[] };
 
 export async function getMyDay(date: string, myStaffId: string | null): Promise<MyDayData> {
   const supabase = createClient();
@@ -115,7 +119,7 @@ export async function getMyDay(date: string, myStaffId: string | null): Promise<
   const startCol = `${weekday}_start`;
   const endCol = `${weekday}_end`;
   const weekStart = mondayOfDateString(date);
-  const [children, schedules, allergies, restrictions, dayStatuses, week, awayRanges, combos] = await Promise.all([
+  const [children, schedules, allergies, restrictions, dayStatuses, week, awayRanges, combos, visitsRes] = await Promise.all([
     supabase.from("children_daily").select("id, full_name, preferred_name, room_id, start_date, allergy_status, uses_own_sunblock, dietary_preferences, photo_storage_path"),
     supabase.from("child_enrolled_schedule").select(`child_id, ${startCol}, ${endCol}`),
     supabase.from("child_allergies").select("child_id, allergen"),
@@ -127,6 +131,8 @@ export async function getMyDay(date: string, myStaffId: string | null): Promise<
     getRosterWeek(weekStart, myStaffId, date),
     getAwayRanges(date, date, supabase).catch(() => []),
     getRoomCombinations(date, date, supabase).catch(() => []),
+    // Today's settling visits (0149). Before that update, or if it fails, there are none to show.
+    (supabase as any).rpc("settling_visits_today").then((r: any) => (r.error ? [] : r.data ?? []), () => []),
   ]);
   // Planned time away: booked, but not expected today.
   const away = awayOn(awayRanges, date);
@@ -175,8 +181,16 @@ export async function getMyDay(date: string, myStaffId: string | null): Promise<
     });
   }
 
+  const allergyRows = (allergies.data ?? []) as Array<{ child_id: string; allergen: string }>;
+  const visits: MyVisit[] = ((visitsRes ?? []) as any[]).map((v) => ({
+    childId: v.child_id, name: v.first_name, roomName: rooms.find((r) => r.id === v.room_id)?.name ?? null,
+    start: v.start_time ? String(v.start_time).slice(0, 5) : null, end: v.end_time ? String(v.end_time).slice(0, 5) : null,
+    status: v.status, parentNote: v.parent_note ?? null, teacherNote: v.teacher_note ?? null,
+    allergens: allergyRows.filter((a) => a.child_id === v.child_id).map((a) => a.allergen),
+  }));
+
   const today = week.days.find((d) => d.date === date);
-  return { date, status: dayStatuses.statuses[date] ?? null, isWeekend: false, day, photos, myShifts: today?.mine ?? [], rosterPublished: week.published, rooms, awayToday };
+  return { date, status: dayStatuses.statuses[date] ?? null, isWeekend: false, day, photos, myShifts: today?.mine ?? [], rosterPublished: week.published, rooms, awayToday, visits };
 }
 
 // ---------------------------------------------------------------------------

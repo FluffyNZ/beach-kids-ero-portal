@@ -28,6 +28,8 @@ export async function deliverWelcomeCopy(
     stored: { subject: string; previewText: string; design: Design };
     /** The delivered design when it differs from the stored one (a sign-in code). */
     liveDesign?: Design;
+    /** Which email this copy is (the welcome unless said): how email history names it. */
+    templateKey?: string;
   }
 ): Promise<WelcomeDelivery> {
   const live = input.liveDesign ?? input.stored.design;
@@ -39,7 +41,7 @@ export async function deliverWelcomeCopy(
   const { data: row, error: insertError } = await db
     .from("email_messages")
     .insert({
-      template_key: WELCOME_TEMPLATE_KEY,
+      template_key: input.templateKey ?? WELCOME_TEMPLATE_KEY,
       bill_payer_id: input.familyId,
       child_id: input.childId,
       recipient_name: input.recipient.name,

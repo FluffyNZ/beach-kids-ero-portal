@@ -28,7 +28,7 @@ import { StaffQualificationForm } from "@/components/staff/staff-qualification-f
 import { CertificateAlerts } from "@/components/staff/certificate-renewals";
 import { RequiredDocumentsPanel } from "@/components/staff/required-documents-panel";
 import { SafetyCheckingPanel } from "@/components/staff/safety-checking-panel";
-import { getSafetyData } from "@/lib/data/safety-checks";
+import { getSafetyData, safetyCheckOnFile } from "@/lib/data/safety-checks";
 import { PoliceVetPanel } from "@/components/staff/police-vet-panel";
 import { RegistrationCard } from "@/components/staff/registration-card";
 import { RegistrationSummary } from "@/components/staff/registration-summary";
@@ -105,10 +105,24 @@ export default async function StaffDetailPage({
   const safety = accessLevel === "full" ? await getSafetyData(staff.id).catch(() => null) : null;
   const safetyPerson = safety?.state === "ready" ? safety.people.find((p) => p.staffId === staff.id) ?? null : null;
   // Protected Police vet results (0137): the panel for admins; whether one is on file for everyone who sees Documents.
-  const [policeVets, vetOnFile] = await Promise.all([
+  const [policeVets, vetOnFile, checkOnFile] = await Promise.all([
     accessLevel === "full" ? getPoliceVetPanel(staff.id).catch(() => null) : Promise.resolve(null),
     policeVetOnFile().catch(() => null),
+    safetyCheckOnFile().catch(() => null),
   ]);
+  // A completed safety check recorded in Earlydesk counts as on file without a PDF (0150).
+  const checkRecorded = checkOnFile?.has(staff.id) ?? false;
+  const recordedSlots = checkRecorded
+    ? {
+        safety_check: {
+          note:
+            accessLevel === "full"
+              ? "A completed safety check is recorded in Earlydesk, under Safety checking. No file is needed; you can still upload one."
+              : "A completed safety check is recorded in Earlydesk. Safety checking records are admin only.",
+          href: accessLevel === "full" ? "#panel-safety-checking" : undefined,
+        },
+      }
+    : {};
   const vetProtected = vetOnFile !== null;
   const vetNotNeeded = staff.qualification.qualification_status === "qualified" && staff.contract_type !== "director";
   // Teaching Council registration (0140): management logins; nothing shown before 0140.
@@ -148,7 +162,7 @@ export default async function StaffDetailPage({
   const missingRequired = requiredDocumentStatus(
     staff.qualification.qualification_status,
     staff.contract_type,
-    categoriesOnFile(staff.documents.map((d) => d.category), vetOnFile?.has(staff.id) ?? false)
+    categoriesOnFile(staff.documents.map((d) => d.category), vetOnFile?.has(staff.id) ?? false, checkRecorded)
   ).missing.filter((c) => accessLevel === "full" || c !== "contract").length;
 
   // Rostered hours this week (NZ week): start-to-finish of each of this
@@ -342,6 +356,7 @@ export default async function StaffDetailPage({
         <RequiredDocumentsPanel
           slots={documentsSlots}
           protectedSlots={protectedSlots}
+          recordedSlots={recordedSlots}
           otherDocuments={documentsOtherDocs}
           onUpload={recordStaffDocumentUpload.bind(null, staff.id)}
           onDelete={deleteStaffDocument.bind(null, staff.id)}

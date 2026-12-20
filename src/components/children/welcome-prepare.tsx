@@ -93,7 +93,7 @@ export function WelcomePrepare({ data }: { data: Ready }) {
   const typedPhones = phones.filter((p) => p.number.trim() || p.label.trim());
   const phonesDirty = JSON.stringify(typedPhones.map((p) => [p.label.trim(), p.number.trim()])) !== JSON.stringify(savedPhones.map((p) => [p.label, p.number]));
   // The sign-in code lives only here, in this page, until the email is approved. It's never saved or sent to the server from here.
-  const [pin, setPin] = useState<{ on: boolean; key: string | null; code: string; confirmed: boolean; reveal: boolean }>({ on: false, key: null, code: "", confirmed: false, reveal: false });
+  const [pin, setPin] = useState<{ on: boolean; key: string | null; code: string; confirmed: boolean; reveal: boolean; stored?: boolean }>({ on: false, key: null, code: "", confirmed: false, reveal: false });
 
   const [view, setView] = useState<"desktop" | "phone">("desktop");
   const [previewKey, setPreviewKey] = useState<string | null>(null);
@@ -125,7 +125,10 @@ export function WelcomePrepare({ data }: { data: Ready }) {
   const bottles = bottlesPick ?? bottlesSuggested(chosen);
   const recipient = recipients.find((r) => r.key === previewKey) ?? recipients[0] ?? null;
   const pinRecipient = pin.on ? recipients.find((r) => r.key === pin.key) ?? null : null;
-  const pinReady = Boolean(pinRecipient && !pinRecipient.pinBlocked && pinOk(pin.code));
+  // A code on file (0145, admins): never on this page; the preview shows dots and the server reads it when sending.
+  const onFile = Boolean(pinRecipient && (data.codesOnFile ?? []).includes(pinRecipient.key));
+  const useStored = Boolean(pin.stored && onFile);
+  const pinReady = Boolean(pinRecipient && !pinRecipient.pinBlocked && (useStored || pinOk(pin.code)));
   const roomsOfChosen = Array.from(new Map(chosen.filter((c) => c.room).map((c) => [c.room!.id, c.room!])).values());
 
   // Once a child has a Settling-in Plan its visits come from there; a draft's own visits are only for children without one.
@@ -133,7 +136,7 @@ export function WelcomePrepare({ data }: { data: Ready }) {
   const copyFor = (r: NonNullable<typeof recipient>, showCode: boolean) =>
     buildWelcomeCopy(tpl.design, tpl.subject, tpl.previewText, {
       today: data.today, children: chosen, recipient: r, visits: shownVisits, first, cardShow: cards, free: freeFor(data.settling), sectionsOff: off, includeFees, teachers: data.teachers, team, billing: data.billing, centre: { ...data.centre, phones: typedPhones }, note, bottles,
-      pin: pinReady && r.key === pin.key ? { shown: showCode ? pin.code : PIN_HIDDEN } : null,
+      pin: pinReady && r.key === pin.key ? { shown: showCode && !useStored ? pin.code : PIN_HIDDEN } : null,
     });
 
   const copy = useMemo(
@@ -147,7 +150,7 @@ export function WelcomePrepare({ data }: { data: Ready }) {
   const checks = welcomeChecks({
     today: data.today, children: chosen, recipients, includeFees, visits: shownVisits, first, cardShow: cards, teachers: data.teachers, team, billing: data.billing, familyId: data.family.id,
     feesSectionOff: sections.some((s) => s.hasFees && offSet.has(s.id)), teachersSectionOff: isUpdate || sections.some((s) => s.hasTeachers && offSet.has(s.id)), signInSectionOff: isUpdate || sections.some((s) => s.hasSignIn && offSet.has(s.id)),
-    pin: pin.on ? { on: true, recipientKey: pin.key, code: pin.code, confirmed: pin.confirmed } : null,
+    pin: pin.on ? { on: true, recipientKey: pin.key, code: pin.code, confirmed: pin.confirmed, stored: useStored } : null,
     missing: Array.from(new Set(recipients.flatMap((r) => copyFor(r, false).missing))),
   });
   const blocking = checks.filter((c) => c.blocking);
@@ -204,7 +207,7 @@ export function WelcomePrepare({ data }: { data: Ready }) {
       setError(null); setResults(null);
       const saved = await saveNow();
       if (!saved) { setConfirming(false); return; }
-      const code = pinReady && pin.confirmed && pin.key ? { recipientKey: pin.key, code: pin.code } : null;
+      const code = pinReady && pin.confirmed && pin.key ? (useStored ? { recipientKey: pin.key, stored: true } : { recipientKey: pin.key, code: pin.code }) : null;
       // Each copy exactly as previewed (the code hidden), so the server can check it's sending the same thing.
       const fingerprints = Object.fromEntries(recipients.map((r) => [r.key, copyFingerprint(copyFor(r, false), r.email)]));
       const res = await sendWelcome({ emailId: saved.id, version: saved.version, fingerprints, pin: code });
@@ -487,19 +490,32 @@ export function WelcomePrepare({ data }: { data: Ready }) {
 
         {!isUpdate && <section className={box} data-welcome-pin>
           <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" className="mt-0.5 h-4 w-4 accent-lilac-600" checked={pin.on} onChange={(e) => setPin({ on: e.target.checked, key: e.target.checked ? recipients.find((r) => !r.pinBlocked)?.key ?? null : null, code: "", confirmed: false, reveal: false })} data-welcome-pin-toggle />
+            <input type="checkbox" className="mt-0.5 h-4 w-4 accent-lilac-600" checked={pin.on} onChange={(e) => setPin({ on: e.target.checked, key: e.target.checked ? recipients.find((r) => !r.pinBlocked)?.key ?? null : null, code: "", confirmed: false, reveal: false, stored: true })} data-welcome-pin-toggle />
             <span><span className="font-semibold text-charcoal">Include personal sign-in code</span><span className="block text-xs text-charcoal/60">The code you&apos;ve already set up on the foyer tablet for one adult. Earlydesk doesn&apos;t create or change codes.</span></span>
           </label>
           {pin.on && (
             <div className="mt-3 flex flex-col gap-2 text-sm" data-welcome-pin-form>
               <label className="flex flex-col gap-1 text-xs">Whose code is it?
-                <select className={field} value={pin.key ?? ""} onChange={(e) => setPin({ ...pin, key: e.target.value || null, code: "", confirmed: false, reveal: false })} data-welcome-pin-who>
+                <select className={field} value={pin.key ?? ""} onChange={(e) => setPin({ ...pin, key: e.target.value || null, code: "", confirmed: false, reveal: false, stored: true })} data-welcome-pin-who>
                   <option value="">Choose one adult</option>
                   {recipients.map((r) => <option key={r.key} value={r.key} disabled={Boolean(r.pinBlocked)}>{r.name}{r.pinBlocked ? " (can't have a code here)" : ""}</option>)}
                 </select>
               </label>
               {recipients.filter((r) => r.pinBlocked).map((r) => <p key={r.key} className="text-xs text-charcoal/70" data-welcome-pin-blocked={r.key}>{firstName(r.name)}: {r.pinBlocked} Their welcome can still go without a code.</p>)}
-              {pinRecipient && !pinRecipient.pinBlocked && (
+              {pinRecipient && !pinRecipient.pinBlocked && onFile && (
+                <div className="flex flex-col gap-1.5" data-welcome-pin-source>
+                  <label className="flex items-start gap-2"><input type="radio" name="pin-source" checked={useStored} onChange={() => setPin({ ...pin, stored: true, code: "", confirmed: false, reveal: false })} data-welcome-pin-stored />
+                    <span>Use {firstName(pinRecipient.name)}&apos;s code on file<span className="block text-xs text-charcoal/60">It isn&apos;t shown here. It&apos;s read when the email is sent and goes only in {firstName(pinRecipient.name)}&apos;s own copy.</span></span></label>
+                  <label className="flex items-start gap-2"><input type="radio" name="pin-source" checked={!useStored} onChange={() => setPin({ ...pin, stored: false, confirmed: false })} data-welcome-pin-typed /><span>Type a code</span></label>
+                </div>
+              )}
+              {pinRecipient && !pinRecipient.pinBlocked && useStored && (
+                <label className="flex items-start gap-2">
+                  <input type="checkbox" className="mt-0.5 h-4 w-4 accent-lilac-600" checked={pin.confirmed} onChange={(e) => setPin({ ...pin, confirmed: e.target.checked })} data-welcome-pin-confirm />
+                  <span>Send {firstName(pinRecipient.name)}&apos;s own code to <strong>{pinRecipient.email}</strong>, which is {firstName(pinRecipient.name)}&apos;s own address.</span>
+                </label>
+              )}
+              {pinRecipient && !pinRecipient.pinBlocked && !useStored && (
                 <>
                   <div className="flex flex-wrap items-end gap-2">
                     <label className="flex flex-col gap-1 text-xs">{firstName(pinRecipient.name)}&apos;s 4-digit code

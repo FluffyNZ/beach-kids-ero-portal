@@ -1,4 +1,5 @@
 import "server-only";
+import { canManageSignInCodes } from "@/lib/data/sign-in-codes";
 import { getSettlingPlans } from "@/lib/data/settling";
 import { familyVisits, type PlanContext, type SettlingPlan } from "@/lib/settling/plan";
 import { createClient } from "@/lib/supabase/server";
@@ -34,6 +35,7 @@ import {
   type Teacher,
   type Visit,
   type ChildSettling,
+  codePersonFor,
 } from "@/lib/onboarding/welcome";
 
 // Family onboarding emails (0141, 0142): everything the welcome email's
@@ -115,6 +117,8 @@ export type WelcomePrepareData =
       testAddresses: string[];
       /** False until 0143: approving and sending aren't available yet. */
       sendReady: boolean;
+      /** Recipient addresses (keys) whose person has a sign-in code on file (0145). Admin logins only; never the code. */
+      codesOnFile: string[];
       /** Ticked children when a child profile opened this. */
       fromChildId: string | null;
       /** Settling-in Plans (0146) for this family's children: what the email shows, and what the editor works on. Null before 0146. */
@@ -199,7 +203,7 @@ async function load(input: WelcomeLoadInput, opts: { photos?: "links" | "none"; 
   const emailIds = ((emailsRes.data ?? []) as any[]).map((e) => e.id);
   const [linkRes, contactsRes, restrictionsRes, staffRes, permRes, waiverRes, teamRes, phonesRes, copiesRes] = await Promise.all([
     emailIds.length ? db.from("family_onboarding_email_children").select("onboarding_email_id, child_id, active").in("onboarding_email_id", emailIds) : Promise.resolve({ data: [] }),
-    ids.length ? db.from("child_contacts").select("id, child_id, full_name, email, is_parent_guardian, forbidden_access, can_pick_up, conditional_access, is_primary_caregiver").in("child_id", ids) : Promise.resolve({ data: [] }),
+    ids.length ? db.from("child_contacts").select("id, child_id, person_id, full_name, email, is_parent_guardian, forbidden_access, can_pick_up, conditional_access, is_primary_caregiver").in("child_id", ids) : Promise.resolve({ data: [] }),
     ids.length ? db.from("child_access_restrictions").select("child_id, contact_id, covers_information, archived_at, ends_on").in("child_id", ids).is("archived_at", null) : Promise.resolve({ data: [] }),
     db.from("staff").select("id, full_name, room_id, photo_storage_path, status, show_in_family_emails").eq("status", "active").not("room_id", "is", null),
     ids.length ? db.from("child_permissions_current").select("child_id, purpose, decision").in("child_id", ids).eq("purpose", "image_family_app") : Promise.resolve({ data: [] }),
@@ -276,7 +280,7 @@ async function load(input: WelcomeLoadInput, opts: { photos?: "links" | "none"; 
     ((restrictionsRes.data ?? []) as any[]).filter((r) => r.covers_information && r.contact_id && (!r.ends_on || r.ends_on >= today)).map((r) => `${r.child_id}:${r.contact_id}`)
   );
   const contacts: ContactIn[] = ((contactsRes.data ?? []) as any[]).map((c) => ({
-    childId: c.child_id, fullName: c.full_name, email: c.email, isParentGuardian: Boolean(c.is_parent_guardian), forbiddenAccess: Boolean(c.forbidden_access), restricted: restricted.has(`${c.child_id}:${c.id}`),
+    childId: c.child_id, personId: c.person_id ?? null, fullName: c.full_name, email: c.email, isParentGuardian: Boolean(c.is_parent_guardian), forbiddenAccess: Boolean(c.forbidden_access), restricted: restricted.has(`${c.child_id}:${c.id}`),
     canPickUp: Boolean(c.can_pick_up), conditionalAccess: Boolean(c.conditional_access), primaryCaregiver: Boolean(c.is_primary_caregiver),
   }));
 
@@ -317,6 +321,16 @@ async function load(input: WelcomeLoadInput, opts: { photos?: "links" | "none"; 
   // Sending needs database update 0143 (approval and delivery records).
   const probe = await db.from("family_onboarding_emails").select("approved_at").limit(1);
   const sendReady = !probe.error;
+  // Which recipients have a sign-in code on file (admins only, 0145). Only whether there is one: the code itself is read when sending.
+  let codesOnFile: string[] = [];
+  if (await canManageSignInCodes().catch(() => false)) {
+    const st = await db.rpc("sign_in_code_status");
+    if (!st.error) {
+      const withCode = new Set(((st.data ?? []) as any[]).map((r) => r.person_id));
+      const keys = Array.from(new Set(contacts.map((c) => (c.email ?? "").trim().toLowerCase()).filter(Boolean)));
+      codesOnFile = keys.filter((k) => { const p = codePersonFor(k, kids.map((x) => x.id), contacts); return Boolean(p && withCode.has(p)); });
+    }
+  }
   const testAddresses = await getAuthorisedTestAddresses().catch(() => [] as string[]);
   // Settling-in Plans (0146): the visits the email shows come from here once a child has any.
   const plansRes = await getSettlingPlans(kids.map((k) => k.id)).catch(() => null);
@@ -356,6 +370,7 @@ async function load(input: WelcomeLoadInput, opts: { photos?: "links" | "none"; 
     stored: storedCopies,
     testAddresses,
     sendReady,
+    codesOnFile,
     fromChildId: input.childId ?? null,
     settling,
     plans,

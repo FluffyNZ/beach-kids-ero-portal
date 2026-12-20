@@ -1,4 +1,5 @@
 import "server-only";
+import { BUILT_IN_EMAIL_LABELS } from "@/lib/email-design/presets";
 import { CERTIFICATE_KEY } from "@/lib/certificates/constants";
 import { isPayParityKind } from "@/lib/pay-parity/email-values";
 import { payParityEmailContext, senderValues } from "@/lib/data/pay-parity-email";
@@ -181,7 +182,7 @@ async function mapRows(rows: any[]): Promise<MessageRow[]> {
   const enqName = new Map((e ?? []).map((x: any) => [x.id, `${x.parent_full_name} (enquiry for ${x.child_full_name})`]));
   const tplLabel = new Map((t ?? []).map((x: any) => [x.key, x.label]));
   tplLabel.set(CERTIFICATE_KEY, "Practising certificate renewal");
-  const statementLabel = (k: string | null) => (k === "statement" ? "Statement" : null);
+  const statementLabel = (k: string | null) => (k ? BUILT_IN_EMAIL_LABELS[k] ?? null : null);
 
   return rows.map((r) => ({
     id: r.id,

@@ -1,6 +1,7 @@
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import { policeVetOnFile } from "@/lib/data/police-vets";
+import { safetyCheckOnFile } from "@/lib/data/safety-checks";
 import { categoriesOnFile } from "@/lib/staff-required-documents";
 
 // Extra, read-only facts the Staff directory needs per person that the
@@ -24,10 +25,11 @@ export async function getStaffDirectoryExtras(staffIds: string[]): Promise<Staff
   const result: StaffDirectoryExtras = { categories: new Map(), expiries: new Map(), hasAvailability: new Set() };
   if (staffIds.length === 0) return result;
   const supabase = createClient();
-  const [{ data: docs }, { data: availability }, vetOnFile] = await Promise.all([
+  const [{ data: docs }, { data: availability }, vetOnFile, checkOnFile] = await Promise.all([
     supabase.from("staff_documents").select("staff_id, category, expiry_date").in("staff_id", staffIds),
     supabase.from("staff_availability").select("staff_id").in("staff_id", staffIds),
     policeVetOnFile().catch(() => null),
+    safetyCheckOnFile().catch(() => null),
   ]);
   const uploaded = new Map<string, string[]>();
   (docs ?? []).forEach((d) => {
@@ -40,7 +42,7 @@ export async function getStaffDirectoryExtras(staffIds: string[]): Promise<Staff
     }
   });
   staffIds.forEach((id) => {
-    const onFile = categoriesOnFile(uploaded.get(id) ?? [], vetOnFile?.has(id) ?? false);
+    const onFile = categoriesOnFile(uploaded.get(id) ?? [], vetOnFile?.has(id) ?? false, checkOnFile?.has(id) ?? false);
     if (onFile.size > 0) result.categories.set(id, onFile);
   });
   (availability ?? []).forEach((a) => result.hasAvailability.add(a.staff_id as string));

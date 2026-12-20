@@ -1,5 +1,6 @@
 "use server";
 
+import { SIGN_IN_CODE_TEMPLATE_KEY } from "@/lib/email-design/presets";
 import { revalidatePath } from "next/cache";
 import { CERTIFICATE_KEY } from "@/lib/certificates/constants";
 import { renewalProblem } from "@/lib/data/certificate-renewals";
@@ -269,7 +270,7 @@ export async function updateDraftEmail(
   const supabase = createClient();
   const { data, error } = await supabase.from("email_messages")
     .update(fields as any)
-    .or("template_key.is.null,template_key.neq." + CERTIFICATE_KEY)
+    .or(`template_key.is.null,template_key.not.in.(${CERTIFICATE_KEY},${SIGN_IN_CODE_TEMPLATE_KEY})`)
     .eq("id", id)
     .in("status", ["draft", "failed"])
     .is("onboarding_email_id", null) // a welcome copy is never edited here
@@ -394,6 +395,8 @@ export async function sendEmail(emailId: string): Promise<SendEmailResult> {
     .eq("id", emailId)
     .in("status", ["draft", "failed"])
     .is("onboarding_email_id", null)
+    // A sign-in code email's saved copy only has dots: it's sent again from the code's own page, never from here.
+    .or(`template_key.is.null,template_key.neq.${SIGN_IN_CODE_TEMPLATE_KEY}`)
     .select("*")
     .maybeSingle();
 
@@ -401,6 +404,8 @@ export async function sendEmail(emailId: string): Promise<SendEmailResult> {
   if (!claimed) {
     const { data: row } = await (supabase.from("email_messages") as any).select("onboarding_email_id").eq("id", emailId).maybeSingle();
     if (row?.onboarding_email_id) return { success: false, error: WELCOME_COPY };
+    const { data: kind } = await (supabase.from("email_messages") as any).select("template_key").eq("id", emailId).maybeSingle();
+    if (kind?.template_key === SIGN_IN_CODE_TEMPLATE_KEY) return { success: false, error: "This is a sign-in code email. Send it again from Children → Sign-in codes, where the code is read fresh." };
     return { success: false, error: "This email has already been sent (or is already being sent)." };
   }
 

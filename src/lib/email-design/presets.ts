@@ -273,6 +273,35 @@ export function welcomeDesign(): Design {
   };
 }
 
+/** Recorded on each sent "Updated settling visits" copy, so email history names it (there's no stored template for it). */
+export const SETTLING_UPDATE_TEMPLATE_KEY = "settling_update_design";
+/** Names for emails built into Earlydesk that have no row in email_templates. */
+/** Recorded on each sent "Your sign-in code" email (one adult, one code; never a stored template). */
+export const SIGN_IN_CODE_TEMPLATE_KEY = "sign_in_code_email";
+export const BUILT_IN_EMAIL_LABELS: Record<string, string> = { [SETTLING_UPDATE_TEMPLATE_KEY]: "Updated settling visits", [SIGN_IN_CODE_TEMPLATE_KEY]: "Sign-in code", statement: "Statement" };
+const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+export const SIGN_IN_CODE_SUBJECT = "Your sign-in code for Beach Kids";
+export const SIGN_IN_CODE_PREVIEW = "Your own code for the tablet in the foyer.";
+/** "Your sign-in code" (0145 follow-up): a short email to ONE adult with their own code. Built from facts only, no
+ * tokens left to fill. `shown` is the code in the delivered email and dots everywhere else (preview, test, history). */
+export function signInCodeDesign(input: { firstName: string; childNames: string; shown: string; centre: { name: string; phone: string | null; email: string | null; address: string | null } }): Design {
+  const contact = [input.centre.phone ? `<a href="tel:${esc(input.centre.phone.replace(/[^0-9+]/g, ""))}">${esc(input.centre.phone)}</a>` : null, input.centre.email ? `<a href="mailto:${esc(input.centre.email)}">${esc(input.centre.email)}</a>` : null].filter(Boolean).join(" &nbsp;·&nbsp; ");
+  return {
+    version: 1,
+    background: EARLYDESK_BACKGROUND,
+    theme: "earlydesk",
+    blocks: [
+      { id: "code-logo", type: "logo", width: 96, align: "center" },
+      { id: "code-greeting", type: "heading", html: `Kia ora ${esc(input.firstName)},`, style: { ...EARLYDESK_HEADING } },
+      wText("code-intro", `<p>Here’s your own code for signing ${esc(input.childNames)} in and out on the tablet in the foyer.</p>`),
+      wText("code-pin", `<p><strong>Your personal sign-in code is</strong></p><p>${esc(input.shown)}</p><p>Please keep this code to yourself. If someone else will be doing drop-offs or pick-ups, talk to us so we can arrange their own code.</p>`, { panel: "pin" }),
+      wText("code-how", "<p>On the tablet, tap <strong>Sign in</strong>, enter your code, choose who you’re dropping off and confirm. At pick-up, do the same using <strong>Sign out</strong>.</p>"),
+      wText("code-contact", `<p>Questions? Give us a ring or reply to this email.</p>${contact ? `<p>${contact}</p>` : ""}<p>${esc(input.centre.name)}${input.centre.address ? ` · ${esc(input.centre.address)}` : ""}</p>`, { panel: "soft" }),
+      wText("code-signoff", "<p>Ngā mihi nui,<br><strong>Amy, Ethan and the Beach Kids team</strong></p>", { keep: true }),
+    ],
+  };
+}
+
 export const SETTLING_UPDATE_SUBJECT = "Updated settling visits for {{welcome_names}}";
 export const SETTLING_UPDATE_PREVIEW = "The latest days and times for your settling visits.";
 /** "Updated settling visits" (0147): sent only when a manager prepares, checks and approves it. The visits

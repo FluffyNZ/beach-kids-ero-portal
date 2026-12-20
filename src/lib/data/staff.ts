@@ -3,6 +3,7 @@ import { availabilityExtras } from "@/lib/data/staff-availability";
 import { createClient } from "@/lib/supabase/server";
 import { getProfilesMap, isAuthorisedManagement } from "./profiles";
 import { policeVetOnFile } from "./police-vets";
+import { safetyCheckOnFile } from "./safety-checks";
 import { DEFAULT_STAFF_QUALIFICATION } from "@/lib/types";
 import { categoriesOnFile, requiredDocumentStatus } from "@/lib/staff-required-documents";
 import type {
@@ -155,7 +156,7 @@ export async function getStaffList(options?: {
     categoriesByStaff.get(d.staff_id)!.add(d.category);
   });
   // Police vet results kept in protected storage (0137) still count as on file.
-  const vetOnFile = await policeVetOnFile().catch(() => null);
+  const [vetOnFile, checkOnFile] = await Promise.all([policeVetOnFile().catch(() => null), safetyCheckOnFile().catch(() => null)]);
 
   const { data: quals } = await supabase
     .from("staff_qualifications")
@@ -185,7 +186,7 @@ export async function getStaffList(options?: {
     const required = requiredDocumentStatus(
       qualification.qualification_status,
       r.contract_type,
-      categoriesOnFile(categoriesByStaff.get(r.id) ?? [], vetOnFile?.has(r.id) ?? false)
+      categoriesOnFile(categoriesByStaff.get(r.id) ?? [], vetOnFile?.has(r.id) ?? false, checkOnFile?.has(r.id) ?? false)
     );
     const photoStoragePath = (r as { photo_storage_path: string | null }).photo_storage_path;
     const roomId = (r as { room_id: string | null }).room_id;
@@ -280,11 +281,11 @@ export async function getStaffById(id: string): Promise<StaffWithDetails | null>
   const allDocuments: StaffDocument[] = (docRows ?? []).map((d) => mapDocument(d, profiles));
 
   const qualification = mapQualification(qualRow, accessLevel);
-  const vetOnFile = await policeVetOnFile().catch(() => null);
+  const [vetOnFile, checkOnFile] = await Promise.all([policeVetOnFile().catch(() => null), safetyCheckOnFile().catch(() => null)]);
   const required = requiredDocumentStatus(
     qualification.qualification_status,
     row.contract_type,
-    categoriesOnFile(allDocuments.map((d) => d.category), vetOnFile?.has(id) ?? false)
+    categoriesOnFile(allDocuments.map((d) => d.category), vetOnFile?.has(id) ?? false, checkOnFile?.has(id) ?? false)
   );
   const required_docs_completed = required.completed;
   const required_docs_total = required.total;

@@ -1,0 +1,38 @@
+# Earlydesk decisions
+
+Decisions Ethan has made. Add new ones at the top of the right table with the date (NZ). Don't change an old decision; add a new row that replaces it and say which one it replaces. Older decisions (D1–D9) are in `EARLYDESK_ROADMAP.md`.
+
+## Standing rules (apply to all work)
+
+| Rule |
+|---|
+| Ethan approves each stage before the next one starts. |
+| Production is read-only during development: no test children, attendance, invoices, emails, social posts, Xero matches, settings changes or scheduled job runs on live data. |
+| Database migrations are shown to Ethan first and applied only after his explicit yes. |
+| No emails to families or staff during development, not even test emails, unless Ethan asks. Test with fictional people and a fake email service. |
+| Preserve all existing records: invoices, confirmed ECE hours, fee calculations, discounts, subsidies, balances, staff documents, history, scheduled emails, Xero connections. |
+| Never change or reconcile anything in Xero automatically. Suggestions never approve themselves. |
+| Never decide automatically that a person is safe to work with children. A document existing is not a verification; Ethan confirms he has reviewed it. |
+| No fuzzy or name-only matching that grants access, links records or selects a person. |
+| Sensitive records (safety checks, Police vet results, contracts, payroll, sign-in codes) are restricted in the database to authorised roles, not just hidden in the UI. |
+| Payroll, employment agreements, raw Police vet material, real children's photos and real sign-in codes never go into Git, logs, AI tools or test deployments. |
+| No facial recognition. Missing permission is never treated as approval. Tagging a child never publishes a photo. |
+| Never show placeholders, sample details or unresolved tokens to families. Don't show fee figures when fee information is incomplete. |
+| No new npm dependencies without approval. |
+
+## Product decisions
+
+| Date | Area | Decision |
+|---|---|---|
+| 20 Dec 2026 | Safety checking | A completed safety check recorded in Earlydesk counts as "Safety Checking" on file, even with no PDF attached. In-progress, abandoned, "not suitable" and amended-away checks don't count. |
+| 20 Dec 2026 | Coordination | Claude is the primary developer. ChatGPT (Codex) does independent review, testing, research, design and data organisation. Shared state lives in these root files in GitHub. |
+| 19 Dec 2026 | Settling-in plans | Unticked "free" changes wording only. Settling visits are kept apart from bookings, attendance confirmations, fees and 20 Hours ECE. A changed visit after the welcome is flagged, with a "Prepare updated visit email" action (welcome-style design); never sent automatically. |
+| 19 Dec 2026 | Documents | "Uploaded [date]" is hidden on document displays; real upload timestamps are kept in the database and audit history. |
+| 18–19 Dec 2026 | Sign-in codes | Codes belong to the individual adult, not the child or family. Admins only manage and reveal codes. Codes are encrypted; masked in tests, history and drafts; only sent to an authorised, unrestricted adult with a verified individual email, immediately after approval (no scheduling, no stored retries). |
+| 18 Dec 2026 | Welcome email | Nothing sends automatically on enrolment. One copy per recipient. Children's photos stay out of the sent email (other photos can be added to the template). |
+| 18 Dec 2026 | Public handbook | Address is `earlydesk.nz/handbook`. Only published content and approved images are public, enforced in the server and database. No drafts, private data, QR code for a draft, or email on publish. Must allow per-centre addresses later without breaking the existing link. |
+| 17 Dec 2026 | Safety checking | Dashboard reminders only; no automatic emails. |
+| 17 Dec 2026 | Staff | Qualified teachers don't need a Police vet document (Teaching Council vets them); directors need only safety check and two forms of ID. |
+| 17 Dec 2026 | Morning email | Admins only for now; Monday to Friday; no automatic retry. |
+| 13 Dec 2026 | Card payments | Stripe stays in test mode until Ethan approves live payments. |
+| 12 Dec 2026 | Fees | Bill from bookings, no charge for closed days, short days charge only open hours. |

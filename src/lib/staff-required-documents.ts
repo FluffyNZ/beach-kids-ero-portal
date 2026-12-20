@@ -61,9 +61,11 @@ export function countRequiredDocuments(
  * uploaded documents, plus Police Verification when a Police vet result is
  * held in protected storage (0137). That result is deliberately not a staff
  * document, so it has to be counted here or it would look missing. */
-export function categoriesOnFile(uploaded: Iterable<string>, protectedPoliceVet: boolean): Set<string> {
+export function categoriesOnFile(uploaded: Iterable<string>, protectedPoliceVet: boolean, safetyCheckRecorded = false): Set<string> {
   const onFile = new Set<string>(uploaded);
   if (protectedPoliceVet) onFile.add("police_vet");
+  // A completed safety check recorded in Earlydesk counts without a PDF (0150).
+  if (safetyCheckRecorded) onFile.add("safety_check");
   return onFile;
 }
 

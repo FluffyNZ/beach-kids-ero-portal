@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { importSignInCodes, revealSignInCode, reviewSignInCodes, revokeSignInCode, setSignInCode, type Review, type ReviewRow } from "@/lib/actions/sign-in-codes";
@@ -158,6 +159,7 @@ function AdultRow({ a }: { a: CodeAdult }) {
                 onClick={() => shown ? reveal.hide(a.key) : start(async () => { setMsg(null); const r = await revealSignInCode(a.personId!, "Viewed on the Sign-in codes page"); if (!r.ok) setMsg(r.error); else if (r.code) reveal.show(a.key, r.code); })}>{shown ? "Hide" : "Show"}</button>
               <button type="button" className="btn-ghost min-h-[36px] px-2 text-sm" onClick={() => { setMode(mode === "edit" ? "none" : "edit"); setValue(""); setMsg(null); }} data-codes-change>Change</button>
               <button type="button" className="btn-ghost min-h-[36px] px-2 text-sm" onClick={() => { setMode(mode === "revoke" ? "none" : "revoke"); setReason(""); setMsg(null); }} data-codes-stop>Stop code</button>
+              <Link href={`/children/contacts/sign-in-codes/email?person=${a.personId}`} className="btn-ghost min-h-[36px] px-2 text-sm" data-codes-email>Email their code</Link>
             </>
           ) : (
             <button type="button" className="btn-secondary min-h-[36px] px-3 text-sm" onClick={() => { setMode(mode === "edit" ? "none" : "edit"); setValue(""); setMsg(null); }} data-codes-add>Add code</button>

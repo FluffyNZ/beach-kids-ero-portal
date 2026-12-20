@@ -1,0 +1,40 @@
+# Earlydesk roadmap
+
+Short, current view. The long history of designs, reasoning and earlier stages is in `EARLYDESK_ROADMAP.md` (kept as an archive, not maintained day to day).
+
+Status words, used in every shared file:
+
+- **Proposed**: an idea or plan. Not approved.
+- **Approved**: Ethan has said yes to building it.
+- **Built**: code written and tested locally on fictional data. Not in GitHub yet.
+- **Committed**: in GitHub `main` (Ethan has pushed it). Vercel deploys `main`, so committed app code is live, but its database migration may not be.
+- **Live**: committed **and** any migration it needs is applied to the live database.
+- **Switched off**: live code that does nothing until a setting or decision turns it on.
+
+## Now
+
+| Work | State | Next step |
+|---|---|---|
+| Settling-in plans, stages 1–3 | Live (0146–0148 applied) | — |
+| Overnight package p183: settling visits on My day, sign-in code email, handbook editor, statements due | Built | Ethan pushes; then approves 0144 and 0149 |
+| Safety check counts as "on file" without a PDF | Built (p185, migration 0150) | Ethan pushes; then approves 0150 |
+| Shared AI coordination docs (this set) | Built (p184) | Ethan pushes |
+
+## Next (approved or waiting for Ethan's choice)
+
+| Work | State |
+|---|---|
+| Handbook link in the welcome email | Proposed; needs the handbook published first |
+| Home line for partly-sent welcome emails | Proposed |
+| Handbook editor: add, remove and reorder sections | Proposed |
+| FamilyBoost quarter-end reminder test failure | To investigate (`ISSUES.md`) |
+| Family access (whānau app) Stage C | Proposed; plan written, six decisions open |
+| Fees from bookings, later steps | See `EARLYDESK_ROADMAP.md` |
+
+## Later (not to be built yet, by Ethan's instruction)
+
+- The remaining onboarding emails after the welcome email.
+- The foyer tablet sign-in system.
+- Photo library stages (see `EARLYDESK_ROADMAP.md`, sections 5 and 8).
+- Live Stripe card payments (test mode only until Ethan approves).
+- Scheduled statements emailed to families.

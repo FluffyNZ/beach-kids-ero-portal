@@ -117,8 +117,19 @@ export function childNote(c: FamilyChild, today: string): string | null {
 // Recipients
 // ---------------------------------------------------------------------------
 
+/** The one person a recipient address belongs to for these children, or null when it's shared, unlinked or ambiguous. */
+export function codePersonFor(email: string, childIds: string[], contacts: ContactIn[]): string | null {
+  const mine = contacts.filter((c) => childIds.includes(c.childId) && (c.email ?? "").trim().toLowerCase() === email.trim().toLowerCase());
+  const people = new Set(mine.map((c) => c.personId ?? ""));
+  if (!mine.length || people.size !== 1 || people.has("")) return null;
+  if (mine.some((c) => c.forbiddenAccess || c.restricted)) return null;
+  return mine[0].personId!;
+}
+
 export type ContactIn = {
   childId: string;
+  /** The person behind this contact (whānau people), when linked: how a stored sign-in code is found (0145). */
+  personId?: string | null;
   fullName: string;
   email: string | null;
   isParentGuardian: boolean;
@@ -873,7 +884,7 @@ export function welcomeChecks(input: {
   signInSectionOff: boolean;
   billing: FamilyBilling;
   familyId: string;
-  pin: { on: boolean; recipientKey: string | null; code: string; confirmed: boolean } | null;
+  pin: { on: boolean; recipientKey: string | null; code: string; confirmed: boolean; /** The code on file is used (0145): nothing is typed here. */ stored?: boolean } | null;
   missing: string[];
   cardShow?: Record<string, CardShow>;
 }): Check[] {
@@ -924,7 +935,7 @@ export function welcomeChecks(input: {
     const r = input.recipients.find((x) => x.key === input.pin!.recipientKey) ?? null;
     if (!r) add("Sign-in code: choose which adult the code belongs to, or switch it off.", true);
     else if (r.pinBlocked) add(`Sign-in code: it can't go to ${firstName(r.name)}. ${r.pinBlocked} The welcome can still go without it.`, true);
-    else if (!pinOk(input.pin.code)) add("Sign-in code: enter the 4 digits, or switch it off.", true);
+    else if (!input.pin.stored && !pinOk(input.pin.code)) add("Sign-in code: enter the 4 digits, or switch it off.", true);
     else if (!input.pin.confirmed) add(`Sign-in code: confirm the code and ${firstName(r.name)}'s address together.`, true);
     else if (input.signInSectionOff) add("Sign-in code: “When you arrive” is switched off, so the code wouldn't be shown.", true);
   }

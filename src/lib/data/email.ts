@@ -1,4 +1,5 @@
 import { getWelcomeByChild } from "@/lib/data/welcome-families";
+import { BUILT_IN_EMAIL_LABELS } from "@/lib/email-design/presets";
 import "server-only";
 import { sessionProblem } from "@/lib/booking-times";
 import { createClient } from "@/lib/supabase/server";
@@ -620,7 +621,7 @@ async function mapEmailMessages(rows: EmailMessageRow[]): Promise<EmailMessage[]
   return rows.map((r) => ({
     id: r.id,
     template_key: r.template_key,
-    template_label: r.template_key ? templateLabelByKey.get(r.template_key) ?? r.template_key : null,
+    template_label: r.template_key ? templateLabelByKey.get(r.template_key) ?? BUILT_IN_EMAIL_LABELS[r.template_key] ?? r.template_key : null,
     child_id: r.child_id,
     child_name: r.child_id ? childNameById.get(r.child_id) ?? null : null,
     staff_id: r.staff_id,

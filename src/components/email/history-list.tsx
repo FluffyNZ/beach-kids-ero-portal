@@ -395,8 +395,8 @@ export function HistoryList({ messages, filters, initialOpen }: { messages: Mess
         footer={
           open && open.welcomeId ? (
             <div className="flex flex-wrap items-center justify-end gap-3">
-              {open.status === "failed" && <span className="text-sm text-charcoal/70">A welcome copy is tried again from the welcome email, where it&apos;s checked first.</span>}
-              <Link href={`/children/welcome?email=${open.welcomeId}`} className="btn-primary" data-open-welcome>Open the welcome email</Link>
+              {open.status === "failed" && <span className="text-sm text-charcoal/70">{open.templateKey === "settling_update_design" ? "An updated visits copy is tried again from that email, where it\u2019s checked first." : "A welcome copy is tried again from the welcome email, where it\u2019s checked first."}</span>}
+              <Link href={`/children/welcome?email=${open.welcomeId}`} className="btn-primary" data-open-welcome>{open.templateKey === "settling_update_design" ? "Open the updated visits email" : "Open the welcome email"}</Link>
             </div>
           ) : open && (open.status === "draft" || open.status === "failed") ? (
             <div className="flex justify-end">

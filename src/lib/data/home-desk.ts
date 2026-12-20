@@ -1,4 +1,5 @@
 import "server-only";
+import { getStatementsDue } from "@/lib/data/statements-due";
 import { createClient } from "@/lib/supabase/server";
 import { seasonNotice, seasonOn } from "@/lib/familyboost/season";
 import { getSeasonCounts } from "@/lib/data/familyboost-season";
@@ -545,6 +546,21 @@ export async function getNeedsYou(overview: TodayOverview, feeWeekP?: Promise<Fe
         actionLabel: "Review drafts",
         href: "/finances/invoices?status=drafts",
         sortKey: 7,
+      });
+    }
+    // Statements due under each family's own setting (weekly, fortnightly or monthly). Never sent by themselves.
+    const statementsDue = await getStatementsDue().catch(() => null);
+    if (statementsDue && statementsDue.length) {
+      items.push({
+        id: "statements-due",
+        category: "Fees",
+        title: `Statements ready to send (${plural(statementsDue.length, "family", "families")})`,
+        context: "Families who asked for a regular statement. Check each one and send it yourself.",
+        when: "Today",
+        urgency: "low",
+        actionLabel: "See who",
+        href: "/finances/statements/due",
+        sortKey: 8,
       });
     }
     mark("fees", !feeWeek.ok || Boolean(draftsRes.error), before);
