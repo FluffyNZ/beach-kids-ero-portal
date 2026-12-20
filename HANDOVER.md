@@ -1,30 +1,28 @@
 # Earlydesk handover
 
-**Last updated:** Sunday 20 December 2026, evening NZDT, by Claude (p187: staff document details, stage 1).
+**Last updated:** Sunday 20 December 2026, by Claude (0151 applied live with Ethan's yes).
 
 Update this file at the end of every piece of work. Keep it to the current state; history belongs in git and `EARLYDESK_ROADMAP.md`. No personal staff, child or family details, passwords or confidential records here.
 
 ## Where `main` is
 
 - GitHub `main` = commit `b379f63` (p183, p184, p185). Vercel deploys `main`.
-- Live database: migrations up to **0150** all applied (0144, 0149, 0150 applied 20 Dec 2026; live functions match the tested copies).
-- Built locally, **not yet committed**: p186 (handover update) and p187 (staff document details).
-- Next Claude package number: **p188**.
+- Live database: migrations up to **0151** all applied (0151 applied 20 Dec 2026; no existing document changed; live functions match the tested copies).
+- p186 and p187 are committed on Ethan's computer (`d6a8eea`) but **not yet pushed**. Until pushed, the live site doesn't have the document menu.
+- Next Claude package number: **p189**.
 
 ## Work in progress
 
 | Task | Owner | State | Areas and files |
 |---|---|---|---|
-| Document management, stage 1 (staff profiles): menu, rename, change category, edit details, bulk category change, history | Claude | Built and tested (p187). Waiting for Ethan to push, then approve 0151 | `supabase/migrations/0151_staff_document_details.sql`, `src/lib/documents/*`, `src/lib/actions/staff-document-details.ts`, `src/components/staff/{document-menu,edit-document-modal,required-documents-panel}.tsx`, `src/lib/actions/staff.ts` (download name), `src/lib/data/staff.ts`, `src/lib/types.ts`, `src/lib/supabase/database.types.ts`, `src/app/(portal)/staff/[id]/page.tsx` |
-| Document organisation review of live documents | ChatGPT | Not started. Waits until stage 1 is live. Claude must not rename or recategorise live documents | Live data only, through the new screens |
+| Document management, stage 1 (staff profiles): menu, rename, change category, edit details, bulk category change, history | Claude | Built and tested (p187); 0151 applied live. Waiting for Ethan to push | `supabase/migrations/0151_staff_document_details.sql`, `src/lib/documents/*`, `src/lib/actions/staff-document-details.ts`, `src/components/staff/{document-menu,edit-document-modal,required-documents-panel}.tsx`, `src/lib/actions/staff.ts` (download name), `src/lib/data/staff.ts`, `src/lib/types.ts`, `src/lib/supabase/database.types.ts`, `src/app/(portal)/staff/[id]/page.tsx` |
+| Document organisation review of live documents | ChatGPT | Not started. Can start once p187 is pushed and live. Claude must not rename or recategorise live documents | Live data only, through the new screens |
 
 ChatGPT: p183–p185 are on `main` and ready for independent review. Don't change the p187 files until they're on `main`.
 
 ## Database migrations not yet applied live
 
-| Migration | What it does | Needs |
-|---|---|---|
-| `0151_staff_document_details.sql` | Staff documents: a display name and version, a permanent change history, a guard that keeps the stored file and upload date fixed and contracts admin only, all-or-nothing category moves, and which documents other records link to | Ethan's yes. Changes no existing document |
+None.
 
 ## Recently completed
 

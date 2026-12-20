@@ -19,7 +19,7 @@ Status words, used in every shared file:
 | p183: settling visits on My day, sign-in code email, handbook editor, statements due | Live (0144, 0149 applied) | Import sign-in codes; handbook wording, then publish |
 | Safety check counts as "on file" without a PDF | Live (p185, 0150) | — |
 | Shared AI coordination docs | Committed (p184) | ChatGPT reads them |
-| Document management stage 1: staff profiles (menu, rename, change category, details, bulk move, history) | Built (p187, 0151) | Ethan pushes and approves 0151; then ChatGPT's document organisation review |
+| Document management stage 1: staff profiles (menu, rename, change category, details, bulk move, history) | Committed locally (p187); 0151 live | Ethan pushes; then ChatGPT's document organisation review |
 
 ## Next (approved or waiting for Ethan's choice)
 
