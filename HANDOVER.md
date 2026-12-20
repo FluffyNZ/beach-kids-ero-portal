@@ -1,21 +1,21 @@
 # Earlydesk handover
 
-**Last updated:** Sunday 20 December 2026, by Claude (staff profile redesign, stage 1 built).
+**Last updated:** Sunday 20 December 2026, by Claude (staff profile redesign, stage 2 built).
 
 Update this file at the end of every piece of work. Keep it to the current state; history belongs in git and `EARLYDESK_ROADMAP.md`. No personal staff, child or family details, passwords or confidential records here.
 
 ## Where `main` is
 
-- GitHub `main` = commit `ac8a3fc` (up to p188: staff document details live). Vercel deploys `main`.
+- GitHub `main` = commit `a40a9ff` (up to p189: staff profile redesign stage 1). Vercel deploys `main`.
 - Live database: migrations up to **0151** all applied (0151 applied 20 Dec 2026; no existing document changed; live functions match the tested copies).
-- Built locally, **not yet committed**: p189 (staff profile redesign, stage 1). Waiting for Ethan to review before stage 2.
-- Next Claude package number: **p190**.
+- Built locally, **not yet committed**: p190 (staff profile redesign, stage 2). Waiting for Ethan to review before stage 3.
+- Next Claude package number: **p191**.
 
 ## Work in progress
 
 | Task | Owner | State | Areas and files |
 |---|---|---|---|
-| Staff profile redesign (6 stages). Stage 1: header, navigation, Overview | Claude | Built and tested (p189); Ethan reviewing before stage 2 | `src/app/(portal)/staff/[id]/page.tsx`, `src/components/staff/profile/*`, `src/lib/staff-profile/*`, `src/lib/data/staff-profile.ts`, `src/components/ui/record-shell.tsx`, `src/components/icons.tsx`, `src/components/staff/{staff-actions-menu,document-menu,required-documents-panel}.tsx`, `src/app/globals.css`. Stages 2–6 will touch every `src/components/staff/*` profile panel |
+| Staff profile redesign (6 stages). Stage 1 live (p189). Stage 2: Employment details, contact and emergency contact editing, Pay & payroll part | Claude | Built and tested (p190); Ethan reviewing before stage 3 | `src/app/(portal)/staff/[id]/page.tsx`, `src/components/staff/profile/*` (stage 2: `employment-details.tsx`), `src/lib/staff-profile/employment.ts`, `src/lib/page-titles.ts`, `src/lib/staff-profile/*`, `src/lib/data/staff-profile.ts`, `src/components/ui/record-shell.tsx`, `src/components/icons.tsx`, `src/components/staff/{staff-actions-menu,document-menu,required-documents-panel}.tsx`, `src/app/globals.css`. Stages 2–6 will touch every `src/components/staff/*` profile panel |
 | Document organisation review of live documents | ChatGPT | Can start: p187 is live. Claude must not rename or recategorise live documents | Live data only, through the new screens |
 
 ChatGPT: p183–p188 are on `main` and ready for independent review. Please don't change staff profile files (`src/components/staff/*`, the staff profile page) while the redesign is in progress; send findings instead.
@@ -38,6 +38,8 @@ None.
 | p177 | Sign-in codes storage and import review; 0145 | Committed, migration applied. **No codes imported yet** |
 
 ## Testing done (on fictional data in Claude's workspace)
+
+- p190: unit tests (masking, tenure, form checks) 20/20 and Overview 39/39; new browser test `profile2` 38/38; `profile1` 52/52; `paydetails` updated for payroll details moving to Pay & payroll; every staff suite, Home, kaiako and welcome pass; type check and build clean.
 
 - p189: unit tests (Overview rules and sections) 38/38; new browser test `profile1` 52/52 (desktop and phone); every staff profile suite passes after updating three tests for moved content (availability, regstage2, staffdocs/safetyonfile Overview counts); Home, kaiako and welcome suites pass; type check and build clean.
 

@@ -8,6 +8,7 @@ import { StatusPill } from "@/components/ui/status-pill";
 import { useRecordEdit } from "@/components/ui/record-shell";
 import { ArrowLeftIcon, MailIcon, PersonIcon, PhoneIcon } from "@/components/icons";
 import { cn } from "@/lib/utils";
+import { useProfileTarget } from "./profile-nav";
 
 export type HeaderEmergency = { name: string | null; relationship: string | null; phone: string | null };
 
@@ -20,7 +21,7 @@ function telHref(phone: string): string {
 function EmergencyButton({ emergency, firstName, compact }: { emergency: HeaderEmergency; firstName: string; compact?: boolean }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  const { openEdit } = useRecordEdit();
+  const go = useProfileTarget();
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
@@ -72,7 +73,7 @@ function EmergencyButton({ emergency, firstName, compact }: { emergency: HeaderE
               className="mt-3 text-sm font-semibold text-lilac-700 underline-offset-4 hover:underline"
               onClick={() => {
                 setOpen(false);
-                openEdit();
+                go({ kind: "tab", tab: "employment", anchor: "panel-emergency", open: "emergency" });
               }}
             >
               {has ? "Edit emergency contact" : "Add an emergency contact"}

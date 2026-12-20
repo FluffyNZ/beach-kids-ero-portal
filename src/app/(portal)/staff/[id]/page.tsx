@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { getStaffById } from "@/lib/data/staff";
@@ -14,17 +13,18 @@ import {
 } from "@/lib/actions/staff";
 import { availabilityFieldsReady } from "@/lib/data/staff-availability";
 import { Panel } from "@/components/ui/panel";
-import { StatusPill } from "@/components/ui/status-pill";
 import { RecordShell, RecordEditButton } from "@/components/ui/record-shell";
 import { ProfileHeader } from "@/components/staff/profile/profile-header";
 import { ProfileNav } from "@/components/staff/profile/profile-nav";
 import { StaffOverviewTab } from "@/components/staff/profile/staff-overview-tab";
+import { RoleHoursCard, ContactCard, EmergencyCard, FamilyEmailsCard, InductionCard } from "@/components/staff/profile/employment-details";
+import { ProfileTargetButton } from "@/components/staff/profile/profile-nav";
+import { tenureText } from "@/lib/staff-profile/employment";
 import { buildAttention, weekCards, weekRangeLabel, availabilitySummary, longDate, relativeDays, type UpcomingLeave } from "@/lib/staff-profile/overview";
 import { visibleGroups, resolveLeaf, type ProfileLeaf } from "@/lib/staff-profile/sections";
 import { getStaffLeaveBetween } from "@/lib/data/staff-profile";
 import { awaitingVerification, currentCertificate, daysBetween } from "@/lib/registration/rules";
 import { StaffEditDrawer } from "@/components/staff/staff-edit-drawer";
-import { StaffEmploymentPanel, StaffContactPanel } from "@/components/staff/staff-overview";
 import { StaffAvailabilitySection } from "@/components/staff/staff-availability-section";
 import { StaffQualificationForm } from "@/components/staff/staff-qualification-form";
 import { CertificateAlerts } from "@/components/staff/certificate-renewals";
@@ -33,7 +33,6 @@ import { SafetyCheckingPanel } from "@/components/staff/safety-checking-panel";
 import { getSafetyData, safetyCheckOnFile } from "@/lib/data/safety-checks";
 import { PoliceVetPanel } from "@/components/staff/police-vet-panel";
 import { RegistrationCard } from "@/components/staff/registration-card";
-import { FamilyEmailToggle } from "@/components/staff/family-email-toggle";
 import { TeachingQualifications } from "@/components/staff/teaching-qualifications";
 import { getRegistrationPanel } from "@/lib/data/registration";
 import { getPoliceVetPanel, policeVetOnFile } from "@/lib/data/police-vets";
@@ -42,7 +41,7 @@ import { StaffNotesPanel } from "@/components/staff/staff-notes-panel";
 import { StaffRosterHistory } from "@/components/staff/staff-roster-history";
 import { getStaffRosterHistory } from "@/lib/data/roster-history";
 import { resolveHistoryRange } from "@/lib/roster-history";
-import { LinkIcon } from "@/components/icons";
+import { ChevronRightIcon, LinkIcon, LockIcon } from "@/components/icons";
 import {
   STAFF_CONTRACT_TYPE_LABEL,
   STAFF_DOCUMENT_CATEGORY_LABEL,
@@ -51,7 +50,6 @@ import {
 } from "@/lib/constants";
 import { categoriesOnFile, getRequiredDocumentSlots, getOtherDocuments, requiredDocumentStatus } from "@/lib/staff-required-documents";
 import { hoursBetweenTimes } from "@/lib/staff-format";
-import { formatNzDate } from "@/lib/child-format";
 import { mondayOfDateString, nzTodayDateString, teachingCouncilSearchUrl } from "@/lib/utils";
 import { STAFF_TAB_TITLES, tabTitle } from "@/lib/page-titles";
 import { StaffLeavePanel } from "@/components/staff/staff-leave-panel";
@@ -68,7 +66,7 @@ export async function generateMetadata({ searchParams }: { searchParams: { tab?:
 
 export const dynamic = "force-dynamic";
 
-const TAB_KEYS = ["overview", "employment", "leave", "roster", "qualifications", "documents", "growth", "notes"];
+const TAB_KEYS = ["overview", "employment", "pay", "leave", "roster", "qualifications", "documents", "growth", "notes"];
 
 export default async function StaffDetailPage({
   params,
@@ -256,67 +254,90 @@ export default async function StaffDetailPage({
   );
 
   const employment = (
-    <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
-      <div className="flex flex-col gap-5">
-        <StaffEmploymentPanel staff={staff} rosteredHours={rosteredHours} rosterWeekStart={rosterWeekStart} rosterWeekStatus={rosterWeek?.status ?? null} showHistoryLink />
-        <StaffContactPanel staff={staff} />
-        {registration?.state === "ready" && typeof staff.show_in_family_emails === "boolean" && (
-          <FamilyEmailToggle staffId={staff.id} firstName={firstName} on={staff.show_in_family_emails} hasRoom={Boolean(staff.room_id)} hasPhoto={Boolean(staff.photo_storage_path)} />
-        )}
-      </div>
-      <div className="flex flex-col gap-5">
-        <Panel
-          id="panel-pay"
-          title="Pay and pay parity"
-          description="Restricted to authorised management"
-          bodyClassName="border-t border-charcoal/10"
-        >
-          {accessLevel === "full" ? (
-            <dl className="divide-y divide-charcoal/10">
-              {[
-                ["Pay rate", staff.pay_rate !== null ? `$${staff.pay_rate.toFixed(2)} an hour` : null, "Edit profile"],
-                ["Tax code", staff.tax_code, "Edit profile"],
-                ["Pay parity step", staff.qualification.pay_parity_step, "Qualifications tab"],
-                ["Recognised service", staff.qualification.recognised_service, "Qualifications tab"],
-              ].map(([label, value, where]) => (
-                <div key={label as string} className="grid grid-cols-[9rem_1fr] gap-3 px-5 py-2.5 text-sm sm:grid-cols-[11rem_1fr]">
-                  <dt className="text-charcoal/70">{label}</dt>
-                  <dd className="text-charcoal">
-                    {value ?? <span className="text-charcoal/70">Not recorded</span>}
-                    <span className="block text-xs text-charcoal/60">Edited in {where}</span>
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          ) : (
-            <p className="px-5 py-4 text-sm text-charcoal/70">
-              Pay, pay parity and recognised service are only shown to authorised management.
-            </p>
+    <div className="flex flex-col gap-5">
+      {/* On a phone, contact and emergency contact come first (who can I call?). */}
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
+        <div className="order-2 flex flex-col gap-5 lg:order-1">
+          <RoleHoursCard
+            values={{
+              role: staff.role,
+              roomId: staff.room_id,
+              roomName: staff.room_name,
+              isRelief: staff.is_relief,
+              contractType: staff.contract_type,
+              minHours: staff.min_hours,
+              startDate: staff.start_date,
+              endDate: staff.end_date,
+            }}
+            rooms={rooms.map((r) => ({ id: r.id, name: r.name }))}
+            onSave={updateStaffDetails.bind(null, staff.id)}
+            tenure={tenureText(staff.start_date, today, staff.end_date)}
+            agreement={accessLevel === "full" ? { onFile: staff.documents.some((d) => d.category === "contract") } : null}
+          />
+          <InductionCard
+            staffId={staff.id}
+            completedOn={induction.completed_at ?? null}
+            checked={inductionChecked}
+            total={inductionTotal}
+            signedOn={induction.staff_signed_at ?? null}
+          />
+        </div>
+        <div className="order-1 flex flex-col gap-5 lg:order-2">
+          <ContactCard email={staff.email} mobile={staff.mobile_phone} dateOfBirth={staff.date_of_birth} onSave={updateStaffDetails.bind(null, staff.id)} today={today} />
+          <EmergencyCard
+            name={staff.emergency_contact_name}
+            relationship={staff.emergency_contact_relationship}
+            phone={staff.emergency_contact_phone}
+            firstName={firstName}
+            onSave={updateStaffDetails.bind(null, staff.id)}
+          />
+          {registration?.state === "ready" && typeof staff.show_in_family_emails === "boolean" && (
+            <FamilyEmailsCard staffId={staff.id} firstName={firstName} on={staff.show_in_family_emails} hasRoom={Boolean(staff.room_id)} hasPhoto={Boolean(staff.photo_storage_path)} />
           )}
-        </Panel>
-
-        <Panel id="panel-induction" title="Induction" bodyClassName="border-t border-charcoal/10 px-5 py-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              {induction.completed_at ? (
-                <StatusPill tone="ready">Complete</StatusPill>
-              ) : inductionChecked > 0 ? (
-                <StatusPill tone="attention">In progress</StatusPill>
-              ) : (
-                <StatusPill tone="neutral">Not started</StatusPill>
-              )}
-              <p className="mt-1.5 text-sm text-charcoal">
-                {inductionChecked} of {inductionTotal} items ticked
-                {induction.staff_signed_at && <span className="text-charcoal/70"> · signed {formatNzDate(induction.staff_signed_at)}</span>}
-              </p>
-              <p className="mt-0.5 text-xs text-charcoal/70">The Induction Pack for Kaiako — policies, forms and health and safety, signed at the end.</p>
-            </div>
-            <Link href={`/staff/${staff.id}/induction`} className="btn-secondary">
-              {inductionChecked > 0 ? "Continue induction" : "Start induction"}
-            </Link>
-          </div>
-        </Panel>
+        </div>
       </div>
+      {accessLevel !== "full" && (
+        <p className="flex items-center gap-1.5 text-sm text-charcoal/70" data-pay-restricted>
+          <LockIcon className="h-4 w-4" />
+          Pay, pay parity and payroll details are only shown to authorised management.
+        </p>
+      )}
+    </div>
+  );
+
+  // Pay & payroll (admin logins): pay rate, tax code, pay parity step and payroll details.
+  const pay = (
+    <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
+      <Panel
+        id="panel-pay"
+        title="Pay and pay parity"
+        description="Restricted to authorised management"
+        bodyClassName="border-t border-charcoal/10"
+      >
+        {accessLevel === "full" ? (
+          <dl className="divide-y divide-charcoal/10">
+            {[
+              ["Pay rate", staff.pay_rate !== null ? `$${staff.pay_rate.toFixed(2)} an hour` : null, "Edit profile"],
+              ["Tax code", staff.tax_code, "Edit profile"],
+              ["Pay parity step", staff.qualification.pay_parity_step, "Qualifications tab"],
+              ["Recognised service", staff.qualification.recognised_service, "Qualifications tab"],
+            ].map(([label, value, where]) => (
+              <div key={label as string} className="grid grid-cols-[9rem_1fr] gap-3 px-5 py-2.5 text-sm sm:grid-cols-[11rem_1fr]">
+                <dt className="text-charcoal/70">{label}</dt>
+                <dd className="text-charcoal">
+                  {value ?? <span className="text-charcoal/70">Not recorded</span>}
+                  <span className="block text-xs text-charcoal/60">Edited in {where}</span>
+                </dd>
+              </div>
+            ))}
+          </dl>
+        ) : (
+          <p className="px-5 py-4 text-sm text-charcoal/70">
+            Pay, pay parity and recognised service are only shown to authorised management.
+          </p>
+        )}
+      </Panel>
+      {payrollDetails && <PayrollDetailsPanel staffId={staff.id} ready={payrollDetails.ready} ird={payrollDetails.ird} bank={payrollDetails.bank} />}
     </div>
   );
 
@@ -452,7 +473,6 @@ export default async function StaffDetailPage({
       ? {
           leave: (
             <div className="flex flex-col gap-5">
-              {payrollDetails && <PayrollDetailsPanel staffId={staff.id} ready={payrollDetails.ready} ird={payrollDetails.ird} bank={payrollDetails.bank} />}
               <StaffLeavePanel view={leaveView} firstName={firstName} />
             </div>
           ),
@@ -461,10 +481,11 @@ export default async function StaffDetailPage({
     documents,
     qualifications,
     employment,
+    ...(accessLevel === "full" ? { pay } : {}),
     growth: <StaffGrowthPanel staffId={staff.id} cycles={staff.growthCycles} />,
     notes,
   };
-  const available = (TAB_KEYS as ProfileLeaf[]).filter((k) => k !== "leave" || leaveView);
+  const available = (TAB_KEYS as ProfileLeaf[]).filter((k) => (k !== "leave" || leaveView) && (k !== "pay" || accessLevel === "full"));
   const groups = visibleGroups(available);
   const initialLeaf = resolveLeaf(searchParams.tab ?? (searchParams.week ? "roster" : undefined), available);
 
@@ -485,7 +506,18 @@ export default async function StaffDetailPage({
           emergency={{ name: staff.emergency_contact_name, relationship: staff.emergency_contact_relationship, phone: staff.emergency_contact_phone }}
         />
 
-        <ProfileNav groups={groups} contents={contents} />
+        <ProfileNav
+          groups={groups}
+          contents={contents}
+          asides={{
+            employment: (
+              <ProfileTargetButton variant="link" target={{ kind: "tab", tab: "roster" }}>
+                Roster history
+                <ChevronRightIcon className="h-4 w-4" />
+              </ProfileTargetButton>
+            ),
+          }}
+        />
 
         <p className="flex items-center justify-center gap-1.5 pb-2 text-center text-xs text-charcoal/70">
           Pay, contracts and confidential notes are only shown to authorised management.

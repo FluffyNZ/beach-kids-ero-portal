@@ -11,7 +11,8 @@ import { AVAILABILITY_WEEKDAYS, clockTime, isFortnightly, patternDay, type Weekd
 import type { StaffAvailability } from "@/lib/types";
 
 /** Where an action goes: a profile section (and optionally a place in it), or the Edit profile drawer. */
-export type AttentionTarget = { kind: "tab"; tab: string; anchor?: string } | { kind: "edit" } | { kind: "link"; href: string };
+/** `open` asks a section card to open its editor on arrival (Employment details). */
+export type AttentionTarget = { kind: "tab"; tab: string; anchor?: string; open?: "role" | "contact" | "emergency" } | { kind: "edit" } | { kind: "link"; href: string };
 
 export type AttentionIcon = "document" | "clock" | "shield" | "person" | "check" | "info";
 
@@ -191,7 +192,13 @@ export function buildAttention(i: AttentionInput): { items: AttentionItem[]; unc
       tone: "neutral",
       title: "Contact details",
       detail: `No ${missingContact.join(", ").replace(/, ([^,]*)$/, " or $1")} recorded`,
-      action: { label: "Add details", target: { kind: "edit" } },
+      action: {
+        label: "Add details",
+        target:
+          i.contact.mobile && i.contact.email
+            ? { kind: "tab", tab: "employment", anchor: "panel-emergency", open: "emergency" }
+            : { kind: "tab", tab: "employment", anchor: "panel-contact", open: "contact" },
+      },
       order: 50,
     });
   }

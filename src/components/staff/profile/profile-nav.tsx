@@ -16,6 +16,11 @@ export function useProfileTarget() {
     if (target.kind === "edit") return openEdit();
     if (target.kind === "link") return void (window.location.href = target.href);
     setTab(target.tab, { scroll: !target.anchor });
+    if (target.open) {
+      const section = target.open;
+      // The card listens for this and opens its own editor (no full-profile edit mode).
+      window.setTimeout(() => window.dispatchEvent(new CustomEvent("staff-profile-edit", { detail: section })), 40);
+    }
     if (target.anchor) {
       const anchor = target.anchor;
       // Wait for the section to render, then bring the exact place into view.
@@ -62,7 +67,16 @@ export function ProfileTargetButton({
 /** The six profile sections. On a computer: a row of tabs with "More" as a
  * menu. On a phone: the current section and a Sections button, so tabs never
  * scroll sideways. A section with two parts (Schedule, More) shows a switch. */
-export function ProfileNav({ groups, contents }: { groups: ProfileGroup[]; contents: Partial<Record<ProfileLeaf, React.ReactNode>> }) {
+export function ProfileNav({
+  groups,
+  contents,
+  asides = {},
+}: {
+  groups: ProfileGroup[];
+  contents: Partial<Record<ProfileLeaf, React.ReactNode>>;
+  /** A small link shown beside a part's switch (e.g. Roster history on Employment). */
+  asides?: Partial<Record<ProfileLeaf, React.ReactNode>>;
+}) {
   const { tab, setTab } = useRecordTab();
   const baseId = useId();
   const activeGroup = groupOf(tab, groups) ?? groups[0];
@@ -112,7 +126,8 @@ export function ProfileNav({ groups, contents }: { groups: ProfileGroup[]; conte
     );
 
   // Every part of every section, for the phone's Sections list.
-  const sheetItems = groups.flatMap((g) => g.leaves.map((l) => ({ leaf: l.key, label: g.leaves.length > 1 && g.key === "schedule" && l.key === "roster" ? g.label : g.leaves.length > 1 ? l.label : g.label })));
+  // A section's first part goes by the section's name (Employment, then Pay & payroll); More lists its parts.
+  const sheetItems = groups.flatMap((g) => g.leaves.map((l, i) => ({ leaf: l.key, label: g.key === "more" || i > 0 ? l.label : g.label })));
 
   return (
     <div id="profile-tabs" className="flex scroll-mt-4 flex-col gap-5" data-profile-nav>
@@ -242,6 +257,7 @@ export function ProfileNav({ groups, contents }: { groups: ProfileGroup[]; conte
 
       {/* A section's parts */}
       {activeGroup.leaves.length > 1 && (
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div role="tablist" aria-label={`${activeGroup.label} parts`} className="inline-flex w-full rounded-xl bg-charcoal/[0.06] p-1 sm:w-auto sm:self-start" data-nav-parts>
           {activeGroup.leaves.map((l) => {
             const selected = l.key === activeLeaf;
@@ -262,6 +278,8 @@ export function ProfileNav({ groups, contents }: { groups: ProfileGroup[]; conte
               </button>
             );
           })}
+        </div>
+        {asides[activeLeaf] && <div className="flex justify-end">{asides[activeLeaf]}</div>}
         </div>
       )}
 
