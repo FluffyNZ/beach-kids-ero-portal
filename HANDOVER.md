@@ -7,14 +7,14 @@ Update this file at the end of every piece of work. Keep it to the current state
 ## Where `main` is
 
 - GitHub `main` = commit `a40a9ff` (up to p189: staff profile redesign stage 1). Vercel deploys `main`.
-- Live database: migrations up to **0152** all applied (0152 first aid bookings applied 21 Dec 2026 with Ethan's approval, before the code is merged: it only adds tables and functions; no existing function, staff document or email changed, checked by fingerprint before and after).
+- Live database: migrations up to **0155** all applied (0153–0155 on 21 Dec 2026 for p200) (0152 first aid bookings applied 21 Dec 2026 with Ethan's approval, before the code is merged: it only adds tables and functions; no existing function, staff document or email changed, checked by fingerprint before and after).
 - Staff profile redesign stages 2–6 (p190–p194) committed (f73e19b); p195 statements committed (main b038020).
 - Written to Ethan's computer, **not yet committed**: p196 (whānau handbook section in emails; handbook page print / save as PDF, last updated, facts lists; editor readiness list).
 - p196 committed and pushed (main 768d177). **Whānau handbook published 21 Dec 2026** (first edition, at Ethan's request; saved and published through the normal handbook functions as his login). Welcome emails now show the handbook button. Ethan will update the written complaints procedure (old Ministry/ERO numbers) and re-upload it to Policies later.
 - p197 (per-family "Come back for a play" switch on the welcome email; no migration) committed and pushed (main 0af3de2).
 - p198 first aid bookings: committed (the local `main` was at 05ee25b on 21 Dec with it included). Migration **0152** is applied live (21 Dec 2026).
 - Written to Ethan's computer, **for branch `claude/staff-directory-redesign`, not on `main`**: p199 Staff directory redesign (all four stages). No migration. Don't merge or deploy until Ethan approves.
-- Written to Ethan's computer, **for branch `claude/email-workspace`, not on `main`**: p200 Email redesign (all six stages). Needs migrations **0153, 0154, 0155** (not applied; see below). Don't merge or deploy until Ethan approves.
+- Written to Ethan's computer, **for branch `claude/email-workspace`, not on `main`**: p200 Email redesign (all six stages). Migrations **0153, 0154, 0155 are applied live** (21 Dec 2026). Don't merge or deploy until Ethan approves.
 - Next Claude package number: **p201**.
 
 ## Work in progress
@@ -33,11 +33,7 @@ ChatGPT: p183–p188 are on `main` and ready for independent review. Please don'
 
 ## Database migrations not yet applied live
 
-For p200 (Email redesign), all needing Ethan's approval before they're applied, in order:
-
-- **0153** `email_schedule_change`: cancels or moves every copy of a scheduled email in one locked step, so the scheduler can't send some copies while others are cancelled. Adds one function; changes no data. Before it runs, Cancel still works (copy by copy, refusing if any copy is sending) and Change time explains it needs the update. Rollback: drop the function.
-- **0154** scheduled family welcomes: six columns on `family_onboarding_emails` (time, who approved, a fingerprint per adult's copy, hold reason and time, release claim), functions to schedule / unschedule / move and, for the scheduler only, claim / hold / finish; and the once-a-minute job also wakes when a welcome is due (same address and secret). Changes no existing welcome or function. Rollback steps are in the file.
-- **0155** `inbox_drafts`: saved Business Inbox drafts (only typed text and Gmail ids; closed to browsers like the other inbox tables). Rollback: drop the table.
+None. **0153, 0154 and 0155 applied live 21 Dec 2026 with Ethan's approval** (before the p200 code is merged: they only add a function, columns, functions, a table and the welcome check to the once-a-minute job; checked before and after: emails, the two scheduled emails and the three welcomes unchanged, the job's address and secret unchanged, the new table closed to browsers, scheduler-only functions not callable by signed-in people). Until p200 is deployed nothing uses them.
 
 (0152 applied 21 Dec 2026. The live copy of its save function has three explanatory comments left out; the code is identical to the repo file.)
 
@@ -89,7 +85,7 @@ For p200 (Email redesign), all needing Ethan's approval before they're applied, 
 
 ## Waiting on Ethan
 
-0. p200: review the Email redesign previews; approve (or not) migrations 0153, 0154 and 0155; then merge and deploy when ready.
+0. p200: review the Email redesign previews, then merge and deploy when ready (its migrations are already applied).
 1. Import the sign-in codes on the Sign-in codes page.
 2. Welcome template allergy wording (I-6).
 3. Handbook wording (I-7).
