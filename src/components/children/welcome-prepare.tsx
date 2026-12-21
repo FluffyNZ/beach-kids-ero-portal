@@ -85,6 +85,7 @@ export function WelcomePrepare({ data }: { data: Ready }) {
   const [oneOff, setOneOff] = useState<Record<string, { start: string; end: string }>>({});
   const [note, setNote] = useState(editing?.note ?? "");
   const [bottlesPick, setBottlesPick] = useState<boolean | null>(editing?.options.bottles ?? null);
+  const [play, setPlay] = useState<boolean>(editing?.options.play !== false);
   const [team, setTeam] = useState<RoomTeam>(data.team);
   const [teamNote, setTeamNote] = useState<Record<string, string>>({});
   const savedPhones: WelcomePhone[] = data.centre.phones ?? [];
@@ -135,14 +136,14 @@ export function WelcomePrepare({ data }: { data: Ready }) {
   const shownVisits = visitsFor(childIds, visits, data.settling);
   const copyFor = (r: NonNullable<typeof recipient>, showCode: boolean) =>
     buildWelcomeCopy(tpl.design, tpl.subject, tpl.previewText, {
-      today: data.today, children: chosen, recipient: r, visits: shownVisits, first, cardShow: cards, free: freeFor(data.settling), sectionsOff: off, includeFees, teachers: data.teachers, team, billing: data.billing, centre: { ...data.centre, phones: typedPhones }, note, bottles,
+      today: data.today, children: chosen, recipient: r, visits: shownVisits, first, cardShow: cards, free: freeFor(data.settling), sectionsOff: off, includeFees, teachers: data.teachers, team, billing: data.billing, centre: { ...data.centre, phones: typedPhones }, note, bottles, play,
       pin: pinReady && r.key === pin.key ? { shown: showCode && !useStored ? pin.code : PIN_HIDDEN } : null,
     });
 
   const copy = useMemo(
     () => (recipient ? copyFor(recipient, pin.reveal) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [recipient?.key, recipient?.childIds.join(), childIds.join(), JSON.stringify([visits, first, cards, team, off, note, bottles, includeFees, pin, tryUpdated, phones]), data]
+    [recipient?.key, recipient?.childIds.join(), childIds.join(), JSON.stringify([visits, first, cards, team, off, note, bottles, play, includeFees, pin, tryUpdated, phones]), data]
   );
   const html = useMemo(() => (copy ? renderDesignEmail(copy.design, { subject: copy.subject, previewText: copy.previewText, logoUrl: data.logoUrl }) : null), [copy, data.logoUrl]);
 
@@ -163,7 +164,7 @@ export function WelcomePrepare({ data }: { data: Ready }) {
       setSaved(null);
       const res = await saveWelcomeDraft({
         familyId: data.family.id, step: isUpdate ? "settling_update" : "enrolment_confirmed", id: editing?.id ?? null, childIds, recipientKeys: recipients.map((r) => r.key), sectionsOff: off, includeFees, version: editing?.version ?? null,
-        visits: Object.fromEntries(childIds.map((id) => [id, (visits[id] ?? []).filter((v) => v.text || v.date)])), first, cards, note, bottles,
+        visits: Object.fromEntries(childIds.map((id) => [id, (visits[id] ?? []).filter((v) => v.text || v.date)])), first, cards, note, bottles, play,
       });
       if (!res.ok) { setError(res.error); return; }
       setSaved(res.note ?? `Saved as a draft. Nothing has been sent.${pin.on ? " The sign-in code isn't saved with it: it stays only on this page, and you'll type it again if you come back later." : ""}`);
@@ -180,7 +181,7 @@ export function WelcomePrepare({ data }: { data: Ready }) {
   const saveNow = async (): Promise<{ id: string; version: number } | null> => {
     const res = await saveWelcomeDraft({
       familyId: data.family.id, step: isUpdate ? "settling_update" : "enrolment_confirmed", id: editing?.id ?? null, childIds, recipientKeys: recipients.map((r) => r.key), sectionsOff: off, includeFees, version: editing?.version ?? null,
-      visits: Object.fromEntries(childIds.map((id) => [id, (visits[id] ?? []).filter((v) => v.text || v.date)])), first, cards, note, bottles,
+      visits: Object.fromEntries(childIds.map((id) => [id, (visits[id] ?? []).filter((v) => v.text || v.date)])), first, cards, note, bottles, play,
     });
     if (!res.ok) { setError(res.error); return null; }
     if (res.note) { setError(res.note); return null; }
@@ -545,6 +546,10 @@ export function WelcomePrepare({ data }: { data: Ready }) {
           <label className="mt-2 flex items-start gap-2 text-sm">
             <input type="checkbox" className="mt-0.5 h-4 w-4 accent-lilac-600" checked={bottles} onChange={(e) => setBottlesPick(e.target.checked)} data-welcome-bottles-toggle />
             <span>Bottles, milk and nappies line</span>
+          </label>
+          <label className="mt-2 flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-0.5 h-4 w-4 accent-lilac-600" checked={play} onChange={(e) => setPlay(e.target.checked)} data-welcome-play-toggle />
+            <span>&ldquo;Come back for a play&rdquo; line<span className="block text-xs text-charcoal/60">Off: neither settling-visit line is included, for children going straight in.</span></span>
           </label>
           <ul className="mt-3 grid grid-cols-1 gap-1 border-t border-charcoal/10 pt-3 sm:grid-cols-2 xl:grid-cols-1">
             {sections.map((s) => (

@@ -10,8 +10,9 @@ Update this file at the end of every piece of work. Keep it to the current state
 - Live database: migrations up to **0151** all applied (0151 applied 20 Dec 2026; no existing document changed; live functions match the tested copies).
 - Staff profile redesign stages 2–6 (p190–p194) committed (f73e19b); p195 statements committed (main b038020).
 - Written to Ethan's computer, **not yet committed**: p196 (whānau handbook section in emails; handbook page print / save as PDF, last updated, facts lists; editor readiness list).
-- The completed handbook wording is **not** in the live database yet: it's saved by Claude as the draft only after p196 is live and Ethan says yes. Nothing is published until Ethan publishes it in Settings → Whānau handbook.
-- Next Claude package number: **p197**.
+- p196 committed and pushed (main 768d177). **Whānau handbook published 21 Dec 2026** (first edition, at Ethan's request; saved and published through the normal handbook functions as his login). Welcome emails now show the handbook button. Ethan will update the written complaints procedure (old Ministry/ERO numbers) and re-upload it to Policies later.
+- Written to Ethan's computer, **not yet committed**: p197, a per-family "Come back for a play" switch on the welcome email (leaves out both settling-visit wordings; saved with the draft as `options.play = false`; no migration).
+- Next Claude package number: **p198**.
 
 ## Work in progress
 
@@ -43,6 +44,7 @@ None.
 
 ## Testing done (on fictional data in Claude's workspace)
 
+- p197: new browser test `welcomeplay` 6/6; welcome 91, welcomesend 85, welcomeentry 63, welcomehandbook 18, unit welcome 117/117.
 - p196: unit `hbblock` 23/23 (published, unpublished, taken down, bad addresses, escaping, plain text, classic look, edited-template upgrade, facts lists) and `welcome` 117/117; browser `welcomehandbook` 18/18 (welcome preview in each state, phone full-width button, edited template keeps its wording, editor section and settings); welcome 91, welcomesend 85, welcomeentry 63, welcomecodes 14, design 74, templates 26, testemail 22, birthday 69, codeemail 15, settling 1–5, ppemails 13, handbookeditor 19, signincodes 39 all pass; ppstage4 54/55 (a Home item now sits below the fold on today's date; test-only, I-9). Real production build, signed out: 119/119, plus the completed draft published on the local test database: page served with its security rules and no-index, no script or security-rule errors, print view works, taken down again (404).
 - p195: unit test `voidedlines` 10/10 (totals and balances identical with or without voided invoices; only voided invoices actually sent to the family in the period are listed, not voided drafts or test sends; note escaped); new browser test `voidstatement` 17/17 (preview, send dialog, emails sent to the fake email service, no invoice changed); `feepayments` 62/62, `invoicing` 57/57, `statementsdue` 7/7, `families` 39/39, `feesf1` 18/18; type check and production build pass. `feeagree` 17/23: its failures are about the weeks of 28 December (it has no fixed test date) and it doesn't use statements; logged in ISSUES.
 - p192–p194 (stages 4–6): new browser test `profile45` 31/31 (roster history, availability, leave, pay, growth, notes, manager view, phone); small-phone check of every section: no sideways scrolling; the full regression run below.

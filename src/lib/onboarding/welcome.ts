@@ -251,7 +251,7 @@ export const SHOW_ALL: CardShow = { visits: true, regular: true };
 export type ChildSettling = { free: boolean; visits: Visit[]; fromPlan: boolean };
 /** The first day at the centre, confirmed by a manager when the start date isn't a booked day. */
 export type FirstDay = { date: string; start: string | null; end: string | null; /** The start date it was confirmed against (a changed start date asks again). */ forStart: string | null };
-export type DraftOptions = { layout?: number; bottles?: boolean; first?: Record<string, FirstDay>; cards?: Record<string, CardShow> };
+export type DraftOptions = { layout?: number; bottles?: boolean; /** false: leave out the "Come back for a play" line (both wordings). */ play?: boolean; first?: Record<string, FirstDay>; cards?: Record<string, CardShow> };
 
 const hm = (v: unknown) => (typeof v === "string" && clock(v) ? v.slice(0, 5).padStart(5, "0") : null);
 export function normVisit(v: unknown): Visit | null {
@@ -277,7 +277,7 @@ export function normOptions(v: unknown): DraftOptions {
   if (o.first && typeof o.first === "object") for (const [k, x] of Object.entries(o.first)) { const f = normFirst(x); if (f) first[k] = f; }
   const cards: Record<string, CardShow> = {};
   if (o.cards && typeof o.cards === "object") for (const [k, x] of Object.entries(o.cards as Record<string, any>)) if (x && typeof x === "object") cards[k] = { visits: x.visits !== false, regular: x.regular !== false };
-  return { ...(typeof o.layout === "number" ? { layout: o.layout } : {}), ...(typeof o.bottles === "boolean" ? { bottles: o.bottles } : {}), ...(Object.keys(first).length ? { first } : {}), ...(Object.keys(cards).length ? { cards } : {}) };
+  return { ...(typeof o.layout === "number" ? { layout: o.layout } : {}), ...(typeof o.bottles === "boolean" ? { bottles: o.bottles } : {}), ...(o.play === false ? { play: false } : {}), ...(Object.keys(first).length ? { first } : {}), ...(Object.keys(cards).length ? { cards } : {}) };
 }
 
 /** Visits still to come (NZ date), soonest first; undated older lines stay as typed. */
@@ -641,6 +641,8 @@ export type WelcomeChoice = {
   note: string;
   /** Include the bottles, milk and nappies line. */
   bottles: boolean;
+  /** false: leave out the "Come back for a play" line, whichever wording would apply. */
+  play?: boolean;
   /** Only for the one adult the code belongs to: `shown` is the four digits, or dots while it's hidden. Never stored. */
   pin: { shown: string } | null;
 };
@@ -741,6 +743,8 @@ export function buildWelcomeCopy(template: Design, subject: string, previewText:
   const blocks: Block[] = [];
   for (const b of template.blocks) {
     if (drop.has(b.id)) continue;
+    // "Come back for a play" switched off for this family: neither wording.
+    if (choice.play === false && (b.id === "wel-settling" || b.id === "wel-settling-none")) continue;
     if ("when" in b && b.when) {
       const closing = b.type === "text" && Boolean(b.keep);
       const ok = b.when === "visit" || b.when === "no_visit" ? b.when === visitFor(closing) : conds.has(b.when);
@@ -856,7 +860,7 @@ export function savedWelcomeCopy(src: WelcomeSource, e: SavedWelcome, r: Recipie
     today: src.today, children, recipient: r, visits: visitsFor(children.map((c) => c.id), e.visits, src.settling), first: e.options.first ?? {},
     cardShow: e.options.cards ?? {}, free: freeFor(src.settling),
     sectionsOff: effectiveSectionsOff(e.sectionsOff, e.options.layout, sectionsOf(src.template)), includeFees: e.includeFees,
-    teachers, team: src.team, billing: src.billing, centre: src.centre, note: e.note, bottles: e.options.bottles ?? bottlesSuggested(children),
+    teachers, team: src.team, billing: src.billing, centre: src.centre, note: e.note, bottles: e.options.bottles ?? bottlesSuggested(children), play: e.options.play !== false,
     pin: shown ? { shown } : null,
   });
 }

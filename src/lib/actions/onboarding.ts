@@ -65,6 +65,8 @@ export type WelcomeDraftInput = {
   cards?: Record<string, CardShow>;
   note: string;
   bottles: boolean;
+  /** false: leave out the "Come back for a play" line. */
+  play?: boolean;
   includeFees: boolean;
   version: number | null;
 };
@@ -119,7 +121,7 @@ export async function saveWelcomeDraft(input: WelcomeDraftInput): Promise<Onboar
   };
   const db = createClient() as any;
   let lost: string | undefined;
-  let res = await db.rpc("family_onboarding_save", { ...base, p_personal_note: note, p_options: { layout: WELCOME_LAYOUT, bottles: !isUpdate && Boolean(input.bottles), ...(!isUpdate && Object.keys(first).length ? { first } : {}), ...(Object.keys(cards).length ? { cards } : {}) } });
+  let res = await db.rpc("family_onboarding_save", { ...base, p_personal_note: note, p_options: { layout: WELCOME_LAYOUT, bottles: !isUpdate && Boolean(input.bottles), ...(!isUpdate && input.play === false ? { play: false } : {}), ...(!isUpdate && Object.keys(first).length ? { first } : {}), ...(Object.keys(cards).length ? { cards } : {}) } });
   if (res.error && onboarding0142Missing(res.error.message)) {
     // Before 0142 the draft still saves; the newer details wait for the update.
     res = await db.rpc("family_onboarding_save", base);
