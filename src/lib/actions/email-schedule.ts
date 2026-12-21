@@ -13,7 +13,7 @@ import { renewalProblem } from "@/lib/data/certificate-renewals";
 import { CERTIFICATE_KEY } from "@/lib/certificates/constants";
 import { payParityCheck } from "@/lib/data/pay-parity-email";
 import { managementOnly } from "@/lib/data/profiles";
-import { checkScheduleTime, formatNzDateTime } from "@/lib/nz-time";
+import { checkScheduleTime, formatNzDateTime, nzParts } from "@/lib/nz-time";
 import { quickFingerprint, type ScheduledContent } from "@/lib/email/schedule";
 import { contentFingerprint, normalizeDesign } from "@/lib/email-design/model";
 import { designProblems, designToText, fillDesign } from "@/lib/email-design/render";
@@ -237,21 +237,122 @@ export async function scheduleDesignEmail(input: { leadId: string; approvedHash:
   return { success: true, at: when.at.toISOString(), label: formatNzDateTime(when.at), count: rows.length };
 }
 
-/** Takes an email off the schedule (it stays a draft). A quick email's
- * approval was only for the schedule, so it goes too; a design email stays
- * approved until it's changed. */
-export async function cancelScheduledEmail(leadId: string): Promise<{ success: true } | { success: false; error: string }> {
+// ---------------------------------------------------------------------------
+// Changing a scheduled email (Email redesign, stage 1; migration 0153)
+// ---------------------------------------------------------------------------
+
+export type ScheduleState =
+  | { state: "scheduled"; at: string; count: number }
+  | { state: "sending"; at: string; count: number; sent: number }
+  | { state: "none" };
+
+export type ChangeScheduleResult =
+  | { success: true; at: string | null; label: string | null; count: number }
+  | { success: false; error: string; reason?: "sending" | "changed" | "review" | "not_ready" | "missing" | "bad_time" };
+
+const NOT_READY_0153 = "Changing the time needs the latest database update (migration 0153). Until then, use Cancel schedule & edit, then schedule it again.";
+const missingFunction = (e: { code?: string; message?: string } | null) => Boolean(e && (e.code === "PGRST202" || e.code === "42883" || /email_schedule_change/.test(e.message ?? "")));
+
+/** Every copy of the email that was scheduled together with `leadId`,
+ * whatever has happened to it since (waiting, sending or sent). Failed
+ * copies aren't waiting to send, so they aren't part of it. */
+async function scheduledCopies(leadId: string): Promise<Array<{ id: string; status: string; scheduled_for: string; design: unknown; created_at: string; created_by: string | null; template_key: string | null; reminder_kind: string | null }> | null> {
+  const supabase = createClient();
+  const { data: lead } = await (supabase.from("email_messages") as any).select("id, created_at, created_by, scheduled_for, onboarding_email_id").eq("id", leadId).maybeSingle();
+  if (!lead || lead.onboarding_email_id || !lead.scheduled_for) return null;
+  let q = (supabase.from("email_messages") as any)
+    .select("id, status, scheduled_for, design, created_at, created_by, template_key, reminder_kind")
+    .eq("created_at", lead.created_at)
+    .eq("scheduled_for", lead.scheduled_for)
+    .in("status", ["draft", "sending", "sent"])
+    .is("onboarding_email_id", null);
+  q = lead.created_by ? q.eq("created_by", lead.created_by) : q.is("created_by", null);
+  const { data } = await q;
+  return (data ?? []) as any[];
+}
+
+/** Where a scheduled email is now: still waiting, part-way through
+ * sending (locked), or no longer scheduled. Read-only. */
+export async function getScheduleState(leadId: string): Promise<ScheduleState> {
+  const refused = await managementOnly();
+  if (refused) return { state: "none" };
+  const rows = await scheduledCopies(leadId);
+  if (!rows || rows.length === 0) return { state: "none" };
+  const at = rows[0].scheduled_for;
+  const busy = rows.filter((r) => r.status !== "draft").length;
+  if (busy) return { state: "sending", at, count: rows.length, sent: rows.filter((r) => r.status === "sent").length };
+  return { state: "scheduled", at, count: rows.length };
+}
+
+/** Emails whose wording depends on the day they arrive: a new day needs a fresh review. */
+const dateBound = (r: { template_key: string | null; reminder_kind: string | null }) =>
+  r.template_key === CERTIFICATE_KEY || r.reminder_kind === "birthday" || isPayParityKindName(r.reminder_kind);
+const isPayParityKindName = (k: string | null) => typeof k === "string" && k.startsWith("pay_parity_");
+
+function refusal(reason: string | undefined, sent?: number): ChangeScheduleResult {
+  if (reason === "sending") return { success: false, reason: "sending", error: `This email has started sending${sent ? ` (${sent} sent so far)` : ""}, so it can't be changed now. It will appear in Sent when it's finished.` };
+  if (reason === "changed") return { success: false, reason: "changed", error: "This email changed somewhere else (another tab or person) since you opened it. Nothing was changed here. Reload to see where it is now." };
+  if (reason === "bad_time") return { success: false, reason: "bad_time", error: "Choose a time at least 2 minutes from now and no more than 60 days ahead." };
+  return { success: false, reason: "missing", error: "This email couldn't be found. It may have been sent or deleted." };
+}
+
+/** Cancel ("Return to Drafts" / "Cancel schedule & edit") or move ("Change
+ * time") a scheduled email. All of its copies change together, or none do:
+ * if the scheduler has started sending it, or it changed elsewhere since
+ * `expectedAt` was shown, nothing changes. A time-only change keeps the
+ * approved content, unless the email's wording depends on the date and the
+ * new time is on a different day: that needs a fresh review. */
+export async function changeSchedule(input: { leadId: string; expectedAt: string; action: "cancel" | "reschedule"; date?: string; time?: string }): Promise<ChangeScheduleResult> {
   const refused = await managementOnly();
   if (refused) return { success: false, error: refused };
-  const rows = unsent(await getDraftBatch(leadId));
-  if (rows.length === 0) return { success: false, error: "This email couldn't be found. It may already have been sent." };
-  const design = Boolean(rows[0].design);
-  const { error } = await (createClient().from("email_messages") as any)
-    .update({ scheduled_for: null, scheduled_by: null, scheduled_content: null, send_claimed_at: null, ...(design ? {} : { approved_at: null, approved_by: null, approved_hash: null }) })
-    .in("id", rows.map((r) => r.id))
-    .in("status", ["draft", "failed"]);
-  if (error) return { success: false, error: notReady(error.message) ? NOT_READY : `Couldn't cancel the schedule: ${error.message}` };
-  if (hasGalleryPhotos(rows[0].design)) await syncEmailPhotoUses(createClient(), { created_at: rows[0].createdAt, created_by: rows[0].createdBy }, { hadGallery: true });
+  const rows = await scheduledCopies(input.leadId);
+  if (!rows || rows.length === 0) return refusal("missing");
+  const expected = new Date(input.expectedAt);
+  if (Number.isNaN(expected.getTime()) || new Date(rows[0].scheduled_for).getTime() !== expected.getTime()) return refusal("changed");
+
+  let at: Date | null = null;
+  if (input.action === "reschedule") {
+    const when = checkScheduleTime(input.date ?? "", input.time ?? "");
+    if (!when.ok) return { success: false, reason: "bad_time", error: when.reason };
+    at = when.at;
+    if (rows.some(dateBound) && nzParts(at).date !== nzParts(expected).date) {
+      return { success: false, reason: "review", error: "This email's wording depends on the day it arrives, so a new day needs a fresh review. Use Cancel schedule & edit, check it, then schedule it again." };
+    }
+  }
+
+  const supabase = createClient();
+  const { data, error } = await (supabase as any).rpc("email_schedule_change", {
+    p_ids: rows.map((r) => r.id),
+    p_expected_for: expected.toISOString(),
+    p_action: input.action,
+    p_new_for: at ? at.toISOString() : null,
+  });
+  if (error && missingFunction(error)) {
+    if (input.action === "reschedule") return { success: false, reason: "not_ready", error: NOT_READY_0153 };
+    // Before 0153: copy by copy, but never while any copy is sending or sent.
+    if (rows.some((r) => r.status !== "draft")) return refusal("sending", rows.filter((r) => r.status === "sent").length);
+    const design = Boolean(rows[0].design);
+    const { error: e2 } = await (supabase.from("email_messages") as any)
+      .update({ scheduled_for: null, scheduled_by: null, scheduled_content: null, send_claimed_at: null, ...(design ? {} : { approved_at: null, approved_by: null, approved_hash: null }) })
+      .in("id", rows.map((r) => r.id))
+      .eq("status", "draft")
+      .eq("scheduled_for", rows[0].scheduled_for);
+    if (e2) return { success: false, error: notReady(e2.message) ? NOT_READY : `Couldn't cancel the schedule: ${e2.message}` };
+  } else if (error) {
+    return { success: false, error: `Couldn't change the schedule: ${error.message}` };
+  } else if (!data?.ok) {
+    return refusal(data?.reason, Number(data?.sent ?? 0));
+  }
+  if (input.action === "cancel" && hasGalleryPhotos(rows[0].design)) await syncEmailPhotoUses(createClient(), { created_at: rows[0].created_at, created_by: rows[0].created_by }, { hadGallery: true });
   revalidate();
-  return { success: true };
+  return { success: true, at: at ? at.toISOString() : null, label: at ? formatNzDateTime(at) : null, count: rows.length };
+}
+
+/** Takes an email off the schedule (it stays a draft). Kept for older
+ * callers: uses the time it's scheduled for now as the expected time. */
+export async function cancelScheduledEmail(leadId: string, expectedAt?: string): Promise<{ success: true } | { success: false; error: string }> {
+  const rows = await scheduledCopies(leadId);
+  if (!rows || rows.length === 0) return { success: false, error: "This email couldn't be found. It may already have been sent." };
+  const res = await changeSchedule({ leadId, expectedAt: expectedAt ?? rows[0].scheduled_for, action: "cancel" });
+  return res.success ? { success: true } : { success: false, error: res.error };
 }

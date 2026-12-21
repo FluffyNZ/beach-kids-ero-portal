@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { formatNzDateTime } from "@/lib/nz-time";
 import { getSettlingPlans } from "@/lib/data/settling";
 import { SettlingPlanEditor } from "@/components/children/settling-plan";
 import { notFound } from "next/navigation";
@@ -448,7 +449,7 @@ export default async function ChildDetailPage({
             </Link>
             {welcome ? (
               <Link href={`/children/welcome?email=${welcome.id}`} className="btn-secondary" data-child-welcome-status={welcome.status}>
-                Welcome email: {(WELCOME_STATUS_LABEL[welcome.status] ?? welcome.status).toLowerCase()}
+                Welcome email: {welcome.held ? "held, needs review" : welcome.scheduledFor ? `scheduled ${formatNzDateTime(welcome.scheduledFor)}` : (WELCOME_STATUS_LABEL[welcome.status] ?? welcome.status).toLowerCase()}
               </Link>
             ) : (
               child.status === "active" && child.start_date && child.start_date >= addDays(nzTodayDateString(), -NEW_ENROLMENT_DAYS) && (

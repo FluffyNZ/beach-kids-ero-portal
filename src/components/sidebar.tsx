@@ -79,8 +79,12 @@ function NavRow({
   badgeCounts?: Record<string, number>;
 }) {
   const inbox = useInboxStatus();
-  const badgeCount = item.badgeKey && item.badgeKey !== "inboxUnread" ? badgeCounts?.[item.badgeKey] ?? 0 : 0;
-  const liveBadge = item.badgeKey === "inboxUnread" ? inboxBadge(inbox) : null;
+  // Email: the live unread count (inbox logins), never reminders added to it.
+  // Logins without inbox access see this week's reminders instead, in grey.
+  const emailItem = item.badgeKey === "email";
+  const liveBadge = item.badgeKey === "inboxUnread" || (emailItem && inbox) ? inboxBadge(inbox) : null;
+  const reminderCount = emailItem && !inbox ? badgeCounts?.emailReminders ?? 0 : 0;
+  const badgeCount = item.badgeKey && item.badgeKey !== "inboxUnread" && !emailItem ? badgeCounts?.[item.badgeKey] ?? 0 : 0;
   const Icon = ICONS[item.icon];
   const hasChildren = Boolean(item.children?.length);
   const childActive = item.children?.some((c) => isActive(pathname, c.href)) ?? false;
@@ -123,6 +127,16 @@ function NavRow({
           {badgeCount > 0 && (
             <span className="ml-auto flex h-5 min-w-[20px] items-center justify-center rounded-full bg-status-action px-1.5 text-[11px] font-semibold text-white">
               {badgeCount > 99 ? "99+" : badgeCount}
+            </span>
+          )}
+          {reminderCount > 0 && (
+            <span
+              className="ml-auto flex h-5 min-w-[20px] items-center justify-center rounded-full bg-charcoal/[0.08] px-1.5 text-[11px] font-semibold text-charcoal/80"
+              title={`${reminderCount} email ${reminderCount === 1 ? "reminder" : "reminders"} this week`}
+              data-email-reminders-badge
+            >
+              <span aria-hidden="true">{reminderCount > 99 ? "99+" : reminderCount}</span>
+              <span className="sr-only">{`${reminderCount} email ${reminderCount === 1 ? "reminder" : "reminders"} this week`}</span>
             </span>
           )}
           {liveBadge && (

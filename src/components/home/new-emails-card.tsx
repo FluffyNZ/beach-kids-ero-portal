@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
+import { OriginLink } from "@/components/email/shell/back-link";
+import { INBOX_HREF, inboxThreadHref } from "@/lib/email/routes";
 import { Panel } from "@/components/ui/panel";
 import { useInboxStatus } from "@/components/inbox/inbox-live";
 import { InboxNotice } from "@/components/inbox/inbox-notice";
@@ -34,7 +35,7 @@ export function NewEmailsCard() {
       title="New emails"
       count={count}
       description="Unread in Business Inbox"
-      action={{ label: "View inbox", href: "/inbox" }}
+      action={{ label: "View inbox", href: INBOX_HREF }}
     >
       {!ok ? (
         <InboxNotice status={status} />
@@ -58,12 +59,13 @@ export function NewEmailsCard() {
                         {inboxTime(m.at, now)}
                       </time>
                     </div>
-                    <Link
-                      href={`/inbox/${m.threadId}`}
+                    <OriginLink
+                      href={inboxThreadHref(m.threadId, "home")}
+                      prefetch={false}
                       className="block truncate rounded text-sm text-charcoal underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lilac-700"
                     >
                       {m.subject}
-                    </Link>
+                    </OriginLink>
                   </div>
                 </li>
               ))}

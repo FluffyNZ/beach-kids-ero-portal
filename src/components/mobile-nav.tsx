@@ -74,14 +74,12 @@ const SHORT_LABELS: Record<string, string> = { "/records": "H&S" };
 
 type MobileItem = { href: string; label: string; icon: string };
 
-/** NAV_ITEMS, with Business Inbox after Email for logins with inbox
- * access. */
+/** NAV_ITEMS (plus Photos for logins that can see it). */
 function navItems(inboxAllowed: boolean, photosAllowed = false): MobileItem[] {
   const items: MobileItem[] = NAV_ITEMS.map((i) => ({ href: i.href, label: i.label, icon: i.icon }));
   if (photosAllowed) items.splice(items.findIndex((i) => i.href === "/email"), 0, { href: "/photos", label: "Photos", icon: "photos" });
-  if (!inboxAllowed) return items;
-  const at = items.findIndex((i) => i.href === "/email");
-  items.splice(at + 1, 0, { href: "/inbox", label: "Business Inbox", icon: "inbox" });
+  // One Email item (Business Inbox is its first tab).
+  void inboxAllowed;
   return items;
 }
 
@@ -161,7 +159,7 @@ export function MobileNav({ inboxAllowed = false, photosAllowed = false }: { inb
               >
                 <Icon className="h-6 w-6" />
                 {item.label}
-                {item.href === "/inbox" && badge && (
+                {item.href === "/email" && badge && (
                   <span
                     data-inbox-badge={badge.tone}
                     className={cn(

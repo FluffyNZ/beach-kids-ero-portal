@@ -38,7 +38,7 @@ export function TrashedNotice({ undoId }: { undoId: string }) {
             }
             updateInbox(res.status);
             setState("restored");
-            router.replace("/inbox?done=restored");
+            router.replace("/email/inbox?done=restored");
             router.refresh();
           })
         }

@@ -61,6 +61,10 @@ export type WelcomeCopyRecord = { id: string; email: string; name: string | null
 export type OnboardingEmailRow = {
   id: string; step: OnboardingStep; status: string; childIds: string[];
   approvedAt: string | null; sentAt: string | null;
+  /** Scheduled send (0154): when it goes and who approved it. Null when not scheduled. */
+  scheduledFor: string | null; scheduledBy: string | null;
+  /** Why a scheduled welcome was held back instead of sent (0154). Cleared when the draft is saved again. */
+  holdReason: string | null; heldAt: string | null;
   /** The address whose copy carried a personal sign-in code (the code itself is never stored). */
   codeRecipient: string | null;
   /** Deliveries so far, newest first. A failed one can be tried again. */
@@ -118,6 +122,8 @@ export type WelcomePrepareData =
       testAddresses: string[];
       /** False until 0143: approving and sending aren't available yet. */
       sendReady: boolean;
+      /** Approve & schedule (0154). */
+      scheduleReady: boolean;
       /** Recipient addresses (keys) whose person has a sign-in code on file (0145). Admin logins only; never the code. */
       codesOnFile: string[];
       /** Ticked children when a child profile opened this. */
@@ -131,6 +137,7 @@ export type WelcomePrepareData =
 const toRow = (e: any, kids: Array<{ onboarding_email_id: string; child_id: string; active: boolean }>, messages: any[] = []): OnboardingEmailRow => ({
   id: e.id, step: e.step, status: e.status, childIds: kids.filter((k) => k.onboarding_email_id === e.id && (k.active || e.status === "sent")).map((k) => k.child_id),
   approvedAt: e.approved_at ?? null, sentAt: e.sent_at ?? null, codeRecipient: typeof e.code_recipient === "string" ? e.code_recipient : null,
+  scheduledFor: e.scheduled_for ?? null, scheduledBy: e.scheduled_by ?? null, holdReason: typeof e.hold_reason === "string" ? e.hold_reason : null, heldAt: e.held_at ?? null,
   copies: messages
     .filter((m) => m.onboarding_email_id === e.id)
     .map((m) => ({ id: m.id, email: m.recipient_email, name: m.recipient_name ?? null, status: m.status, sentAt: m.sent_at ?? null, error: m.error_message ?? null, claimedAt: m.send_claimed_at ?? null, createdAt: m.created_at }))
@@ -165,15 +172,18 @@ const CHILD_PHOTOS_IN_WELCOME: boolean = false;
  * "links" (short-lived links for a preview or a test) or "none" (sending
  * makes its own email-ready copies from `photoPaths`).
  */
-export async function loadWelcome(input: WelcomeLoadInput, opts: { photos?: "links" | "none"; linkSeconds?: number } = {}): Promise<{ data: WelcomePrepareData; photoPaths: WelcomePhotoPaths }> {
+/** `today`: build the copies as they'll read on that New Zealand date (a scheduled welcome's delivery day).
+ * `system`: the scheduler releasing an approved welcome, with nobody signed in (server only; its own client). */
+export type WelcomeLoadOptions = { photos?: "links" | "none"; linkSeconds?: number; today?: string; system?: { db: any } };
+export async function loadWelcome(input: WelcomeLoadInput, opts: WelcomeLoadOptions = {}): Promise<{ data: WelcomePrepareData; photoPaths: WelcomePhotoPaths }> {
   const photoPaths: WelcomePhotoPaths = { children: {}, teachers: {} };
   return { data: await load(input, opts, photoPaths), photoPaths };
 }
 
-async function load(input: WelcomeLoadInput, opts: { photos?: "links" | "none"; linkSeconds?: number }, photoPaths: WelcomePhotoPaths): Promise<WelcomePrepareData> {
-  if (!(await isManagementLogin())) return { state: "not_authorised" };
-  const db = createClient() as any;
-  const today = nzTodayDateString();
+async function load(input: WelcomeLoadInput, opts: WelcomeLoadOptions, photoPaths: WelcomePhotoPaths): Promise<WelcomePrepareData> {
+  if (!opts.system && !(await isManagementLogin())) return { state: "not_authorised" };
+  const db = opts.system?.db ?? (createClient() as any);
+  const today = opts.today && /^\d{4}-\d{2}-\d{2}$/.test(opts.today) ? opts.today : nzTodayDateString();
   let familyId = input.familyId ?? null;
   if (input.emailId) {
     const { data, error } = await db.from("family_onboarding_emails").select("bill_payer_id").eq("id", input.emailId).maybeSingle();
@@ -194,7 +204,7 @@ async function load(input: WelcomeLoadInput, opts: { photos?: "links" | "none"; 
     // Every column, so the page works before and after 0142 adds the personal line and options.
     db.from("family_onboarding_emails").select("*").eq("bill_payer_id", familyId).neq("status", "cancelled").order("created_at", { ascending: false }),
     db.from("roster_rooms").select("id, name, color"),
-    getCurrentProfile(),
+    opts.system ? Promise.resolve(null) : getCurrentProfile(),
     getBillingSettings(db),
   ]);
   if (emailsRes.error) return onboardingNotReady(emailsRes.error.message) ? { state: "needs_update" } : { state: "error", message: emailsRes.error.message };
@@ -323,9 +333,12 @@ async function load(input: WelcomeLoadInput, opts: { photos?: "links" | "none"; 
   // Sending needs database update 0143 (approval and delivery records).
   const probe = await db.from("family_onboarding_emails").select("approved_at").limit(1);
   const sendReady = !probe.error;
+  // Scheduling a welcome needs 0154.
+  const probe154 = await db.from("family_onboarding_emails").select("scheduled_for").limit(1);
+  const scheduleReady = sendReady && !probe154.error;
   // Which recipients have a sign-in code on file (admins only, 0145). Only whether there is one: the code itself is read when sending.
   let codesOnFile: string[] = [];
-  if (await canManageSignInCodes().catch(() => false)) {
+  if (!opts.system && (await canManageSignInCodes().catch(() => false))) {
     const st = await db.rpc("sign_in_code_status");
     if (!st.error) {
       const withCode = new Set(((st.data ?? []) as any[]).map((r) => r.person_id));
@@ -333,9 +346,9 @@ async function load(input: WelcomeLoadInput, opts: { photos?: "links" | "none"; 
       codesOnFile = keys.filter((k) => { const p = codePersonFor(k, kids.map((x) => x.id), contacts); return Boolean(p && withCode.has(p)); });
     }
   }
-  const testAddresses = await getAuthorisedTestAddresses().catch(() => [] as string[]);
+  const testAddresses = opts.system ? [] : await getAuthorisedTestAddresses().catch(() => [] as string[]);
   // Settling-in Plans (0146): the visits the email shows come from here once a child has any.
-  const plansRes = await getSettlingPlans(kids.map((k) => k.id)).catch(() => null);
+  const plansRes = await getSettlingPlans(kids.map((k) => k.id), { system: opts.system, today }).catch(() => null);
   const plans = plansRes?.state === "ready" ? plansRes.plans : {};
   const settling: Record<string, ChildSettling> | null = plansRes?.state === "ready"
     ? Object.fromEntries(Object.entries(plans).map(([id, pl]) => [id, { free: pl.free, fromPlan: pl.visits.length > 0, visits: familyVisits(pl.visits, today).map((v) => ({ date: v.date, start: v.start, end: v.end, ...(v.parentNote.trim() ? { note: v.parentNote.trim() } : {}) })) }]))
@@ -372,6 +385,7 @@ async function load(input: WelcomeLoadInput, opts: { photos?: "links" | "none"; 
     stored: storedCopies,
     testAddresses,
     sendReady,
+    scheduleReady,
     codesOnFile,
     fromChildId: input.childId ?? null,
     settling,
@@ -381,7 +395,7 @@ async function load(input: WelcomeLoadInput, opts: { photos?: "links" | "none"; 
 }
 
 /** A child's welcome email, if one has been started (for the child profile and family account). */
-export async function welcomeStatusFor(input: { childId?: string; familyId?: string }): Promise<{ id: string; status: string; sentAt: string | null } | null> {
+export async function welcomeStatusFor(input: { childId?: string; familyId?: string }): Promise<{ id: string; status: string; sentAt: string | null; scheduledFor?: string | null; held?: boolean } | null> {
   if (!(await isManagementLogin())) return null;
   const db = createClient() as any;
   let ids: string[] = [];
@@ -396,5 +410,5 @@ export async function welcomeStatusFor(input: { childId?: string; familyId?: str
   else return null;
   const { data, error } = await q;
   const e = error ? null : ((data ?? []) as any[])[0];
-  return e ? { id: e.id, status: e.status, sentAt: e.sent_at ?? null } : null;
+  return e ? { id: e.id, status: e.status, sentAt: e.sent_at ?? null, scheduledFor: e.status === "scheduled" ? e.scheduled_for ?? null : null, held: e.status === "draft" && Boolean(e.hold_reason) } : null;
 }

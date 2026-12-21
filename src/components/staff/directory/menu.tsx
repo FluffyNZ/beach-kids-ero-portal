@@ -5,7 +5,7 @@ import Link from "next/link";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 
-export type MenuLink = { key: string; label: string; href: string; icon?: ReactNode };
+export type MenuLink = { key: string; label: string; href: string; icon?: ReactNode; hint?: string; badge?: string };
 
 /** A small link menu (Staff tools, a row's ⋯ menu). Opens below its button,
  * or above it near the bottom of the screen; drawn in a fixed layer so the
@@ -20,7 +20,10 @@ export function LinkMenu({
   buttonTitle,
   dataAttr,
   onNavigate,
+  wide = false,
 }: {
+  /** A wider menu, for items with a line of explanation. */
+  wide?: boolean;
   title: string;
   items: MenuLink[];
   trigger: ReactNode;
@@ -115,7 +118,7 @@ export function LinkMenu({
           role="menu"
           aria-label={title}
           style={pos ? { top: pos.top, left: pos.left } : { top: -9999, left: -9999 }}
-          className="fixed z-50 max-h-[calc(100dvh-16px)] w-60 max-w-[calc(100vw-16px)] overflow-y-auto rounded-2xl border border-charcoal/10 bg-white p-1.5 shadow-[0_4px_24px_rgba(41,39,53,0.08),0_2px_7px_rgba(41,39,53,0.04)]"
+          className={cn("fixed z-50 max-h-[calc(100dvh-16px)] max-w-[calc(100vw-16px)] overflow-y-auto rounded-2xl border border-charcoal/10 bg-white p-1.5 shadow-[0_4px_24px_rgba(41,39,53,0.08),0_2px_7px_rgba(41,39,53,0.04)]", wide ? "w-80" : "w-60")}
           data-dir-menu
         >
           <p className="border-b border-charcoal/10 px-3 pb-2.5 pt-2 text-[13px] font-semibold text-charcoal/65">{title}</p>
@@ -135,7 +138,15 @@ export function LinkMenu({
                 data-menu-item={it.key}
               >
                 {it.icon && <span className="text-charcoal/60">{it.icon}</span>}
-                {it.label}
+                {it.hint ? (
+                  <span className="min-w-0 py-2">
+                    <span className="block">{it.label}</span>
+                    <span className="block text-xs text-charcoal/65">{it.hint}</span>
+                  </span>
+                ) : (
+                  it.label
+                )}
+                {it.badge && <span className="ml-auto rounded-full bg-charcoal/[0.06] px-2 py-0.5 text-xs font-medium text-charcoal/80">{it.badge}</span>}
               </Link>
             ))}
           </div>

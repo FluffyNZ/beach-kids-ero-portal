@@ -2,7 +2,8 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { EmailPage } from "@/components/email/email-page";
 import { ComposeFlow, type ComposeInitial } from "@/components/email/compose-flow";
-import { getDraftBatch, getRecipientDirectory, getSenderIdentity, getTemplatesForCompose, scheduledInfo } from "@/lib/data/email-hub";
+import { getDraftBatch, getRecipientDirectory, getScheduledView, getSenderIdentity, getTemplatesForCompose, scheduledInfo } from "@/lib/data/email-hub";
+import { ScheduledEmailView } from "@/components/email/scheduled-view";
 import { getAuthorisedTestAddresses } from "@/lib/email/test-addresses";
 import { createClient } from "@/lib/supabase/server";
 import { EMAIL_REMINDER_TEMPLATE_KEY } from "@/lib/constants";
@@ -38,7 +39,7 @@ function NotFound({ title, text }: { title: string; text: string }) {
 export default async function ComposePage({
   searchParams,
 }: {
-  searchParams: { template?: string; childId?: string; staffId?: string; familyEnquiryId?: string; reminderKind?: string; reminderDate?: string; draftId?: string };
+  searchParams: { template?: string; childId?: string; staffId?: string; familyEnquiryId?: string; reminderKind?: string; reminderDate?: string; draftId?: string; scheduled?: string };
 }) {
   const [directory, allTemplates, testAddresses] = await Promise.all([getRecipientDirectory(), getTemplatesForCompose(), getAuthorisedTestAddresses().catch(() => [] as string[])]);
   // Design templates open in the design editor; quick emails use the rest.
@@ -87,6 +88,9 @@ export default async function ComposePage({
   const childById = new Map(directory.children.map((c) => [c.id, c]));
 
   if (searchParams.draftId) {
+    // Scheduled (or part-way through sending): read-only, never the editor.
+    const scheduledView = await getScheduledView(searchParams.draftId);
+    if (scheduledView) return frame(<ScheduledEmailView view={scheduledView} editHref={`/email/compose?draftId=${scheduledView.leadId}`} justScheduled={searchParams.scheduled === "1"} />);
     const batch = await getDraftBatch(searchParams.draftId);
     if (batch.length === 0) return frame(<NotFound title="Draft not found" text="It may have been sent or discarded. Check Email history." />);
     if (batch[0].status !== "draft" && batch[0].status !== "failed") redirect(`/email/history?open=${batch[0].id}`);

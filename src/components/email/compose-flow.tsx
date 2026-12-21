@@ -932,7 +932,9 @@ export function ComposeFlow({
             setScheduleOpen(false);
             if (done) {
               setScheduled({ at: done.at, byName: "you" });
-              setNote(`Scheduled for ${done.label}. It's in Email → Drafts until then, marked Scheduled; open it to change the time or cancel.`);
+              setNote(`Scheduled for ${done.label}. It's in Email → Scheduled until then; open it there to change the time or cancel.`);
+              // Scheduled emails open read-only: show that view now.
+              router.replace(`/email/compose?draftId=${leadId}&scheduled=1`);
               router.refresh();
             }
           }}

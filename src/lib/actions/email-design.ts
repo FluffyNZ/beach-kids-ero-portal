@@ -1,5 +1,6 @@
 "use server";
 
+import { isScheduledRow, NOT_SCHEDULED, SCHEDULED_LOCKED } from "@/lib/email/schedule-lock";
 import { randomUUID } from "crypto";
 import { CERTIFICATE_KEY } from "@/lib/certificates/constants";
 import { renewalProblem, certificateAdmin } from "@/lib/data/certificate-renewals";
@@ -154,6 +155,7 @@ export async function saveDesignDraft(input: {
     if (existing.some((r) => r.status !== "draft" && r.status !== "failed")) {
       return { success: false, error: "Some of these emails have already been sent, so this draft can't be changed." };
     }
+    if (existing.some(isScheduledRow)) return { success: false, error: SCHEDULED_LOCKED };
   }
 
   // Renewal drafts are created by prepareRenewal, with the teacher and
@@ -216,14 +218,14 @@ export async function saveDesignDraft(input: {
   // Recipients taken off.
   const removeIds = existing.filter((r) => !seen.has(String(r.recipient_email).toLowerCase())).map((r) => r.id);
   if (removeIds.length) {
-    const { error } = await supabase.from("email_messages").delete().in("id", removeIds).in("status", ["draft", "failed"]);
+    const { error } = await supabase.from("email_messages").delete().in("id", removeIds).in("status", ["draft", "failed"]).or(NOT_SCHEDULED);
     if (error) return { success: false, error: `Couldn't remove a recipient: ${error.message}` };
   }
   const keptIds = existing.filter((r) => seen.has(String(r.recipient_email).toLowerCase())).map((r) => r.id);
 
   // Content for everyone already on the draft, in one go.
   if (keptIds.length) {
-    const { error } = await (supabase.from("email_messages") as any).update(shared).in("id", keptIds).in("status", ["draft", "failed"]);
+    const { error } = await (supabase.from("email_messages") as any).update(shared).in("id", keptIds).in("status", ["draft", "failed"]).or(NOT_SCHEDULED);
     if (error) return { success: false, error: friendly(`Couldn't save the draft: ${error.message}`) };
   }
   // Names or linked records that changed for a kept recipient.
@@ -240,7 +242,7 @@ export async function saveDesignDraft(input: {
       f.reminder_kind !== (row.reminder_kind ?? null) ||
       f.reminder_event_date !== (row.reminder_event_date ?? null)
     ) {
-      const { error } = await (supabase.from("email_messages") as any).update(f).eq("id", row.id).in("status", ["draft", "failed"]);
+      const { error } = await (supabase.from("email_messages") as any).update(f).eq("id", row.id).in("status", ["draft", "failed"]).or(NOT_SCHEDULED);
       if (error) return { success: false, error: `Couldn't save a recipient: ${error.message}` };
     }
   }
@@ -271,7 +273,7 @@ export async function saveDesignDraft(input: {
     // figures it was prepared with, and attach the step letter.
     if (ppContext && reminder && inserted.length === 1) {
       const undo = async (msg: string) => {
-        await supabase.from("email_messages").delete().eq("id", inserted[0].id).in("status", ["draft", "failed"]);
+        await supabase.from("email_messages").delete().eq("id", inserted[0].id).in("status", ["draft", "failed"]).or(NOT_SCHEDULED);
         return { success: false as const, error: msg };
       };
       let letterId: string | null = null;
@@ -309,7 +311,7 @@ export async function saveDesignDraft(input: {
     await (supabase.from("email_messages") as any)
       .update({ scheduled_for: null, scheduled_by: null, scheduled_content: null })
       .in("id", ids)
-      .in("status", ["draft", "failed"]);
+      .in("status", ["draft", "failed"]).or(NOT_SCHEDULED);
   }
 
   // Approval stands only if nothing approved has changed.
@@ -319,7 +321,7 @@ export async function saveDesignDraft(input: {
   if (lead?.approved_at && lead.approved_hash === fp && inserted.length === 0 && removeIds.length === 0) {
     approval = { at: lead.approved_at, byName: await profileName(lead.approved_by), hash: fp };
   } else if (existing.some((r) => r.approved_at)) {
-    await (supabase.from("email_messages") as any).update({ approved_at: null, approved_by: null, approved_hash: null }).in("id", ids).in("status", ["draft", "failed"]);
+    await (supabase.from("email_messages") as any).update({ approved_at: null, approved_by: null, approved_hash: null }).in("id", ids).in("status", ["draft", "failed"]).or(NOT_SCHEDULED);
   }
 
   // Photos (stage 4): where gallery photos are used.
@@ -528,7 +530,7 @@ export async function remakeDraftLetter(leadId: string): Promise<RemakeLetterRes
       scheduled_content: null,
     })
     .eq("id", unsent[0].id)
-    .in("status", ["draft", "failed"]);
+    .in("status", ["draft", "failed"]).or(NOT_SCHEDULED);
   if (error) return { success: false, error: friendly(`The letter was remade, but the email couldn't be updated: ${error.message}`) };
   await (supabase.from("pay_parity_emails") as any).update({ approved_figures: null }).eq("id", link.id);
   revalidate();
@@ -668,7 +670,7 @@ export async function approveDesignDraft(leadId: string, expectedHash: string): 
   const { error } = await (createClient().from("email_messages") as any)
     .update({ approved_at: at, approved_by: me.id, approved_hash: fp })
     .in("id", unsent.map((r) => r.id))
-    .in("status", ["draft", "failed"]);
+    .in("status", ["draft", "failed"]).or(NOT_SCHEDULED);
   if (error) return { success: false, error: friendly(`Couldn't approve: ${error.message}`) };
   // Pay parity: the figures it was approved with, and the letter approved with it.
   if (pp.link) {
@@ -696,6 +698,7 @@ export async function sendDesignDraft(input: { leadId: string; ids: string[]; ap
   const fp = fingerprintOf(all);
   const unsent = all.filter((r) => r.status === "draft" || r.status === "failed");
   if (!fp || unsent.length === 0) return { success: false, error: "This draft couldn't be found. It may have been sent or deleted." };
+  if (unsent.some(isScheduledRow)) return { success: false, error: SCHEDULED_LOCKED };
   if (!unsent.every((r) => r.approved_at && r.approved_hash === fp) || input.approvedHash !== fp) {
     // Which check failed (hashes only, never content), to find the cause if it happens again.
     console.warn("[email-design] send refused: approval mismatch", JSON.stringify({ lead: input.leadId, rows: all.length, unsent: unsent.length, now: fp, stored: unsent.map((r) => r.approved_hash ?? null), screen: input.approvedHash }));
@@ -736,7 +739,7 @@ export async function sendDesignDraft(input: { leadId: string; ids: string[]; ap
     const { error: writeError } = await (supabase.from("email_messages") as any)
       .update({ subject: p.subject, preview_text: p.previewText, design: p.design, body: designToText(p.design) })
       .eq("id", r.id)
-      .in("status", ["draft", "failed"]);
+      .in("status", ["draft", "failed"]).or(NOT_SCHEDULED);
     if (writeError) {
       failed.push({ id: r.id, email: r.recipientEmail, error: `Couldn't prepare this email: ${writeError.message}` });
       continue;
@@ -749,7 +752,7 @@ export async function sendDesignDraft(input: { leadId: string; ids: string[]; ap
     else {
       failed.push({ id: r.id, email: r.recipientEmail, error: result.error });
       // Back to the draft as written, so it can be fixed and sent again.
-      await (supabase.from("email_messages") as any).update(original).eq("id", r.id).in("status", ["draft", "failed"]);
+      await (supabase.from("email_messages") as any).update(original).eq("id", r.id).in("status", ["draft", "failed"]).or(NOT_SCHEDULED);
     }
     if (i < rows.length - 1) await pause(600);
   }

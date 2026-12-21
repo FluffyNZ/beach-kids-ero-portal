@@ -1,5 +1,6 @@
 "use server";
 
+import { isScheduledRow, NOT_SCHEDULED, SCHEDULED_LOCKED } from "@/lib/email/schedule-lock";
 import { CERTIFICATE_KEY } from "@/lib/certificates/constants";
 import { randomUUID } from "crypto";
 import { revalidatePath } from "next/cache";
@@ -41,7 +42,7 @@ function revalidate() {
   revalidatePath("/dashboard");
 }
 
-async function editableRows(ids: string[]) {
+async function editableRows(ids: string[]): Promise<{ rows: any[]; error: string | null }> {
   if (ids.length === 0) return { rows: [] as any[], error: null as string | null };
   const supabase = createClient();
   const { data, error } = await supabase.from("email_messages").select("*").in("id", ids);
@@ -51,6 +52,7 @@ async function editableRows(ids: string[]) {
   if (rows.some((r: any) => r.status !== "draft" && r.status !== "failed")) {
     return { rows, error: "Some of these emails have already been sent, so this draft can't be changed. Reopen it from Email history." };
   }
+  if (rows.some(isScheduledRow)) return { rows, error: SCHEDULED_LOCKED };
   return { rows, error: null };
 }
 
@@ -114,7 +116,7 @@ export async function saveDraftBatch(input: {
   const keep = new Set(input.recipients.map((r) => r.email.trim().toLowerCase()));
   const removeIds = existing.filter((r: any) => !keep.has(String(r.recipient_email).toLowerCase())).map((r: any) => r.id);
   if (removeIds.length) {
-    const { error } = await supabase.from("email_messages").delete().in("id", removeIds).in("status", ["draft", "failed"]);
+    const { error } = await supabase.from("email_messages").delete().in("id", removeIds).in("status", ["draft", "failed"]).or(NOT_SCHEDULED);
     if (error) return { success: false, error: `Couldn't remove a recipient: ${error.message}` };
   }
 
@@ -122,7 +124,7 @@ export async function saveDraftBatch(input: {
   for (const r of input.recipients) {
     const row = byEmail.get(r.email.trim().toLowerCase());
     if (!row) continue;
-    const { error } = await (supabase.from("email_messages") as any).update(fields(r)).eq("id", row.id).in("status", ["draft", "failed"]);
+    const { error } = await (supabase.from("email_messages") as any).update(fields(r)).eq("id", row.id).in("status", ["draft", "failed"]).or(NOT_SCHEDULED);
     if (error) return { success: false, error: `Couldn't save the draft: ${error.message}` };
     saved.push({ id: row.id, email: r.email.trim() });
   }
@@ -183,7 +185,7 @@ export async function deleteDraftBatch(ids: string[]): Promise<ActionResult> {
   const { rows, error } = await editableRows(ids);
   if (error) return { success: false, error };
   const supabase = createClient();
-  const { error: delError } = await supabase.from("email_messages").delete().in("id", ids).in("status", ["draft", "failed"]);
+  const { error: delError } = await supabase.from("email_messages").delete().in("id", ids).in("status", ["draft", "failed"]).or(NOT_SCHEDULED);
   if (delError) return { success: false, error: `Couldn't delete this draft: ${delError.message}` };
   // Photos (stage 4): its unsent photo uses go with it.
   const withGallery = rows.find((r: any) => hasGalleryPhotos(r.design));
@@ -215,7 +217,7 @@ export async function addBatchAttachment(ids: string[], formData: FormData): Pro
   if (uploadError) return { success: false, error: `Upload failed: ${uploadError.message}` };
 
   const next: EmailAttachment[] = [...((rows[0].attachments as EmailAttachment[]) ?? []), { name: file.name, storage_path: path, size: file.size }];
-  const { error: updateError } = await (supabase.from("email_messages") as any).update({ attachments: next }).in("id", ids).in("status", ["draft", "failed"]);
+  const { error: updateError } = await (supabase.from("email_messages") as any).update({ attachments: next }).in("id", ids).in("status", ["draft", "failed"]).or(NOT_SCHEDULED);
   if (updateError) {
     await supabase.storage.from(ATTACHMENTS_BUCKET).remove([path]);
     return { success: false, error: `Couldn't attach the file: ${updateError.message}` };
@@ -229,7 +231,7 @@ export async function removeBatchAttachment(ids: string[], storagePath: string):
   if (error) return { success: false, error };
   const supabase = createClient();
   const next = ((rows[0]?.attachments as EmailAttachment[]) ?? []).filter((a) => a.storage_path !== storagePath);
-  const { error: updateError } = await (supabase.from("email_messages") as any).update({ attachments: next }).in("id", ids).in("status", ["draft", "failed"]);
+  const { error: updateError } = await (supabase.from("email_messages") as any).update({ attachments: next }).in("id", ids).in("status", ["draft", "failed"]).or(NOT_SCHEDULED);
   if (updateError) return { success: false, error: `Couldn't remove the attachment: ${updateError.message}` };
   await removeUnreferenced([storagePath]);
   revalidate();
@@ -281,6 +283,7 @@ export async function sendDraftBatch(input: { leadId: string; ids: string[]; exp
   // Loaded through a row in this group: after the first group is sent the
   // lead row itself is no longer a draft, so it can't find the rest.
   const batch = (await getDraftBatch(input.ids[0] ?? input.leadId)).filter((r) => r.status === "draft" || r.status === "failed");
+  if (batch.some(isScheduledRow)) return { success: false, error: SCHEDULED_LOCKED };
   if (batch.length !== input.expectedTotal) {
     return { success: false, error: "The recipients changed since this was reviewed. Review the email again before sending." };
   }
@@ -303,7 +306,7 @@ export async function sendDraftBatch(input: { leadId: string; ids: string[]; exp
     const { error: writeError } = await (supabase.from("email_messages") as any)
       .update({ subject: p.subject, body: p.body })
       .eq("id", r.id)
-      .in("status", ["draft", "failed"]);
+      .in("status", ["draft", "failed"]).or(NOT_SCHEDULED);
     if (writeError) {
       failed.push({ id: r.id, email: r.recipientEmail, error: `Couldn't prepare this email: ${writeError.message}` });
       continue;
@@ -313,7 +316,7 @@ export async function sendDraftBatch(input: { leadId: string; ids: string[]; exp
     else {
       failed.push({ id: r.id, email: r.recipientEmail, error: result.error });
       // Keep the draft as written (with its fields) so it can be edited and retried.
-      await (supabase.from("email_messages") as any).update({ subject: r.subject, body: r.body }).eq("id", r.id).in("status", ["draft", "failed"]);
+      await (supabase.from("email_messages") as any).update({ subject: r.subject, body: r.body }).eq("id", r.id).in("status", ["draft", "failed"]).or(NOT_SCHEDULED);
     }
     if (i < targets.length - 1) await pause(600); // stay under the sending service's rate limit
   }
@@ -387,15 +390,16 @@ export async function deleteSelectedDrafts(ids: string[]): Promise<BulkDeleteRes
   const unique = Array.from(new Set(ids)).slice(0, 300);
   if (unique.length === 0) return { success: false, error: "Tick at least one draft." };
   const supabase = createClient();
-  const { data: rows, error } = await supabase.from("email_messages").select("id, status, attachments, design, created_at, created_by").in("id", unique);
+  const { data: rows, error } = await supabase.from("email_messages").select("id, status, scheduled_for, attachments, design, created_at, created_by").in("id", unique);
   if (error) return { success: false, error: `Couldn't load those drafts: ${error.message}` };
-  const deletable = (rows ?? []).filter((r: any) => r.status === "draft" || r.status === "failed");
+  // Scheduled emails are never part of a bulk delete (they're not drafts).
+  const deletable = (rows ?? []).filter((r: any) => (r.status === "draft" || r.status === "failed") && !isScheduledRow(r));
   if (deletable.length === 0) return { success: true, deleted: 0, skipped: unique.length };
   const { data: gone, error: delError } = await supabase
     .from("email_messages")
     .delete()
     .in("id", deletable.map((r: any) => r.id))
-    .in("status", ["draft", "failed"])
+    .in("status", ["draft", "failed"]).or(NOT_SCHEDULED)
     .select("id");
   if (delError) return { success: false, error: `Couldn't delete: ${delError.message}` };
   const paths: string[] = Array.from(new Set<string>(deletable.flatMap((r: any) => ((r.attachments as EmailAttachment[]) ?? []).map((a) => a.storage_path))));
@@ -435,6 +439,10 @@ export async function sendSelectedDrafts(ids: string[]): Promise<BulkSendResult>
       failed.push({ id, email: row?.recipientEmail ?? "", error: "Already sent, being sent, or deleted." });
       continue;
     }
+    if (isScheduledRow(row)) {
+      failed.push({ id, email: row.recipientEmail, error: "Scheduled: it sends at its scheduled time. Open it from Scheduled to change it." });
+      continue;
+    }
     if (row.design) {
       failed.push({ id, email: row.recipientEmail, error: "This is a design email. Open it to approve and send it." });
       continue;
@@ -447,7 +455,7 @@ export async function sendSelectedDrafts(ids: string[]): Promise<BulkSendResult>
     const { error: writeError } = await (supabase.from("email_messages") as any)
       .update({ subject: p.subject, body: p.body })
       .eq("id", id)
-      .in("status", ["draft", "failed"]);
+      .in("status", ["draft", "failed"]).or(NOT_SCHEDULED);
     if (writeError) {
       failed.push({ id, email: row.recipientEmail, error: `Couldn't prepare this email: ${writeError.message}` });
       continue;
@@ -457,7 +465,7 @@ export async function sendSelectedDrafts(ids: string[]): Promise<BulkSendResult>
     else {
       failed.push({ id, email: row.recipientEmail, error: result.error });
       // Keep the draft as written (with its fields) so it can be edited and retried.
-      await (supabase.from("email_messages") as any).update({ subject: row.subject, body: row.body }).eq("id", id).in("status", ["draft", "failed"]);
+      await (supabase.from("email_messages") as any).update({ subject: row.subject, body: row.body }).eq("id", id).in("status", ["draft", "failed"]).or(NOT_SCHEDULED);
     }
     if (i < unique.length - 1) await pause(600); // stay under the sending service's rate limit
   }

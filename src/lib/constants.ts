@@ -91,7 +91,7 @@ export type ShellNavItem = {
   //
   // "inboxUnread" (Business Inbox) is the live unread-conversation count,
   // kept up to date in the browser by InboxLiveProvider.
-  badgeKey?: "emailReminders" | "inboxUnread";
+  badgeKey?: "emailReminders" | "inboxUnread" | "email";
   // Shown only to logins with Business Inbox access (admins, plus anyone an
   // admin has given access in Settings → Business Inbox).
   requires?: "inbox" | "photos";
@@ -155,8 +155,10 @@ export const NAV_GROUPS: ShellNavGroup[] = [
     label: "Engage",
     items: [
       { href: "/photos", label: "Photos", icon: "photos", status: "active", requires: "photos" },
-      { href: "/email", label: "Email", icon: "email", status: "active", badgeKey: "emailReminders" },
-      { href: "/inbox", label: "Business Inbox", icon: "inbox", status: "active", badgeKey: "inboxUnread", requires: "inbox" },
+      // One Email item (Email redesign): Business Inbox is its first tab. The
+      // badge is the live unread count for logins with inbox access; for
+      // anyone else it's this week's email reminders, labelled as such.
+      { href: "/email", label: "Email", icon: "email", status: "active", badgeKey: "email" },
       { href: "/marketing", label: "Marketing", icon: "marketing", status: "active" },
       { href: "/calendar", label: "Calendar", icon: "calendar", status: "active" },
     ],

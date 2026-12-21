@@ -3,6 +3,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { getWelcomePrepare } from "@/lib/data/onboarding";
 import { WelcomePrepare } from "@/components/children/welcome-prepare";
 import { WelcomeSent } from "@/components/children/welcome-sent";
+import { ScheduledWelcomeView } from "@/components/children/welcome-schedule";
 import { WelcomeChooser } from "@/components/children/welcome-chooser";
 import { getWelcomeWork } from "@/lib/data/welcome-families";
 
@@ -14,7 +15,7 @@ export const dynamic = "force-dynamic";
 // or a saved draft (?email=). With none of those it is the chooser: what's
 // waiting, and a search for any family (Home, + Create and Email → Templates
 // all land here). Management logins; nothing is sent from here.
-export default async function WelcomeEmailPage({ searchParams }: { searchParams: { child?: string; family?: string; email?: string; update?: string } }) {
+export default async function WelcomeEmailPage({ searchParams }: { searchParams: { child?: string; family?: string; email?: string; update?: string; scheduled?: string } }) {
   if (!searchParams.child && !searchParams.family && !searchParams.email) {
     const work = await getWelcomeWork({ choices: true });
     return (
@@ -44,7 +45,15 @@ export default async function WelcomeEmailPage({ searchParams }: { searchParams:
       {data.state === "no_family" && note(`${data.childName ?? "This child"} isn't linked to a family account yet. Link them to their bill payer first, so the email goes to the right family.`, "data-welcome-no-family")}
       {data.state === "error" && note(`Couldn't load: ${data.message}`, "data-welcome-error-load")}
       {/* An approved or sent welcome is looked at, not edited. */}
-      {data.state === "ready" && (data.viewing ? <WelcomeSent data={data} now={new Date().toISOString()} /> : <WelcomePrepare data={data} />)}
+      {data.state === "ready" &&
+        (data.viewing && data.viewing.status === "scheduled" && data.viewing.scheduledFor ? (
+          // Scheduled (0154): read-only until it's taken off the schedule.
+          <ScheduledWelcomeView emailId={data.viewing.id} at={data.viewing.scheduledFor} count={data.viewing.recipients.length} approvedBy={null} justScheduled={searchParams.scheduled === "1"} />
+        ) : data.viewing ? (
+          <WelcomeSent data={data} now={new Date().toISOString()} />
+        ) : (
+          <WelcomePrepare data={data} />
+        ))}
     </div>
   );
 }

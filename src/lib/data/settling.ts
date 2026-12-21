@@ -21,10 +21,11 @@ export type SettlingData =
 const DAYS = ["mon", "tue", "wed", "thu", "fri"] as const;
 
 /** Plans for these children, and what each is checked against. */
-export async function getSettlingPlans(childIds: string[]): Promise<SettlingData> {
-  if (!(await isManagementLogin())) return { state: "hidden" };
-  const db = createClient() as any;
-  const today = nzTodayDateString();
+export async function getSettlingPlans(childIds: string[], opts: { system?: { db: any }; today?: string } = {}): Promise<SettlingData> {
+  // `system`: the scheduler releasing an approved welcome (nobody signed in; its own client).
+  if (!opts.system && !(await isManagementLogin())) return { state: "hidden" };
+  const db = opts.system?.db ?? (createClient() as any);
+  const today = opts.today ?? nzTodayDateString();
   const ids = Array.from(new Set(childIds)).filter(Boolean);
   if (!ids.length) return { state: "ready", plans: {}, context: {} };
   const [plansRes, visitsRes, kidsRes, schedRes, eventsRes, hours] = await Promise.all([

@@ -3,7 +3,6 @@
 import { canManageSignInCodes } from "@/lib/data/sign-in-codes";
 import { SETTLING_UPDATE_TEMPLATE_KEY } from "@/lib/email-design/presets";
 import { visitsFingerprint } from "@/lib/settling/plan";
-import { randomUUID } from "crypto";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { isManagementLogin } from "@/lib/data/profiles";
@@ -14,6 +13,7 @@ import { getResendClient } from "@/lib/email/resend-client";
 import { getAuthorisedTestAddresses } from "@/lib/email/test-addresses";
 import { explainTestSendError, normaliseAddress } from "@/lib/email/test-email";
 import { deliverWelcomeCopy } from "@/lib/onboarding/deliver";
+import { copyPhotos } from "@/lib/onboarding/photos";
 import {
   PIN_HIDDEN,
   copyFingerprint,
@@ -39,9 +39,6 @@ import {
 // this request, is used for one person's copy and is gone when the request
 // ends: it is never saved, logged or put in a message this returns.
 
-const CHILD_PHOTOS = process.env.NEXT_PUBLIC_CHILD_PHOTOS_BUCKET || "child-photos";
-const STAFF_PHOTOS = process.env.NEXT_PUBLIC_STAFF_PHOTOS_BUCKET || "staff-photos";
-const IMAGES_BUCKET = "email-images";
 const NOT_AUTHORISED = "This needs a manager or admin login.";
 const NEEDS_0143 = "Sending welcome emails needs the latest database update (0143).";
 const STUCK_MINUTES = 10;
@@ -83,52 +80,6 @@ export type WelcomeSendInput = {
   /** Trying again for the person whose copy had a code: send it without one. */
   withoutCode?: boolean;
 };
-
-/**
- * Email-ready copies of the photos this welcome shows (staff ticked to appear).
- * A photo the preview couldn't show either (no file behind the record) is
- * simply left as initials, as it was on screen. A photo the preview DID show
- * but that can't be copied counts as `missing`, and the send stops.
- */
-async function copyPhotos(db: any, emailId: string, paths: WelcomePhotoPaths, children: ChildDetails[], teachers: Teacher[]) {
-  const made = new Map<string, string | null>();
-  let missing = 0;
-  const copy = async (bucket: string, path: string | null | undefined): Promise<string | null> => {
-    if (!path) return null;
-    const key = `${bucket}:${path}`;
-    if (made.has(key)) return made.get(key)!;
-    let url: string | null = null;
-    // The same test the preview uses to decide whether there's a photo to show.
-    let there = false;
-    try {
-      const { data: link } = await db.storage.from(bucket).createSignedUrl(path, 60);
-      there = typeof link?.signedUrl === "string" && /^https:\/\//.test(link.signedUrl);
-    } catch {
-      there = false;
-    }
-    if (!there) { made.set(key, null); return null; }
-    try {
-      const { data: file, error } = await db.storage.from(bucket).download(path);
-      if (!error && file) {
-        const type = String((file as Blob).type || "image/jpeg").toLowerCase();
-        const ext = type === "image/png" ? "png" : type === "image/webp" ? "webp" : "jpg";
-        const to = `welcome/${emailId}/${randomUUID()}.${ext}`;
-        const up = await db.storage.from(IMAGES_BUCKET).upload(to, await (file as Blob).arrayBuffer(), { contentType: type.startsWith("image/") ? type : "image/jpeg", upsert: false });
-        if (!up.error) url = db.storage.from(IMAGES_BUCKET).getPublicUrl(to).data?.publicUrl ?? null;
-      }
-    } catch {
-      url = null;
-    }
-    if (!url || !/^https:\/\//.test(url)) { url = null; missing++; }
-    made.set(key, url);
-    return url;
-  };
-  const kids: ChildDetails[] = [];
-  for (const c of children) kids.push({ ...c, photo: await copy(CHILD_PHOTOS, paths.children[c.id]) });
-  const staff: Teacher[] = [];
-  for (const t of teachers) staff.push({ ...t, photo: t.shown ? await copy(STAFF_PHOTOS, paths.teachers[t.id]) : null });
-  return { children: kids, teachers: staff, missing };
-}
 
 /**
  * Approves the saved draft and sends each person their own copy, now. With

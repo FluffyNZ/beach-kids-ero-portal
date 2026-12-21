@@ -22,7 +22,10 @@ export function ScheduleSendDialog({
   findBirthday,
   onSchedule,
   onClose,
+  timeOnly = false,
 }: {
+  /** "Change time" on an approved, scheduled email: only the time moves. */
+  timeOnly?: boolean;
   title?: string;
   /** Who it's to and what it is, for the approval. */
   summary: React.ReactNode;
@@ -123,7 +126,9 @@ export function ScheduleSendDialog({
         </fieldset>
         )}
         <p className="text-xs text-charcoal/70">
-          Approving schedules it exactly as you&apos;ve reviewed it. If anything changes before then (the wording, a photo or who it&apos;s to), it comes off the schedule until you approve it again.
+          {timeOnly
+            ? "Only the time changes. The approved wording, people and attachments stay exactly as they are. It stays scheduled for the current time until this change is confirmed."
+            : "Approving schedules it exactly as you've reviewed it. If anything changes before then (the wording, a photo or who it's to), it comes off the schedule until you approve it again."}
         </p>
         {state.error && (
           <p role="alert" className="rounded-xl border border-status-action/40 bg-status-actionBg px-3 py-2">
@@ -132,10 +137,10 @@ export function ScheduleSendDialog({
         )}
         <div className="flex justify-end gap-2">
           <button type="button" className="btn-secondary" disabled={state.busy} onClick={() => onClose()}>
-            Cancel
+            {timeOnly ? "Keep current time" : "Cancel"}
           </button>
           <button type="button" className="btn-primary" disabled={state.busy || !at || loading} onClick={() => void go()} data-schedule-confirm>
-            {state.busy ? "Scheduling…" : at ? `Approve & schedule for ${formatNzDateTime(at)}` : "Choose a time"}
+            {state.busy ? (timeOnly ? "Changing…" : "Scheduling…") : at ? (timeOnly ? `Send at ${formatNzDateTime(at)} instead` : `Approve & schedule for ${formatNzDateTime(at)}`) : "Choose a time"}
           </button>
         </div>
       </div>

@@ -1,9 +1,7 @@
-import { EmailNav } from "@/components/email/email-nav";
-import { PageHeader } from "@/components/ui/page-header";
-import { NewEmailMenu } from "@/components/email/new-email-menu";
+import { EmailShell } from "@/components/email/shell/email-shell";
 
-/** The shared frame for Email pages: section navigation, then the page
- * title and description with the New email menu. */
+/** The frame for editors inside Email (Compose, Design): the Email tools,
+ * New email and the five views stay in reach above the editor. */
 export function EmailPage({
   title,
   description,
@@ -16,19 +14,9 @@ export function EmailPage({
   children: React.ReactNode;
 }) {
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 [contain:inline-size]">
-      <EmailNav />
-      <PageHeader
-        title={title}
-        description={description}
-        actions={
-          <>
-            {actions}
-            <NewEmailMenu />
-          </>
-        }
-      />
+    <EmailShell tab={null} title={title} description={description}>
+      {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
       {children}
-    </div>
+    </EmailShell>
   );
 }

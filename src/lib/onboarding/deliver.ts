@@ -12,7 +12,7 @@ import { WELCOME_TEMPLATE_KEY } from "@/lib/email-design/presets";
 // where `live` has the digits, so the code is never written to the database,
 // a log or an error message. It exists only in memory for this one send.
 
-export type WelcomeDelivery = { ok: true; messageId: string } | { ok: false; error: string; messageId: string | null; alreadySent?: boolean };
+export type WelcomeDelivery = { ok: true; messageId: string } | { ok: false; error: string; messageId: string | null; alreadySent?: boolean; uncertain?: boolean };
 
 const RAW_FIELD = /\{\{\w+\}\}/;
 
@@ -82,7 +82,11 @@ export async function deliverWelcomeCopy(
     await db.from("email_messages").update({ status: "sent", sent_at: new Date().toISOString(), provider_message_id: data.id, error_message: null }).eq("id", id);
     return { ok: true, messageId: id };
   } catch (err) {
-    // The sending service's own words only: never the email's content.
-    return fail(err instanceof Error ? err.message.slice(0, 300) : "Something went wrong sending this copy.");
+    // No answer (a timeout or a lost connection): it may or may not have gone.
+    // Left "sending", never counted as failed or sent: it's checked again with
+    // the same delivery key (which can't deliver twice), or confirmed by
+    // someone, before anything else is tried.
+    void err;
+    return { ok: false, error: "The sending service didn't answer, so it isn't known whether this copy went. It will be checked before anything is tried again.", messageId: id, uncertain: true };
   }
 }

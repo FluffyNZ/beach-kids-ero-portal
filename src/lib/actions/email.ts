@@ -1,5 +1,6 @@
 "use server";
 
+import { isScheduledRow, NOT_SCHEDULED, SCHEDULED_LOCKED } from "@/lib/email/schedule-lock";
 import { FIRST_AID_TEMPLATE_KEY } from "@/lib/first-aid/booking";
 import { firstAidSendProblem } from "@/lib/data/first-aid-send";
 import { SIGN_IN_CODE_TEMPLATE_KEY } from "@/lib/email-design/presets";
@@ -270,6 +271,8 @@ export async function updateDraftEmail(
   }
 
   const supabase = createClient();
+  const { data: current } = await (supabase.from("email_messages") as any).select("status, scheduled_for").eq("id", id).maybeSingle();
+  if (current && isScheduledRow(current)) return { success: false, error: SCHEDULED_LOCKED };
   const { data, error } = await supabase.from("email_messages")
     .update(fields as any)
     .or(`template_key.is.null,template_key.not.in.(${CERTIFICATE_KEY},${SIGN_IN_CODE_TEMPLATE_KEY})`)
@@ -290,7 +293,7 @@ export async function updateDraftEmail(
  * is still fully abandonable, not just a draft is. */
 export async function deleteDraftEmail(id: string): Promise<UpdateDraftResult> {
   const supabase = createClient();
-  const { error, data } = await supabase.from("email_messages").delete().eq("id", id).in("status", ["draft", "failed"]).is("onboarding_email_id", null).select("id").maybeSingle();
+  const { error, data } = await supabase.from("email_messages").delete().eq("id", id).in("status", ["draft", "failed"]).or(NOT_SCHEDULED).is("onboarding_email_id", null).select("id").maybeSingle();
   if (error) return { success: false, error: `Could not delete this draft: ${error.message}` };
   if (!data) return { success: false, error: "This email has already been sent and can no longer be deleted." };
   revalidateEmailPaths();
@@ -337,7 +340,8 @@ export async function addEmailAttachment(emailId: string, formData: FormData): P
   const { error: updateError } = await supabase.from("email_messages")
     .update({ attachments: nextAttachments } as any)
     .eq("id", emailId)
-    .in("status", ["draft", "failed"]);
+    .in("status", ["draft", "failed"])
+    .or(NOT_SCHEDULED);
   if (updateError) {
     await supabase.storage.from(ATTACHMENTS_BUCKET).remove([storagePath]);
     return { success: false, error: `Could not save this attachment: ${updateError.message}` };
@@ -364,7 +368,8 @@ export async function removeEmailAttachment(emailId: string, storagePath: string
   const { error: updateError } = await supabase.from("email_messages")
     .update({ attachments: nextAttachments } as any)
     .eq("id", emailId)
-    .in("status", ["draft", "failed"]);
+    .in("status", ["draft", "failed"])
+    .or(NOT_SCHEDULED);
   if (updateError) return { success: false, error: `Could not remove this attachment: ${updateError.message}` };
 
   await supabase.storage.from(ATTACHMENTS_BUCKET).remove([storagePath]);
@@ -392,15 +397,21 @@ export type SendEmailResult = { success: true } | { success: false; error: strin
 export async function sendEmail(emailId: string): Promise<SendEmailResult> {
   const supabase = createClient();
 
-  const { data: claimed, error: claimError } = await supabase.from("email_messages")
-    .update({ status: "sending" } as any)
-    .eq("id", emailId)
-    .in("status", ["draft", "failed"])
-    .is("onboarding_email_id", null)
-    // A sign-in code email's saved copy only has dots: it's sent again from the code's own page, never from here.
-    .or(`template_key.is.null,template_key.neq.${SIGN_IN_CODE_TEMPLATE_KEY}`)
-    .select("*")
-    .maybeSingle();
+  // Claimed in one step. A draft waiting for its scheduled time is never
+  // claimed here (only the scheduler sends it); a failed send can be retried.
+  const claim = (status: "draft" | "failed") => {
+    let q = (supabase.from("email_messages") as any)
+      .update({ status: "sending" })
+      .eq("id", emailId)
+      .eq("status", status)
+      .is("onboarding_email_id", null)
+      // A sign-in code email's saved copy only has dots: it's sent again from the code's own page, never from here.
+      .or(`template_key.is.null,template_key.neq.${SIGN_IN_CODE_TEMPLATE_KEY}`);
+    if (status === "draft") q = q.is("scheduled_for", null);
+    return q.select("*").maybeSingle();
+  };
+  let { data: claimed, error: claimError } = await claim("draft");
+  if (!claimError && !claimed) ({ data: claimed, error: claimError } = await claim("failed"));
 
   if (claimError) return { success: false, error: `Could not start sending this email: ${claimError.message}` };
   if (!claimed) {
@@ -408,6 +419,8 @@ export async function sendEmail(emailId: string): Promise<SendEmailResult> {
     if (row?.onboarding_email_id) return { success: false, error: WELCOME_COPY };
     const { data: kind } = await (supabase.from("email_messages") as any).select("template_key").eq("id", emailId).maybeSingle();
     if (kind?.template_key === SIGN_IN_CODE_TEMPLATE_KEY) return { success: false, error: "This is a sign-in code email. Send it again from Children → Sign-in codes, where the code is read fresh." };
+    const { data: sched } = await (supabase.from("email_messages") as any).select("status, scheduled_for").eq("id", emailId).maybeSingle();
+    if (sched && isScheduledRow(sched)) return { success: false, error: SCHEDULED_LOCKED };
     return { success: false, error: "This email has already been sent (or is already being sent)." };
   }
 

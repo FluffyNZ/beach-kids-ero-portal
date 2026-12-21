@@ -7,6 +7,7 @@ import { cancelWelcome, saveRoomTeam, saveWelcomeDraft, saveWelcomePhones, setSt
 import { sendWelcome, sendWelcomeTest, type WelcomeCopyResult } from "@/lib/actions/onboarding-send";
 import type { WelcomePrepareData } from "@/lib/data/onboarding";
 import { renderDesignEmail } from "@/lib/email-design/render";
+import { formatNzDateTime } from "@/lib/nz-time";
 import {
   PIN_HIDDEN,
   UPDATE_CARD,
@@ -41,6 +42,7 @@ import {
   type WelcomePhone,
 } from "@/lib/onboarding/welcome";
 import { SettlingPlanEditor } from "@/components/children/settling-plan";
+import { WelcomeSchedulePanel } from "@/components/children/welcome-schedule";
 import { cn } from "@/lib/utils";
 
 type Ready = Extract<WelcomePrepareData, { state: "ready" }>;
@@ -121,6 +123,10 @@ export function WelcomePrepare({ data }: { data: Ready }) {
       return next;
     });
   const [results, setResults] = useState<WelcomeCopyResult[] | null>(null);
+  // An address alone in the personal line is asked about once (it may have been meant for a test).
+  const [noteKept, setNoteKept] = useState(false);
+  // Schedule send (0154): never with a sign-in code.
+  const [scheduling, setScheduling] = useState(false);
 
   const chosen = childIds.map((id) => data.details[id]).filter(Boolean);
   const bottles = bottlesPick ?? bottlesSuggested(chosen);
@@ -199,7 +205,7 @@ export function WelcomePrepare({ data }: { data: Ready }) {
       const fingerprint = copyFingerprint(copyFor(recipient, false), recipient.email);
       const res = await sendWelcomeTest({ emailId: saved.id, to: testTo, recipientKey: recipient.key, maskedCode: pinReady && recipient.key === pin.key, fingerprint });
       if (res.ok) rememberTest(recipient.key, fingerprint, res.to);
-      setTestNote(res.ok ? `Test of ${firstName(recipient.name)}'s copy sent to ${res.to}, exactly as previewed${pinReady && recipient.key === pin.key ? " (sign-in code shown as dots)" : ""}. Nothing went to the family.` : res.error);
+      setTestNote(res.ok ? `Test sent to you (${res.to}): ${firstName(recipient.name)}'s copy, exactly as previewed${pinReady && recipient.key === pin.key ? ", sign-in code shown as dots" : ""}. Family not emailed.` : res.error);
       router.replace(`/children/welcome?email=${saved.id}`);
       router.refresh();
     });
@@ -228,6 +234,11 @@ export function WelcomePrepare({ data }: { data: Ready }) {
   return (
     <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,27rem)_minmax(0,1fr)]" data-welcome-prepare>
       <div className="flex flex-col gap-4">
+        {editing?.holdReason && (
+          <p role="status" className="rounded-2xl border border-status-action/40 bg-status-actionBg px-5 py-4 text-sm text-charcoal" data-welcome-held>
+            <span className="font-semibold">Not sent: held at its scheduled time.</span> {editing.holdReason} It&apos;s a draft again; nothing went to the family.
+          </p>
+        )}
         {others.length > 0 && (
           <div className={cn(box, "text-sm")} data-welcome-others>
             <p className="font-medium text-charcoal">{isUpdate ? "Updated visits emails for this family" : "Welcome emails already started for this family"}</p>
@@ -235,7 +246,7 @@ export function WelcomePrepare({ data }: { data: Ready }) {
               {others.map((e) => (
                 <li key={e.id}>
                   <Link href={`/children/welcome?email=${e.id}`} className="text-lilac-700 hover:underline">{listNames(e.childIds.map((id) => data.details[id]?.name ?? "A child"))}</Link>
-                  <span className="text-charcoal/70"> · {e.status === "draft" ? "Draft" : e.status[0].toUpperCase() + e.status.slice(1)}</span>
+                  <span className="text-charcoal/70"> · {e.status === "draft" ? (e.holdReason ? "Held, needs review" : "Draft") : e.status === "scheduled" && e.scheduledFor ? `Scheduled · ${formatNzDateTime(e.scheduledFor)}` : e.status[0].toUpperCase() + e.status.slice(1)}</span>
                 </li>
               ))}
             </ul>
@@ -485,8 +496,30 @@ export function WelcomePrepare({ data }: { data: Ready }) {
 
         <section className={box} data-welcome-note>
           <h2 className={h2}>A personal line <span className="font-normal text-charcoal/60">(optional)</span></h2>
-          <p className={hint}>One line in your own words, after the opening. Left out if empty.</p>
-          <input className={cn(field, "mt-2 w-full")} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} placeholder="We’ll make sure the diggers are out when you come back!" data-welcome-note-input />
+          <p className={hint}>One line in your own words, after the opening. Every adult this welcome goes to sees it. Left out if empty.</p>
+          <input
+            className={cn(field, "mt-2 w-full")}
+            maxLength={300}
+            value={note}
+            onChange={(e) => { setNote(e.target.value); setNoteKept(false); }}
+            placeholder="We’ll make sure the diggers are out when you come back!"
+            // Never filled in by the browser: an address saved for another form must not land in a family's email.
+            name="welcome-personal-line"
+            autoComplete="off"
+            data-1p-ignore
+            data-lpignore="true"
+            data-welcome-note-input
+          />
+          {/^\s*[^\s@]+@[^\s@]+\.[^\s@]+\s*$/.test(note) && !noteKept && (
+            <div role="alert" className="mt-2 rounded-xl border border-status-attention/40 bg-status-attentionBg/50 px-3 py-2 text-sm text-charcoal" data-welcome-note-address>
+              <p className="font-medium">Did you mean to send a test?</p>
+              <p className="mt-0.5">This line goes in the family&apos;s email exactly as typed, and it&apos;s only an email address. Tests are sent from <span className="font-medium">Send test to myself</span>, to an address you choose there.</p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <button type="button" className="btn-primary min-h-[44px]" onClick={() => setNote("")} data-welcome-note-clear>Clear the line</button>
+                <button type="button" className="btn-ghost min-h-[44px]" onClick={() => setNoteKept(true)} data-welcome-note-keep>Keep it</button>
+              </div>
+            </div>
+          )}
         </section>
 
         {!isUpdate && <section className={box} data-welcome-pin>
@@ -590,9 +623,20 @@ export function WelcomePrepare({ data }: { data: Ready }) {
           {saved && <p role="status" className="mt-2 text-sm text-charcoal" data-welcome-saved>{saved}</p>}
           <div className="mt-3 flex flex-wrap gap-2">
             <button type="button" className="btn-primary min-h-[44px]" disabled={pending || !childIds.length || !recipients.length} onClick={save} data-welcome-save>{pending ? "Saving…" : editing ? "Save draft" : "Save as draft"}</button>
-            {!confirming && <button type="button" className="btn-secondary min-h-[44px]" disabled={pending || !canSend} onClick={() => { setError(null); setConfirming(true); }} data-welcome-approve>Approve &amp; send…</button>}
+            {!confirming && <button type="button" className="btn-secondary min-h-[44px]" disabled={pending || !canSend} onClick={() => { setError(null); setScheduling(false); setConfirming(true); }} data-welcome-approve>Approve &amp; send…</button>}
+            {!confirming && !scheduling && !isUpdate && data.scheduleReady && <button type="button" className="btn-secondary min-h-[44px]" disabled={pending || (!canSend && !pin.on)} onClick={() => { setError(null); setScheduling(true); }} data-welcome-schedule-open>Schedule send…</button>}
             {editing && !cancelling && <button type="button" className="btn-ghost min-h-[44px]" onClick={() => setCancelling(true)} data-welcome-cancel>Cancel this email</button>}
           </div>
+          {scheduling && !confirming && (
+            <WelcomeSchedulePanel
+              codeOn={pin.on}
+              disabled={pending || !canSend}
+              saveNow={saveNow}
+              onLeaveCodeOut={() => setPin({ on: false, key: null, code: "", confirmed: false, reveal: false })}
+              onSendNow={() => { setScheduling(false); setConfirming(true); }}
+              onClose={() => setScheduling(false)}
+            />
+          )}
           {!data.sendReady && <p className="mt-2 text-xs text-charcoal/70" data-welcome-needs-0143>Approving and sending need the latest database update (0143). Drafts and previews work meanwhile.</p>}
           {confirming && (
             <div className="mt-3 rounded-xl bg-[#f5f3ee] px-4 py-3 text-sm text-charcoal" data-welcome-confirm>

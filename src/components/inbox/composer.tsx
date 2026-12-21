@@ -4,7 +4,11 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { useInboxUpdate } from "@/components/inbox/inbox-live";
+import { inboxThreadHref } from "@/lib/email/routes";
 import { sendInboxMessage, type SendInput } from "@/lib/actions/inbox";
+import { closeInboxDraft, saveInboxDraft, type InboxDraftRecord } from "@/lib/actions/inbox-drafts";
+import { Modal } from "@/components/ui/modal";
+import { INBOX_HREF } from "@/lib/email/routes";
 import type { ComposeDraft, SendSetup } from "@/lib/data/inbox";
 import type { AiReplySetup } from "@/lib/data/ai-writing";
 import { AiReplyBar, type AiReviewState } from "@/components/inbox/ai-reply";
@@ -33,7 +37,10 @@ export function Composer({
   ai = null,
   signatures = null,
   onClose,
+  saved = null,
 }: {
+  /** A saved Earlydesk draft being picked up again (0155). */
+  saved?: InboxDraftRecord | null;
   kind: SendInput["kind"];
   send: SendSetup;
   draft: ComposeDraft;
@@ -48,14 +55,30 @@ export function Composer({
 }) {
   const router = useRouter();
   const updateInbox = useInboxUpdate();
-  const [from, setFrom] = useState(send.defaultFrom ?? send.choices[0]?.email ?? "");
-  const [to, setTo] = useState(draft.to);
-  const [cc, setCc] = useState(draft.cc);
-  const [bcc, setBcc] = useState("");
-  const [showCcBcc, setShowCcBcc] = useState(Boolean(draft.cc));
-  const [subject, setSubject] = useState(draft.subject);
+  // A saved draft's address is used only if it can still send: never swapped for another without saying so.
+  const savedFrom = saved?.from ? send.choices.find((c) => c.email.toLowerCase() === saved.from.toLowerCase())?.email ?? null : null;
+  const fromGone = Boolean(saved?.from && !savedFrom);
+  const [from, setFromRaw] = useState(fromGone ? "" : savedFrom ?? send.defaultFrom ?? send.choices[0]?.email ?? "");
+  const [to, setToRaw] = useState(saved ? saved.to : draft.to);
+  const [cc, setCcRaw] = useState(saved ? saved.cc : draft.cc);
+  const [bcc, setBccRaw] = useState(saved ? saved.bcc : "");
+  const [showCcBcc, setShowCcBcc] = useState(Boolean(saved ? saved.cc || saved.bcc : draft.cc));
+  const [subject, setSubjectRaw] = useState(saved ? saved.subject : draft.subject);
   // The message only: the signature and the quoted email are shown under it and added when sending.
-  const [body, setBody] = useState("");
+  const [body, setBodyRaw] = useState(saved ? saved.body : "");
+  // Saving (0155): Saving…, Saved at…, or Save failed with Retry. Never overwrites a newer save from another tab.
+  const [saveState, setSaveState] = useState<"idle" | "dirty" | "saving" | "saved" | "error" | "conflict">(saved ? "saved" : "idle");
+  const [savedAt, setSavedAt] = useState<string | null>(saved?.savedAt ?? null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [discarding, setDiscarding] = useState(false);
+  const draftRef = useRef<{ id: string | null; version: number | null }>({ id: saved?.id ?? null, version: saved?.version ?? null });
+  const dirty = () => setSaveState((st) => (st === "conflict" ? st : "dirty"));
+  const setFrom = (v: string) => { setFromRaw(v); dirty(); };
+  const setTo = (v: string) => { setToRaw(v); dirty(); };
+  const setCc = (v: string) => { setCcRaw(v); dirty(); };
+  const setBcc = (v: string) => { setBccRaw(v); dirty(); };
+  const setSubject = (v: string) => { setSubjectRaw(v); dirty(); };
+  const setBody = (v: string) => { setBodyRaw(v); dirty(); };
   // An AI draft with points to check: Send waits for "I've checked these".
   const [review, setReview] = useState<AiReviewState>(null);
   const [checked, setChecked] = useState(false);
@@ -94,6 +117,51 @@ export function Composer({
   signingRef.current = { signatureAdded: Boolean(drawn?.html), words: [drawn?.resolved.signOff, drawn?.resolved.name].filter((w): w is string => Boolean(w)), signAs: ai?.defaultSigner ?? null };
 
   const fromChoice = send.choices.find((c) => c.email === from);
+
+  const meaningful = Boolean(to.trim() || cc.trim() || bcc.trim() || subject.trim() !== (saved ? "" : draft.subject.trim()) || body.trim());
+  const saving = useRef(false);
+  const saveDraft = async (): Promise<boolean> => {
+    if (saving.current) return false;
+    saving.current = true;
+    setSaveState("saving");
+    setSaveError(null);
+    try {
+      const res = await saveInboxDraft({ id: draftRef.current.id, version: draftRef.current.version, kind, threadId: threadId ?? null, messageId: messageId ?? null, from, to, cc, bcc, subject, body });
+      if (!res.ok) {
+        setSaveState(res.conflict ? "conflict" : "error");
+        setSaveError(res.error);
+        return false;
+      }
+      draftRef.current = { id: res.id, version: res.version };
+      setSavedAt(res.savedAt);
+      setSaveState((st) => (st === "saving" ? "saved" : st));
+      return true;
+    } catch {
+      setSaveState("error");
+      setSaveError("Couldn't reach Earlydesk. Your text is still here.");
+      return false;
+    } finally {
+      saving.current = false;
+    }
+  };
+  // Saves a moment after typing stops. Inbox checks in the background never touch what's typed.
+  useEffect(() => {
+    if (saveState !== "dirty" || !meaningful || pending) return;
+    const t = setTimeout(() => void saveDraft(), 1500);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saveState, to, cc, bcc, subject, body, from, meaningful]);
+  // Leaving with unsaved text: the browser asks first.
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => {
+      if ((saveState === "dirty" || saveState === "error" || saveState === "saving") && meaningful) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [saveState, meaningful]);
   const fromLabel = fromChoice ? (fromChoice.name ? `${fromChoice.name} <${fromChoice.email}>` : fromChoice.email) : "";
 
   if (send.blocked) {
@@ -135,11 +203,13 @@ export function Composer({
         return;
       }
       updateInbox(res.status);
+      if (draftRef.current.id) await closeInboxDraft({ id: draftRef.current.id, reason: "sent" }).catch(() => undefined);
+      setSaveState("idle");
       if (kind === "reply" || kind === "reply_all") {
         onClose?.();
         router.refresh();
       } else {
-        router.push(`/inbox/${res.threadId}?sent=1`);
+        router.push(`${inboxThreadHref(res.threadId)}?sent=1`);
       }
     });
   };
@@ -157,19 +227,25 @@ export function Composer({
     >
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-base font-semibold text-charcoal">{KIND_LABEL[kind]}</h2>
-        {onClose && (
-          <button type="button" className="btn-ghost px-2 py-1 text-sm" onClick={onClose} disabled={pending}>
+        {(onClose || draftRef.current.id) && (
+          <button type="button" className="btn-ghost min-h-[44px] px-2 py-1 text-sm md:min-h-0" onClick={() => (draftRef.current.id || meaningful ? setDiscarding(true) : onClose?.())} disabled={pending} data-composer-discard>
             Discard
           </button>
         )}
       </div>
+      {fromGone && !from && (
+        <p role="alert" className="rounded-lg bg-status-attentionBg px-3 py-2 text-sm text-charcoal" data-composer-from-gone>
+          This draft was saved to send from {saved?.from}, which can&apos;t send from here any more. Choose the address to send from. Nothing is changed for you.
+        </p>
+      )}
 
       <div className="grid grid-cols-1 gap-x-3 gap-y-2 text-sm sm:grid-cols-[4.5rem_1fr] sm:items-center">
         <label className="font-medium text-charcoal" htmlFor={`from-${key}`}>
           From
         </label>
-        {send.choices.length > 1 ? (
-          <select id={`from-${key}`} name="from" className={field} value={from} onChange={(e) => setFrom(e.target.value)}>
+        {send.choices.length > 1 || fromGone ? (
+          <select id={`from-${key}`} name="from" className={field} value={from} onChange={(e) => setFrom(e.target.value)} data-composer-from-select>
+            {!from && <option value="">Choose an address</option>}
             {send.choices.map((c) => (
               <option key={c.email} value={c.email}>
                 {c.name ? `${c.name} <${c.email}>` : c.email}
@@ -303,12 +379,88 @@ export function Composer({
 
       {info && <p role="status" className="rounded-lg bg-canvas px-3 py-2 text-sm text-charcoal">{info}</p>}
 
+      <p className="text-sm text-charcoal" role="status" aria-live="polite" data-composer-save={saveState}>
+        {saveState === "saving" && "Saving…"}
+        {saveState === "saved" && savedAt && `Draft saved at ${new Date(savedAt).toLocaleTimeString("en-NZ", { hour: "numeric", minute: "2-digit" })}. Earlydesk draft, not in Gmail.`}
+        {saveState === "dirty" && meaningful && <span className="text-charcoal/70">Not saved yet</span>}
+        {saveState === "error" && (
+          <span className="font-medium text-status-action">
+            Save failed{saveError ? `: ${saveError}` : ""}{" "}
+            <button type="button" className="underline" onClick={() => void saveDraft()} data-composer-retry>
+              Retry
+            </button>
+          </span>
+        )}
+        {saveState === "conflict" && (
+          <span className="font-medium text-charcoal">
+            {saveError}{" "}
+            <button type="button" className="underline" onClick={() => router.refresh()} data-composer-reload>
+              Reload
+            </button>
+          </span>
+        )}
+      </p>
+
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-charcoal/70">Sends from {fromChoice?.email ?? "the mailbox"} through Gmail — it&apos;ll be in Gmail&apos;s Sent too.</p>
-        <button type="submit" className="btn-primary" disabled={pending || uncertain || (review !== null && !checked)} data-composer-send>
-          {pending ? "Sending…" : "Send"}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className="btn-secondary min-h-[44px] md:min-h-0"
+            disabled={pending || saveState === "saving" || saveState === "conflict" || !meaningful}
+            onClick={async () => {
+              if (await saveDraft()) {
+                if (onClose) onClose();
+                else router.push("/email/drafts");
+              }
+            }}
+            data-composer-save-close
+          >
+            Save &amp; close
+          </button>
+          <button type="button" className="btn-secondary min-h-[44px] opacity-60 md:min-h-0" aria-disabled="true" aria-describedby={`nosched-${key}`} onClick={() => setInfo("Schedule send isn't available for Business Inbox emails: they go through Gmail straight away. Save it as a draft and send it when you're ready.")} data-composer-schedule-unavailable>
+            Schedule send
+          </button>
+          <button type="submit" className="btn-primary min-h-[44px] md:min-h-0" disabled={pending || uncertain || !from || (review !== null && !checked)} data-composer-send>
+            {pending ? "Sending…" : "Send now"}
+          </button>
+        </div>
       </div>
+      <p id={`nosched-${key}`} className="text-xs text-charcoal/70">Schedule send isn&apos;t available for Business Inbox emails yet (Gmail sends them straight away). Centre emails can be scheduled.</p>
+
+      {discarding && (
+        <Modal open onClose={() => setDiscarding(false)} title="Discard this draft?">
+          <div className="flex flex-col gap-4 text-sm text-charcoal" data-composer-discard-confirm>
+            <p>What you&apos;ve typed here is deleted. {threadId ? "The conversation in Gmail isn't touched." : ""}</p>
+            <div className="flex justify-end gap-2">
+              <button type="button" className="btn-secondary min-h-[44px]" onClick={() => setDiscarding(false)} autoFocus>
+                Keep editing
+              </button>
+              <button
+                type="button"
+                className="btn-primary min-h-[44px]"
+                onClick={async () => {
+                  if (draftRef.current.id) {
+                    const r = await closeInboxDraft({ id: draftRef.current.id, reason: "discarded" });
+                    if (!r.ok) {
+                      setDiscarding(false);
+                      setSaveError(r.error);
+                      return setSaveState("error");
+                    }
+                  }
+                  setSaveState("idle");
+                  setDiscarding(false);
+                  if (onClose) onClose();
+                  else router.push(INBOX_HREF);
+                }}
+                data-composer-discard-go
+              >
+                Discard
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
     </form>
   );
 }

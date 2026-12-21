@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { finishWelcomeWithoutFailed, markWelcomeCopyNotSent, sendWelcome } from "@/lib/actions/onboarding-send";
+import { checkWelcomeCopyAgain } from "@/lib/actions/welcome-schedule";
 import type { WelcomeCopyRecord, WelcomePrepareData } from "@/lib/data/onboarding";
 import { renderDesignEmail } from "@/lib/email-design/render";
 import { formatNzDateTime } from "@/lib/nz-time";
@@ -90,6 +91,10 @@ export function WelcomeSent({ data, now }: { data: Ready; now: string }) {
                   {(next || kept) && <button type="button" className="mt-1 text-xs text-lilac-700 underline" onClick={() => setShowKey(r.key)} data-welcome-copy-show={r.key}>Show this copy</button>}
                   {row.canRetry && !allowedNow && <p className="mt-1 text-xs text-charcoal" data-welcome-copy-blocked={r.key}>{firstName(r.name)} can no longer be sent this welcome: their contact details or access have changed since it was approved.</p>}
                   {canRetry && differs && <p className="mt-1 text-xs text-charcoal" data-welcome-copy-differs={r.key}>The family&apos;s records have changed since this was approved, so {firstName(r.name)}&apos;s copy now reads differently. Check it on the right before sending it again.</p>}
+                  {copy?.status === "sending" && (w.codeRecipient ?? "").toLowerCase() !== r.email.trim().toLowerCase() && (
+                    <button type="button" className="btn-secondary mt-1 min-h-[40px]" disabled={pending} data-welcome-copy-check={r.key}
+                      onClick={() => start(async () => { const res = await checkWelcomeCopyAgain({ emailId: w.id, messageId: copy!.id }); setNote(res.ok ? (res.status === "sent" ? `Confirmed: ${firstName(r.name)}'s copy went.` : `Confirmed not sent. ${firstName(r.name)}'s copy can be tried again.`) : null); if (!res.ok) setError(res.error); router.refresh(); })}>Check whether it went</button>
+                  )}
                   {stuck(copy) && (
                     <button type="button" className="btn-ghost mt-1 min-h-[40px]" disabled={pending} data-welcome-copy-unstick={r.key}
                       onClick={() => start(async () => { const res = await markWelcomeCopyNotSent({ emailId: w.id, messageId: copy!.id }); if (!res.ok) setError(res.error); router.refresh(); })}>Mark as not sent</button>

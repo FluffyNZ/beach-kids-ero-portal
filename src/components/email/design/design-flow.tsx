@@ -756,7 +756,9 @@ export function DesignFlow({
           onScheduled={(s) => {
             setPanel(null);
             setScheduled({ at: s.at, byName: "you" });
-            setNotice(`Scheduled for ${s.label}. It stays in Drafts, marked Scheduled, until then. Change the time or cancel it here.`);
+            setNotice(`Scheduled for ${s.label}. It moves to Email → Scheduled until then. Open it there to change the time or cancel.`);
+            // Scheduled emails open read-only: show that view now.
+            if (leadId) router.replace(`/email/design?draftId=${leadId}&scheduled=1`);
             router.refresh();
           }}
           onSent={(r) => {

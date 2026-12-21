@@ -1,5 +1,7 @@
 "use client";
 
+import { EMAIL_REMINDER_TEMPLATE_KEY } from "@/lib/constants";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -18,6 +20,23 @@ import { WELCOME_TEMPLATE_KEY } from "@/lib/email-design/presets";
 // family in the personalised welcome screen, which every other way in
 // (Home, + Create, a child, a family account) opens too.
 const WELCOME_PREPARE = "/children/welcome";
+
+// Two welcomes, named for what they do (Email redesign). Only the
+// personalised one builds private copies from family records. The stored
+// template names are unchanged.
+const PERSONALISED_NOTE = "Builds a private copy for each adult from the family's own records: their children, first day, room team, and fees for the bill payer only. Prepared, checked and approved per family.";
+const SHORT_NOTE = "A short welcome you write and send like any quick email. It doesn't read family records or build separate copies.";
+function displayName(t: { key: string; label: string }): string {
+  if (t.key === WELCOME_TEMPLATE_KEY) return "Family welcome · personalised";
+  if (t.key === EMAIL_REMINDER_TEMPLATE_KEY.welcome) return "Short welcome note";
+  return t.label;
+}
+/** An enrolment template (or the personalised welcome) that doesn't mention the Childcare Subsidy form: flagged for review, never changed. */
+function needsSubsidyReview(t: { key: string; category?: string | null; subject?: string | null; body?: string | null; design?: unknown }): boolean {
+  if (t.key !== WELCOME_TEMPLATE_KEY && t.category !== "enrolment") return false;
+  const text = `${t.subject ?? ""} ${t.body ?? ""} ${t.design ? JSON.stringify(t.design) : ""}`;
+  return !/childcare subsidy|work and income|\bwinz\b/i.test(text);
+}
 import { useSampleHtml } from "@/components/email/design/design-dialogs";
 
 /** A design template, shown as families would see it (with sample names). */
@@ -305,12 +324,17 @@ export function TemplateLibrary({ templates, childId }: { templates: EmailTempla
                 return (
                   <li key={t.key} className="flex flex-col gap-2 rounded-2xl border border-charcoal/10 bg-white p-4">
                     <h3 className="flex flex-wrap items-center gap-2 text-sm font-semibold text-charcoal" data-template-card={t.label}>
-                      {t.label}
+                      {displayName(t)}
                       {Boolean(t.design) && <span className="rounded-md bg-sand-200 px-1.5 py-0.5 text-[11px] font-medium text-charcoal">Design</span>}
                       {isCustomTemplate(t.key) && <span className="rounded-md bg-lilac-100 px-1.5 py-0.5 text-[11px] font-medium text-lilac-700">Your template</span>}
                       {t.reminder_default === "birthday" && <span className="rounded-md bg-status-readyBg px-1.5 py-0.5 text-[11px] font-medium text-status-ready" data-birthday-default>Birthday reminders</span>}
                     </h3>
-                    <p className="text-sm text-charcoal/70">{t.design ? t.preview_text || "A designed email with photos and sections." : templateDescription(t.key, t.body)}</p>
+                    <p className="text-sm text-charcoal/70">{t.key === WELCOME_TEMPLATE_KEY ? PERSONALISED_NOTE : t.key === EMAIL_REMINDER_TEMPLATE_KEY.welcome ? SHORT_NOTE : t.design ? t.preview_text || "A designed email with photos and sections." : templateDescription(t.key, t.body)}</p>
+                    {needsSubsidyReview(t) && (
+                      <p className="rounded-lg bg-status-attentionBg/60 px-2.5 py-1.5 text-xs text-charcoal" data-subsidy-review>
+                        No Work and Income Childcare Subsidy reminder in this template. Check whether it needs one; nothing is added automatically.
+                      </p>
+                    )}
                     {fields.length > 0 && (
                       <p className="text-xs text-charcoal/70">
                         Fills in: {fields.map(tokenLabel).join(", ").toLowerCase()}

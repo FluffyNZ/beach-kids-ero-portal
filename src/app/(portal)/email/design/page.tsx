@@ -9,7 +9,8 @@ import { normaliseAddress } from "@/lib/email/test-email";
 import { redirect } from "next/navigation";
 import { EmailPage } from "@/components/email/email-page";
 import { DesignFlow, type DesignInitial } from "@/components/email/design/design-flow";
-import { getDraftBatch, getRecipientDirectory, getSenderIdentity, getTemplatesForCompose, scheduledInfo } from "@/lib/data/email-hub";
+import { getDraftBatch, getRecipientDirectory, getScheduledView, getSenderIdentity, getTemplatesForCompose, scheduledInfo } from "@/lib/data/email-hub";
+import { ScheduledEmailView } from "@/components/email/scheduled-view";
 import { getAuthorisedTestAddresses } from "@/lib/email/test-addresses";
 import { createClient } from "@/lib/supabase/server";
 import { WELCOME_TEMPLATE_KEY } from "@/lib/email-design/presets";
@@ -50,7 +51,7 @@ function NotFound({ title, text }: { title: string; text: string }) {
 export default async function DesignEmailPage({
   searchParams,
 }: {
-  searchParams: { draftId?: string; template?: string; editTemplate?: string; childId?: string; staffId?: string; reminderKind?: string; reminderDate?: string; payParity?: string; stepChangeId?: string; endorserId?: string };
+  searchParams: { draftId?: string; template?: string; editTemplate?: string; childId?: string; staffId?: string; reminderKind?: string; reminderDate?: string; payParity?: string; stepChangeId?: string; endorserId?: string; scheduled?: string };
 }) {
   if (searchParams.template === CERTIFICATE_KEY && !searchParams.draftId) {
     if (!(await certificateAdmin())) return <NotFound title="Admin only" text="Certificate reminders are for admin logins." />;
@@ -158,6 +159,9 @@ export default async function DesignEmailPage({
   }
 
   if (searchParams.draftId) {
+    // Scheduled (or part-way through sending): read-only, never the editor.
+    const scheduledView = await getScheduledView(searchParams.draftId);
+    if (scheduledView) return frame(<ScheduledEmailView view={scheduledView} editHref={`/email/design?draftId=${scheduledView.leadId}`} justScheduled={searchParams.scheduled === "1"} />);
     const batch = await getDraftBatch(searchParams.draftId);
     if (batch.length === 0) return frame(<NotFound title="Draft not found" text="It may have been sent or discarded. Check Email history." />);
     if (batch[0].status !== "draft" && batch[0].status !== "failed") redirect(`/email/history?open=${batch[0].id}`);

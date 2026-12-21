@@ -25,3 +25,13 @@ No personal staff, child or family details here: describe the problem, not the p
 | Fixed | Issue | Where |
 |---|---|---|
 | 18 Dec 2026 | Staff list counted a protected Police vet result as missing | p175 |
+
+
+## I-12 Email redesign gaps (p200)
+
+- Inbox opens a conversation on its own page, not beside the list (the brief allowed this "when space allows"; left for later).
+- Template version comparison: the personalised welcome already offers "Use updated wording"; quick and design drafts copy a template when started and never change after, but don't yet offer a side-by-side comparison when the shared template changes.
+- A business draft keeps typed text only: attachments chosen while writing are added again before sending (the draft says so).
+- Delivery: "Sent" means the sending service accepted the email; Earlydesk has no delivery or read confirmations.
+- A scheduled welcome's "settling plan sent" note isn't written by the scheduler (it needs a signed-in manager); the email itself is unaffected.
+- Uses Inter, not DM Sans (I-11 still open).

@@ -11,7 +11,9 @@ import { useInboxUpdate } from "@/components/inbox/inbox-live";
 import { ExternalLinkIcon } from "@/components/icons";
 import { archiveThread, markThreadRead, markThreadUnread, trashThread } from "@/lib/actions/inbox";
 import type { InboxThread } from "@/lib/data/inbox";
+import type { InboxDraftRecord } from "@/lib/actions/inbox-drafts";
 import { gmailThreadUrl, inboxFullTime } from "@/lib/inbox/view";
+import { INBOX_HREF } from "@/lib/email/routes";
 import { cn } from "@/lib/utils";
 
 function size(bytes: number): string {
@@ -26,10 +28,13 @@ type Reply = { kind: "reply" | "reply_all" | "forward"; messageId: string };
  * to Trash, Mark unread) and Reply / Reply all / Forward. Opening it here
  * marks it read in Gmail — but only once it's actually on screen, so a
  * glance at Home (or a link being prefetched) leaves it unread. */
-export function ThreadView({ thread, justSent, ai = null, signatures = null }: { thread: InboxThread; justSent: boolean; ai?: AiReplySetup | null; signatures?: SignatureSetup | null }) {
+export function ThreadView({ thread, justSent, ai = null, signatures = null, resume = null, openResume = false }: { thread: InboxThread; justSent: boolean; ai?: AiReplySetup | null; signatures?: SignatureSetup | null; resume?: InboxDraftRecord | null; openResume?: boolean }) {
   const router = useRouter();
   const updateInbox = useInboxUpdate();
-  const [reply, setReply] = useState<Reply | null>(null);
+  // A saved reply (0155) opens where it was left, if the email it answers is still in the shared inbox.
+  const resumeTarget = resume ? thread.messages.find((m) => m.id === resume.messageId) ?? null : null;
+  const [reply, setReply] = useState<Reply | null>(resume && resumeTarget && openResume && resume.kind !== "send" ? { kind: resume.kind as Reply["kind"], messageId: resume.messageId! } : null);
+  const [useSaved, setUseSaved] = useState(Boolean(resume && resumeTarget));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [, start] = useTransition();
@@ -90,7 +95,7 @@ export function ThreadView({ thread, justSent, ai = null, signatures = null }: {
             className="btn-ghost"
             disabled={busy !== null}
             data-action="archive"
-            onClick={() => act("archive", () => archiveThread(thread.threadId), () => router.push("/inbox?done=archived"))}
+            onClick={() => act("archive", () => archiveThread(thread.threadId), () => router.push(`${INBOX_HREF}?done=archived`))}
           >
             {busy === "archive" ? "Archiving…" : "Archive"}
           </button>
@@ -99,7 +104,7 @@ export function ThreadView({ thread, justSent, ai = null, signatures = null }: {
             className="btn-ghost"
             disabled={busy !== null}
             data-action="trash"
-            onClick={() => act("trash", () => trashThread(thread.threadId), (res) => router.push(res.undoId ? `/inbox?trashed=${res.undoId}` : "/inbox?done=trashed"))}
+            onClick={() => act("trash", () => trashThread(thread.threadId), (res) => router.push(res.undoId ? `${INBOX_HREF}?trashed=${res.undoId}` : `${INBOX_HREF}?done=trashed`))}
           >
             {busy === "trash" ? "Moving…" : "Move to Trash"}
           </button>
@@ -108,7 +113,7 @@ export function ThreadView({ thread, justSent, ai = null, signatures = null }: {
             className="btn-ghost"
             disabled={busy !== null}
             data-action="unread"
-            onClick={() => act("unread", () => markThreadUnread(thread.threadId), () => router.push("/inbox?done=unread"))}
+            onClick={() => act("unread", () => markThreadUnread(thread.threadId), () => router.push(`${INBOX_HREF}?done=unread`))}
           >
             {busy === "unread" ? "Marking…" : "Mark unread"}
           </button>
@@ -214,9 +219,23 @@ export function ThreadView({ thread, justSent, ai = null, signatures = null }: {
         ))}
       </ol>
 
+      {resume && !reply && resumeTarget && (
+        <p className="card flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm text-charcoal" data-resume-bar>
+          <span>You have a saved {resume.kind === "forward" ? "forward" : "reply"} for this conversation (saved in Earlydesk, not Gmail).</span>
+          <button type="button" className="btn-secondary min-h-[44px] md:min-h-0" onClick={() => { setUseSaved(true); setReply({ kind: resume.kind as Reply["kind"], messageId: resume.messageId! }); }} data-resume-open>
+            Continue it
+          </button>
+        </p>
+      )}
+      {resume && !resumeTarget && (
+        <p role="alert" className="card px-4 py-3 text-sm text-charcoal" data-resume-missing>
+          You have a saved reply here, but the email it answers is no longer part of the shared inbox, so it can&apos;t be sent from Earlydesk. Its text is kept in Email → Drafts.
+        </p>
+      )}
       {reply && target && (
         <Composer
           key={`${reply.kind}-${reply.messageId}`}
+          saved={useSaved && resume && resume.kind === reply.kind && resume.messageId === reply.messageId ? resume : null}
           kind={reply.kind}
           send={thread.send}
           draft={reply.kind === "reply" ? target.drafts.reply : reply.kind === "reply_all" ? target.drafts.replyAll : target.drafts.forward}
@@ -235,7 +254,7 @@ export function ThreadView({ thread, justSent, ai = null, signatures = null }: {
         </p>
       )}
       <p className="text-xs text-charcoal/70">
-        <Link href="/inbox" className="font-medium text-lilac-700 underline-offset-4 hover:underline">
+        <Link href={INBOX_HREF} className="font-medium text-lilac-700 underline-offset-4 hover:underline">
           ← Back to Business Inbox
         </Link>
       </p>

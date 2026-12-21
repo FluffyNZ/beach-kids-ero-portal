@@ -425,3 +425,61 @@ export async function getTemplatesForCompose(): Promise<EmailTemplate[]> {
 export function todayNz() {
   return nzTodayDateString();
 }
+
+// ---------------------------------------------------------------------------
+// A scheduled email, read-only (Email redesign, stage 1)
+// ---------------------------------------------------------------------------
+
+export type ScheduledCopy = { id: string; name: string | null; email: string; subject: string; body: string; status: string };
+export type ScheduledView = {
+  leadId: string;
+  at: string;
+  state: "scheduled" | "sending";
+  sent: number;
+  kind: "quick" | "design";
+  label: string | null;
+  from: string;
+  scheduledBy: string | null;
+  approvedAt: string | null;
+  attachments: EmailAttachment[];
+  copies: ScheduledCopy[];
+};
+
+/** What a scheduled email will send, exactly as approved: one private copy
+ * per person. Null when `leadId` isn't scheduled (any more). Read-only. */
+export async function getScheduledView(leadId: string): Promise<ScheduledView | null> {
+  const supabase = createClient();
+  const { data: lead } = await (supabase.from("email_messages") as any).select("*").eq("id", leadId).maybeSingle();
+  if (!lead || lead.onboarding_email_id || !lead.scheduled_for || (lead.status !== "draft" && lead.status !== "sending" && lead.status !== "sent")) return null;
+  let q = (supabase.from("email_messages") as any)
+    .select("*")
+    .eq("created_at", lead.created_at)
+    .eq("scheduled_for", lead.scheduled_for)
+    .in("status", ["draft", "sending", "sent"])
+    .is("onboarding_email_id", null);
+  q = lead.created_by ? q.eq("created_by", lead.created_by) : q.is("created_by", null);
+  const { data } = await q.order("recipient_email");
+  const rows = (data ?? []) as any[];
+  if (!rows.length) return null;
+  // Everything already sent: it's history, not a schedule.
+  if (rows.every((r) => r.status === "sent")) return null;
+  const mapped = await mapRows([lead]);
+  const by = lead.scheduled_by ?? lead.approved_by ?? null;
+  const { data: who } = by ? await supabase.from("profiles").select("full_name").eq("id", by).maybeSingle() : { data: null };
+  return {
+    leadId: lead.id,
+    at: lead.scheduled_for,
+    state: rows.some((r) => r.status !== "draft") ? "sending" : "scheduled",
+    sent: rows.filter((r) => r.status === "sent").length,
+    kind: lead.design ? "design" : "quick",
+    label: mapped[0]?.templateLabel ?? null,
+    from: getContactFromAddress(),
+    scheduledBy: (who as { full_name?: string } | null)?.full_name ?? null,
+    approvedAt: lead.approved_at ?? null,
+    attachments: (lead.attachments ?? []) as EmailAttachment[],
+    copies: rows.map((r) => {
+      const c = (r.scheduled_content ?? {}) as { subject?: string; body?: string };
+      return { id: r.id, name: r.recipient_name ?? null, email: r.recipient_email, subject: c.subject ?? r.subject, body: c.body ?? r.body ?? "", status: r.status };
+    }),
+  };
+}
