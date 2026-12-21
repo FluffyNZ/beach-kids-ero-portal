@@ -3,7 +3,7 @@
 // The birthday design is also what migration 0109 saves as the "Birthday
 // (design)" template, so the two must stay the same (a unit test checks).
 
-import { EARLYDESK_BACKGROUND, EARLYDESK_HEADING, EARLYDESK_TEXT, emptyPhoto, type Block, type Design } from "@/lib/email-design/model";
+import { EARLYDESK_BACKGROUND, EARLYDESK_HEADING, EARLYDESK_TEXT, HANDBOOK_BLOCK_DEFAULTS, emptyPhoto, type Block, type Design } from "@/lib/email-design/model";
 
 export const BIRTHDAY_TEMPLATE_KEY = "birthday_design";
 export const BIRTHDAY_TEMPLATE_LABEL = "Happy birthday (design)";
@@ -179,6 +179,14 @@ const wText = (id: string, html: string, extra: Partial<Extract<Block, { type: "
 const wHead = (id: string, html: string, when?: Extract<Block, { type: "heading" }>["when"]): Block => ({ id, type: "heading", html, style: { ...WELCOME_HEADING }, ...(when ? { when } : {}) });
 const wRule = (id: string): Block => ({ id, type: "divider", color: "#e8e5eb", keep: true });
 
+/** The welcome as 0142 saved it, before the handbook section (21 Dec 2026):
+ * a stored template still exactly like this hasn't been edited, so the
+ * current wording is used for it. */
+export function welcomeDesignBeforeHandbook(): Design {
+  const d = welcomeDesign();
+  return { ...d, blocks: d.blocks.map((b) => (b.type === "handbook" ? wText("wel-policies", "<p>We’re happy to go through our handbook and policies with you when you’re next in.</p>") : b)) };
+}
+
 export function welcomeDesign(): Design {
   return {
     version: 1,
@@ -242,8 +250,8 @@ export function welcomeDesign(): Design {
         "<p>Could you check the emergency contacts and pick-up list on your enrolment form? If they’re still right, a quick reply saying “All correct” is perfect.</p>" +
           "<p>If anything needs updating, or there’s anything we should know about allergies, medication or permissions, give us a ring so we can go through it together.</p>"
       ),
-      // Swap this for links to the parent handbook and centre policies once they have web addresses families can open.
-      wText("wel-policies", "<p>We’re happy to go through our handbook and policies with you when you’re next in.</p>"),
+      // The whānau handbook: a button to it while it's published, otherwise this fallback line.
+      { id: "wel-policies", type: "handbook", ...HANDBOOK_BLOCK_DEFAULTS },
       wRule("wel-rule-2"),
 
       wHead("wel-s-fees", "Your weekly fees"),

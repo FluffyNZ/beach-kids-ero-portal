@@ -604,6 +604,8 @@ export type Centre = {
   address: string | null;
   /** Up to two numbers saved for welcome emails (0142), in order. */
   phones?: WelcomePhone[];
+  /** The published whānau handbook's address; empty while none is published (the handbook section then shows its fallback). */
+  handbookUrl?: string | null;
 };
 const PHONE = /^[0-9+() -]{6,20}$/;
 /** Tidies the numbers typed for welcome emails: up to two, each a plain phone number with a short optional label. */
@@ -784,6 +786,7 @@ export function buildWelcomeCopy(template: Design, subject: string, previewText:
     phone_2_link: phones[1] ? phoneLink(phones[1].number) : "",
     centre_email: choice.centre.email ?? "",
     centre_address: choice.centre.address ?? "",
+    handbook_url: choice.centre.handbookUrl ?? "",
     personal_note: choice.note.replace(/\s+/g, " ").trim(),
     team_room: groups[0]?.room ?? "",
     pin_name: firstName(choice.recipient.name),

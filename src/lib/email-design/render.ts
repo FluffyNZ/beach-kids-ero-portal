@@ -7,7 +7,7 @@
 // themselves on a narrow screen (and the phone rule below makes each one
 // full width where the app supports it).
 
-import { FONTS, isEarlydesk, photosIn, type Block, type Design, type Photo, type TextStyle } from "@/lib/email-design/model";
+import { FONTS, handbookHref, isEarlydesk, photosIn, type Block, type Design, type Photo, type TextStyle } from "@/lib/email-design/model";
 import { escapeHtml, richToText, safeHref, sanitizeRichHtml } from "@/lib/email-design/sanitize";
 import { PAY_PARITY_SAMPLE_VALUES } from "@/lib/pay-parity/email-values";
 import { bannerRow, progressRow, renderEarlydeskEmail, resolveSampleWhen, trioRow, welcomeRow, WELCOME_SAMPLE } from "@/lib/email-design/render-earlydesk";
@@ -102,8 +102,19 @@ function blockRow(b: Block, logoUrl: string): string {
       return nested(progressRow(b));
     case "welcome":
       return nested(welcomeRow(b));
+    case "handbook": {
+      const url = handbookHref(b.url);
+      if (!url) return blockRow({ id: b.id, type: "text", html: b.fallback, style: TEXT_STYLE_CLASSIC }, logoUrl);
+      const head = b.title.trim() ? `<p style="margin:0 0 6px;font-family:Arial,Helvetica,sans-serif;font-size:18px;font-weight:bold;color:#292735;">${escapeHtml(b.title)}</p>` : "";
+      const body = sanitizeRichHtml(b.html);
+      const text = body ? `<div style="${textCss(TEXT_STYLE_CLASSIC, 1.6)}">${styleText(/^<(p|ul|ol)>/.test(body) ? body : `<p>${body}</p>`)}</div>` : "";
+      const button = `<a href="${escapeHtml(url)}" target="_blank" style="display:inline-block;padding:13px 26px;font-family:Arial,Helvetica,sans-serif;font-size:16px;font-weight:bold;line-height:1.2;color:#ffffff;text-decoration:none;border-radius:24px;background:#62527E;">${escapeHtml(b.label)}</a>`;
+      return row(`<div data-handbook style="background:#f3effa;border-radius:14px;padding:18px 20px;">${head}${text}${button}</div>`, `12px ${PAD_X}px 12px ${PAD_X}px`);
+    }
   }
 }
+
+const TEXT_STYLE_CLASSIC: TextStyle = { font: "arial", size: 16, color: "#4a5866", align: "left" };
 
 /** The complete HTML email. */
 export function renderDesignEmail(design: Design, opts: { subject: string; previewText: string; logoUrl: string }): string {
@@ -168,6 +179,10 @@ export function designToText(design: Design): string {
     else if (b.type === "divider") parts.push("----------");
     else if (b.type === "progress") parts.push([b.title, b.value, ...(b.rows ?? []).map((r) => `${r.label}: ${r.value}`), b.note].map((x) => x.trim()).filter(Boolean).join("\n"));
     else if (b.type === "welcome") parts.push(welcomeText(b));
+    else if (b.type === "handbook") {
+      const url = handbookHref(b.url);
+      parts.push(url ? [b.title.trim() ? upper(b.title.trim()) : "", richToText(sanitizeRichHtml(b.html)), `${b.label}: ${url}`].filter((x) => x.trim()).join("\n") : richToText(sanitizeRichHtml(b.fallback)));
+    }
   }
   return parts.filter((p) => p.trim()).join("\n\n").trim();
 }
@@ -218,6 +233,8 @@ export const SAMPLE_VALUES: Record<string, string> = {
   phone_2_link: "070000000",
   centre_email: "hello@example.org",
   centre_address: "1 Sample Street, Waihi",
+  // Preview shows the handbook button as it looks once a handbook is published.
+  handbook_url: "https://www.earlydesk.nz/handbook/beach-kids",
 };
 
 export function designTokens(design: Design, ...texts: string[]): string[] {
@@ -231,6 +248,7 @@ export function designTokens(design: Design, ...texts: string[]): string[] {
     if (b.type === "banner") scan(`${b.kicker} ${b.title}`);
     if (b.type === "photos3") scan([b.main, b.top, b.bottom].map((p) => `${p.caption} ${p.alt}`).join(" "));
     if (b.type === "button") scan(b.label);
+    if (b.type === "handbook") scan(`${b.title} ${b.html} ${b.label} ${b.fallback}`);
     if (b.type === "photo") scan(`${b.photo.caption} ${b.photo.alt}`);
     if (b.type === "photos2") scan(`${b.left.caption} ${b.left.alt} ${b.right.caption} ${b.right.alt}`);
     if (b.type === "progress") scan(`${b.title} ${b.value} ${b.percent} ${b.note} ${(b.rows ?? []).map((r) => `${r.label} ${r.value}`).join(" ")}`);
@@ -287,6 +305,19 @@ export function fillDesign(
         return { ...b, html: fillText(b.html, values, missing, true) };
       case "button":
         return { ...b, label: fillText(b.label, values, missing) };
+      case "handbook": {
+        // The address comes from the published handbook (handbook_url), never from the template.
+        const url = handbookHref(values.handbook_url);
+        const { url: _old, ...rest } = b;
+        return {
+          ...rest,
+          title: fillText(b.title, values, missing),
+          html: fillText(b.html, values, missing, true),
+          label: fillText(b.label, values, missing),
+          fallback: fillText(b.fallback, values, missing, true),
+          ...(url ? { url } : {}),
+        };
+      }
       case "photo":
         return { ...b, photo: photo(b.photo) };
       case "photos2":

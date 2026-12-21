@@ -6,8 +6,9 @@ import { createClient } from "@/lib/supabase/server";
 import { getCurrentProfile, isManagementLogin } from "@/lib/data/profiles";
 import { loadFeeInputs, type FeeChildInfo } from "@/lib/data/fee-agreements";
 import { calculateFee, inEffect } from "@/lib/fees/agreement";
-import { normalizeDesign, type Design } from "@/lib/email-design/model";
-import { SETTLING_UPDATE_PREVIEW, SETTLING_UPDATE_SUBJECT, WELCOME_PREVIEW, WELCOME_PREVIEW_V1, WELCOME_SUBJECT, WELCOME_TEMPLATE_KEY, settlingUpdateDesign, welcomeDesign, welcomeDesignV1 } from "@/lib/email-design/presets";
+import { normalizeDesign, withHandbookSection, type Design } from "@/lib/email-design/model";
+import { handbookUrlValue } from "@/lib/handbook/link";
+import { SETTLING_UPDATE_PREVIEW, SETTLING_UPDATE_SUBJECT, WELCOME_PREVIEW, WELCOME_PREVIEW_V1, WELCOME_SUBJECT, WELCOME_TEMPLATE_KEY, settlingUpdateDesign, welcomeDesign, welcomeDesignBeforeHandbook, welcomeDesignV1 } from "@/lib/email-design/presets";
 import { getBillingSettings } from "@/lib/invoices/billing-settings";
 import { bankReferenceOf } from "@/lib/billing/bank-reference";
 import { preferencesFromRow } from "@/lib/billing/preferences";
@@ -308,8 +309,9 @@ async function load(input: WelcomeLoadInput, opts: { photos?: "links" | "none"; 
   const builtin = normalizeDesign(isUpdate ? settlingUpdateDesign() : welcomeDesign());
   // The update email is built in (0147); only the welcome has an editable template.
   const stored = !isUpdate && tpl?.design ? normalizeDesign(tpl.design) : null;
-  const untouched = !stored || sameDesign(stored, builtin) || sameDesign(stored, normalizeDesign(welcomeDesignV1()));
-  const template = untouched ? builtin : stored!;
+  const untouched = !stored || sameDesign(stored, builtin) || sameDesign(stored, normalizeDesign(welcomeDesignV1())) || sameDesign(stored, normalizeDesign(welcomeDesignBeforeHandbook()));
+  // An edited template from before the handbook section keeps its own handbook wording, as the section's fallback.
+  const template = untouched ? builtin : withHandbookSection(stored!);
   const firstVersion = Boolean(stored && !sameDesign(stored, builtin) && untouched);
   // An approved or sent welcome is looked at, not edited: its copies as they were stored.
   const viewing = input.emailId ? emails.find((e) => e.id === input.emailId && e.status !== "draft") ?? null : null;
@@ -348,7 +350,7 @@ async function load(input: WelcomeLoadInput, opts: { photos?: "links" | "none"; 
     today,
     family: { id: bp.id, name: bp.full_name ?? "Family", email: bp.email ?? null },
     billing: { reference: bankReferenceOf(bp), method: ["bank_transfer", "automatic_payment", "card", "other"].includes(method) ? method : "other", invoiceEmails: (p?.invoiceEmails ?? "every_invoice") !== "none", frequency: (p?.paymentFrequency as FamilyBilling["frequency"]) ?? null },
-    centre: { name: CENTRE_NAME, phone: settings.phone || null, email: settings.email, address: settings.address, phones: normWelcomePhones(phonesRes.data?.phones) },
+    centre: { name: CENTRE_NAME, phone: settings.phone || null, email: settings.email, address: settings.address, phones: normWelcomePhones(phonesRes.data?.phones), handbookUrl: isUpdate ? "" : await handbookUrlValue() },
     children: kids.map((k) => ({ id: k.id, fullName: k.full_name, preferredName: k.preferred_name, status: k.status, startDate: k.start_date, roomId: k.room_id, welcome: welcomeOf(k.id) })),
     details,
     contacts,

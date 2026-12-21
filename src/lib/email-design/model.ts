@@ -139,7 +139,14 @@ export type Block =
    * teachers, or the fee summary. In the template it's empty (the editor and
    * Preview show sample children); preparing an email for a family fills it
    * from their records. Everything is live text; photos are optional. */
-  | { id: string; type: "welcome"; part: WelcomePart; fill?: WelcomeFill; when?: When };
+  | { id: string; type: "welcome"; part: WelcomePart; fill?: WelcomeFill; when?: When }
+  /** The whānau handbook. While a handbook is published it's a lilac panel
+   * with a title, a short paragraph and a button to the public handbook;
+   * otherwise `fallback` is shown instead (or nothing, if that's empty).
+   * The address is never typed in: `url` is filled in when the email is
+   * prepared (from the published handbook), so a new edition carries through
+   * without changing the template. Empty `url` = not published. */
+  | { id: string; type: "handbook"; title: string; html: string; label: string; fallback: string; url?: string };
 
 /** A coloured panel behind a paragraph (Earlydesk look). "pin" is the
  * personal sign-in code panel: a line holding only the four digits is
@@ -229,6 +236,7 @@ export const ADDABLE: Array<{ type: BlockType; label: string; hint: string }> = 
   { type: "divider", label: "Divider", hint: "A thin line between sections" },
   { type: "spacer", label: "Spacer", hint: "Extra space" },
   { type: "logo", label: "Beach Kids logo", hint: "The logo, centred" },
+  { type: "handbook", label: "Whānau handbook", hint: "A button to the handbook, while it's published" },
 ];
 
 export const BLOCK_LABEL: Record<BlockType, string> = {
@@ -244,7 +252,39 @@ export const BLOCK_LABEL: Record<BlockType, string> = {
   spacer: "Spacer",
   progress: "Pay parity summary",
   welcome: "Welcome details",
+  handbook: "Whānau handbook",
 };
+
+/** The handbook section's starting wording. The fallback is what families
+ * see while no handbook is published. */
+export const HANDBOOK_BLOCK_DEFAULTS = {
+  title: "Our whānau handbook",
+  html: "<p>Everything in one place: opening hours, what to pack, illness and medicines, fees and how to raise a concern. It opens on your phone, no login needed.</p>",
+  label: "Read our whānau handbook",
+  fallback: "<p>We’re happy to go through our handbook and policies with you when you’re next in.</p>",
+} as const;
+
+/** Welcome templates saved before the handbook section existed have a
+ * paragraph (id "wel-policies") about the handbook in its place. When a
+ * template is opened to prepare an email or to edit, that paragraph becomes
+ * the handbook section, keeping its words as the fallback, so nobody's
+ * edited wording is lost. Sent emails and saved drafts are never changed. */
+export function withHandbookSection(design: Design): Design {
+  if (design.blocks.some((b) => b.type === "handbook")) return design;
+  let changed = false;
+  const blocks = design.blocks.map((b): Block => {
+    if (changed || b.id !== "wel-policies" || b.type !== "text") return b;
+    changed = true;
+    return { id: b.id, type: "handbook", title: HANDBOOK_BLOCK_DEFAULTS.title, html: HANDBOOK_BLOCK_DEFAULTS.html, label: HANDBOOK_BLOCK_DEFAULTS.label, fallback: b.html };
+  });
+  return changed ? { ...design, blocks } : design;
+}
+
+/** Only an https address to a published handbook page is ever used as the button's link. */
+export function handbookHref(v: unknown): string {
+  const s = typeof v === "string" ? v.trim() : "";
+  return /^https:\/\/[a-z0-9.-]+(?::\d+)?\/handbook(?:\/[a-z0-9-]+)?$/i.test(s) ? s : "";
+}
 
 let counter = 0;
 export function newId(): string {
@@ -291,6 +331,8 @@ export function newBlock(type: BlockType, theme?: Theme): Block {
       return { id, type, title: "Step {{current_step}} to Step {{next_step}}", value: "{{hours_counted}} of {{hours_threshold}} hours", percent: "{{progress_percent}}", note: "Hours recorded to {{data_through}}" };
     case "welcome":
       return { id, type, part: "cards" };
+    case "handbook":
+      return { id, type, ...HANDBOOK_BLOCK_DEFAULTS };
   }
 }
 
@@ -498,6 +540,19 @@ export function normalizeDesign(raw: unknown): Design {
         const part = pick(b.part, ["cards", "teachers", "fees"] as const, "cards");
         const fill = normWelcomeFill(b.fill);
         blocks.push({ id, type: "welcome", part, ...(fill ? { fill } : {}), ...normWhen(b.when, earlydesk) });
+        break;
+      }
+      case "handbook": {
+        const url = handbookHref(b.url);
+        blocks.push({
+          id,
+          type: "handbook",
+          title: str(b.title, 120),
+          html: str(b.html, 4000),
+          label: str(b.label, 80) || HANDBOOK_BLOCK_DEFAULTS.label,
+          fallback: str(b.fallback, 4000),
+          ...(url ? { url } : {}),
+        });
         break;
       }
       default:

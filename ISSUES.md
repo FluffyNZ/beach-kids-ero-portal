@@ -14,9 +14,9 @@ No personal staff, child or family details here: describe the problem, not the p
 | I-4 | Claude, 20 Dec 2026 | Low | `README.md` is out of date (describes the first ERO-portal build and says it was never built). | Unassigned |
 | I-5 | Claude, 20 Dec 2026 | Low | Some browser tests depend on today's date and fail on certain days (`combined.js`). | Claude |
 | I-6 | Ethan, 18 Dec 2026 | Content | Live welcome template says "egg-free and nut-free"; Ethan wants nut-free only. A live data change, needs his yes. | Ethan |
-| I-7 | Claude, 18 Dec 2026 | Content | Handbook wording missing before it can be published: opening hours, how families get fees information, complaints procedure and ERO contact. | Ethan |
+| I-7 | Claude, 18 Dec 2026 | Content | Handbook wording missing before it can be published: opening hours, how families get fees information, complaints procedure and ERO contact. **21 Dec: written in the p196 draft from Ethan's details and official sources; waiting for his review.** Our approved complaints procedure (Parent Involvement and Information Procedure, Nov 2024) still gives the old Ministry of Education and ERO phone numbers and should be updated for the 1 September 2026 move to ERO. | Ethan |
 | I-8 | Claude, 21 Dec 2026 | Low | A few older controls inside the staff profile are still under 44px tall on a phone: Safety checking panel's "Change" and "Record it", the Payroll details "Add", the Police vet results link in Documents and "Import from Smartly" on Leave. | Claude |
-| I-9 | Claude, 21 Dec 2026 | Low | Browser test `feeagree` (6 of 23) fails in the weeks around 28 December: it uses today's date rather than a fixed one, so the Christmas closure changes the fees it expects. Test-only; the app isn't affected. Fix by giving the test a fixed date. | Claude |
+| I-9 | Claude, 21 Dec 2026 | Low | Browser test `feeagree` (6 of 23) fails in the weeks around 28 December: it uses today's date rather than a fixed one, so the Christmas closure changes the fees it expects. Test-only; the app isn't affected. Fix by giving the test a fixed date. The same applies to `ppstage4` (1 of 55): on 21 December a Home item it checks is collapsed below other date-driven items. | Claude |
 
 ## Recently fixed
 

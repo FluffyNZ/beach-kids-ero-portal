@@ -12,7 +12,8 @@ import { DesignFlow, type DesignInitial } from "@/components/email/design/design
 import { getDraftBatch, getRecipientDirectory, getSenderIdentity, getTemplatesForCompose, scheduledInfo } from "@/lib/data/email-hub";
 import { getAuthorisedTestAddresses } from "@/lib/email/test-addresses";
 import { createClient } from "@/lib/supabase/server";
-import { cloneDesign, contentFingerprint, emptyDesign, normalizeDesign } from "@/lib/email-design/model";
+import { WELCOME_TEMPLATE_KEY } from "@/lib/email-design/presets";
+import { cloneDesign, contentFingerprint, emptyDesign, normalizeDesign, withHandbookSection } from "@/lib/email-design/model";
 import { fmtDate } from "@/lib/finance-format";
 import type { EmailReminderKind } from "@/lib/types";
 import { birthdayFacts } from "@/lib/data/email";
@@ -222,7 +223,8 @@ export default async function DesignEmailPage({
     if (!t) return frame(<NotFound title="Template not found" text="It may have been removed. Choose another from Email → Templates." />);
     if (!t.design) redirect("/email/templates");
     initial.mode = "template";
-    initial.design = normalizeDesign(t.design);
+    // The welcome template's handbook paragraph opens as the handbook section (its words kept as the fallback).
+    initial.design = t.key === WELCOME_TEMPLATE_KEY ? withHandbookSection(normalizeDesign(t.design)) : normalizeDesign(t.design);
     initial.subject = t.subject;
     initial.previewText = t.preview_text ?? "";
     initial.templateKey = t.key;

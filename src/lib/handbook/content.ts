@@ -27,7 +27,9 @@ export type HandbookBlock =
   | { type: "checklist"; title: string; items: string[] }
   | { type: "rooms"; rooms: { name: string; who?: string; text: string; photo: string | null }[] }
   | { type: "links"; title: string; links: { label: string; text: string; href: string }[] }
-  | { type: "directory"; summary: string; rows: { label: string; text: string }[] };
+  | { type: "directory"; summary: string; rows: { label: string; text: string }[] }
+  /** A short list that's always open: opening hours, phone numbers, an office address. */
+  | { type: "facts"; title: string; rows: { label: string; text: string }[] };
 
 export type HandbookTopic = { id: string; title: string; icon: string; feature?: string; blocks: HandbookBlock[] };
 
@@ -106,6 +108,10 @@ function cleanBlock(raw: unknown): HandbookBlock | null {
       const rows = arr(raw.rows).filter(isObj).map((r) => ({ label: str(r.label, 120), text: str(r.text, 1200) })).filter((r) => r.label && r.text).slice(0, 20);
       const summary = str(raw.summary, 160);
       return rows.length && summary ? { type: "directory", summary, rows } : null;
+    }
+    case "facts": {
+      const rows = arr(raw.rows).filter(isObj).map((r) => ({ label: str(r.label, 120), text: str(r.text, 600) })).filter((r) => r.label && r.text).slice(0, 16);
+      return rows.length ? { type: "facts", title: str(raw.title, 120), rows } : null;
     }
   }
   return null;

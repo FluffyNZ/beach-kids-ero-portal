@@ -27,20 +27,31 @@ Status words, used in every shared file:
 |---|---|
 | Staff profile redesign stage 1: header, navigation (six sections, phone Sections menu), Overview | Live (p189) | — |
 | Staff profile redesign stage 2: Employment details (Role & hours, contact, emergency contact, induction, family emails), Pay & payroll part | Committed (p190, 7bc7a6f) | Done |
-| Staff profile redesign stage 3: Documents (search, filters, missing, earlier versions), Safety checking part, Qualifications layout | Built (p191) | Ethan reviews |
-| Staff profile redesign stage 4: roster history, usual availability, leave | Built (p192) | Ethan reviews |
-| Staff profile redesign stage 5: pay parity, pay (hidden until revealed), payroll, professional growth, notes | Built (p193) | Ethan reviews |
-| Staff profile redesign stage 6: phone refinement (44px tap targets) and full regression | Built (p194) | Ethan reviews |
+| Staff profile redesign stage 3: Documents (search, filters, missing, earlier versions), Safety checking part, Qualifications layout | Committed (main f73e19b) | Done |
+| Staff profile redesign stage 4: roster history, usual availability, leave | Committed (main f73e19b) | Done |
+| Staff profile redesign stage 5: pay parity, pay (hidden until revealed), payroll, professional growth, notes | Committed (main f73e19b) | Done |
+| Staff profile redesign stage 6: phone refinement (44px tap targets) and full regression | Committed (main f73e19b) | Done |
 | Staff profile redesign stages 2–6: employment and contacts; qualifications, documents and safety checking; schedule and leave; pay parity, payroll, growth and notes; phone refinement and full regression | Approved in principle, one stage at a time |
 | Document management stage 2: Evidence Library and Policies | Proposed |
 | Document management stage 3: safety checking and registration file lists, finance receipts (name only; receipts can't be replaced or removed) | Proposed |
-| Handbook link in the welcome email | Proposed; needs the handbook published first |
+| Whānau handbook: email handbook section (welcome and any template), completed handbook draft, print / save as PDF, last updated, facts lists | Built (p196) | Ethan reviews; commit; then the draft is saved to the live handbook (needs his yes) and he publishes |
+| Handbook acknowledgement on each child's enrolment (handbook version and date) | Proposed (next stage; see below) | Ethan decides |
 | Home line for partly-sent welcome emails | Proposed |
 | Statements: cancelled invoices listed, optional note when sending | Built (p195); Ethan to commit |
 | Handbook editor: add, remove and reorder sections | Proposed |
 | FamilyBoost quarter-end reminder test failure | To investigate (`ISSUES.md`) |
 | Family access (whānau app) Stage C | Proposed; plan written, six decisions open |
 | Fees from bookings, later steps | See `EARLYDESK_ROADMAP.md` |
+
+### Proposed next stage: handbook acknowledgement
+
+Not built. A record, against each child's enrolment, that a parent or guardian has read the handbook:
+
+- What's kept: the child, the adult, the handbook version they were shown (the published version's id and date), when they acknowledged it, and how (welcome email link, foyer tablet or in person, recorded by a manager). Permanent; never edited, only added to.
+- How it could be asked: an "I've read the handbook" button at the end of the public handbook reached from a family's own welcome email link (a one-time, unguessable token per adult; the public page itself stays login-free and keeps no record of who reads it), or a manager ticking it on the child's record after going through it in person.
+- A new edition: earlier acknowledgements stay as they were; the child's record shows "acknowledged an earlier version" so management can choose whether to ask again. Nothing is re-sent automatically.
+- Privacy: only management sees acknowledgements; nothing about who has read it is ever shown on the public page.
+- Decisions for Ethan: whether acknowledgement is required at enrolment or optional; whether a new edition should prompt a new acknowledgement; whether the welcome email should carry the per-family link.
 
 ## Later (not to be built yet, by Ethan's instruction)
 

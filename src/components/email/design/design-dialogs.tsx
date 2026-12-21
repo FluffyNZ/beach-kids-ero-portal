@@ -259,7 +259,7 @@ export function TemplateDialog({
   const photoCount = photosIn(design).filter((p) => p.photo.src && p.photo.people.status !== "none").length;
   const words = useMemo(
     () =>
-      [subject, previewText, ...design.blocks.flatMap((b) => (b.type === "heading" || b.type === "text" ? [b.html] : b.type === "banner" ? [b.kicker, b.title] : b.type === "button" ? [b.label] : []))]
+      [subject, previewText, ...design.blocks.flatMap((b) => (b.type === "heading" || b.type === "text" ? [b.html] : b.type === "banner" ? [b.kicker, b.title] : b.type === "button" ? [b.label] : b.type === "handbook" ? [b.title, b.html, b.label, b.fallback] : []))]
         .map((h) => richToText(sanitizeRichHtml(h)))
         .join(" "),
     [design, subject, previewText]

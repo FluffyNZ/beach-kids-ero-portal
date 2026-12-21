@@ -12,7 +12,7 @@
 //   • Media queries only make things smaller or stack them. Apps that
 //     ignore them (some Gmail accounts) get the desktop layout, scaled.
 
-import { BUILTIN_ART, FONTS, SAMPLE_WHEN, type Block, type Design, type Photo, type TextPanel, type TextStyle, type WelcomeFill } from "@/lib/email-design/model";
+import { BUILTIN_ART, FONTS, SAMPLE_WHEN, handbookHref, type Block, type Design, type Photo, type TextPanel, type TextStyle, type WelcomeFill } from "@/lib/email-design/model";
 import { escapeHtml, sanitizeRichHtml } from "@/lib/email-design/sanitize";
 
 const C = { charcoal: "#292735", lilacInk: "#62527E", canvas: "#FAF9F6", muted: "#625F6D", line: "#E8E5EB" };
@@ -434,7 +434,34 @@ function block(b: Block, ctx: Ctx): string {
       return progressRow(b);
     case "welcome":
       return welcomeRow(b);
+    case "handbook":
+      return handbookRow(b, ctx);
   }
+}
+
+/** The whānau handbook: a soft lilac panel with a title, a line or two and
+ * a button, while a handbook is published. Otherwise the fallback paragraph
+ * (or nothing). The button is a real link with live text, so it reads the
+ * same with pictures blocked, and goes full width on a phone. */
+export const HANDBOOK_PANEL = { bg: "#f3effa", edge: "#e4dcf1", button: C.lilacInk } as const;
+function handbookRow(b: Extract<Block, { type: "handbook" }>, ctx: Ctx): string {
+  const url = handbookHref(b.url);
+  if (!url) {
+    const inner = textInner({ id: b.id, type: "text", html: b.fallback, style: { font: "dm_sans", size: 16, color: C.charcoal, align: "left" } }, ctx, null);
+    return inner ? row(inner, "padding:4px 0 0;") : "";
+  }
+  const title = b.title.trim() ? `<p style="margin:0 0 6px;${F}font-size:18px;line-height:24px;letter-spacing:-.3px;font-weight:bold;color:${C.charcoal};overflow-wrap:anywhere;">${escapeHtml(b.title.trim())}</p>` : "";
+  let body = sanitizeRichHtml(b.html);
+  if (body && !/^<(p|ul|ol)>/.test(body)) body = `<p>${body}</p>`;
+  const text = body ? `<div style="${F}font-size:15.5px;line-height:23px;color:${C.charcoal};overflow-wrap:anywhere;">${styleText(body, C.lilacInk)}</div>` : "";
+  const button =
+    `<table role="presentation" cellpadding="0" cellspacing="0" border="0" class="ed-hb-btn" style="border-spacing:0;margin:4px 0 2px;"><tr><td align="center" style="background:${HANDBOOK_PANEL.button};border-radius:28px;" bgcolor="${HANDBOOK_PANEL.button}">` +
+    `<a href="${escapeHtml(url)}" target="_blank" data-handbook-link style="display:block;padding:14px 26px;${F}font-size:16px;line-height:21px;letter-spacing:-.2px;font-weight:bold;color:#ffffff;text-decoration:none;border-radius:28px;">${escapeHtml(b.label.trim() || "Read our whānau handbook")}&nbsp;&rarr;</a>` +
+    `</td></tr></table>`;
+  return row(
+    `${tb(`background:${HANDBOOK_PANEL.bg};border:1px solid ${HANDBOOK_PANEL.edge};border-radius:16px;`, `bgcolor="${HANDBOOK_PANEL.bg}" data-handbook`)}${row(`${title}${text}${button}`, "padding:18px 20px 18px;", "ed-hb-in")}</table>`,
+    "padding:10px 0 12px;"
+  );
 }
 
 /** A template being previewed still holds every wording of its conditional
@@ -472,6 +499,7 @@ const MEDIA = `
 .ed-kick{font-size:16px!important;line-height:21px!important}.ed-kick-s{font-size:14px!important;line-height:19px!important}
 .ed-t1{font-size:32px!important;line-height:36px!important}.ed-t2{font-size:28px!important;line-height:32px!important}.ed-t3{font-size:24px!important;line-height:28px!important}.ed-t4{font-size:21px!important;line-height:25px!important}
 .ed-logo{width:96px!important;height:96px!important}
+.ed-hb-btn{width:100%!important}.ed-hb-in{padding:16px 16px 16px!important}
 .ed-pp-l,.ed-pp-r{display:block!important;width:100%!important;text-align:left!important;padding:0!important;white-space:normal!important}.ed-pp-r{padding:4px 0 0!important}
 }
 @media only screen and (max-width:480px){

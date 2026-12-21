@@ -1,4 +1,5 @@
 import "server-only";
+import { handbookUrlValue } from "@/lib/handbook/link";
 import { BUILT_IN_EMAIL_LABELS } from "@/lib/email-design/presets";
 import { CERTIFICATE_KEY } from "@/lib/certificates/constants";
 import { isPayParityKind } from "@/lib/pay-parity/email-values";
@@ -385,6 +386,12 @@ function firstName(full: string | null | undefined) {
  * can't be filled is listed in `missing` and left marked in the text. */
 /** The {{field}} values for one recipient (child, enquiry or staff member). */
 export async function tokenValuesFor(target: PersonaliseTarget): Promise<Record<string, string | null>> {
+  // The whānau handbook's address while it's published (a handbook section in the email uses it; "" = not published).
+  const [values, handbook_url] = await Promise.all([recipientValues(target), handbookUrlValue()]);
+  return { ...values, handbook_url };
+}
+
+async function recipientValues(target: PersonaliseTarget): Promise<Record<string, string | null>> {
   // A pay parity email: that teacher's own figures, worked out now (only an
   // admin login can read them), plus who it's from.
   if (target.staffId && isPayParityKind(target.reminderKind)) {

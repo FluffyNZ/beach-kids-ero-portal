@@ -17,6 +17,18 @@ const nzDate = (iso: string) => { try { return new Intl.DateTimeFormat("en-NZ", 
 // What a reader sees, without the date stamp: for "is the draft the same as what's published?"
 const shown = (v: unknown) => { const c = cleanHandbook(v, null, "beach-kids"); if (!c) return ""; const { updated: _u, ...rest } = c; return JSON.stringify(rest); };
 
+/** What a New Zealand centre's handbook is expected to cover (licensing criterion GMA102), checked in the draft's own words. */
+function readiness(d: any): Array<{ label: string; ok: boolean }> {
+  const words = JSON.stringify(d?.topics ?? []).toLowerCase();
+  return [
+    { label: "Opening hours", ok: /opening hours/.test(words) },
+    { label: "How to get the current fee schedule", ok: /fee schedule/.test(words) },
+    { label: "The complaints procedure", ok: /complaint/.test(words) },
+    { label: "The Education Review Office's contact details", ok: /0800 376 800|ero\.govt\.nz/.test(words) },
+    { label: "Where to find the regulations, licensing criteria and our ERO report", ok: /legislation\.govt\.nz/.test(words) && /ero report/.test(words) },
+  ];
+}
+
 export type HandbookEditorProps = {
   id: string; version: number; draft: any; draftIsStarter: boolean; draftSavedAt: string | null;
   published: { id: string; content: unknown; at: string } | null;
@@ -112,6 +124,14 @@ export function HandbookEditor(props: HandbookEditorProps) {
           </div>
         ))}</div>
       );
+      case "facts": return (
+        <div className="flex flex-col gap-2">{text("Heading (optional)", b.title, (v) => upd((x) => { x.title = v; }))}{(b.rows ?? []).map((r: any, ri: number) => (
+          <div key={ri} className="grid grid-cols-1 gap-2 rounded-xl bg-[#f5f3ee] p-3 sm:grid-cols-[10rem_1fr]">
+            {text("Name", r.label, (v) => upd((x) => { x.rows[ri].label = v; }))}
+            {text("Details", r.text, (v) => upd((x) => { x.rows[ri].text = v; }), { max: 600 })}
+          </div>
+        ))}</div>
+      );
       case "contact": return <p className={hint}>Call, text and email buttons, from the contact details.</p>;
       default: return null;
     }
@@ -127,7 +147,7 @@ export function HandbookEditor(props: HandbookEditorProps) {
           <p className={cn(hint, "mt-1")} data-handbook-draft-state>
             {unsaved ? "You have changes that aren't saved." : neverSaved ? "This is the starting wording. Nothing has been saved yet." : props.published && !differs ? "The draft is the same as what's published." : "The saved draft has changes that aren't published yet."}
           </p>
-          <p className={cn(hint, "mt-1")}>Anyone with the link can read it, so keep names, dates, fees and codes out of it.</p>
+          <p className={cn(hint, "mt-1")}>Anyone with the link can read it, so keep children&apos;s details, staff personal details, fee amounts and codes out of it.</p>
         </section>
 
         <div className="flex gap-1.5" role="tablist">
@@ -178,14 +198,12 @@ export function HandbookEditor(props: HandbookEditorProps) {
         {tab === "publish" && (
           <section className={cn(box, "flex flex-col gap-3")} data-handbook-publish>
             <h2 className={h2}>Before you publish</h2>
-            <ul className="flex flex-col gap-1 text-sm text-charcoal/80">
-              <li>● Opening hours aren&apos;t in the handbook yet.</li>
-              <li>● The fee schedule, notice periods and closures still need their wording.</li>
-              <li>● The complaints procedure and the local ERO office details still need adding.</li>
+            <ul className="flex flex-col gap-1 text-sm text-charcoal/80" data-handbook-checks>
+              {readiness(draft).map((c) => <li key={c.label} data-ready={c.ok ? "yes" : "no"}>{c.ok ? "✓" : "●"} {c.label}{c.ok ? "" : " still needs adding."}</li>)}
             </ul>
             <label className="flex items-start gap-2 text-sm">
               <input type="checkbox" className="mt-0.5 h-4 w-4 accent-lilac-600" checked={checked} onChange={(e) => setChecked(e.target.checked)} data-handbook-checked />
-              <span>I&apos;ve read it through: there are no children&apos;s or staff names, dates, fees, codes or anything private in it.</span>
+              <span>I&apos;ve read it through: there are no children&apos;s details, staff personal details (beyond the names and roles we chose to show), fee amounts, codes or anything private in it.</span>
             </label>
             {text("A note for the history (optional)", note, setNote, { max: 500 })}
             {unsaved && <p className="text-sm text-charcoal" data-handbook-save-first>Save your changes first. Only the saved draft can be published.</p>}

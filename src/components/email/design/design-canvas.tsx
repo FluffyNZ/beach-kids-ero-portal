@@ -31,7 +31,18 @@ import {
   type TextStyle,
 } from "@/lib/email-design/model";
 import { WELCOME_INK, bannerTitleSize, percentOf, visibleLength, welcomeRow, welcomeTitleSize } from "@/lib/email-design/render-earlydesk";
-import { safeHref } from "@/lib/email-design/sanitize";
+import { escapeHtml, richToText, safeHref, sanitizeRichHtml } from "@/lib/email-design/sanitize";
+
+/** The handbook section's paragraphs are edited as plain text: blank lines
+ * between paragraphs. */
+const htmlToPlain = (html: string) => richToText(sanitizeRichHtml(html)).trim();
+const plainToHtml = (text: string) =>
+  text
+    .split(/\n\s*\n/)
+    .map((x) => x.trim())
+    .filter(Boolean)
+    .map((x) => `<p>${escapeHtml(x).replace(/\n/g, "<br>")}</p>`)
+    .join("");
 import { cn } from "@/lib/utils";
 
 const FIELDS = [
@@ -559,6 +570,22 @@ function BlockBody(
         </div>
       );
     }
+    case "handbook":
+      return (
+        <div className={cn(PAD, "py-3")} data-handbook-block>
+          <div className="rounded-2xl border border-[#e4dcf1] bg-[#f3effa] px-5 py-4" style={{ fontFamily: fontStack("dm_sans") }}>
+            {block.title.trim() && <p className="mb-1.5 text-[18px] font-bold text-charcoal">{block.title}</p>}
+            {htmlToPlain(block.html) && <p className="mb-3 whitespace-pre-line text-[15.5px] leading-[23px] text-charcoal">{htmlToPlain(block.html)}</p>}
+            <span className="inline-block rounded-full bg-[#62527e] px-6 py-3 text-base font-bold text-white">{block.label || "Read our whānau handbook"} →</span>
+          </div>
+          <p className="mt-1.5 text-xs text-charcoal/60">
+            Shown while the handbook is published, linking to its latest version. The address is added for you. Until it&apos;s published, families see this instead:
+          </p>
+          <p className="mt-1 whitespace-pre-line rounded-lg border border-dashed border-charcoal/20 px-3 py-2 text-sm text-charcoal/80" data-handbook-fallback>
+            {htmlToPlain(block.fallback) || "Nothing (the section is left out)."}
+          </p>
+        </div>
+      );
     case "welcome":
       return (
         <div className={cn(PAD, "py-3")} data-welcome-block={block.part}>
@@ -784,6 +811,26 @@ function Toolbar(p: FrameProps & { rich: React.RefObject<RichTextHandle>; side: 
           <label className="flex flex-col gap-0.5 text-xs">
             <span className="font-medium text-charcoal">Opens this web page</span>
             <input className="input py-1.5 text-sm" maxLength={500} inputMode="url" value={block.url} onFocus={p.onBeginTextEdit} onChange={(e) => p.update((b) => ({ ...(b as any), url: e.target.value.trim() }), false)} placeholder="https://" />
+          </label>
+        </div>
+      )}
+      {block.type === "handbook" && (
+        <div className="grid gap-2 py-1 sm:grid-cols-2" data-handbook-settings>
+          <label className="flex flex-col gap-0.5 text-xs">
+            <span className="font-medium text-charcoal">Title</span>
+            <input className="input py-1.5 text-sm" maxLength={120} value={block.title} onFocus={p.onBeginTextEdit} onChange={(e) => p.update((b) => ({ ...(b as any), title: e.target.value }), false)} data-handbook-title />
+          </label>
+          <label className="flex flex-col gap-0.5 text-xs">
+            <span className="font-medium text-charcoal">Button words</span>
+            <input className="input py-1.5 text-sm" maxLength={80} value={block.label} onFocus={p.onBeginTextEdit} onChange={(e) => p.update((b) => ({ ...(b as any), label: e.target.value }), false)} data-handbook-label />
+          </label>
+          <label className="flex flex-col gap-0.5 text-xs sm:col-span-2">
+            <span className="font-medium text-charcoal">Words above the button</span>
+            <textarea className="input min-h-[4.5rem] py-1.5 text-sm" maxLength={1500} defaultValue={htmlToPlain(block.html)} onFocus={p.onBeginTextEdit} onChange={(e) => p.update((b) => ({ ...(b as any), html: plainToHtml(e.target.value) }), false)} data-handbook-text />
+          </label>
+          <label className="flex flex-col gap-0.5 text-xs sm:col-span-2">
+            <span className="font-medium text-charcoal">While no handbook is published, show instead</span>
+            <textarea className="input min-h-[4.5rem] py-1.5 text-sm" maxLength={1500} defaultValue={htmlToPlain(block.fallback)} onFocus={p.onBeginTextEdit} onChange={(e) => p.update((b) => ({ ...(b as any), fallback: plainToHtml(e.target.value) }), false)} data-handbook-fallback-input placeholder="Leave empty to leave the section out" />
           </label>
         </div>
       )}
