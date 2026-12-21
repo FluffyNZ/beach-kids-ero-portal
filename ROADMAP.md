@@ -20,7 +20,8 @@ Status words, used in every shared file:
 | Safety check counts as "on file" without a PDF | Live (p185, 0150) | — |
 | Shared AI coordination docs | Committed (p184) | ChatGPT reads them |
 | Document management stage 1: staff profiles (menu, rename, change category, details, bulk move, history) | Live (p187, 0151) | ChatGPT's document organisation review |
-| First aid bookings (p198): book one or two staff, personalised emails with Add to calendar, Calendar event | Built on branch `claude/first-aid-bookings`; migration 0152 applied live 21 Dec | Ethan merges and deploys |
+| Staff directory redesign (p199) | Built for branch `claude/staff-directory-redesign`; no migration | Ethan reviews, then merge and deploy |
+| First aid bookings (p198): book one or two staff, personalised emails with Add to calendar, Calendar event | Committed; migration 0152 applied live 21 Dec | Deploy when ready |
 
 ## Next (approved or waiting for Ethan's choice)
 

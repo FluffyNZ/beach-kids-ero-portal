@@ -2,13 +2,12 @@ import { getStaffList } from "@/lib/data/staff";
 import { getRosterRooms } from "@/lib/data/roster";
 import { getStaffDirectoryExtras } from "@/lib/data/staff-directory";
 import { getDeadlineAlert } from "@/lib/evidence-deadline";
-import { PageHeader } from "@/components/ui/page-header";
 import { NewStaffButton } from "@/components/staff/new-staff-button";
-import Link from "next/link";
 import { getCurrentProfile } from "@/lib/data/profiles";
-import { StaffDirectory, type DirectoryStaff } from "@/components/staff/staff-directory";
+import { StaffDirectory } from "@/components/staff/staff-directory";
+import type { DirectoryStaff, StaffTool } from "@/components/staff/directory/types";
 import { STAFF_CONTRACT_TYPE_LABEL, STAFF_DOCUMENT_CATEGORY_LABEL } from "@/lib/constants";
-import { alertWords, documentStatus, qualificationLabel } from "@/lib/staff-format";
+import { qualificationLabel } from "@/lib/staff-format";
 import { requiredDocumentStatus } from "@/lib/staff-required-documents";
 
 export const metadata = { title: "Staff" };
@@ -18,7 +17,7 @@ export const dynamic = "force-dynamic";
 export default async function StaffPage({
   searchParams,
 }: {
-  searchParams: { q?: string; status?: string; room?: string; contractType?: string; show?: string };
+  searchParams: { q?: string; status?: string; room?: string; contractType?: string; show?: string; group?: string; sort?: string; dir?: string };
 }) {
   // Everyone (active and former) is loaded once and filtered in the
   // browser, so the filters and summary counts always agree. Filters are
@@ -28,10 +27,16 @@ export default async function StaffPage({
 
   const directory: DirectoryStaff[] = staff.map((s) => {
     const present = extras.categories.get(s.id) ?? new Set<string>();
-    const expiries = extras.expiries.get(s.id) ?? [];
-    const renewals = expiries.filter((e) => getDeadlineAlert(null, e) !== null);
-    const nearest = s.nearest_document_expiry ? documentStatus(s.nearest_document_expiry) : null;
-    const review = getDeadlineAlert(s.qualification.next_review_date, null);
+    const due = (date: string) => getDeadlineAlert(null, date);
+    const renewals = [
+      ...(extras.expiries.get(s.id) ?? []).map((e) => ({ label: STAFF_DOCUMENT_CATEGORY_LABEL[e.category as keyof typeof STAFF_DOCUMENT_CATEGORY_LABEL] ?? "Document", date: e.expiry })),
+      ...(extras.certificates.has(s.id) ? [{ label: "Practising certificate", date: extras.certificates.get(s.id)!.expiry }] : []),
+    ]
+      .map((r) => ({ ...r, alert: due(r.date) }))
+      .filter((r) => r.alert !== null)
+      .map((r) => ({ label: r.label, date: r.date, days: r.alert!.days }))
+      .sort((a, b) => a.days - b.days);
+    const reviewAlert = getDeadlineAlert(s.qualification.next_review_date, null);
     const optionalMissing = [
       !s.email ? "Email" : null,
       !s.mobile_phone ? "Mobile number" : null,
@@ -53,53 +58,40 @@ export default async function StaffPage({
       contractLabel: s.contract_type ? STAFF_CONTRACT_TYPE_LABEL[s.contract_type] : null,
       isRelief: s.is_relief,
       status: s.status,
-      documentAlert: nearest && nearest.kind !== "on_file" ? { label: nearest.label, tone: nearest.tone } : null,
-      documentsToRenew: renewals.length,
-      reviewAlert: review ? { label: alertWords(review), tone: review.tone } : null,
       qualification: qualificationLabel(s.role, s.qualification.qualification_status),
       missingRequired: requiredDocumentStatus(s.qualification.qualification_status, s.contract_type, present).missing.map((c) => STAFF_DOCUMENT_CATEGORY_LABEL[c]),
+      renewals,
+      review: reviewAlert && s.qualification.next_review_date ? { date: s.qualification.next_review_date, days: reviewAlert.days } : null,
       optionalMissing,
     };
   });
 
+  // Staff tools: each keeps exactly the access it had as a button (the pages check again on the server).
+  const isAdmin = me?.role === "admin";
+  const tools: StaffTool[] = [
+    ...(isAdmin ? [{ key: "safety" as const, label: "Safety checking", href: "/staff/safety-checking" }] : []),
+    ...(isAdmin || me?.role === "manager" ? [{ key: "registrations" as const, label: "Registrations", href: "/staff/registrations" }] : []),
+    ...(isAdmin ? [{ key: "pay-parity" as const, label: "Pay parity", href: "/staff/pay-parity" }, { key: "import" as const, label: "Import from Smartly", href: "/staff/import" }] : []),
+  ];
+  const show = searchParams.show;
+  const reason = (["documents", "reviews", "missing"] as const).find((v) => v === show) ?? "";
+
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
-      <PageHeader
-        title="Staff"
-        description="The team's profiles, documents, qualifications and availability."
-        actions={
-          <span className="flex flex-wrap gap-2">
-            {me?.role === "admin" && (
-              <>
-                <Link href="/staff/safety-checking" className="btn-secondary" data-staff-safety>
-                  Safety checking
-                </Link>
-                <Link href="/staff/pay-parity" className="btn-secondary" data-staff-pay-parity>
-                  Pay parity
-                </Link>
-                <Link href="/staff/import" className="btn-secondary" data-staff-import>
-                  Import from Smartly
-                </Link>
-              </>
-            )}
-            {(me?.role === "admin" || me?.role === "manager") && (
-              <Link href="/staff/registrations" className="btn-secondary" data-staff-registrations>
-                Registrations
-              </Link>
-            )}
-            <NewStaffButton />
-          </span>
-        }
-      />
+    <div className="mx-auto flex w-full max-w-6xl flex-col">
       <StaffDirectory
         staffList={directory}
         rooms={rooms.map((r) => ({ id: r.id, name: r.name, color: r.color }))}
+        tools={tools}
+        addButton={<NewStaffButton />}
         initial={{
           q: searchParams.q ?? "",
           room: searchParams.room ?? "",
           contractType: searchParams.contractType ?? "",
-          status: searchParams.status === "former" ? "former" : "active",
-          show: (["documents", "reviews", "missing"] as const).find((v) => v === searchParams.show) ?? "",
+          view: searchParams.status === "former" ? "former" : show === "attention" || reason ? "needs" : "active",
+          reason,
+          group: searchParams.group === "rooms",
+          sort: (["room", "type", "qual"] as const).find((v) => v === searchParams.sort) ?? "name",
+          desc: searchParams.dir === "desc",
         }}
       />
     </div>
