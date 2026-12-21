@@ -49,6 +49,17 @@ export function isHandbookPath(pathname: string): boolean {
   return pathname === HANDBOOK_PATH || pathname.startsWith(`${HANDBOOK_PATH}/`);
 }
 
+// "/first-aid/calendar/<link>" is the "Add to calendar" download in a staff
+// member's first aid booking email. It is opened from a phone's mail app,
+// usually signed out, so it needs no session: the link itself is the key,
+// checked by the database (first_aid_calendar), and it only ever returns a
+// calendar file with the course, provider, venue and times. Nothing under
+// /first-aid other than /first-aid/calendar/ is open.
+const FIRST_AID_CALENDAR_PATH = "/first-aid/calendar/";
+export function isFirstAidCalendarPath(pathname: string): boolean {
+  return pathname.startsWith(FIRST_AID_CALENDAR_PATH) && pathname.length > FIRST_AID_CALENDAR_PATH.length && !pathname.slice(FIRST_AID_CALENDAR_PATH.length).includes("/");
+}
+
 // "/" (exactly — not every path, which a prefix match on "/" would be) is
 // the public homepage. Signed-out visitors see it; signed-in staff are sent
 // straight on to /dashboard, as before.
@@ -65,7 +76,7 @@ export function hasAuthCookie(request: NextRequest) {
 export async function updateSession(request: NextRequest) {
   // The handbook is the same for everyone and needs no session at all, so
   // it is answered without reading, refreshing or setting any cookie.
-  if (isHandbookPath(request.nextUrl.pathname)) {
+  if (isHandbookPath(request.nextUrl.pathname) || isFirstAidCalendarPath(request.nextUrl.pathname)) {
     return NextResponse.next({ request });
   }
 

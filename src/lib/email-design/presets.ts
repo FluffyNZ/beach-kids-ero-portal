@@ -110,6 +110,39 @@ export function payParityProgressDesign(): Design {
   };
 }
 
+// First aid bookings (0152): one email to each person on a booking, in the
+// pay parity look with its own first aid artwork. Every value is filled in
+// from the booking when the emails are prepared; the "Add to calendar"
+// address is that person's own link. Built in, not a stored template.
+export function firstAidBookingDesign(): Design {
+  return {
+    version: 1,
+    background: EARLYDESK_BACKGROUND,
+    theme: "earlydesk",
+    blocks: [
+      { id: "fab-logo", type: "logo", width: 120, align: "center" },
+      { id: "fab-banner", type: "banner", art: { builtin: "firstAid" }, tint: "#ece3f3", kicker: "First aid training", title: "{{course_label}}" },
+      { id: "fab-greeting", type: "heading", html: "Kia ora {{preferred_name}},", style: { ...EARLYDESK_HEADING } },
+      { id: "fab-intro", type: "text", html: "<p>I’ve booked you in for your {{course_sentence}} with <strong>{{provider}}</strong>.</p>", style: { ...EARLYDESK_TEXT } },
+      {
+        id: "fab-details", type: "progress", title: "", value: "", percent: "", note: "",
+        rows: [
+          { label: "Date", value: "{{course_date}}" },
+          { label: "Time", value: "{{course_time}}" },
+          { label: "Venue", value: "{{venue}}" },
+          { label: "{{attending_label}}", value: "{{attending_value}}" },
+        ],
+      },
+      { id: "fab-calendar", type: "button", label: "Add to calendar", url: "{{calendar_url}}", color: "#292735", align: "left", icon: "calendar" },
+      // Left out when the booking has no note for staff.
+      { id: "fab-note", type: "text", html: "<p>{{staff_note}}</p>", style: { ...EARLYDESK_TEXT } },
+      { id: "fab-certificate", type: "text", html: "<p>When your new certificate comes through, could you please send me a copy so I can update your staff file?</p>", style: { ...EARLYDESK_TEXT } },
+      { id: "fab-thanks", type: "text", html: "<p>Thanks, {{preferred_name}}. If you have any questions, just sing out.</p>", style: { ...EARLYDESK_TEXT } },
+      { id: "fab-signoff", type: "text", html: "<p>Ngā mihi nui,<br><strong>{{sender_name}}</strong><br>{{sender_role}} | {{centre_name}}</p>", style: { ...EARLYDESK_TEXT } },
+    ],
+  };
+}
+
 export const PAY_PARITY_STEP_TEMPLATE_KEY = "pay_parity_step_design";
 export const PAY_PARITY_STEP_TEMPLATE_LABEL = "Pay parity step confirmed (design)";
 export const PAY_PARITY_STEP_SUBJECT = "Your pay parity step confirmation";

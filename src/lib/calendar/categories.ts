@@ -17,6 +17,7 @@ export type CalendarCategory =
   | "rooms_combined"
   | "review"
   | "settling_visit"
+  | "staff_training"
   | "note";
 
 /** Categories a person can choose for a centre event (centre_events.category). */
@@ -54,11 +55,12 @@ export const CATEGORY_LABEL: Record<CalendarCategory, string> = {
   rooms_combined: "Combined rooms",
   review: "Review or renewal",
   settling_visit: "Settling visit",
+  staff_training: "Staff training",
   note: "Note",
 };
 
 /** Filter chips — a few categories share one chip. */
-export type FilterGroup = "events" | "notes" | "closures" | "meetings" | "holidays" | "leave" | "birthdays" | "children" | "settling" | "away" | "rooms" | "reviews";
+export type FilterGroup = "events" | "notes" | "closures" | "meetings" | "holidays" | "leave" | "birthdays" | "children" | "settling" | "training" | "away" | "rooms" | "reviews";
 
 export const FILTER_GROUPS: { key: FilterGroup; label: string; categories: CalendarCategory[] }[] = [
   { key: "events", label: "Centre events", categories: ["centre_event", "excursion", "other"] },
@@ -70,6 +72,7 @@ export const FILTER_GROUPS: { key: FilterGroup; label: string; categories: Calen
   { key: "birthdays", label: "Birthdays", categories: ["birthday"] },
   { key: "children", label: "Starting / leaving", categories: ["child_dates"] },
   { key: "settling", label: "Settling visits", categories: ["settling_visit"] },
+  { key: "training", label: "Staff training", categories: ["staff_training"] },
   { key: "away", label: "Children away", categories: ["child_away"] },
   { key: "rooms", label: "Combined rooms", categories: ["rooms_combined"] },
   { key: "reviews", label: "Reviews & renewals", categories: ["review"] },
@@ -97,6 +100,7 @@ export const CATEGORY_STYLE: Record<CalendarCategory, { chip: string; dot: strin
   rooms_combined: { chip: "bg-violet-50 border-l-violet-500", dot: "bg-violet-500" },
   review: { chip: "bg-lime-50 border-l-lime-700", dot: "bg-lime-700" },
   settling_visit: { chip: "bg-emerald-50 border-l-emerald-600", dot: "bg-emerald-600" },
+  staff_training: { chip: "bg-fuchsia-50 border-l-fuchsia-600", dot: "bg-fuchsia-600" },
   // Notes also carry a note icon everywhere they appear.
   note: { chip: "bg-yellow-50 border-l-yellow-500", dot: "bg-yellow-500" },
 };

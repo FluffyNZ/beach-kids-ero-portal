@@ -24,6 +24,8 @@ import { tenureText } from "@/lib/staff-profile/employment";
 import { DocumentsWorkspace } from "@/components/staff/profile/documents-workspace";
 import { MissingDocumentsCard, SafetySummaryCard, PoliceVetCard, type SafetySummary } from "@/components/staff/profile/documents-side";
 import { AddQualificationButton, FirstAidActions } from "@/components/staff/profile/qualifications-parts";
+import { FirstAidBookedRow } from "@/components/staff/first-aid/booked-row";
+import { firstAidState, getStaffFirstAidBookings } from "@/lib/data/first-aid";
 import { KIND_LABEL } from "@/lib/safety-checks/status";
 import { documentStatus } from "@/lib/staff-format";
 import { buildAttention, weekCards, weekRangeLabel, availabilitySummary, longDate, relativeDays, type UpcomingLeave } from "@/lib/staff-profile/overview";
@@ -109,6 +111,9 @@ export default async function StaffDetailPage({
   const payParityLetters = payParityTeacher ? await getStaffLetters(staff.id).catch(() => []) : [];
   // Safety checking (0134): admin logins only.
   const safety = accessLevel === "full" ? await getSafetyData(staff.id).catch(() => null) : null;
+  // First aid bookings (managers and admins; read only here, certificates untouched).
+  const firstAidReady = (await firstAidState().catch(() => "hidden" as const)) === "ready";
+  const firstAidBookings = firstAidReady ? await getStaffFirstAidBookings(staff.id, nzTodayDateString()).catch(() => []) : [];
   const safetyPerson = safety?.state === "ready" ? safety.people.find((p) => p.staffId === staff.id) ?? null : null;
   // Protected Police vet results (0137): the panel for admins; whether one is on file for everyone who sees Documents.
   const [policeVets, vetOnFile, checkOnFile] = await Promise.all([
@@ -415,7 +420,8 @@ export default async function StaffDetailPage({
               <span className="text-charcoal/70">First aid certificate</span>
               <span className="text-charcoal">{firstAid ? (firstAid.expiry_date ? `Expires ${longDate(firstAid.expiry_date)}` : "No expiry date") : "Not recorded"}</span>
             </div>
-            <FirstAidActions hasFile={Boolean(firstAid)} />
+            {firstAidBookings.map((b) => <FirstAidBookedRow key={b.id} booking={b} staffId={staff.id} />)}
+            <FirstAidActions hasFile={Boolean(firstAid)} bookHref={firstAidReady && staff.status === "active" ? `/staff/first-aid/new?staff=${staff.id}` : null} />
           </section>
           <Panel id="panel-qualification" title="Qualification details" description="Status, level, study and review date" bodyClassName="border-t border-charcoal/10 px-5 py-5">
             <StaffQualificationForm

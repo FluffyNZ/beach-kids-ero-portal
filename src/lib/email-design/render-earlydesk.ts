@@ -418,12 +418,16 @@ function block(b: Block, ctx: Ctx): string {
       const href = /^(https?:\/\/|mailto:|tel:)[^\s"'<>]+$/i.test(b.url.trim()) ? b.url.trim() : null;
       const label = escapeHtml(b.label);
       const align = b.align === "left" ? "left" : b.align === "right" ? "right" : "center";
+      // First aid "Add to calendar": a small calendar icon before the words; full width on a phone.
+      const icon = b.icon === "calendar" ? `<img src="${escapeHtml(assetBase)}/icon-calendar-white.png" width="18" height="18" alt="" style="display:inline-block;width:18px;height:18px;border:0;vertical-align:-3px;margin:0 10px 0 0;">` : "";
+      const pad = b.icon ? "14px 24px" : "15px 28px";
+      const radius = b.icon ? "12px" : "28px";
       const inner = href
-        ? `<a href="${escapeHtml(href)}" target="_blank" class="cta" style="display:inline-block;padding:15px 28px;${F}font-size:17px;line-height:22px;letter-spacing:-.28px;font-weight:bold;color:#ffffff;text-decoration:none;border-radius:28px;">${label}</a>`
-        : `<span style="display:inline-block;padding:15px 28px;${F}font-size:17px;line-height:22px;font-weight:bold;color:#ffffff;">${label}</span>`;
+        ? `<a href="${escapeHtml(href)}" target="_blank" class="cta" style="display:inline-block;padding:${pad};${F}font-size:${b.icon ? 16 : 17}px;line-height:22px;letter-spacing:-.28px;font-weight:bold;color:#ffffff;text-decoration:none;border-radius:${radius};">${icon}${label}</a>`
+        : `<span style="display:inline-block;padding:${pad};${F}font-size:17px;line-height:22px;font-weight:bold;color:#ffffff;">${icon}${label}</span>`;
       return row(
-        `<table role="presentation" cellpadding="0" cellspacing="0" border="0" align="${align}" style="margin:${align === "center" ? "0 auto" : "0"};"><tr><td style="background:${b.color};border-radius:28px;" bgcolor="${b.color}">${inner}</td></tr></table>`,
-        "padding:16px 0 6px;"
+        `<table role="presentation" cellpadding="0" cellspacing="0" border="0"${b.icon && align === "left" ? "" : ` align="${align}"`}${b.icon ? ' class="ed-btn-ic"' : ""} style="margin:${align === "center" ? "0 auto" : "0"};"><tr><td${b.icon ? ' align="center"' : ""} style="background:${b.color};border-radius:${radius};" bgcolor="${b.color}">${inner}</td></tr></table>`,
+        b.icon ? "padding:8px 0 22px;" : "padding:16px 0 6px;"
       );
     }
     case "divider":
@@ -499,7 +503,7 @@ const MEDIA = `
 .ed-kick{font-size:16px!important;line-height:21px!important}.ed-kick-s{font-size:14px!important;line-height:19px!important}
 .ed-t1{font-size:32px!important;line-height:36px!important}.ed-t2{font-size:28px!important;line-height:32px!important}.ed-t3{font-size:24px!important;line-height:28px!important}.ed-t4{font-size:21px!important;line-height:25px!important}
 .ed-logo{width:96px!important;height:96px!important}
-.ed-hb-btn{width:100%!important}.ed-hb-in{padding:16px 16px 16px!important}
+.ed-hb-btn{width:100%!important}.ed-btn-ic{width:100%!important}.ed-btn-ic a{display:block!important}.ed-hb-in{padding:16px 16px 16px!important}
 .ed-pp-l,.ed-pp-r{display:block!important;width:100%!important;text-align:left!important;padding:0!important;white-space:normal!important}.ed-pp-r{padding:4px 0 0!important}
 }
 @media only screen and (max-width:480px){

@@ -262,7 +262,7 @@ export function designTokens(design: Design, ...texts: string[]): string[] {
 export const OPTIONAL_TOKENS = new Set(["turning_age"]);
 /** A heading or paragraph that uses one of these is left out whole when it
  * isn't known: a pay parity estimate that can't be made reliably. */
-export const OPTIONAL_BLOCK_TOKENS = new Set(["estimated_weeks", "personal_note"]);
+export const OPTIONAL_BLOCK_TOKENS = new Set(["estimated_weeks", "personal_note", "staff_note"]);
 const GONE = "\u0000";
 
 /** Fills {{tokens}}; a missing value becomes [[token — fill in]] and is listed. */
@@ -304,7 +304,8 @@ export function fillDesign(
       case "text":
         return { ...b, html: fillText(b.html, values, missing, true) };
       case "button":
-        return { ...b, label: fillText(b.label, values, missing) };
+        // The address can be a field too (first aid "Add to calendar").
+        return { ...b, label: fillText(b.label, values, missing), url: /\{\{\w+\}\}/.test(b.url) ? fillText(b.url, values, missing) : b.url };
       case "handbook": {
         // The address comes from the published handbook (handbook_url), never from the template.
         const url = handbookHref(values.handbook_url);

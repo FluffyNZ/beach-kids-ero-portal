@@ -20,6 +20,7 @@ const PRIORITY: Record<CalendarCategory, number> = {
   child_dates: 6,
   child_away: 6.5,
   settling_visit: 6.2,
+  staff_training: 4.5,
   rooms_combined: 2.5,
   staff_leave: 7,
   birthday: 8,

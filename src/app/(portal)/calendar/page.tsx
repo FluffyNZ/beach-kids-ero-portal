@@ -8,6 +8,7 @@ import { addDays, addMonths } from "@/lib/utils";
 import { getSettlingVisitsBetween, type DayVisit } from "@/lib/data/settling";
 import { STATUS_LABEL } from "@/lib/settling/plan";
 import type { CalendarItem } from "@/lib/calendar/types";
+import { getFirstAidCalendarItems } from "@/lib/data/first-aid";
 
 /** A settling visit on the Calendar: read-only here; it's changed in the child's Settling-in Plan. */
 function settlingItem(v: DayVisit): CalendarItem {
@@ -47,13 +48,15 @@ export default async function CalendarPage({ searchParams }: { searchParams: Sea
   // Notes are loaded here only, so they stay out of everything else that
   // reads calendar dates (Home, Marketing, notifications).
   // Settling visits (0146) are read here only too: never in Marketing or anything shared. Managers and admins only.
-  const [baseItems, notes, staff, settling] = await Promise.all([
+  // First aid bookings (0152) likewise: one read-only item per active booking, managers and admins only.
+  const [baseItems, notes, staff, settling, firstAid] = await Promise.all([
     getCalendarItems(rangeStart, rangeEnd, today),
     getCalendarNotes(rangeStart, rangeEnd),
     getStaffList({ status: "active" }),
     getSettlingVisitsBetween(rangeStart, addDays(rangeEnd, -1)).catch(() => null),
+    getFirstAidCalendarItems(rangeStart, addDays(rangeEnd, -1)).catch(() => [] as CalendarItem[]),
   ]);
-  const items = [...baseItems, ...notes.items, ...(settling?.state === "ready" ? settling.visits.map(settlingItem) : [])];
+  const items = [...baseItems, ...notes.items, ...(settling?.state === "ready" ? settling.visits.map(settlingItem) : []), ...firstAid];
 
   const href = (p: { view?: "month" | "agenda"; date?: string; hide?: FilterGroup[] }) => {
     const q = new URLSearchParams();

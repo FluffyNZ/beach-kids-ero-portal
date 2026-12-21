@@ -1,5 +1,7 @@
 "use server";
 
+import { FIRST_AID_TEMPLATE_KEY } from "@/lib/first-aid/booking";
+import { firstAidSendProblem } from "@/lib/data/first-aid-send";
 import { SIGN_IN_CODE_TEMPLATE_KEY } from "@/lib/email-design/presets";
 import { revalidatePath } from "next/cache";
 import { CERTIFICATE_KEY } from "@/lib/certificates/constants";
@@ -421,6 +423,15 @@ export async function sendEmail(emailId: string): Promise<SendEmailResult> {
       await supabase.from("email_messages").update({ status: "draft", approved_at: null, approved_by: null, approved_hash: null,
         scheduled_for: null, scheduled_by: null, scheduled_content: null }).eq("id", emailId).eq("status", "sending");
       return { success: false, error: problem || "Approve the reminder before sending." };
+    }
+  }
+
+  // A first aid booking email (0152): only while the booking is active, unchanged since it was prepared, and the person is still on it.
+  if (claimed.template_key === FIRST_AID_TEMPLATE_KEY) {
+    const problem = await firstAidSendProblem(emailId);
+    if (problem || !claimed.approved_at) {
+      await supabase.from("email_messages").update({ status: "draft", approved_at: null, approved_by: null, approved_hash: null } as any).eq("id", emailId).eq("status", "sending");
+      return { success: false, error: problem || "Send this from the first aid booking's email review." };
     }
   }
 

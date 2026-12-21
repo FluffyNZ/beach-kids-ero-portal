@@ -38,7 +38,7 @@ const KAIAKO_PATHS = ["/my"];
 
 /** Pages that never need a role (sign-in, password reset, the PIN contacts
  * page, scheduled jobs with their own secret, and the install details). */
-const ROLE_FREE_PATHS = ["/login", "/forgot-password", "/reset-password", "/auth/", "/staffroom", "/api/cron", "/api/stripe/webhook", "/manifest.webmanifest", "/pay/", "/whanau/accept", "/handbook"];
+const ROLE_FREE_PATHS = ["/login", "/forgot-password", "/reset-password", "/auth/", "/staffroom", "/api/cron", "/api/stripe/webhook", "/manifest.webmanifest", "/pay/", "/whanau/accept", "/handbook", "/first-aid/calendar/"];
 
 function covers(prefix: string, pathname: string): boolean {
   return pathname === prefix || pathname.startsWith(prefix.endsWith("/") ? prefix : `${prefix}/`);

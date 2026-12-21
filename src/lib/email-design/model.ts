@@ -82,6 +82,8 @@ export const BUILTIN_ART = {
   /** Native silver fern and koru (pay parity emails). Decorative only. */
   fern: { file: "banner-fern.jpg", label: "Silver fern and koru", width: 1092, height: 320 },
   sunrise: { file: "banner-sunrise.jpg", label: "Coastal sunrise", width: 1092, height: 320 },
+  /** First aid kit, bandage and fern on lilac (first aid booking emails). Decorative only. */
+  firstAid: { file: "banner-first-aid.jpg", label: "First aid kit", width: 1092, height: 320 },
   /** Two dotterels off to the beach (welcome emails only). No words in it:
    * the two lines are live text over the pale left side. Phones get the
    * squarer crop under the words, so names never cover the birds. */
@@ -126,7 +128,9 @@ export type Block =
   /** One large photo with two stacked beside it. Empty spots are left out
    * of the email; with no photos at all the section isn't shown. */
   | { id: string; type: "photos3"; main: Photo; top: Photo; bottom: Photo }
-  | { id: string; type: "button"; label: string; url: string; color: string; align: Align }
+  /** `icon: "calendar"` puts a small calendar icon before the words (and the
+   * button goes full width on a phone): first aid "Add to calendar". */
+  | { id: string; type: "button"; label: string; url: string; color: string; align: Align; icon?: "calendar" }
   | { id: string; type: "divider"; color: string; keep?: true }
   | { id: string; type: "spacer"; height: number }
   /** Pay parity (stage 4): a lilac panel with a title, a figure on the
@@ -517,7 +521,7 @@ export function normalizeDesign(raw: unknown): Design {
         blocks.push({ id, type: "photos3", main: normPhoto(b.main), top: normPhoto(b.top), bottom: normPhoto(b.bottom) });
         break;
       case "button":
-        blocks.push({ id, type: "button", label: str(b.label, 80) || "Find out more", url: str(b.url, 500), color: colour(b.color, "#a61e22"), align: pick(b.align, ALIGNS, "center") });
+        blocks.push({ id, type: "button", label: str(b.label, 80) || "Find out more", url: str(b.url, 500), color: colour(b.color, "#a61e22"), align: pick(b.align, ALIGNS, "center"), ...(b.icon === "calendar" ? { icon: "calendar" as const } : {}) });
         break;
       case "divider":
         blocks.push({ id, type: "divider", color: colour(b.color, "#dddddd"), ...(earlydesk && b.keep === true ? { keep: true as const } : {}) });

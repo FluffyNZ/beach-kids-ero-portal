@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { PlusIcon, ChevronRightIcon } from "@/components/icons";
 import { requestUpload } from "./documents-workspace";
 import { ProfileTargetButton } from "./profile-nav";
@@ -23,7 +24,7 @@ export function AddQualificationButton() {
   );
 }
 
-export function FirstAidActions({ hasFile }: { hasFile: boolean }) {
+export function FirstAidActions({ hasFile, bookHref = null }: { hasFile: boolean; bookHref?: string | null }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-charcoal/10 px-5 py-3.5 sm:px-6">
       {hasFile ? (
@@ -34,9 +35,16 @@ export function FirstAidActions({ hasFile }: { hasFile: boolean }) {
       ) : (
         <span />
       )}
-      <button type="button" className="btn-secondary min-h-[40px] px-3 py-1.5 text-sm" onClick={() => requestUpload("first_aid")} data-first-aid-upload>
-        {hasFile ? "Add new version" : "Upload certificate"}
-      </button>
+      <span className="flex flex-wrap gap-2">
+        {bookHref && (
+          <Link href={bookHref} className="btn-secondary min-h-[40px] px-3 py-1.5 text-sm" data-first-aid-book>
+            Book first aid
+          </Link>
+        )}
+        <button type="button" className="btn-secondary min-h-[40px] px-3 py-1.5 text-sm" onClick={() => requestUpload("first_aid")} data-first-aid-upload>
+          {hasFile ? "Add new version" : "Upload certificate"}
+        </button>
+      </span>
     </div>
   );
 }
