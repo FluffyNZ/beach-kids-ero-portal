@@ -1,7 +1,7 @@
 # Professional Growth Cycle — handover (p202, all five stages)
 
 **Built:** 22 December 2026, by Claude, for branch `claude/professional-growth`.
-**State:** built and tested on fictional data only. **Nothing is live.** Migration 0156 is written and tested on a disposable database but **not applied**. No logins, assignments, emails or production records were created or changed.
+**State:** built and tested on fictional data only. Migration 0156 was **applied to the live database on 22 December 2026** with Ethan's approval; the app code isn't deployed yet. No logins, assignments, emails or production records were created or changed.
 
 No personal staff, child or family details are in this file. Ethan and Rochelle are named only because the setup steps are for them.
 
@@ -19,7 +19,7 @@ No personal staff, child or family details are in this file. Ethan and Rochelle 
 
 | Stage | Verified (fictional data) | Blocked or not checked | Pending activation |
 |---|---|---|---|
-| 1 Staff work | Browser tests: add note / backdated PDF / https link, double submit saves once, unsafe and oversize files refused, unsaved-changes prompt, second lead offered deliberately, view all filters, corrections history, archive / restore, 360 / 390 px, full-screen drawer on phones | Real Supabase storage upload not exercised (harness stand-in; storage policies tested in Postgres) | Apply 0156; give Ethan work access |
+| 1 Staff work | Browser tests: add note / backdated PDF / https link, double submit saves once, unsafe and oversize files refused, unsaved-changes prompt, second lead offered deliberately, view all filters, corrections history, archive / restore, 360 / 390 px, full-screen drawer on phones | Real Supabase storage upload not exercised (harness stand-in; storage policies tested in Postgres) | Give Ethan work access |
 | 2 My growth | Private draft autosave, reopen on another device, invisible to coach / admin / manager / other kaiako through lists and direct links, share one version, ask before sharing edits / withdrawing / adding a reviewer, unassigned staff keep drafting, unlinked login has no workspace | — | Kaiako logins linked to staff records |
 | 3 Coaching | Scoped list, filters, feedback thread, follow-up, check-in planned from an entry, observation private until shared, Add staff work picker, revoking access hides work and direct links while replies stay | Notification previews: there are none (no push or email by design) | Rochelle's login and assignments |
 | 4 Annual review | Self-review and non-reviewer refused, only shared items selectable, judgement / eligibility / unresolved-concern rules, stale page refused, issue locks a versioned A4 PDF with macrons, teacher acknowledgement and response, correction as version 2 | PDF opened in the harness as a data link, not a real signed Supabase URL | Ethan's reviewer assignment, after confirming eligibility outside Earlydesk |
@@ -33,7 +33,7 @@ One behaviour changes: deleting a growth cycle, or a staff member, that has any 
 
 Checked against the live database (read-only, 22 Dec 2026): no `growth_*` tables, functions, bucket or policies exist yet; there is 1 growth cycle, 0 goals and 0 professional growth documents; the cycle → staff link cascades and the new tables guard it.
 
-**To apply** (after approval): run 0156 in the Supabase SQL editor (or ask Claude to apply it). Then check:
+**Applied 22 Dec 2026.** Checked afterwards: existing cycle, goals, staff, logins and documents unchanged (same fingerprint); 11 tables, all with row-level security; 21 functions; private bucket; no rights for signed-out access. To check again:
 
 ```sql
 select count(*) from information_schema.tables where table_schema = 'public' and table_name like 'growth%';   -- 11

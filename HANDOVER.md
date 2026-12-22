@@ -7,7 +7,7 @@ Update this file at the end of every piece of work. Keep it to the current state
 ## Where `main` is
 
 - GitHub `main` = commit `a40a9ff` (up to p189: staff profile redesign stage 1). Vercel deploys `main`.
-- Live database: migrations up to **0155** all applied (0153–0155 on 21 Dec 2026 for p200) (0152 first aid bookings applied 21 Dec 2026 with Ethan's approval, before the code is merged: it only adds tables and functions; no existing function, staff document or email changed, checked by fingerprint before and after).
+- Live database: migrations up to **0156** all applied (0156 on 22 Dec 2026 for p202) (0153–0155 on 21 Dec 2026 for p200) (0152 first aid bookings applied 21 Dec 2026 with Ethan's approval, before the code is merged: it only adds tables and functions; no existing function, staff document or email changed, checked by fingerprint before and after).
 - Staff profile redesign stages 2–6 (p190–p194) committed (f73e19b); p195 statements committed (main b038020).
 - Written to Ethan's computer, **not yet committed**: p196 (whānau handbook section in emails; handbook page print / save as PDF, last updated, facts lists; editor readiness list).
 - p196 committed and pushed (main 768d177). **Whānau handbook published 21 Dec 2026** (first edition, at Ethan's request; saved and published through the normal handbook functions as his login). Welcome emails now show the handbook button. Ethan will update the written complaints procedure (old Ministry/ERO numbers) and re-upload it to Policies later.
@@ -18,7 +18,7 @@ Update this file at the end of every piece of work. Keep it to the current state
 - On 22 Dec Ethan's local `main` was at `9d35cda` with p199 (staff directory) and p200 (Email redesign) committed.
 - Written to Ethan's computer, **for branch `claude/email-templates` (from `main` 9d35cda), not on `main`**: p201 Email → Templates redesign. No migration. Don't merge or deploy until Ethan approves.
 - On 22 Dec (evening) Ethan's local `main` also included p201.
-- Written to Ethan's computer, **for branch `claude/professional-growth`, not on `main`**: p202 Professional Growth Cycle (stages 1–5). Migration **0156 is written and tested but NOT applied** — it needs Ethan's approval. Full handover: `PROFESSIONAL_GROWTH_HANDOVER.md`.
+- Written to Ethan's computer, **for branch `claude/professional-growth`, not on `main`**: p202 Professional Growth Cycle (stages 1–5). Migration **0156 is applied live** (22 Dec 2026, with Ethan's approval). Full handover: `PROFESSIONAL_GROWTH_HANDOVER.md`.
 - Next Claude package number: **p203**.
 
 ## Work in progress
@@ -39,7 +39,7 @@ ChatGPT: p183–p188 are on `main` and ready for independent review. Please don'
 
 ## Database migrations not yet applied live
 
-- **0156 Professional growth** (p202): adds eleven tables, a private files bucket and functions; changes nothing existing except that a growth cycle or staff member with work, check-ins or a review can no longer be deleted. Tested on a disposable database (112/112, including the rollback in `supabase/rollbacks/`). Waiting for Ethan's approval. Steps and checks: `PROFESSIONAL_GROWTH_HANDOVER.md` §3.
+None. **0156 applied live 22 Dec 2026 with Ethan's approval**, before the p202 code is merged (it only adds tables, functions and a private bucket). Checked before and after: the growth cycle, goals, staff, logins and staff documents unchanged (same fingerprint); 11 new tables, all with row-level security; 21 new functions; the bucket is private; signed-out access has no rights; nothing can be deleted except a reviewer's own draft review selections. Until p202 is deployed nothing uses it.
 
 (0152 applied 21 Dec 2026. The live copy of its save function has three explanatory comments left out; the code is identical to the repo file.)
 
@@ -94,7 +94,7 @@ ChatGPT: p183–p188 are on `main` and ready for independent review. Please don'
 ## Waiting on Ethan
 
 0. p200 and p201: review the Email redesign and Templates previews, then merge and deploy when ready (p200's migrations are already applied; p201 has none).
-0. p202 Professional growth: review the screenshots, approve migration 0156, then set up access (handover §4: Rochelle's login and assignments; Ethan's reviewer assignment after confirming eligibility).
+0. p202 Professional growth: review the screenshots, then commit, merge and deploy (0156 is already applied), then set up access (handover §4: Rochelle's login and assignments; Ethan's reviewer assignment after confirming eligibility).
 1. Import the sign-in codes on the Sign-in codes page.
 2. Welcome template allergy wording (I-6).
 3. Handbook wording (I-7).

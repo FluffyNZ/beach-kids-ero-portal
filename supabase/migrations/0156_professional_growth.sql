@@ -714,7 +714,7 @@ grant execute on function public.growth_is_admin(), public.growth_has(text, uuid
 revoke all on function public.growth_entries_guard(), public.growth_checkins_guard(), public.growth_reviews_guard(), public.growth_assignments_guard(), public.growth_audit_row(), public.growth_audit_ack(), public.growth_review_items_fill() from public, anon, authenticated;
 
 revoke all on public.growth_assignments, public.growth_entries, public.growth_entry_versions, public.growth_entry_audience, public.growth_replies,
-  public.growth_checkins, public.growth_reviews, public.growth_review_items, public.growth_review_acks, public.growth_suggestion_decisions, public.growth_audit from anon;
+  public.growth_checkins, public.growth_reviews, public.growth_review_items, public.growth_review_acks, public.growth_suggestion_decisions, public.growth_audit from anon, authenticated;
 grant select, insert, update on public.growth_assignments, public.growth_entries, public.growth_checkins, public.growth_reviews to authenticated;
 grant select on public.growth_entry_versions, public.growth_entry_audience, public.growth_audit to authenticated;
 grant select, insert on public.growth_replies, public.growth_review_acks to authenticated;
