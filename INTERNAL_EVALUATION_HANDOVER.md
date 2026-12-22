@@ -1,8 +1,8 @@
 # Internal evaluation: handover (p204)
 
-**Package:** p204 · **Branch:** `claude/internal-evaluation` · **Migration:** 0157 (not applied) · 22 December 2026, by Claude.
+**Package:** p204 · **Branch:** `claude/internal-evaluation` · **Migration:** 0157 (applied live 23 December 2026 NZ time, with Ethan's approval) · 22 December 2026, by Claude.
 
-All five stages are built together: Our question, Notice, Make sense, Try a change and Check impact. Tested only with fictional people in the test setup. No live data, accounts, messages, migrations or settings were changed.
+All five stages are built together: Our question, Notice, Make sense, Try a change and Check impact. Tested only with fictional people in the test setup. No live data, accounts, messages or settings were changed. Migration 0157 was applied afterwards with Ethan's approval: live matches the tested version exactly, and no existing table, function or policy changed.
 
 ## Where things are
 
@@ -43,7 +43,7 @@ All five stages are built together: Our question, Notice, Make sense, Try a chan
 
 ## Tests run
 
-- Postgres (`pg/sched/test_0157.sh`): **125/125** — closed tables, draft privacy, audience snapshot and change check, lead revoke and re-grant, new lead inherits nothing, unlinked / inactive / former / whānau logins refused, verbal credit, corrections and versions, excerpts withdrawn with their source, guide visibility, private responses, confirm-then-publish, owner checks, Tasks key, calendar (management only, generic), Adapt / Gather more, approve, release once, edit blocks release, withdraw, complete / archive, rollback refusal and re-apply.
+- Postgres (`pg/sched/test_0157.sh`): **129/129** — closed tables, draft privacy, audience snapshot and change check, lead revoke and re-grant, new lead inherits nothing, unlinked / inactive / former / whānau logins refused, verbal credit, corrections and versions, excerpts withdrawn with their source, guide visibility, private responses, confirm-then-publish, owner checks, Tasks key, calendar (management only, generic), Adapt / Gather more, approve, release once, edit blocks release, withdraw, complete / archive, rollback refusal and re-apply.
 - Browser walkthrough (`tests/ie/walk.js`, fictional data): **179/179** — the full acceptance walkthrough including isolation checks for staff, reliever, lead, admin, unassigned manager, unlinked, inactive and whānau logins; lead revoked mid-session; failed loads; the missing-schema state; widths 320, 390, 768 and 1440 and iPad; keyboard close and focus return; labels; A4 PDFs.
 - Type check (only the known `fees.ts` noise), lint (clean on all changed areas; the one existing error in `src/lib/signatures/compose.ts` is unrelated), production build (exit 0), signed-out real-build test and regression suites: see the package message.
 
@@ -53,6 +53,5 @@ See `ISSUES.md` I-15.
 
 ## Pending approvals
 
-1. Apply migration 0157 live.
-2. Merge `claude/internal-evaluation` and deploy.
-3. Create and open the 2026 focus, choose the lead by login, confirm dates (Ethan, in Earlydesk).
+1. Merge `claude/internal-evaluation` and deploy.
+2. Create and open the 2026 focus, choose the lead by login, confirm dates (Ethan, in Earlydesk).

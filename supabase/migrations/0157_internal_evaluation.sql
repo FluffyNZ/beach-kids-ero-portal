@@ -349,7 +349,7 @@ $$;
 create or replace function public.ie_log(p_eval uuid, p_action text, p_type text, p_id uuid, p_from text default null, p_to text default null, p_reason text default null) returns void
 language sql security definer set search_path = public as $$
   insert into ie_history (evaluation_id, actor, action, object_type, object_id, from_value, to_value, reason)
-  values (p_eval, auth.uid(), p_action, p_type, p_id, p_from, p_to, nullif(btrim(coalesce(p_reason, '')), ''));
+  values (p_eval, auth.uid(), p_action, p_type, p_id, p_from, p_to, nullif(left(btrim(coalesce(p_reason, '')), 1000), ''));
 $$;
 
 create or replace function public.ie_fail(p_message text, p_code text default '22023') returns void
@@ -610,9 +610,11 @@ begin
   if not (ie_is_lead(v_eval) or ie_is_mgmt()) then perform ie_fail('Only an evaluation lead can prepare kōrero.', '42501'); end if;
   if v_status not in ('planned', 'held', 'cancelled') then perform ie_fail('Choose a status.'); end if;
   select coalesce(array_agg(x), '{}') into v_ex from (select (jsonb_array_elements_text(coalesce(p->'excerptIds', '[]'::jsonb)))::uuid x) q;
-  if exists (select 1 from unnest(v_ex) x where not exists (select 1 from ie_excerpts e where e.id = x and e.evaluation_id = v_eval and e.status = 'cleared')) then
+  if exists (select 1 from unnest(v_ex) x where not exists (select 1 from ie_excerpts e where e.id = x and e.evaluation_id = v_eval)) then
     perform ie_fail('Choose reviewed excerpts from this evaluation.');
   end if;
+  -- An excerpt withdrawn since the guide was made just drops out.
+  select coalesce(array_agg(u.x order by u.n), '{}') into v_ex from unnest(v_ex) with ordinality u(x, n) join ie_excerpts e on e.id = u.x and e.status = 'cleared';
   if v_id is null then
     if v_key is null then perform ie_fail('Please reload the page and try again.'); end if;
     select * into k from ie_korero where client_key = v_key;

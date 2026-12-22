@@ -24,7 +24,7 @@ Status words, used in every shared file:
 | Email redesign (p200): one Email item with Business Inbox inside, five views, protected schedules, scheduled family welcomes, saved business drafts | Built for branch `claude/email-workspace`; migrations 0153–0155 applied live 21 Dec | Ethan reviews previews, then merge and deploy |
 | Email → Templates redesign (p201): one consistent, searchable list of the centre's own designed emails and workflows; old generic starters hidden | Built for branch `claude/email-templates`; no migration | Ethan reviews previews, then merge and deploy |
 | Professional Growth Cycle (p202): staff work, My growth, coaching, annual review, connections | Built for branch `claude/professional-growth`; migration 0156 applied live 22 Dec | Ethan reviews, merges and deploys, sets up access |
-| Internal evaluation (p204): all five stages, lead view, My day card, contribution form, kōrero, actions and impact, whānau voice, outputs and release | Built for branch `claude/internal-evaluation`; migration 0157 **not applied** | Ethan approves 0157, merges and deploys, then creates and opens the 2026 focus and chooses the lead |
+| Internal evaluation (p204): all five stages, lead view, My day card, contribution form, kōrero, actions and impact, whānau voice, outputs and release | Built for branch `claude/internal-evaluation`; migration 0157 applied live 23 Dec | Ethan merges and deploys, then creates and opens the 2026 focus and chooses the lead |
 | First aid bookings (p198): book one or two staff, personalised emails with Add to calendar, Calendar event | Committed; migration 0152 applied live 21 Dec | Deploy when ready |
 
 ## Next (approved or waiting for Ethan's choice)
