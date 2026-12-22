@@ -20,8 +20,11 @@ const shown = (v: unknown) => { const c = cleanHandbook(v, null, "beach-kids"); 
 /** What a New Zealand centre's handbook is expected to cover (licensing criterion GMA102), checked in the draft's own words. */
 function readiness(d: any): Array<{ label: string; ok: boolean }> {
   const words = JSON.stringify(d?.topics ?? []).toLowerCase();
+  const fees = JSON.stringify((d?.topics ?? []).find((t: any) => t?.id === "fees")?.blocks ?? []);
   return [
     { label: "Opening hours", ok: /opening hours/.test(words) },
+    // Any dollar amount counts, so a price change is just an edit.
+    { label: "Standard session fees in Fees & help with costs", ok: /\$\s?\d/.test(fees) },
     { label: "How to get the current fee schedule", ok: /fee schedule/.test(words) },
     { label: "The complaints procedure", ok: /complaint/.test(words) },
     { label: "The Education Review Office's contact details", ok: /0800 376 800|ero\.govt\.nz/.test(words) },
@@ -147,7 +150,7 @@ export function HandbookEditor(props: HandbookEditorProps) {
           <p className={cn(hint, "mt-1")} data-handbook-draft-state>
             {unsaved ? "You have changes that aren't saved." : neverSaved ? "This is the starting wording. Nothing has been saved yet." : props.published && !differs ? "The draft is the same as what's published." : "The saved draft has changes that aren't published yet."}
           </p>
-          <p className={cn(hint, "mt-1")}>Anyone with the link can read it, so keep children&apos;s details, staff personal details, fee amounts and codes out of it.</p>
+          <p className={cn(hint, "mt-1")}>Anyone with the link can read this handbook. You can include standard centre fees. Keep children&apos;s details, staff personal details, individual family charges, discounts, balances and codes private.</p>
         </section>
 
         <div className="flex gap-1.5" role="tablist">
@@ -203,7 +206,7 @@ export function HandbookEditor(props: HandbookEditorProps) {
             </ul>
             <label className="flex items-start gap-2 text-sm">
               <input type="checkbox" className="mt-0.5 h-4 w-4 accent-lilac-600" checked={checked} onChange={(e) => setChecked(e.target.checked)} data-handbook-checked />
-              <span>I&apos;ve read it through: there are no children&apos;s details, staff personal details (beyond the names and roles we chose to show), fee amounts, codes or anything private in it.</span>
+              <span>I&apos;ve checked that any prices are standard centre fees. There are no children&apos;s details, personal staff details beyond approved names and roles, individual family charges, codes or other private information.</span>
             </label>
             {text("A note for the history (optional)", note, setNote, { max: 500 })}
             {unsaved && <p className="text-sm text-charcoal" data-handbook-save-first>Save your changes first. Only the saved draft can be published.</p>}

@@ -1,6 +1,6 @@
 # Earlydesk handover
 
-**Last updated:** Tuesday 22 December 2026, by Claude (Professional Growth Cycle, all five stages, p202, for branch `claude/professional-growth`).
+**Last updated:** Tuesday 22 December 2026, by Claude (p203 handbook fees and no public date, for branch `claude/handbook-fees`).
 
 Update this file at the end of every piece of work. Keep it to the current state; history belongs in git and `EARLYDESK_ROADMAP.md`. No personal staff, child or family details, passwords or confidential records here.
 
@@ -19,7 +19,9 @@ Update this file at the end of every piece of work. Keep it to the current state
 - Written to Ethan's computer, **for branch `claude/email-templates` (from `main` 9d35cda), not on `main`**: p201 Email → Templates redesign. No migration. Don't merge or deploy until Ethan approves.
 - On 22 Dec (evening) Ethan's local `main` also included p201.
 - Written to Ethan's computer, **for branch `claude/professional-growth`, not on `main`**: p202 Professional Growth Cycle (stages 1–5). Migration **0156 is applied live** (22 Dec 2026, with Ethan's approval). Full handover: `PROFESSIONAL_GROWTH_HANDOVER.md`.
-- Next Claude package number: **p203**.
+- On 22 Dec (late) Ethan's local `main` also included p202.
+- Written to Ethan's computer, **for branch `claude/handbook-fees`, not on `main`**: p203 whānau handbook: standard fees allowed and shown, no "Last updated" for families (page, footer, print, PDF), editor wording and a readiness check for session prices. No migration. **The new fee wording is NOT saved or published**: it is prepared locally and goes in only after Ethan approves (see Waiting on Ethan).
+- Next Claude package number: **p204**.
 
 ## Work in progress
 
@@ -92,6 +94,8 @@ None. **0156 applied live 22 Dec 2026 with Ethan's approval**, before the p202 c
 - Sign-in code email and welcome "code on file": nothing to use until codes are imported.
 
 ## Waiting on Ethan
+
+- **p203 handbook fees**: review the preview, then (1) commit `claude/handbook-fees`, merge and deploy; (2) say yes to saving the new Fees wording into the handbook draft (Claude does this with a version-checked save that only goes ahead if the draft is still version 5 and the Fees intro is unchanged); (3) publish from Settings → Whānau handbook. Deploying alone won't show the prices.
 
 0. p200 and p201: review the Email redesign and Templates previews, then merge and deploy when ready (p200's migrations are already applied; p201 has none).
 0. p202 Professional growth: review the screenshots, then commit, merge and deploy (0156 is already applied), then set up access (handover §4: Rochelle's login and assignments; Ethan's reviewer assignment after confirming eligibility).
