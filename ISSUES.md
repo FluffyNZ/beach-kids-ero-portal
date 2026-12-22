@@ -54,3 +54,14 @@ No personal staff, child or family details here: describe the problem, not the p
 - Learning Stories stays switched off; its link source is built and unit-tested, not browser-tested switched on.
 - Rochelle has no login yet (live data, 22 Dec 2026); Ethan's login isn't linked to a staff record.
 
+## I-15 Internal evaluation (p204)
+
+- Single centre: the tables carry a centre slug for later, but Earlydesk has one centre today, so "another centre" can't be tested beyond the database's per-evaluation checks.
+- Possible connections (C102, C105–C107, C110–C113, GMA102–GMA104, GMA110, Regulation 47, ELFI 1.2, 5.1, 7.2) are listed as prompts only. The live ERO checklist has no C102 or GMA104 rows (checked 22 Dec 2026); management should confirm the current official wording and ELFI guidance before any link is made.
+- Photos aren't attached to examples; a secure https reference (Storypark, a room plan) is offered instead, so photo consent stays with the original record.
+- The PGC copy needs an open growth cycle; without one nothing is added and the example is unaffected.
+- Whānau invitations are recorded, not sent. The whānau update is a draft for separate approval; nothing reaches families from here.
+- The Evidence Library has no "archived" state, so withdrawing a released summary removes that Evidence Library entry and its PDF (the release record is kept). A copy someone already downloaded can't be recalled.
+- Reminders are in-app (My day card shows the next kōrero or follow-up).
+- Uses DM Sans inside evaluation content and print only (the Inter shell is unchanged).
+

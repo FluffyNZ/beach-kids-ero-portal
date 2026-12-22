@@ -195,6 +195,7 @@ export const NAV_GROUPS: ShellNavGroup[] = [
           { href: "/checklist", label: "ERO Checklist" },
           { href: "/evidence", label: "Evidence Library" },
           { href: "/audit-pack", label: "Audit Pack" },
+          { href: "/internal-evaluation", label: "Internal evaluation" },
         ],
       },
       { href: "/policies", label: "Policies", icon: "policies", status: "active" },

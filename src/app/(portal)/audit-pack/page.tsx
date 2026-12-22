@@ -1,4 +1,6 @@
 import { getAuditPackData } from "@/lib/data/audit-pack";
+import { getIeAuditPack } from "@/lib/data/evaluation";
+import { ERO_FIELDS } from "@/lib/evaluation/outputs";
 import { StatusPill } from "@/components/ui/status-pill";
 import { PageHeader } from "@/components/ui/page-header";
 import { PrintButton } from "@/components/audit-pack/print-button";
@@ -21,6 +23,8 @@ const EMPTY = "text-sm text-charcoal/70";
 
 export default async function AuditPackPage() {
   const data = await getAuditPackData();
+  // Internal evaluation (0157): only summaries management chose to include here.
+  const ie = await getIeAuditPack();
   const allCriteria = data.sections.flatMap((s) => s.criteria);
 
   // What the printed pack contains, in the order it's printed — each line
@@ -31,6 +35,7 @@ export default async function AuditPackPage() {
     { href: "#pack-actions", label: "Corrective actions underway", detail: `${data.actionsUnderway.length}` },
     { href: "#pack-unsure", label: "Items marked unsure", detail: `${data.unsure.length}` },
     { href: "#pack-evidence", label: "Evidence index", detail: `${data.evidenceIndex.length} documents` },
+    ...(ie.items.length ? [{ href: "#pack-internal-evaluation", label: "Internal evaluation summaries", detail: `${ie.items.length}` }] : []),
   ];
 
   return (
@@ -218,6 +223,29 @@ export default async function AuditPackPage() {
           </div>
         )}
       </section>
+
+      {ie.items.length > 0 && (
+        <section id="pack-internal-evaluation" className="scroll-mt-24" data-ie-audit>
+          <h2 className={H2}>Internal evaluation summaries</h2>
+          <p className="mb-3 text-sm text-charcoal/70">Approved, de-identified summaries management included in the pack. Originals and drafts are never part of it.</p>
+          <div className="flex flex-col gap-4">
+            {ie.items.map((it) => (
+              <article key={it.id} className="card break-inside-avoid p-5">
+                <p className="text-xs font-semibold uppercase tracking-wide text-charcoal/60">
+                  Version {it.outputVersion}{it.interim ? " · Interim" : ""} · Released {formatDateTime(it.releasedAt)}{it.releasedBy ? ` by ${it.releasedBy}` : ""}
+                </p>
+                <h3 className="mt-1 text-base font-semibold">{String(it.content?.focus ?? it.themeTitle)}</h3>
+                {ERO_FIELDS.filter((f) => f.key !== "focus" && String(it.content?.[f.key] ?? "").trim()).map((f) => (
+                  <div key={f.key} className="mt-2">
+                    <p className="text-sm font-medium">{f.label}</p>
+                    <p className="whitespace-pre-line text-sm text-charcoal/85">{String(it.content[f.key])}</p>
+                  </div>
+                ))}
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

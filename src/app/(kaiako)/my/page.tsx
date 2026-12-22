@@ -7,6 +7,8 @@ import { getPhotoAccess } from "@/lib/data/photo-access";
 import { getFeed } from "@/lib/data/moments";
 import { MomentList } from "@/components/moments/moment-feed";
 import { ChevronRightIcon, TargetIcon } from "@/components/icons";
+import { MyEvaluationCard } from "@/components/evaluation/my-card";
+import { getIeState } from "@/lib/data/evaluation";
 
 export const metadata = { title: "My day" };
 export const dynamic = "force-dynamic";
@@ -30,6 +32,8 @@ export default async function MyDayPage({ searchParams }: { searchParams?: { roo
   // Moments (Photos stage 3): for logins given photo access only.
   const photoAccess = await getPhotoAccess().catch(() => null);
   const moments = photoAccess?.ready && (photoAccess.view || photoAccess.upload) ? await getFeed({ limit: 2 }).catch(() => null) : null;
+  // Internal evaluation (0157): any failure just leaves the card out.
+  const evaluation = await getIeState(null).catch(() => null);
 
   return (
     <div className="flex flex-col gap-5">
@@ -54,6 +58,9 @@ export default async function MyDayPage({ searchParams }: { searchParams?: { roo
         </span>
         <ChevronRightIcon className="h-4 w-4 text-charcoal/45" />
       </Link>
+
+      {/* Internal evaluation (0157): quiet when nothing is shared; never takes My day down. */}
+      <MyEvaluationCard s={evaluation} />
 
       {me.staff && (
         <section aria-labelledby="shift-title" className="card p-4">

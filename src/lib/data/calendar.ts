@@ -1,4 +1,5 @@
 import "server-only";
+import { getIeCalendar } from "@/lib/data/evaluation";
 import { createClient } from "@/lib/supabase/server";
 import { getAwayRanges } from "@/lib/data/time-away";
 import { awayDatesLabel } from "@/lib/time-away";
@@ -793,6 +794,30 @@ export async function getCalendarItems(start: string, endExclusive: string, toda
       source: "Professional growth",
       sourceHref: `/staff/${c.staff_id}?tab=growth`,
       sourceLinkLabel: "Open professional growth",
+      editable: null,
+    });
+  }
+
+  // Internal evaluation (0157): hui, trial reviews and follow-ups, for
+  // management only (the database returns nothing to anyone else). Generic
+  // titles; moving a date moves the same item.
+  for (const it of await getIeCalendar(start, addDays(endExclusive, -1))) {
+    const title = it.kind === "korero" ? "Team kōrero: internal evaluation" : it.kind === "trial_review" ? "Trial review: internal evaluation" : "Impact review: internal evaluation";
+    items.push({
+      key: `ie:${it.key}`,
+      category: "review",
+      title,
+      startDate: it.date,
+      endDate: it.date,
+      allDay: !it.time,
+      startTime: it.time ? String(it.time).slice(0, 5) : null,
+      endTime: null,
+      location: null,
+      notes: null,
+      detail: it.kind === "korero" ? "Team discussion" : "Planned review",
+      source: "Internal evaluation",
+      sourceHref: `/internal-evaluation/${it.evaluationId}?tab=${it.kind === "korero" ? "korero" : "actions"}`,
+      sourceLinkLabel: "Open internal evaluation",
       editable: null,
     });
   }
