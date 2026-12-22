@@ -115,7 +115,10 @@ export function ComposeFlow({
   sender,
   initial,
   testAddresses = [],
+  pickable,
 }: {
+  /** Templates offered under "Start from" (the old generic starters aren't). Any template can still be opened by link or draft. */
+  pickable?: string[];
   directory: RecipientDirectory;
   templates: EmailTemplate[];
   sender: { from: string; testSender: boolean; configured: boolean };
@@ -556,17 +559,19 @@ export function ComposeFlow({
             </label>
             <select id="compose-template" className="input" value={templateKey ?? ""} onChange={(e) => chooseTemplate(e.target.value || null)}>
               <option value="">Blank message</option>
-              {TEMPLATE_GROUPS.map((g) => (
-                <optgroup key={g.key} label={g.label}>
-                  {templates
-                    .filter((t) => t.category === g.key)
-                    .map((t) => (
+              {TEMPLATE_GROUPS.map((g) => {
+                const list = templates.filter((t) => t.category === g.key && (!pickable || pickable.includes(t.key) || t.key === templateKey));
+                if (!list.length) return null;
+                return (
+                  <optgroup key={g.key} label={g.label}>
+                    {list.map((t) => (
                       <option key={t.key} value={t.key}>
                         {t.label}
                       </option>
                     ))}
-                </optgroup>
-              ))}
+                  </optgroup>
+                );
+              })}
             </select>
             <p className="mt-1 text-xs text-charcoal/70">
               <Link href="/email/templates" className="font-medium text-lilac-700 underline-offset-4 hover:underline">

@@ -37,6 +37,8 @@ type EmailTemplateRow = {
   is_active: boolean;
   sort_order: number;
   updated_at: string;
+  created_at?: string | null;
+  updated_by?: string | null;
 };
 
 function mapTemplate(row: EmailTemplateRow): EmailTemplate {
@@ -51,6 +53,8 @@ function mapTemplate(row: EmailTemplateRow): EmailTemplate {
     is_active: row.is_active,
     sort_order: row.sort_order,
     updated_at: row.updated_at,
+    created_at: row.created_at ?? null,
+    updated_by: row.updated_by ?? null,
     design: (row as any).design ?? null,
     preview_text: (row as any).preview_text ?? null,
     reminder_default: (["birthday", "welcome", "farewell"] as const).find((k) => k === (row as any).reminder_default) ?? null,

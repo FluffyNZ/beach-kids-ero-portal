@@ -7,6 +7,7 @@ import { ScheduledEmailView } from "@/components/email/scheduled-view";
 import { getAuthorisedTestAddresses } from "@/lib/email/test-addresses";
 import { createClient } from "@/lib/supabase/server";
 import { EMAIL_REMINDER_TEMPLATE_KEY } from "@/lib/constants";
+import { isUneditedStarter } from "@/lib/email/stock-templates";
 import { fmtDate } from "@/lib/finance-format";
 import { birthdayFacts } from "@/lib/data/email";
 import { looksLikeBirthdayEmail } from "@/lib/email/birthday-occasion";
@@ -65,6 +66,8 @@ export default async function ComposePage({
   }
   if (searchParams.template && allTemplates.some((t) => t.key === searchParams.template && t.design)) redirect(passOn(searchParams.template));
   const templates = allTemplates.filter((t) => !t.design);
+  // "Start from" offers the centre's own templates; the old generic starters stay usable by link, reminder or draft.
+  const pickable = templates.filter((t) => !isUneditedStarter(t)).map((t) => t.key);
   const sender = getSenderIdentity();
   const frame = (content: React.ReactNode) => (
     <EmailPage title="Compose email" description="Choose who it's for, write the message, then check each version before sending.">
@@ -123,7 +126,7 @@ export default async function ComposePage({
     if (failed.length) {
       initial.failedNote = `${failed.length === 1 ? "1 email" : `${failed.length} emails`} in this draft ${failed.length === 1 ? "wasn't" : "weren't"} sent last time: ${failed[0].error ?? "no reason recorded"}. Check the details and send again.`;
     }
-    return frame(<ComposeFlow directory={directory} templates={templates} sender={sender} initial={initial} testAddresses={testAddresses} />);
+    return frame(<ComposeFlow directory={directory} templates={templates} pickable={pickable} sender={sender} initial={initial} testAddresses={testAddresses} />);
   }
 
   const reminderKind = KINDS.find((k) => k === searchParams.reminderKind) ?? null;
@@ -201,5 +204,5 @@ export default async function ComposePage({
   initial.recipients = recipients;
   initial.missing = missing;
 
-  return frame(<ComposeFlow directory={directory} templates={templates} sender={sender} initial={initial} testAddresses={testAddresses} />);
+  return frame(<ComposeFlow directory={directory} templates={templates} pickable={pickable} sender={sender} initial={initial} testAddresses={testAddresses} />);
 }

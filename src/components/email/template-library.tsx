@@ -1,15 +1,14 @@
 "use client";
 
-import { EMAIL_REMINDER_TEMPLATE_KEY } from "@/lib/constants";
-
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Drawer } from "@/components/ui/drawer";
-import { EmptyState } from "@/components/ui/empty-state";
 import { createEmailTemplate, removeEmailTemplate, updateEmailTemplate } from "@/lib/actions/email";
 import { setReminderDefault } from "@/lib/actions/email-design";
-import { TEMPLATE_GROUPS, TOKEN_INFO, splitTokens, templateDescription, tokenLabel, tokensIn } from "@/lib/email-format";
+import { TEMPLATE_GROUPS, TOKEN_INFO, splitTokens, tokenLabel, tokensIn } from "@/lib/email-format";
+import { LinkMenu, type MenuLink } from "@/components/staff/directory/menu";
+import type { CatalogueEntry } from "@/lib/data/template-catalogue";
 import { fmtDateTime } from "@/lib/finance-format";
 import type { EmailTemplate, EmailTemplateCategory } from "@/lib/types";
 import { normalizeDesign } from "@/lib/email-design/model";
@@ -21,16 +20,6 @@ import { WELCOME_TEMPLATE_KEY } from "@/lib/email-design/presets";
 // (Home, + Create, a child, a family account) opens too.
 const WELCOME_PREPARE = "/children/welcome";
 
-// Two welcomes, named for what they do (Email redesign). Only the
-// personalised one builds private copies from family records. The stored
-// template names are unchanged.
-const PERSONALISED_NOTE = "Builds a private copy for each adult from the family's own records: their children, first day, room team, and fees for the bill payer only. Prepared, checked and approved per family.";
-const SHORT_NOTE = "A short welcome you write and send like any quick email. It doesn't read family records or build separate copies.";
-function displayName(t: { key: string; label: string }): string {
-  if (t.key === WELCOME_TEMPLATE_KEY) return "Family welcome · personalised";
-  if (t.key === EMAIL_REMINDER_TEMPLATE_KEY.welcome) return "Short welcome note";
-  return t.label;
-}
 /** An enrolment template (or the personalised welcome) that doesn't mention the Childcare Subsidy form: flagged for review, never changed. */
 function needsSubsidyReview(t: { key: string; category?: string | null; subject?: string | null; body?: string | null; design?: unknown }): boolean {
   if (t.key !== WELCOME_TEMPLATE_KEY && t.category !== "enrolment") return false;
@@ -54,7 +43,7 @@ function DesignTemplatePreview({ template }: { template: EmailTemplate }) {
       {/* This label is part of the page, never of the email. */}
       <p className="rounded-xl bg-[#f5f3ee] px-3 py-2 text-sm text-charcoal" data-sample-preview-label>
         <span className="font-semibold">Sample preview.</span> The names, rooms, dates and fees shown are made up, so you can check the design and wording.
-        {template.key === WELCOME_TEMPLATE_KEY ? " To see or test what a real family would receive, choose Prepare for a family." : ""}
+        {template.key === WELCOME_TEMPLATE_KEY ? " To see or test what a real family would receive, choose a family." : ""}
       </p>
       <iframe title={`${template.label} preview`} srcDoc={html} className="h-[60vh] w-full rounded-xl border border-charcoal/15" data-design-template-preview />
       {template.key !== WELCOME_TEMPLATE_KEY && <p className="text-xs text-charcoal/60">Using it starts a new draft. Changing that draft never changes this template.</p>}
@@ -241,9 +230,65 @@ function TemplateEditor({ template, onDone, onCreated }: { template: EmailTempla
   );
 }
 
-/** Templates grouped by purpose, with a preview of each and a way to start
- * an email from it. */
-export function TemplateLibrary({ templates, childId }: { templates: EmailTemplate[]; childId?: string }) {
+const fold = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+/** The artwork tile: the design's own banner, or a quiet branded tile. Never anyone's details. */
+function Art({ art }: { art: CatalogueEntry["art"] }) {
+  if (art) {
+    return <span aria-hidden="true" className="h-14 w-20 shrink-0 rounded-xl bg-cover bg-center" style={{ backgroundImage: `url(${art.src})`, backgroundPosition: art.position ?? "center" }} data-template-art="design" />;
+  }
+  return (
+    <span aria-hidden="true" className="flex h-14 w-20 shrink-0 items-center justify-center rounded-xl bg-lilac-50 ring-1 ring-inset ring-lilac-100" data-template-art="fallback">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src="/brand/beach-kids-logo-email.png" alt="" className="h-7 w-auto opacity-80" />
+    </span>
+  );
+}
+
+/** One template: artwork, name, one line, and its one way in. Other permitted actions in ⋯. */
+function TemplateRow({ entry, onPreview, onEditText }: { entry: CatalogueEntry; onPreview: (key: string) => void; onEditText: (key: string) => void }) {
+  const menu: MenuLink[] = entry.menu.map((m) => ({
+    key: m.key,
+    label: m.label,
+    href: m.href ?? m.edit,
+    onSelect: m.preview ? () => onPreview(m.preview!) : m.editText ? () => onEditText(m.editText!) : undefined,
+  }));
+  return (
+    <li className="flex flex-wrap items-center gap-3 rounded-2xl border border-charcoal/10 bg-white p-4 transition-colors hover:border-lilac-400 sm:flex-nowrap" data-template-row={entry.id}>
+      <Art art={entry.art} />
+      <span className="min-w-[10rem] flex-1">
+        <span className="block font-medium text-charcoal" data-template-card={entry.title}>
+          {entry.title}
+        </span>
+        <span className="block text-sm text-charcoal/70">{entry.blurb}</span>
+      </span>
+      <span className="flex w-full items-center justify-end gap-1 sm:w-auto sm:shrink-0">
+        <Link
+          href={entry.action.href}
+          className="inline-flex min-h-[44px] items-center rounded-lg px-2 text-sm font-medium text-lilac-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lilac-700"
+          data-template-action={entry.id}
+        >
+          {entry.action.label} <span aria-hidden="true">&nbsp;→</span>
+          <span className="sr-only">: {entry.title}</span>
+        </Link>
+        {menu.length > 0 && (
+          <LinkMenu
+            title={entry.title}
+            items={menu}
+            trigger={<span aria-hidden="true" className="text-lg leading-none">⋯</span>}
+            buttonLabel={`More for ${entry.title}`}
+            buttonClassName="inline-flex h-11 w-11 items-center justify-center rounded-lg text-charcoal/70 hover:bg-charcoal/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lilac-700"
+            dataAttr={{ "data-template-more": entry.id }}
+          />
+        )}
+      </span>
+    </li>
+  );
+}
+
+/** Email → Templates: one searchable list of the centre's designed emails
+ * and workflows, each row opening the right chooser or a new copy. */
+export function TemplateLibrary({ entries, templates }: { entries: CatalogueEntry[]; templates: EmailTemplate[] }) {
   const [query, setQuery] = useState("");
   const router = useRouter();
   const [openKey, setOpenKey] = useState<string | null>(null);
@@ -251,15 +296,10 @@ export function TemplateLibrary({ templates, childId }: { templates: EmailTempla
   const [creating, setCreating] = useState(false);
   const [removing, setRemoving] = useState<{ busy: boolean; error: string | null } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const q = query.trim().toLowerCase();
-  const visible = useMemo(
-    () =>
-      templates.filter(
-        (t) => !q || t.label.toLowerCase().includes(q) || t.subject.toLowerCase().includes(q) || templateDescription(t.key, t.body).toLowerCase().includes(q)
-      ),
-    [templates, q]
-  );
+  const q = fold(query.trim());
+  const visible = useMemo(() => (q ? entries.filter((e) => fold([e.title, e.blurb, ...e.aliases].join(" ")).includes(q)) : entries), [entries, q]);
   const open = templates.find((t) => t.key === openKey) ?? null;
+  const openEntry = open ? entries.find((e) => e.templateKey === open.key) ?? null : null;
   const close = useCallback(() => {
     setOpenKey(null);
     setEditing(false);
@@ -274,21 +314,20 @@ export function TemplateLibrary({ templates, childId }: { templates: EmailTempla
     close();
     router.refresh();
   }
-  const composeHref = (key: string) =>
-    templates.find((t) => t.key === key)?.design ? `/email/design?template=${encodeURIComponent(key)}` : `/email/compose?template=${key}${childId ? `&childId=${childId}` : ""}`;
+  const fields = open ? tokensIn(open.subject, open.body) : [];
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-4" data-template-library>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="w-full max-w-sm">
+        <div className="w-full sm:max-w-sm">
           <label htmlFor="template-search" className="sr-only">
             Search templates
           </label>
-          <input id="template-search" type="search" className="input" placeholder="Search templates" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input id="template-search" type="search" className="input min-h-[44px] md:min-h-0" placeholder="Search templates" value={query} onChange={(e) => setQuery(e.target.value)} autoComplete="off" data-template-search />
         </div>
         <button
           type="button"
-          className="btn-primary"
+          className="btn-primary min-h-[44px] md:min-h-0"
           onClick={() => {
             setOpenKey(null);
             setNotice(null);
@@ -300,77 +339,38 @@ export function TemplateLibrary({ templates, childId }: { templates: EmailTempla
         </button>
       </div>
       {notice && (
-        <p role="status" className="rounded-xl border border-status-ready/30 bg-status-readyBg px-4 py-3 text-sm text-charcoal" data-template-notice>
+        <p role="status" className="rounded-xl bg-status-readyBg px-4 py-3 text-sm text-charcoal" data-template-notice>
           {notice}
         </p>
       )}
-
-      {visible.length === 0 && <EmptyState title="No templates match" description="Try another word, or start a blank email." />}
-
-      {TEMPLATE_GROUPS.map((g) => {
-        const items = visible.filter((t) => t.category === g.key);
-        if (items.length === 0) return null;
-        return (
-          <section key={g.key} aria-labelledby={`grp-${g.key}`} className="flex flex-col gap-3">
-            <div>
-              <h2 id={`grp-${g.key}`} className="text-base font-semibold text-charcoal">
-                {g.label}
-              </h2>
-              <p className="text-sm text-charcoal/70">{g.description}</p>
-            </div>
-            <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {items.map((t) => {
-                const fields = tokensIn(t.subject, t.body);
-                return (
-                  <li key={t.key} className="flex flex-col gap-2 rounded-2xl border border-charcoal/10 bg-white p-4">
-                    <h3 className="flex flex-wrap items-center gap-2 text-sm font-semibold text-charcoal" data-template-card={t.label}>
-                      {displayName(t)}
-                      {Boolean(t.design) && <span className="rounded-md bg-sand-200 px-1.5 py-0.5 text-[11px] font-medium text-charcoal">Design</span>}
-                      {isCustomTemplate(t.key) && <span className="rounded-md bg-lilac-100 px-1.5 py-0.5 text-[11px] font-medium text-lilac-700">Your template</span>}
-                      {t.reminder_default === "birthday" && <span className="rounded-md bg-status-readyBg px-1.5 py-0.5 text-[11px] font-medium text-status-ready" data-birthday-default>Birthday reminders</span>}
-                    </h3>
-                    <p className="text-sm text-charcoal/70">{t.key === WELCOME_TEMPLATE_KEY ? PERSONALISED_NOTE : t.key === EMAIL_REMINDER_TEMPLATE_KEY.welcome ? SHORT_NOTE : t.design ? t.preview_text || "A designed email with photos and sections." : templateDescription(t.key, t.body)}</p>
-                    {needsSubsidyReview(t) && (
-                      <p className="rounded-lg bg-status-attentionBg/60 px-2.5 py-1.5 text-xs text-charcoal" data-subsidy-review>
-                        No Work and Income Childcare Subsidy reminder in this template. Check whether it needs one; nothing is added automatically.
-                      </p>
-                    )}
-                    {fields.length > 0 && (
-                      <p className="text-xs text-charcoal/70">
-                        Fills in: {fields.map(tokenLabel).join(", ").toLowerCase()}
-                        {fields.some((f) => TOKEN_INFO[f]?.manual) && " (some typed in when composing)"}
-                      </p>
-                    )}
-                    {t.key === WELCOME_TEMPLATE_KEY ? (
-                      <div className="mt-auto flex flex-wrap gap-2 pt-1" data-welcome-template-options>
-                        <Link href={`/email/design?editTemplate=${encodeURIComponent(t.key)}`} className="btn-secondary px-3 py-1.5" data-welcome-template-edit>
-                          Edit template
-                        </Link>
-                        <button type="button" className="btn-secondary px-3 py-1.5" onClick={() => setOpenKey(t.key)} data-welcome-template-sample>
-                          Preview sample
-                        </button>
-                        <Link href={WELCOME_PREPARE} className="btn-primary px-3 py-1.5" data-welcome-template-prepare>
-                          Prepare for a family
-                        </Link>
-                      </div>
-                    ) : (
-                      <div className="mt-auto flex flex-wrap gap-2 pt-1">
-                        <button type="button" className="btn-secondary px-3 py-1.5" onClick={() => setOpenKey(t.key)}>
-                          Preview<span className="sr-only"> {t.label}</span>
-                        </button>
-                        <Link href={composeHref(t.key)} className="btn-primary px-3 py-1.5">
-                          Use template<span className="sr-only"> {t.label}</span>
-                        </Link>
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-        );
-      })}
-
+      <h2 className="text-base font-semibold text-charcoal">Ready-made starting points</h2>
+      {visible.length === 0 ? (
+        <div className="rounded-2xl border border-charcoal/10 bg-white p-6 text-sm text-charcoal" data-template-empty>
+          <p>No templates match &ldquo;{query.trim()}&rdquo;.</p>
+          <button type="button" className="mt-2 font-medium text-lilac-700 underline" onClick={() => setQuery("")}>
+            Show all templates
+          </button>
+        </div>
+      ) : (
+        <ul className="flex flex-col gap-3" aria-label="Templates" data-template-list>
+          {visible.map((e) => (
+            <TemplateRow
+              key={e.id}
+              entry={e}
+              onPreview={(key) => {
+                setNotice(null);
+                setEditing(false);
+                setOpenKey(key);
+              }}
+              onEditText={(key) => {
+                setNotice(null);
+                setOpenKey(key);
+                setEditing(true);
+              }}
+            />
+          ))}
+        </ul>
+      )}
       <Drawer open={creating} onRequestClose={close} title="New template" description="Write it once, then use it whenever you start an email.">
         {creating && (
           <TemplateEditor
@@ -378,30 +378,29 @@ export function TemplateLibrary({ templates, childId }: { templates: EmailTempla
             onDone={close}
             onCreated={(key) => {
               setCreating(false);
-              setNotice("Template created. It's now in this list and in Compose under “Start from”.");
+              setNotice("Template created. It's in this list now.");
               setOpenKey(key);
             }}
           />
         )}
       </Drawer>
-
       <Drawer
         open={open !== null}
         onRequestClose={close}
-        title={open ? (editing ? `Edit ${open.label}` : open.label) : "Template"}
-        description={open ? `${TEMPLATE_GROUPS.find((g) => g.key === open.category)?.label ?? ""} · updated ${fmtDateTime(open.updated_at)}` : undefined}
+        title={open ? (editing ? `Edit ${openEntry?.title ?? open.label}` : openEntry?.title ?? open.label) : "Template"}
+        description={open ? `Shared template · updated ${fmtDateTime(open.updated_at)}` : undefined}
         footer={
           open && !editing ? (
             <div className="flex flex-wrap justify-between gap-2">
               <div className="flex flex-wrap gap-2">
                 {!open.design && (
-                  <button type="button" className="btn-secondary" onClick={() => setEditing(true)}>
-                    Edit template
+                  <button type="button" className="btn-secondary" onClick={() => setEditing(true)} data-edit-text-template>
+                    Edit shared template
                   </button>
                 )}
                 {Boolean(open.design) && (
                   <Link href={`/email/design?editTemplate=${encodeURIComponent(open.key)}`} className="btn-secondary" data-edit-design-template>
-                    {open.key === WELCOME_TEMPLATE_KEY ? "Edit template" : "Edit design"}
+                    Edit shared template
                   </Link>
                 )}
                 {isCustomTemplate(open.key) &&
@@ -421,62 +420,71 @@ export function TemplateLibrary({ templates, childId }: { templates: EmailTempla
                     </button>
                   ))}
               </div>
-              {open.key === WELCOME_TEMPLATE_KEY ? (
-                <Link href={WELCOME_PREPARE} className="btn-primary" data-welcome-template-prepare-drawer>
-                  Prepare for a family
-                </Link>
-              ) : (
-                <Link href={composeHref(open.key)} className="btn-primary">
-                  Use template
+              {openEntry && (
+                <Link href={openEntry.action.href} className="btn-primary" data-drawer-primary>
+                  {openEntry.action.label}
                 </Link>
               )}
             </div>
           ) : undefined
         }
       >
-        {open &&
-          (open.design ? (
-            <div className="flex flex-col gap-4">
-              <BirthdayDefault
-                template={open}
-                current={templates.find((t) => t.reminder_default === "birthday")?.label ?? null}
-                onChanged={(msg) => {
-                  setNotice(msg);
-                  router.refresh();
-                }}
-              />
-              <DesignTemplatePreview template={open} />
-            </div>
-          ) : editing ? (
-            <TemplateEditor key={open.key} template={open} onDone={() => setEditing(false)} />
-          ) : (
-            <div className="flex flex-col gap-4">
-              {removing?.error && (
-                <p role="alert" className="rounded-xl border border-status-action/40 bg-status-actionBg px-3 py-2 text-sm text-charcoal">
-                  {removing.error}
-                </p>
-              )}
-              <p className="text-sm text-charcoal/70">Highlighted words are filled in for each recipient.</p>
-              <article className="rounded-xl border border-charcoal/15 bg-canvas p-4">
-                <p className="text-base font-semibold text-charcoal">
-                  <Highlighted text={open.subject} />
-                </p>
-                <div className="mt-3 whitespace-pre-wrap text-sm leading-relaxed text-charcoal">
-                  <Highlighted text={open.body} />
-                </div>
-              </article>
-              {tokensIn(open.subject, open.body).length > 0 && (
-                <dl className="grid grid-cols-[10rem_1fr] gap-x-3 gap-y-1.5 text-sm">
-                  {tokensIn(open.subject, open.body).map((t) => (
+        {open && (
+          <div className="flex flex-col gap-4">
+            {needsSubsidyReview(open) && (
+              <p className="rounded-xl bg-status-attentionBg/60 px-3 py-2 text-sm text-charcoal" data-subsidy-review>
+                No Work and Income Childcare Subsidy reminder in this template. Check whether it needs one; nothing is added automatically.
+              </p>
+            )}
+            {open.design ? (
+              <>
+                {open.key !== WELCOME_TEMPLATE_KEY && (
+                  <BirthdayDefault
+                    template={open}
+                    current={templates.find((t) => t.reminder_default === "birthday")?.label ?? null}
+                    onChanged={(msg) => {
+                      setNotice(msg);
+                      router.refresh();
+                    }}
+                  />
+                )}
+                <DesignTemplatePreview template={open} />
+              </>
+            ) : editing ? (
+              <TemplateEditor key={open.key} template={open} onDone={() => setEditing(false)} />
+            ) : (
+              <>
+                {removing?.error && (
+                  <p role="alert" className="rounded-xl border border-status-action/40 bg-status-actionBg px-3 py-2 text-sm text-charcoal">
+                    {removing.error}
+                  </p>
+                )}
+                <p className="text-sm text-charcoal/70">Highlighted words are filled in for each recipient. Using it starts a new copy; this template doesn&apos;t change.</p>
+                <article className="rounded-xl border border-charcoal/15 bg-canvas p-4">
+                  <p className="text-base font-semibold text-charcoal">
+                    <Highlighted text={open.subject} />
+                  </p>
+                  <div className="mt-3 whitespace-pre-wrap text-sm leading-relaxed text-charcoal">
+                    <Highlighted text={open.body} />
+                  </div>
+                </article>
+              </>
+            )}
+            {!editing && fields.length > 0 && (
+              <div data-template-fields>
+                <p className="text-sm font-medium text-charcoal">Filled in for each recipient</p>
+                <dl className="mt-1 grid grid-cols-[10rem_1fr] gap-x-3 gap-y-1.5 text-sm">
+                  {fields.map((t) => (
                     <div key={t} className="contents">
                       <dt className="text-charcoal">{tokenLabel(t)}</dt>
                       <dd className="text-charcoal/70">{TOKEN_INFO[t]?.source ?? "Not a known field"}</dd>
                     </div>
                   ))}
                 </dl>
-              )}
-            </div>
-          ))}
+              </div>
+            )}
+          </div>
+        )}
       </Drawer>
     </div>
   );

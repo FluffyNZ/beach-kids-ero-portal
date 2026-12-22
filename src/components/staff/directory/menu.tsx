@@ -5,7 +5,7 @@ import Link from "next/link";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 
-export type MenuLink = { key: string; label: string; href: string; icon?: ReactNode; hint?: string; badge?: string };
+export type MenuLink = { key: string; label: string; href?: string; icon?: ReactNode; hint?: string; badge?: string; /** A button instead of a link (e.g. open a preview). */ onSelect?: () => void };
 
 /** A small link menu (Staff tools, a row's ⋯ menu). Opens below its button,
  * or above it near the bottom of the screen; drawn in a fixed layer so the
@@ -123,32 +123,52 @@ export function LinkMenu({
         >
           <p className="border-b border-charcoal/10 px-3 pb-2.5 pt-2 text-[13px] font-semibold text-charcoal/65">{title}</p>
           <div className="pt-1">
-            {items.map((it) => (
-              <Link
-                key={it.key}
-                href={it.href}
-                role="menuitem"
-                onClick={() => {
-                  onNavigate?.();
-                  close(false);
-                }}
-                className={cn(
-                  "flex min-h-[44px] w-full items-center gap-3 rounded-lg px-3 text-[14.5px] text-charcoal outline-none transition-colors hover:bg-lilac-50 focus-visible:bg-lilac-50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-lilac-700"
-                )}
-                data-menu-item={it.key}
-              >
-                {it.icon && <span className="text-charcoal/60">{it.icon}</span>}
-                {it.hint ? (
-                  <span className="min-w-0 py-2">
-                    <span className="block">{it.label}</span>
-                    <span className="block text-xs text-charcoal/65">{it.hint}</span>
-                  </span>
-                ) : (
-                  it.label
-                )}
-                {it.badge && <span className="ml-auto rounded-full bg-charcoal/[0.06] px-2 py-0.5 text-xs font-medium text-charcoal/80">{it.badge}</span>}
-              </Link>
-            ))}
+            {items.map((it) => {
+              const cls = "flex min-h-[44px] w-full items-center gap-3 rounded-lg px-3 text-left text-[14.5px] text-charcoal outline-none transition-colors hover:bg-lilac-50 focus-visible:bg-lilac-50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-lilac-700";
+              const inner = (
+                <>
+                  {it.icon && <span className="text-charcoal/60">{it.icon}</span>}
+                  {it.hint ? (
+                    <span className="min-w-0 py-2">
+                      <span className="block">{it.label}</span>
+                      <span className="block text-xs text-charcoal/65">{it.hint}</span>
+                    </span>
+                  ) : (
+                    it.label
+                  )}
+                  {it.badge && <span className="ml-auto rounded-full bg-charcoal/[0.06] px-2 py-0.5 text-xs font-medium text-charcoal/80">{it.badge}</span>}
+                </>
+              );
+              return it.onSelect || !it.href ? (
+                <button
+                  key={it.key}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    close(true);
+                    it.onSelect?.();
+                  }}
+                  className={cls}
+                  data-menu-item={it.key}
+                >
+                  {inner}
+                </button>
+              ) : (
+                <Link
+                  key={it.key}
+                  href={it.href}
+                  role="menuitem"
+                  onClick={() => {
+                    onNavigate?.();
+                    close(false);
+                  }}
+                  className={cls}
+                  data-menu-item={it.key}
+                >
+                  {inner}
+                </Link>
+              );
+            })}
           </div>
         </div>,
           document.body

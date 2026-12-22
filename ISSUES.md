@@ -16,7 +16,7 @@ No personal staff, child or family details here: describe the problem, not the p
 | I-6 | Ethan, 18 Dec 2026 | Content | Live welcome template says "egg-free and nut-free"; Ethan wants nut-free only. A live data change, needs his yes. | Ethan |
 | I-7 | Claude, 18 Dec 2026 | Content | Handbook wording missing before it can be published: opening hours, how families get fees information, complaints procedure and ERO contact. **21 Dec: written in the p196 draft from Ethan's details and official sources; waiting for his review.** Our approved complaints procedure (Parent Involvement and Information Procedure, Nov 2024) still gives the old Ministry of Education and ERO phone numbers and should be updated for the 1 September 2026 move to ERO. | Ethan |
 | I-8 | Claude, 21 Dec 2026 | Low | A few older controls inside the staff profile are still under 44px tall on a phone: Safety checking panel's "Change" and "Record it", the Payroll details "Add", the Police vet results link in Documents and "Import from Smartly" on Leave. | Claude |
-| I-10 | Claude, 21 Dec 2026 | Low | `DESIGN_SYSTEM.md` is referred to in briefs but isn't in the repo. The staff profile redesign's styles were used as the reference for p199. | Ethan / ChatGPT |
+| I-10 | Claude, 21 Dec 2026 (corrected 22 Dec) | Low | Correction: `DESIGN_SYSTEM.md` is in the repo on Ethan's computer; the earlier note said it wasn't. The redesigns follow the staff profile and certificate-row styles, which match it. Nothing to do. | — |
 | I-11 | Claude, 21 Dec 2026 | Low | The app font is Inter; DM Sans is used only in emails, PDFs and printouts. Designs are drawn in DM Sans. A single app-wide switch is possible later if wanted. | Ethan |
 | I-9 | Claude, 21 Dec 2026 | Low | Browser test `feeagree` (6 of 23) fails in the weeks around 28 December: it uses today's date rather than a fixed one, so the Christmas closure changes the fees it expects. Test-only; the app isn't affected. Fix by giving the test a fixed date. The same applies to `ppstage4` (1 of 55): on 21 December a Home item it checks is collapsed below other date-driven items. Unit tests `fees` (8 of 52) and `ecesuggest` (2 of 26) are the same kind: all pass with the date set to 8 December. | Claude |
 
@@ -35,3 +35,11 @@ No personal staff, child or family details here: describe the problem, not the p
 - Delivery: "Sent" means the sending service accepted the email; Earlydesk has no delivery or read confirmations.
 - A scheduled welcome's "settling plan sent" note isn't written by the scheduler (it needs a signed-in manager); the email itself is unaffected.
 - Uses Inter, not DM Sans (I-11 still open).
+
+## I-13 Email → Templates (p201)
+
+- Hidden from the Templates list and Compose's Start from, because they are the original stock starters and the live database shows none of them has ever been edited (checked 21 Dec 2026): absence check-in, birthday wishes (text), event reminder, FamilyBoost documents and info, farewell, missing paperwork, new enquiry, payment reminder, room transition, session changes, settling visits (text), starting soon, turning three, welcome (text), WINZ renewal. They stay in the database and still work for reminders, drafts and old links. A starter someone edits later shows in the list again automatically. To bring one back, edit it once, or remove its key from `src/lib/email/stock-templates.ts`.
+- The weekly invoice, account statement, overdue reminder and sign-in code rows open the existing pages where those emails are prepared (Invoices, Family accounts, Sign-in codes); no new choosers were needed.
+- Rows without their own banner use the lilac Beach Kids logo tile.
+- Uses Inter, not DM Sans (I-11).
+

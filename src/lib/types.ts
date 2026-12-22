@@ -1386,6 +1386,9 @@ export type EmailTemplate = {
   is_active: boolean;
   sort_order: number;
   updated_at: string;
+  /** When it was made, and who last saved it (null: never saved through Earlydesk). */
+  created_at?: string | null;
+  updated_by?: string | null;
   /** A design email's sections (migration 0094); null for a plain template. */
   design?: unknown | null;
   preview_text?: string | null;

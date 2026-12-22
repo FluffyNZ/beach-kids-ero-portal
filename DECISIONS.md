@@ -52,3 +52,12 @@ Decisions Ethan has made. Add new ones at the top of the right table with the da
 - **Scheduled family welcomes** use their own release path, never the ordinary sender. Approval stores a fingerprint of each adult's copy for the delivery day, not the content. At release every copy is built again from the records; any difference, failed check, or a first day on or before the delivery day holds it back to a draft with the reason. A sign-in code is never scheduled (refused on the page, by the server and by the database). A copy whose provider answer is lost stays "sending" and is checked again with the same delivery key, which can only deliver once.
 - **Business drafts are Earlydesk drafts**, not Gmail drafts: only typed text and Gmail ids, for their author, in the connected mailbox. A newer save from another tab or device is never overwritten. Attachments and the quoted email aren't kept. Schedule send isn't offered for Gmail emails (shown as unavailable with the reason).
 - **Templates**: shown as "Short welcome note" and "Family welcome · personalised" (stored names unchanged). Enrolment templates without a Childcare Subsidy reminder are flagged for review, never changed.
+
+## Email → Templates (p201, 22 Dec 2026)
+
+- **One list, one row style.** Every template is a row drawn like the Practising certificate renewal row: artwork, name, one line, one action. Other permitted actions sit under ⋯. No category headings or instructions on the page.
+- **Workflow rows open their existing chooser or preparation step**, never send or schedule. Each keeps its own server-side permissions; a row is shown only to logins allowed to use it (certificate and sign-in codes as before, pay parity for admins, first aid when first aid bookings are ready).
+- **Hiding stock starters is reversible and conservative.** A template is hidden only when it is one of the 16 original stock keys, has no design, has never been edited (no editor recorded and its update time equals its creation time). Nothing is deleted or deactivated. Lookups by key (reminders, drafts, old links) still find them.
+- **Saved designs and text templates open a copy.** Using a template never changes the shared template; Edit shared template is a separate, named action.
+- **Thumbnails use banner artwork only**, never photo blocks, so no child or recipient appears in the list.
+

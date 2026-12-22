@@ -22,6 +22,7 @@ Status words, used in every shared file:
 | Document management stage 1: staff profiles (menu, rename, change category, details, bulk move, history) | Live (p187, 0151) | ChatGPT's document organisation review |
 | Staff directory redesign (p199) | Built for branch `claude/staff-directory-redesign`; no migration | Ethan reviews, then merge and deploy |
 | Email redesign (p200): one Email item with Business Inbox inside, five views, protected schedules, scheduled family welcomes, saved business drafts | Built for branch `claude/email-workspace`; migrations 0153–0155 applied live 21 Dec | Ethan reviews previews, then merge and deploy |
+| Email → Templates redesign (p201): one consistent, searchable list of the centre's own designed emails and workflows; old generic starters hidden | Built for branch `claude/email-templates`; no migration | Ethan reviews previews, then merge and deploy |
 | First aid bookings (p198): book one or two staff, personalised emails with Add to calendar, Calendar event | Committed; migration 0152 applied live 21 Dec | Deploy when ready |
 
 ## Next (approved or waiting for Ethan's choice)
