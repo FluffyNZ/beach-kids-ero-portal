@@ -696,10 +696,13 @@ export async function updateStaffGrowthCycle(
   revalidatePath(`/staff/${staffId}`);
 }
 
-export async function deleteStaffGrowthCycle(staffId: string, cycleId: string) {
+export async function deleteStaffGrowthCycle(staffId: string, cycleId: string): Promise<{ success: boolean; error?: string }> {
   const supabase = createClient();
-  await supabase.from("staff_growth_cycles").delete().eq("id", cycleId);
+  const { error } = await supabase.from("staff_growth_cycles").delete().eq("id", cycleId);
   revalidatePath(`/staff/${staffId}`);
+  // 0156: a cycle with work, check-ins or a review can't be deleted (it would erase them).
+  if (error) return { success: false, error: /foreign key|23503/.test(`${error.code} ${error.message}`) ? "This cycle has work, check-ins or a review, so it can't be deleted. Close it instead." : "The cycle couldn't be deleted." };
+  return { success: true };
 }
 
 export async function addStaffGrowthGoal(staffId: string, cycleId: string, description: string) {

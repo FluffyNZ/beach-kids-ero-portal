@@ -303,7 +303,7 @@ export async function getStaffById(id: string): Promise<StaffWithDetails | null>
   const goalsByCycle = new Map<string, StaffWithDetails["growthCycles"][number]["goals"]>();
   (goalRows ?? []).forEach((g) => {
     const list = goalsByCycle.get(g.cycle_id) ?? [];
-    list.push({ id: g.id, description: g.description, is_complete: g.is_complete, sort_order: g.sort_order });
+    list.push({ id: g.id, description: g.description, is_complete: g.is_complete, sort_order: g.sort_order, is_focus: Boolean((g as { is_focus?: boolean }).is_focus) });
     goalsByCycle.set(g.cycle_id, list);
   });
   const growthCycles: StaffGrowthCycle[] = (cycleRows ?? []).map((c) => ({

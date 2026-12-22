@@ -406,7 +406,7 @@ export async function getCalendarItems(start: string, endExclusive: string, toda
     getRoomCombinations(start, addDays(endExclusive, -1)).catch(() => []),
     supabase.from("roster_rooms").select("id, name, sort_order").order("sort_order", { ascending: true }),
   ]);
-  const [events, leaveRows, staffRes, childRes, policyRes, docRes, qualRes, growthRes, settingsRes, profiles, registerRecords] = await Promise.all([
+  const [events, leaveRows, staffRes, childRes, policyRes, docRes, qualRes, growthRes, settingsRes, profiles, registerRecords, checkinRes] = await Promise.all([
     getCentreEvents(start, endExclusive),
     supabase.from("staff_leave").select("*").lt("start_date", endExclusive).gte("end_date", start),
     supabase.from("staff").select("id, full_name, status, date_of_birth"),
@@ -419,6 +419,13 @@ export async function getCalendarItems(start: string, endExclusive: string, toda
     getProfilesMap(),
     // Teaching Council records (0140): a person's newest certificate replaces what their notes say.
     loadRegisterRecords(supabase).catch(() => NO_RECORDS),
+    // Growth check-ins (0156): the database returns only the ones this login takes part in.
+    (supabase.from("growth_checkins" as any) as any)
+      .select("id, staff_id, scheduled_on, scheduled_time, status")
+      .gte("scheduled_on", start)
+      .lt("scheduled_on", endExclusive)
+      .in("status", ["proposed", "agreed"])
+      .then((r: any) => r, () => ({ data: [] })),
   ]);
 
   const items: CalendarItem[] = [];
@@ -747,7 +754,8 @@ export async function getCalendarItems(start: string, endExclusive: string, toda
     });
   }
   for (const g of (growthRes.data ?? []) as { id: string; staff_id: string; title: string | null; status: string | null; review_date: string }[]) {
-    if (!activeStaff(g.staff_id) || /complete/i.test(g.status ?? "")) continue;
+    // One review per open cycle. Closed cycles drop off; reopening brings the same item back.
+    if (!activeStaff(g.staff_id) || g.status !== "open") continue;
     items.push({
       key: `growth:${g.id}`,
       category: "review",
@@ -762,6 +770,28 @@ export async function getCalendarItems(start: string, endExclusive: string, toda
       detail: g.title ?? "Professional growth cycle",
       source: "Professional growth",
       sourceHref: `/staff/${g.staff_id}?tab=growth`,
+      sourceLinkLabel: "Open professional growth",
+      editable: null,
+    });
+  }
+
+  // Only the two people in a check-in see it, with no notes or purpose.
+  for (const c of ((checkinRes as any)?.data ?? []) as { id: string; staff_id: string; scheduled_on: string; scheduled_time: string | null; status: string }[]) {
+    if (!activeStaff(c.staff_id)) continue;
+    items.push({
+      key: `growth-checkin:${c.id}`,
+      category: "review",
+      title: `Growth check-in: ${staffName(c.staff_id)}`,
+      startDate: c.scheduled_on,
+      endDate: c.scheduled_on,
+      allDay: !c.scheduled_time,
+      startTime: c.scheduled_time ? c.scheduled_time.slice(0, 5) : null,
+      endTime: null,
+      location: null,
+      notes: null,
+      detail: c.status === "proposed" ? "Proposed check-in" : "Check-in",
+      source: "Professional growth",
+      sourceHref: `/staff/${c.staff_id}?tab=growth`,
       sourceLinkLabel: "Open professional growth",
       editable: null,
     });

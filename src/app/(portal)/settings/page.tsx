@@ -11,6 +11,8 @@ import { CentreClosureForm, CentreHoursForm, FeeDefaultsForm, MyNameForm } from 
 import { getCentreUsualHours } from "@/lib/data/staff-availability";
 import { getAccountsData } from "@/lib/data/accounts";
 import { AccountsPanel } from "@/components/settings/accounts-panel";
+import { GrowthAccessPanel } from "@/components/settings/growth-access-panel";
+import { getAllGrants } from "@/lib/data/growth";
 import { BillingSettingsForm } from "@/components/settings/billing-settings-form";
 import { getBillingSettings } from "@/lib/invoices/billing-settings";
 import { getCurrentProfile } from "@/lib/data/profiles";
@@ -279,6 +281,7 @@ export default async function SettingsPage() {
     getStaffSignatures(),
   ]);
   if (!data) redirect("/login");
+  const growthGrants = data.me.role === "admin" ? await getAllGrants().catch(() => ({ ready: false, grants: [] })) : null;
 
   return (
     <UnsavedGuard>
@@ -407,6 +410,11 @@ export default async function SettingsPage() {
             <AccountsPanel accounts={accounts.accounts} staff={accounts.staff} canManage={accounts.canManage} state={accounts.state} />
           ) : (
             <p className="card p-4 text-sm text-charcoal/70">The list of logins couldn&apos;t be loaded. Refresh the page.</p>
+          )}
+          {accounts && growthGrants && (
+            <div className="mt-4">
+              <GrowthAccessPanel accounts={accounts.accounts} staff={accounts.staff} grants={growthGrants.grants} ready={growthGrants.ready} />
+            </div>
           )}
           {data.me.role === "admin" && (
             <p className="mt-3 text-sm text-charcoal/80">

@@ -43,3 +43,14 @@ No personal staff, child or family details here: describe the problem, not the p
 - Rows without their own banner use the lilac Beach Kids logo tile.
 - Uses Inter, not DM Sans (I-11).
 
+## I-14 Professional growth (p202)
+
+- The 2026 Standards are listed by short title with a link to the Teaching Council. The full official wording should be added from the Teaching Council's published text once Ethan confirms the source.
+- No planning module exists, so room plans are added as a note, file or secure link; Storypark is a secure reference only.
+- Replies carry an https link, not a file.
+- First aid bookings can be linked only by logins that can already read them (management); kaiako add training as professional learning.
+- Tōmua induction: mentor assignment, mentoring check-ins and the mentor on the review. A fuller induction programme record (both voices across the whole programme) isn't built.
+- Reminders are in-app only (My growth shows a check-in today or tomorrow).
+- Learning Stories stays switched off; its link source is built and unit-tested, not browser-tested switched on.
+- Rochelle has no login yet (live data, 22 Dec 2026); Ethan's login isn't linked to a staff record.
+

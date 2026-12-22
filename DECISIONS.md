@@ -61,3 +61,12 @@ Decisions Ethan has made. Add new ones at the top of the right table with the da
 - **Saved designs and text templates open a copy.** Using a template never changes the shared template; Edit shared template is a separate, named action.
 - **Thumbnails use banner artwork only**, never photo blocks, so no child or recipient appears in the list.
 
+## Professional Growth Cycle (p202, 22 Dec 2026)
+
+- **One history per staff member.** The 0056 cycles and goals are reused; the newest open cycle leads; several open cycles are chosen explicitly; nothing starts a cycle silently. The legacy reflections field stays management-only and is never copied into My growth; nothing is backfilled from it or from the Professional Growth Cycle document category.
+- **Permissions are assignments, not titles.** An admin gives a login work, coach, mentor or review access for chosen staff members (Settings → Users & access). Revocable, audited, never to oneself. Management keeps cycles and goals but sees work only when it's shared with them.
+- **Drafts are private; sharing copies a version.** Others read only the version that was shared, while they're in its audience (and, for named people, still assigned). Changing who sees it, sharing edits or adding a reviewer is explained first. Nothing is deleted: authors archive and restore in open cycles; closed cycles are read-only.
+- **Separate decisions in the review.** Participation, professional judgement, cycle closure and certificate type are separate; the judgement is blank until chosen; unresolved concerns need support and a review date and aren't a fail; only an assigned reviewer who isn't the teacher, after confirming eligibility outside Earlydesk, can issue; nothing is sent to the Teaching Council.
+- **References, not copies.** Linking existing work stores a reference and the person's own note — never the original's content, children, photos or signed links. Suggestions are worked out locally from the person's own words, explained, unticked until chosen, and remembered when rejected. No AI service is used.
+- **Calendar:** one review item per open cycle; check-ins only for the two people in them, without notes.
+

@@ -44,7 +44,8 @@ import { RegistrationCard } from "@/components/staff/registration-card";
 import { TeachingQualifications } from "@/components/staff/teaching-qualifications";
 import { getRegistrationPanel } from "@/lib/data/registration";
 import { getPoliceVetPanel, policeVetOnFile } from "@/lib/data/police-vets";
-import { StaffGrowthPanel, StartCycleButton } from "@/components/staff/staff-growth-panel";
+import { StaffGrowthPanel, GrowthAsideActions } from "@/components/staff/staff-growth-panel";
+import { getProfileGrowth } from "@/lib/data/growth";
 import { StaffNotesPanel } from "@/components/staff/staff-notes-panel";
 import { StaffRosterHistory } from "@/components/staff/staff-roster-history";
 import { getStaffRosterHistory } from "@/lib/data/roster-history";
@@ -84,7 +85,7 @@ export default async function StaffDetailPage({
   params: { id: string };
   /** rh/from/to/week/room are the Roster history tab's dates (week and room
    * come from a name link on the roster). */
-  searchParams: { tab?: string; rh?: string; from?: string; to?: string; week?: string; room?: string };
+  searchParams: { tab?: string; rh?: string; from?: string; to?: string; week?: string; room?: string; cycle?: string };
 }) {
   const [staff, rooms, fortnightlyReady] = await Promise.all([getStaffById(params.id), getRosterRooms(), availabilityFieldsReady().catch(() => false)]);
   if (!staff) notFound();
@@ -233,6 +234,7 @@ export default async function StaffDetailPage({
           .filter((l) => l.end_date >= today && !["unavailable", "day_off", "ph_worked"].includes(l.leave_type))
           .slice(0, 5)
           .map((l) => ({ id: l.id, start: l.start_date, end: l.end_date, type: l.leave_type, status: l.status, partDay: l.start_time && l.end_time ? `${l.start_time.slice(0, 5)}–${l.end_time.slice(0, 5)}` : null }));
+  const profileGrowth = await getProfileGrowth(staff.id).catch(() => null);
   const openCycle = staff.growthCycles.find((c) => c.status === "open" && c.review_date);
   const growthDays = openCycle?.review_date ? daysBetween(today, openCycle.review_date) : null;
   const growthReview =
@@ -574,7 +576,7 @@ export default async function StaffDetailPage({
     qualifications,
     employment,
     ...(accessLevel === "full" ? { pay } : {}),
-    growth: <StaffGrowthPanel staffId={staff.id} cycles={staff.growthCycles} />,
+    growth: <StaffGrowthPanel staffId={staff.id} staffName={staff.full_name} roomName={staff.room_name ?? null} cycles={staff.growthCycles} growth={profileGrowth} canManage initialCycleId={searchParams.cycle ?? null} />,
     notes,
   };
   const available = (TAB_KEYS as ProfileLeaf[]).filter((k) => (k !== "leave" || leaveView) && ((k !== "pay" && k !== "safety") || accessLevel === "full"));
@@ -602,7 +604,7 @@ export default async function StaffDetailPage({
           groups={groups}
           contents={contents}
           asides={{
-            growth: <StartCycleButton />,
+            growth: <GrowthAsideActions canManage />,
             employment: (
               <ProfileTargetButton variant="link" target={{ kind: "tab", tab: "roster" }}>
                 Roster history

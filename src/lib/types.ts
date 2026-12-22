@@ -354,6 +354,8 @@ export type StaffGrowthGoal = {
   description: string;
   is_complete: boolean;
   sort_order: number;
+  /** The agreed focus for the cycle (0156; false before it's run). */
+  is_focus?: boolean;
 };
 
 export type StaffGrowthCycleStatus = "open" | "closed";

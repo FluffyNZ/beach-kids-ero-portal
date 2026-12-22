@@ -6,6 +6,7 @@ import { cn, nzTodayDateString } from "@/lib/utils";
 import { getPhotoAccess } from "@/lib/data/photo-access";
 import { getFeed } from "@/lib/data/moments";
 import { MomentList } from "@/components/moments/moment-feed";
+import { ChevronRightIcon, TargetIcon } from "@/components/icons";
 
 export const metadata = { title: "My day" };
 export const dynamic = "force-dynamic";
@@ -42,6 +43,17 @@ export default async function MyDayPage({ searchParams }: { searchParams?: { roo
           {data.status.label}
         </p>
       )}
+
+      <Link href="/my/growth" className="card flex min-h-[64px] items-center gap-3 p-4 hover:border-lilac-400" data-my-growth-shortcut>
+        <span aria-hidden="true" className="flex h-10 w-10 items-center justify-center rounded-xl bg-lilac-50 text-lilac-700">
+          <TargetIcon className="h-5 w-5" />
+        </span>
+        <span className="flex-1">
+          <span className="block font-semibold text-charcoal">My growth</span>
+          <span className="block text-sm text-charcoal/65">Your focus, your work and your check-ins</span>
+        </span>
+        <ChevronRightIcon className="h-4 w-4 text-charcoal/45" />
+      </Link>
 
       {me.staff && (
         <section aria-labelledby="shift-title" className="card p-4">
