@@ -29,6 +29,7 @@ import {
   InboxIcon,
   PhotosIcon,
   CreditCardIcon,
+  TargetIcon,
 } from "@/components/icons";
 import { inboxBadge, useInboxStatus } from "@/components/inbox/inbox-live";
 
@@ -43,6 +44,7 @@ const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   roster: RosterIcon,
   children: ChildrenIcon,
   attendance: AttendanceIcon,
+  evaluation: TargetIcon,
   calendar: CalendarIcon,
   email: MailIcon,
   inbox: InboxIcon,

@@ -8,7 +8,7 @@ All five stages are built together: Our question, Notice, Make sense, Try a chan
 
 | Who | Where | What they see |
 |---|---|---|
-| Management (admin, manager) | ERO & Compliance → **Internal evaluation** (`/internal-evaluation`) | The list of evaluations; each one has Overview, Examples, Team kōrero, Actions & impact, Outputs, **Set up** and **History**. They see reviewed excerpts, findings and summaries, never originals. |
+| Management (admin, manager) | Centre → **Internal evaluation** (`/internal-evaluation`); on a phone, More → Internal evaluation (p205) | The list of evaluations; each one has Overview, Examples, Team kōrero, Actions & impact, Outputs, **Set up** and **History**. They see reviewed excerpts, findings and summaries, never originals. |
 | An evaluation lead (e.g. Rochelle, once chosen) | My day → Our evaluation → **Manage evaluation** (`/my/evaluation/lead`) | The same workspace without Set up and History, plus the originals shared with them while they're a lead. |
 | Every kaiako and reliever | My day card **Our evaluation**, and **View progress** (`/my/evaluation`) | The open question, published team decisions, guides shared with them, trials for their room, decisions, and their own examples. |
 | Whānau logins, staffroom PIN, signed out, unlinked or inactive logins | — | Nothing. |

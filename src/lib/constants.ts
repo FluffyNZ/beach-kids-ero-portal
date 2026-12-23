@@ -33,6 +33,7 @@ export const NAV_ITEMS = [
   { href: "/roster", label: "Roster", icon: "roster" },
   { href: "/children", label: "Children", icon: "children" },
   { href: "/children/hours", label: "Attendance", icon: "attendance" },
+  { href: "/internal-evaluation", label: "Internal evaluation", icon: "evaluation" },
   { href: "/calendar", label: "Calendar", icon: "calendar" },
   { href: "/email", label: "Email", icon: "email" },
   { href: "/marketing", label: "Marketing", icon: "marketing" },
@@ -149,6 +150,9 @@ export const NAV_GROUPS: ShellNavGroup[] = [
         status: "active",
         alsoActiveFor: ["/roster/attendance-roll"],
       },
+      // Ongoing curriculum and professional practice, so it has its own place
+      // here rather than sitting under ERO & Compliance (p205).
+      { href: "/internal-evaluation", label: "Internal evaluation", icon: "evaluation", status: "active" },
     ],
   },
   {
@@ -195,7 +199,6 @@ export const NAV_GROUPS: ShellNavGroup[] = [
           { href: "/checklist", label: "ERO Checklist" },
           { href: "/evidence", label: "Evidence Library" },
           { href: "/audit-pack", label: "Audit Pack" },
-          { href: "/internal-evaluation", label: "Internal evaluation" },
         ],
       },
       { href: "/policies", label: "Policies", icon: "policies", status: "active" },
