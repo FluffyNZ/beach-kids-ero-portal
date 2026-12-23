@@ -11,7 +11,7 @@ import { PreviewDialog, ReviewDialog, SentPanel, TemplateDialog, TestDialog } fr
 import { ChildPhotoDialog, ChildRecordPhotos } from "@/components/email/design/child-photos";
 import { FirstVisitPanel, type FirstVisitSetup } from "@/components/email/design/first-visit-panel";
 import { firstVisitLinksNow } from "@/lib/actions/first-visit";
-import { firstVisitDefaults, type FirstVisitOptions } from "@/lib/email-design/first-visit";
+import { firstVisitDefaults, visitTimes, visitWho, withVisitTimes, type FirstVisitOptions } from "@/lib/email-design/first-visit";
 import { PhotoPickerDialog } from "@/components/photos/photo-picker";
 import { ScheduledBar } from "@/components/email/schedule-send";
 import { cancelScheduledEmail } from "@/lib/actions/email-schedule";
@@ -300,6 +300,22 @@ export function DesignFlow({
     setDesignState(next);
     touch();
   };
+  /** Other visit times, for this email only. */
+  const changeTimes = (times: string) => {
+    const next = withVisitTimes(latest.current.design, times);
+    latest.current = { ...latest.current, design: next };
+    setDesignState(next);
+    touch();
+  };
+  /** The subject as this family will read it. {{visit_who}} is shown as "and
+   * Isla" (or "at Beach Kids"), and stays a field while those words are there,
+   * so a corrected name carries through. */
+  const who = visit ? visitWho(visit) : "";
+  const subjectShown = visit ? subject.split("{{visit_who}}").join(who) : subject;
+  const typeSubject = (v: string) => {
+    setSubject(visit && subject.includes("{{visit_who}}") ? v.replace(who, () => "{{visit_who}}") : v);
+    touch();
+  };
   /** A different family: the last one's names, reply, fees note and any
    * wording changed for them all go, along with undo, so nothing about them
    * can end up in someone else's email. */
@@ -552,6 +568,9 @@ export function DesignFlow({
             touch();
           }}
           onLinks={(links) => patchVisit({ links })}
+          times={visitTimes(design)}
+          usualTimes={visitTimes(visitSetup.baseDesign)}
+          onTimes={changeTimes}
         />
       )}
 
@@ -622,14 +641,12 @@ export function DesignFlow({
             id="design-subject"
             className="input min-w-0 flex-1"
             maxLength={250}
-            value={subject}
-            onChange={(e) => {
-              setSubject(e.target.value);
-              touch();
-            }}
+            value={subjectShown}
+            onChange={(e) => typeSubject(e.target.value)}
             placeholder="What's this email about?"
           />
         </label>
+        {isFirstVisit(design) && !visit && subject.includes("{{visit_who}}") && <p className="text-xs text-charcoal/60 sm:pl-[6.5rem]">{"{{visit_who}}"} becomes &ldquo;and Isla&rdquo;, or &ldquo;at Beach Kids&rdquo; when there&apos;s no child&apos;s name.</p>}
         <label className="flex flex-wrap items-center gap-2">
           <span className="w-24 shrink-0 text-sm font-medium text-charcoal">Preview text</span>
           <input
@@ -873,7 +890,7 @@ export function DesignFlow({
                 <dt className="text-charcoal/70">Replies go to</dt>
                 <dd className="break-all">{visitSetup.replyTo}</dd>
                 <dt className="text-charcoal/70">Subject</dt>
-                <dd>{subject}</dd>
+                <dd>{subjectShown}</dd>
               </dl>
             ) : null
           }

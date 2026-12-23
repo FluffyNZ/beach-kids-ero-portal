@@ -271,7 +271,7 @@ export function TemplateDialog({
     [design, subject, previewText]
   );
   const namedChild = childName && childName.length > 1 && new RegExp(`(^|[^\\p{L}])${childName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\p{L}])`, "iu").test(words) ? childName : null;
-  const [name, setName] = useState(subject.trim());
+  const [name, setName] = useState(design.firstVisit ? "First visit invitation copy" : subject.trim());
   const [group, setGroup] = useState<EmailTemplateCategory>("everyday");
   const [state, setState] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
   return (

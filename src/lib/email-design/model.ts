@@ -136,7 +136,7 @@ export type Block =
   /** `icon: "calendar"` puts a small calendar icon before the words (and the
    * button goes full width on a phone): first aid "Add to calendar". */
   | { id: string; type: "button"; label: string; url: string; color: string; align: Align; icon?: "calendar"; wide?: true; when?: When }
-  | { id: string; type: "divider"; color: string; keep?: true }
+  | { id: string; type: "divider"; color: string; keep?: true; when?: When }
   | { id: string; type: "spacer"; height: number }
   /* `wide` (first visit invitation) is the full-width button. */
   /** Pay parity (stage 4): a lilac panel with a title, a figure on the
@@ -244,7 +244,7 @@ export type Theme = "earlydesk";
  * default) or centre notices. Stored only when it's notices, so emails
  * made before this existed are unchanged. */
 export type DesignPhotoUse = "newsletter" | "notices";
-export type Design = { version: 1; background: string; theme?: Theme; blocks: Block[]; photoUse?: "notices"; /** The first visit invitation: turns on its own styles and its prepare panel. */ kind?: typeof FIRST_VISIT_KIND; /** The choices for one family's invitation. Only ever on a draft. */ firstVisit?: FirstVisitOptions };
+export type Design = { version: 1; background: string; theme?: Theme; blocks: Block[]; photoUse?: "notices"; /** The first visit invitation: turns on its own styles and its prepare panel. */ kind?: typeof FIRST_VISIT_KIND; /** 2: the invitation's second look (p207). Without it, an invitation or template saved earlier keeps the look it was saved with. */ edition?: 2; /** The choices for one family's invitation. Only ever on a draft. */ firstVisit?: FirstVisitOptions };
 export const isFirstVisit = (d: Pick<Design, "kind">) => d.kind === FIRST_VISIT_KIND;
 /** The design with one family's choices taken out (before it's kept as a template). */
 export function withoutFamily(d: Design): Design {
@@ -553,7 +553,7 @@ export function normalizeDesign(raw: unknown): Design {
         blocks.push({ id, type: "button", label: str(b.label, 80) || "Find out more", url: str(b.url, 500), color: colour(b.color, "#a61e22"), align: pick(b.align, ALIGNS, "center"), ...(b.icon === "calendar" ? { icon: "calendar" as const } : {}), ...(earlydesk && b.wide === true ? { wide: true as const } : {}), ...normWhen(b.when, earlydesk) });
         break;
       case "divider":
-        blocks.push({ id, type: "divider", color: colour(b.color, "#dddddd"), ...(earlydesk && b.keep === true ? { keep: true as const } : {}) });
+        blocks.push({ id, type: "divider", color: colour(b.color, "#dddddd"), ...(earlydesk && b.keep === true ? { keep: true as const } : {}), ...normWhen(b.when, earlydesk) });
         break;
       case "spacer":
         blocks.push({ id, type: "spacer", height: num(b.height, SPACER_HEIGHTS.map((h) => h.value), 32) });
@@ -600,7 +600,7 @@ export function normalizeDesign(raw: unknown): Design {
   const use = d?.photoUse === "notices" ? { photoUse: "notices" as const } : {};
   // The first visit invitation and its choices (nothing is added to any other design).
   const first = earlydesk && d?.kind === FIRST_VISIT_KIND ? normFirstVisit(d.firstVisit, handbookHref) : null;
-  const visit = earlydesk && d?.kind === FIRST_VISIT_KIND ? { kind: FIRST_VISIT_KIND, ...(first ? { firstVisit: first } : {}) } : {};
+  const visit = earlydesk && d?.kind === FIRST_VISIT_KIND ? { kind: FIRST_VISIT_KIND, ...(d.edition === 2 ? { edition: 2 as const } : {}), ...(first ? { firstVisit: first } : {}) } : {};
   if (earlydesk) return { version: 1, background: colour(d?.background, EARLYDESK_BACKGROUND), theme: "earlydesk", blocks, ...use, ...visit };
   return { version: 1, background: colour(d?.background, "#ffffff"), blocks, ...use };
 }

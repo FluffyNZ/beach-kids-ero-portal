@@ -17,6 +17,7 @@ import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import { tokenLabel } from "@/lib/email-format";
 import { BUILT_IN_EMAIL_LABELS } from "@/lib/email-design/presets";
+import { readableVisitSubject } from "@/lib/email-design/first-visit";
 import { CERTIFICATE_KEY } from "@/lib/certificates/constants";
 
 export type CopyState = "draft" | "waiting" | "sending" | "sent" | "failed";
@@ -64,7 +65,7 @@ export function readableSubject(subject: string): string {
 }
 
 function title(rows: any[], label: string | null): { title: string; personalised: boolean } {
-  const subjects = Array.from(new Set(rows.map((r) => String(r.subject ?? ""))));
+  const subjects = Array.from(new Set(rows.map((r) => readableVisitSubject(String(r.subject ?? ""), r.design))));
   if (subjects.length === 1) return { title: readableSubject(subjects[0]), personalised: /\{\{|\[\[/.test(subjects[0]) };
   // Sent copies carry their own resolved subjects: a safe group title.
   return { title: label ?? `Personalised email · ${rows.length} versions`, personalised: true };
@@ -173,7 +174,7 @@ export async function loadMessageGroups(): Promise<MessageGroup[]> {
         id: r.id,
         name: r.recipient_name ?? null,
         email: r.recipient_email,
-        subject: r.status === "sent" ? String(r.subject ?? "") : readableSubject(r.subject),
+        subject: r.status === "sent" ? String(r.subject ?? "") : readableSubject(readableVisitSubject(String(r.subject ?? ""), r.design)),
         state: copyState(r),
         error: r.status === "failed" ? r.error_message ?? null : null,
         at: r.sent_at ?? null,

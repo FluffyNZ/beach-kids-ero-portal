@@ -40,7 +40,7 @@ export type FirstVisitOptions = {
   links: { enrol: string; handbook: string };
 };
 
-export const FIRST_VISIT_LIMITS = { name: 60, reply: 3000, fees: 1500, staff: 80, url: 500 } as const;
+export const FIRST_VISIT_LIMITS = { name: 60, reply: 3000, fees: 1500, staff: 80, times: 80, url: 500 } as const;
 
 export function firstVisitDefaults(links: { enrol: string; handbook: string } = { enrol: "", handbook: "" }): FirstVisitOptions {
   return {
@@ -126,6 +126,8 @@ function topics(f: FirstVisitOptions): string {
   return "about Beach Kids";
 }
 
+export const visitWho = (f: FirstVisitOptions) => (f.child.trim() ? `and ${f.child.trim()}` : "at Beach Kids");
+
 /** The {{field}} values. parent_name and child_name are here too, so a field
  * someone adds by hand is this family's name or is flagged as missing, never
  * a sample one. */
@@ -136,6 +138,8 @@ export function firstVisitValues(f: FirstVisitOptions): Record<string, string | 
     visit_parent: parent || null,
     visit_child: child || "your little one",
     visit_child_start: child || "Your little one",
+    // The subject's ending: "We’d love to meet you and Isla!" or "…meet you at Beach Kids!"
+    visit_who: visitWho(f),
     visit_topics: topics(f),
     enrol_url: f.links.enrol || null,
     handbook_url: f.show.handbook ? f.links.handbook : "",
@@ -187,6 +191,32 @@ export function resolveFirstVisit(design: Design, f: FirstVisitOptions): Design 
   }
   const { firstVisit: _f, ...rest } = design;
   return { ...rest, blocks };
+}
+
+/** An unsent invitation's subject in a list: the family's own words, not the field. */
+export const readableVisitSubject = (subject: string, design: unknown) => {
+  if (!subject.includes("{{visit_who}}")) return subject;
+  const f = normFirstVisit((design as { firstVisit?: unknown } | null)?.firstVisit, () => "");
+  return subject.split("{{visit_who}}").join(f ? visitWho(f) : "and [Child's first name]");
+};
+
+// The visit times are the all-bold line in the "visit" panel. The box in the
+// panel and the words in the email are the same thing, so they can't differ.
+const TIMES_LINE = /<p>\s*<strong>((?:(?!<\/p>|<\/strong>)[\s\S])*)<\/strong>\s*<\/p>/;
+const isTimes = (b: Block): b is Extract<Block, { type: "text" }> => b.type === "text" && b.panel === "visit" && TIMES_LINE.test(b.html);
+/** The times in this email, or null when the bold line has been taken out. */
+export function visitTimes(design: Design): string | null {
+  const b = design.blocks.find(isTimes);
+  if (!b || b.type !== "text") return null;
+  const t = (b.html.match(TIMES_LINE)?.[1] ?? "").replace(/<br\s*\/?>/g, " ").replace(/<[^>]*>/g, "");
+  return t.replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+}
+/** This email with other times. Nothing else in it changes. */
+export function withVisitTimes(design: Design, times: string): Design {
+  const i = design.blocks.findIndex(isTimes);
+  const text = line(times, FIRST_VISIT_LIMITS.times);
+  if (i < 0 || !text.trim()) return design;
+  return { ...design, blocks: design.blocks.map((b, j) => (j === i && b.type === "text" ? { ...b, html: b.html.replace(TIMES_LINE, () => `<p><strong>${escapeHtml(text)}</strong></p>`) } : b)) };
 }
 
 /** Which sections of a draft are showing (the editor hides the others). */

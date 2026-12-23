@@ -315,70 +315,76 @@ export function welcomeDesign(): Design {
 }
 
 // ---------------------------------------------------------------------------
-// First visit invitation (p206): for a family who's thinking about Beach Kids
-// (an email, a call, or they popped in). One family at a time; no child
-// record, booking or place is needed or created. Every word can be changed
-// in the designer. Paragraphs marked `when` are chosen from how they got in
-// touch and what's switched on. The enrolment form's address is never here:
-// it's saved once for the centre and filled in as {{enrol_url}}.
-// Migration 0158 saves this as the shared template; a unit test keeps the
-// two the same.
+// First visit invitation (p206, new look and words p207): for a family who's
+// thinking about Beach Kids (an email, a call, or they popped in). One family
+// at a time; no child record, booking or place is needed or created. Every
+// word can be changed in the designer. Paragraphs marked `when` are chosen
+// from how they got in touch and what's switched on. The visit is the main
+// thing; enrolling is a quiet next step. The enrolment form's address is
+// never here: it's saved once for the centre and filled in as {{enrol_url}}.
+// Migration 0159 saves this as the shared template (0158 saved the first
+// version); a unit test keeps the two the same.
 // ---------------------------------------------------------------------------
 export const FIRST_VISIT_TEMPLATE_KEY = "first_visit_design";
 export const FIRST_VISIT_TEMPLATE_LABEL = "First visit invitation (design)";
-export const FIRST_VISIT_SUBJECT = "A little hello from Beach Kids Waihi 🌿";
-export const FIRST_VISIT_PREVIEW = "Come in for a play, meet our team and have a look around.";
+/** {{visit_who}} is "and Isla", or "at Beach Kids" when there's no child's name. */
+export const FIRST_VISIT_SUBJECT = "We’d love to meet you {{visit_who}}! 🌿";
+export const FIRST_VISIT_PREVIEW = "Come in for a play, meet our kaiako and see what a morning at Beach Kids looks like.";
 
 export function firstVisitDesign(): Design {
-  const invite = "<p>We’d love to welcome you both in for a visit, show you around and introduce you to our wonderful team. {{visit_child_start}} is more than welcome to have a play and explore while we have a chat and answer any questions you might have.</p>";
   return {
     version: 1,
     background: EARLYDESK_BACKGROUND,
     theme: "earlydesk",
     kind: "first_visit",
+    edition: 2,
     blocks: [
-      { id: "fv-logo", type: "logo", width: 96, align: "center" },
+      { id: "fv-logo", type: "logo", width: 120, align: "center" },
       { id: "fv-banner", type: "banner", art: { builtin: "firstVisit" }, tint: "#fde8c2", kicker: "", title: "Come in<br>for a play!" },
       { id: "fv-greeting", type: "heading", html: "Kia ora {{visit_parent}},", style: { ...EARLYDESK_HEADING } },
 
+      // The opening: their own reply, or the one for how the family got in touch. Never both.
       wText("fv-reply", "<p>{{personal_reply}}</p>", { when: "fv_reply" }),
-      wText("fv-open-email", `<p>Thanks so much for getting in touch! It’s lovely to hear you’re thinking about Beach Kids for {{visit_child}}.</p>${invite}`, { when: "fv_email" }),
+      wText("fv-open-email", "<p>Thanks so much for getting in touch! It’s lovely to hear you’re thinking about Beach Kids for {{visit_child}}. We’d love to have you both come in and spend a little time with us.</p>", { when: "fv_email" }),
       wText("fv-open-phone", "<p>It was so lovely chatting with you earlier! As promised, I’ve popped some information below {{visit_topics}}.</p>", { when: "fv_phone" }),
       wText("fv-open-phone-only", "<p>It was so lovely chatting with you earlier!</p>", { when: "fv_phone_only" }),
       wText("fv-open-popped", "<p>Thanks so much for popping in to see us! It was lovely to meet you. I’ve included a little more information below, and you’re welcome to come back for a play.</p>", { when: "fv_popped" }),
       wText("fv-open-popped-only", "<p>Thanks so much for popping in to see us! It was lovely to meet you, and you’re welcome to come back for a play.</p>", { when: "fv_popped_only" }),
-      wText("fv-open-general", `<p>Thanks for your interest in Beach Kids!</p>${invite.replace("We’d love to welcome you both in for a visit", "We’d love to welcome you in for a visit")}`, { when: "fv_general" }),
+      wText("fv-open-general", "<p>Thanks for your interest in Beach Kids! We’d love to have you come in and spend a little time with us.</p>", { when: "fv_general" }),
+      // Its own paragraph, so it stays when a personal reply replaces the opening.
+      wText("fv-welcome", "<p>If {{visit_child}} heads straight for the sandpit, we can chat there. If they’d rather sit on your knee and take it all in, that’s lovely too. We’ll follow their lead.</p>"),
 
-      wHead("fv-s-visit", "Come and say hello!", "fv_visit"),
       wText(
         "fv-visit",
         "<p>We usually arrange first visits between</p><p><strong>9.30am and 11.00am</strong></p>" +
-          "<p>If there’s a particular day that suits you, just reply to this email and we’ll organise a time together. We’d love to meet you!</p>",
+          "<p><strong>Just reply with a day that suits you</strong> and we’ll find a time together.</p>" +
+          "<p>Visits are free, and there’s nothing to bring or fill in beforehand.</p>",
         { panel: "visit", when: "fv_visit" }
       ),
 
-      wHead("fv-s-enrol", "Thinking about enrolling?", "fv_enrol"),
-      wText("fv-enrol", "<p>Whenever you’re ready, you can complete our online enrolment form below. It’s completely fine to come in for a visit first, too!</p>", { when: "fv_enrol" }),
-      { id: "fv-enrol-button", type: "button", label: "Start online enrolment", url: "{{enrol_url}}", color: "#1d4a44", align: "center", wide: true, when: "fv_enrol" },
-      wText("fv-enrol-after", "<p>Once we receive your form, we’ll have a look at your preferred days and get back to you about availability.</p>", { when: "fv_enrol" }),
-
-      wHead("fv-s-fees", "Session times and fees", "fv_fees"),
-      wText("fv-fees", "<p>{{visit_fees}}</p>", { when: "fv_fees" }),
-
+      wHead("fv-s-about", "A little about Beach Kids"),
+      wText("fv-about", "<p>We’re a family-owned centre here in Waihi. You’ll meet our kaiako and see what a morning at Beach Kids looks like. We’d love to hear what {{visit_child}} enjoys and what’s important to your whānau.</p>"),
       {
         id: "fv-handbook",
         type: "handbook",
-        title: "A little more about us",
-        html: "<p>If you’d like to get to know us a little better before visiting, our whānau handbook has lots of helpful information about our centre, daily routines and what to expect.</p>",
+        title: "",
+        html: "<p>Our whānau handbook covers our rooms, daily routines and fees.</p>",
         label: "Read our whānau handbook",
         fallback: "",
         look: "link",
         when: "fv_handbook",
       },
 
-      wText("fv-anything", "<p>If there’s anything else you’d like to know in the meantime, please don’t hesitate to get in touch. We’re always happy to help!</p>", { keep: true }),
-      wText("fv-closing", "<p>Looking forward to meeting you and your whānau.</p>", { when: "fv_not_met", keep: true }),
-      wText("fv-closing-met", "<p>Looking forward to seeing you and your whānau again.</p>", { when: "fv_met", keep: true }),
+      wHead("fv-s-fees", "Session times and fees", "fv_fees"),
+      wText("fv-fees", "<p>{{visit_fees}}</p>", { when: "fv_fees" }),
+
+      { id: "fv-enrol-rule", type: "divider", color: "#e8e5eb", when: "fv_enrol" },
+      wHead("fv-s-enrol", "Ready when you are", "fv_enrol"),
+      wText("fv-enrol", "<p>You’re welcome to visit before you decide. If you’d like to get started now, we’ll check your preferred days and get back to you once we receive your form.</p>", { when: "fv_enrol" }),
+      { id: "fv-enrol-button", type: "button", label: "Start online enrolment", url: "{{enrol_url}}", color: "#1d4a44", align: "center", wide: true, when: "fv_enrol" },
+
+      wText("fv-closing", "<p>We’re looking forward to meeting you and {{visit_child}}!</p>", { when: "fv_not_met", keep: true }),
+      wText("fv-closing-met", "<p>We’re looking forward to seeing you and {{visit_child}} again!</p>", { when: "fv_met", keep: true }),
       // The staff name's line goes when no name is chosen.
       wText("fv-signoff", "<p>Ngā mihi,<br>{{visit_staff}}<br><strong>The Beach Kids Waihi Team</strong></p>", { keep: true }),
       { id: "fv-rule", type: "divider", color: "#e8e5eb", keep: true },

@@ -372,7 +372,7 @@ export function trioRow(main: Photo, top: Photo, bottom: Photo): string {
   );
 }
 
-type Ctx = { base: string; link: string; welcome: boolean };
+type Ctx = { base: string; link: string; welcome: boolean; /** The first visit invitation's second look (p207). */ second?: boolean };
 
 const PANEL: Record<TextPanel, { bg: string; pad: string; outer: string; extra?: string; strong?: string }> = {
   sea: { bg: "#eaf5f3", pad: "14px 18px 2px", outer: "padding:2px 0 16px;" },
@@ -383,17 +383,57 @@ const PANEL: Record<TextPanel, { bg: string; pad: string; outer: string; extra?:
   visit: { bg: "#ebf5f0", pad: "18px 20px 8px", outer: "padding:8px 0 6px;" },
 };
 
+/** First visit invitation, second look: the visit panel. A calendar beside the
+ * line above the times and the times themselves, then the rest underneath.
+ * On a very narrow phone the picture goes, so the times keep their line. */
+function visitPanelRow(b: Extract<Block, { type: "text" }>, ctx: Ctx): string {
+  let html = sanitizeRichHtml(b.html);
+  if (!html) return "";
+  if (!/^<(p|ul|ol)>/.test(html)) html = `<p>${html}</p>`;
+  const at = html.match(/^((?:(?!<strong>)[\s\S])*?)<p>\s*<strong>((?:(?!<\/p>|<\/strong>)[\s\S])*)<\/strong>\s*<\/p>/);
+  const css = textCss(b.style, 26);
+  const strong = (s: string) => styleText(s, ctx.link).replace(/<strong>/g, `<strong style="color:${W.ink};">`);
+  const rest = strong(at ? html.slice(at[0].length) : html).replace(/<p style="margin:0 0 12px 0;">/g, '<p style="margin:0 0 8px 0;">');
+  let top = "";
+  if (at) {
+    const lead = styleText(at[1], ctx.link).replace(/<p style="margin:0 0 12px 0;">/g, `<p class="ed-fv2-lead" style="margin:0;font-size:15.5px;line-height:21px;color:${W.ink};">`);
+    // Ordinary times stay on one line; something longer is allowed to wrap.
+    const short = visibleLength(at[2]) <= 20;
+    const times = `<p class="ed-fv2-time" data-visit-times style="margin:2px 0 0;font-size:${short ? 26 : 21}px;line-height:${short ? 33 : 28}px;letter-spacing:${short ? "-.7px" : "-.4px"};font-weight:bold;color:${W.ink};${short ? "white-space:nowrap;" : ""}">${at[2]}</p>`;
+    const icon = `<td class="ed-fv2-ic" width="52" valign="middle" style="width:52px;padding:0;"><img src="${escapeHtml(ctx.base)}/icon-visit-calendar.png" width="38" height="38" alt="" style="display:block;width:38px;height:38px;border:0;"></td>`;
+    top = row(`${tb()}<tr>${icon}<td valign="middle" style="padding:0;${css}">${lead}${times}</td></tr></table>`, `padding:0 0 ${rest ? 13 : 8}px;`);
+  }
+  const p = PANEL.visit;
+  const inner = `${tb()}${top}${rest ? row(`<div style="${css}overflow-wrap:anywhere;">${rest}</div>`, "padding:0;") : ""}</table>`;
+  return row(`${tb(`background:${p.bg};border-radius:16px;`, `bgcolor="${p.bg}" data-panel="visit"`)}${row(inner, "padding:21px 23px 14px;", "ed-fv2-panel")}</table>`, "padding:12px 0 0;");
+}
+
+/** Second look: the handbook's front page beside a line about it and the link. */
+export const HANDBOOK_COVER = { file: "handbook-cover.jpg", width: 76, height: 108 } as const;
+function handbookCoverRow(b: Extract<Block, { type: "handbook" }>, url: string, ctx: Ctx): string {
+  const style = { font: "dm_sans", size: 16, color: C.charcoal, align: "left" } as const;
+  const heading = b.title.trim() ? row(textInner({ id: b.id, type: "heading", html: escapeHtml(b.title.trim()), style: { ...style, size: 21, color: W.ink } }, ctx, null), "padding:24px 0 5px;") : "";
+  const words = textInner({ id: b.id, type: "text", html: b.html, style }, ctx, null).replace(/margin:0 0 12px 0;/g, "margin:0;");
+  const href = escapeHtml(url);
+  const { file, width, height } = HANDBOOK_COVER;
+  const cover = `<a href="${href}" target="_blank" data-handbook-cover style="display:block;text-decoration:none;color:#ffffff;"><img class="ed-fv2-cv" src="${escapeHtml(ctx.base)}/${file}" width="${width}" height="${height}" alt="Our whānau handbook" style="display:block;width:${width}px;height:${height}px;border:1px solid #eceaef;border-radius:3px 6px 6px 3px;background:${W.ink};${F}font-size:11px;line-height:14px;font-weight:bold;color:#ffffff;box-shadow:0 3px 10px rgba(41,39,53,.14);"></a>`;
+  const link = `<a href="${href}" target="_blank" data-handbook-link style="display:inline-block;padding:7px 0;${F}font-size:16px;line-height:23px;font-weight:bold;color:#59468a;text-decoration:underline;text-underline-offset:3px;">${escapeHtml(b.label.trim() || "Read our whānau handbook")}&nbsp;&rarr;</a>`;
+  return `${heading}${row(`${tb()}<tr><td class="ed-fv2-cc" width="98" valign="middle" style="width:98px;padding:0;">${cover}</td><td valign="middle" style="padding:0;">${words}${link}</td></tr></table>`, "padding:8px 0 6px;")}`;
+}
+
 /** The inside of a heading or paragraph (no row around it). */
 function textInner(b: Extract<Block, { type: "heading" | "text" }>, ctx: Ctx, inPanel: TextPanel | null): string {
   if (b.type === "heading") {
     const html = sanitizeRichHtml(b.html, { inlineOnly: true });
     if (!html) return "";
+    if (ctx.second && b.style.size === 18) b = { ...b, style: { ...b.style, size: 20 } };
     return `<h2 style="margin:0${inPanel ? " 0 6px" : ""};font-weight:bold;letter-spacing:-.3px;${textCss(b.style, Math.round(b.style.size * 1.35))}overflow-wrap:anywhere;">${styleText(html, ctx.link)}</h2>`;
   }
   let html = sanitizeRichHtml(b.html);
   if (!html) return "";
   if (!/^<(p|ul|ol)>/.test(html)) html = `<p>${html}</p>`;
-  const css = textCss(b.style, Math.round(b.style.size * 1.5));
+  // Second look: ordinary text is a touch larger.
+  const css = ctx.second && b.style.size === 16 ? textCss({ ...b.style, size: 17 }, 26) : textCss(b.style, Math.round(b.style.size * 1.5));
   if (b.list === "ticks") html = tickList(html, css);
   let styled = styleText(html, ctx.link);
   const panel = inPanel ? PANEL[inPanel] : null;
@@ -428,9 +468,10 @@ function block(b: Block, ctx: Ctx): string {
       return bannerRow(b, assetBase);
     case "heading": {
       const inner = textInner(b, ctx, null);
-      return inner ? row(inner, "padding:20px 0 6px;") : "";
+      return inner ? row(inner, ctx.second ? "padding:24px 0 7px;" : "padding:20px 0 6px;") : "";
     }
     case "text": {
+      if (ctx.second && b.panel === "visit") return visitPanelRow(b, ctx);
       const inner = textInner(b, ctx, b.panel ?? null);
       if (!inner) return "";
       if (b.panel) {
@@ -446,7 +487,7 @@ function block(b: Block, ctx: Ctx): string {
     case "photos3":
       return trioRow(b.main, b.top, b.bottom);
     case "button": {
-      if (b.wide) return wideButtonRow(b);
+      if (b.wide) return wideButtonRow(b, ctx.second);
       const href = /^(https?:\/\/|mailto:|tel:)[^\s"'<>]+$/i.test(b.url.trim()) ? b.url.trim() : null;
       const label = escapeHtml(b.label);
       const align = b.align === "left" ? "left" : b.align === "right" ? "right" : "center";
@@ -476,9 +517,17 @@ function block(b: Block, ctx: Ctx): string {
 }
 
 /** The one full-width button in the first visit invitation. */
-function wideButtonRow(b: Extract<Block, { type: "button" }>): string {
+function wideButtonRow(b: Extract<Block, { type: "button" }>, outlined = false): string {
   const href = /^https:\/\/[^\s"'<>]+$/i.test(b.url.trim()) ? b.url.trim() : null;
   const label = escapeHtml(b.label);
+  if (outlined) {
+    // Second look: an optional next step, so a fine green outline rather than a solid block.
+    const line = `display:block;padding:12px 8px;${F}font-size:16px;line-height:24px;font-weight:bold;color:${b.color};text-align:center;text-decoration:none;border-radius:12px;`;
+    return row(
+      `${tb("border-collapse:separate;")}<tr><td align="center" bgcolor="#ffffff" style="background:#ffffff;border:1.5px solid #88aaa2;border-radius:12px;">${href ? `<a href="${escapeHtml(href)}" target="_blank" class="cta" style="${line}"><span style="color:${b.color};">${label}</span></a>` : `<span style="${line}">${label}</span>`}</td></tr></table>`,
+      "padding:5px 0 14px;"
+    );
+  }
   const css = `display:block;padding:15px 8px;${F}font-size:17px;line-height:23px;font-weight:bold;color:#ffffff;text-align:center;text-decoration:none;border-radius:13px;`;
   return row(
     `${tb()}<tr><td align="center" bgcolor="${b.color}" style="background:${b.color};border-radius:13px;">${href ? `<a href="${escapeHtml(href)}" target="_blank" class="cta" style="${css}"><span style="color:#ffffff;">${label}</span></a>` : `<span style="${css}">${label}</span>`}</td></tr></table>`,
@@ -496,6 +545,7 @@ function handbookRow(b: Extract<Block, { type: "handbook" }>, ctx: Ctx): string 
   if (b.look === "link") {
     // First visit invitation: heading, paragraph and a quiet underlined link, all or nothing.
     if (!url) return "";
+    if (ctx.second) return handbookCoverRow(b, url, ctx);
     const heading = b.title.trim() ? row(`<h2 style="margin:0;${F}font-size:21px;line-height:28px;letter-spacing:-.3px;font-weight:bold;color:${W.ink};overflow-wrap:anywhere;">${escapeHtml(b.title.trim())}</h2>`, "padding:20px 0 6px;") : "";
     const words = textInner({ id: b.id, type: "text", html: b.html, style: { font: "dm_sans", size: 16, color: C.charcoal, align: "left" } }, ctx, null);
     const link = `<a href="${escapeHtml(url)}" target="_blank" data-handbook-link style="display:inline-block;padding:8px 0;${F}font-size:16px;line-height:24px;font-weight:bold;color:#59468a;text-decoration:underline;text-underline-offset:3px;">${escapeHtml(b.label.trim() || "Read our whānau handbook")}&nbsp;&rarr;</a>`;
@@ -542,7 +592,9 @@ function rows(design: Design, ctx: Ctx): string {
       i++;
       continue;
     }
-    out.push(block(b, ctx));
+    // Second look: a heading straight after a line sits closer to it.
+    const html = block(b, ctx);
+    out.push(ctx.second && b.type === "heading" && blocks[i - 1]?.type === "divider" ? html.replace("padding:24px 0 7px;", "padding:9px 0 7px;") : html);
   }
   return out.join("\n");
 }
@@ -591,10 +643,26 @@ const VISIT_MEDIA = `
 .ed-fv-t{font-size:19px!important;line-height:23px!important}.ed-fv-tl{font-size:14px!important;line-height:17px!important}
 }`;
 
+/** The second look's own phone rules (p207). */
+const VISIT_MEDIA_2 = `
+@media only screen and (max-width:600px){
+.ed-fv2-panel{padding:18px 18px 11px!important}.ed-fv2-ic{width:45px!important}.ed-fv2-ic img{width:31px!important;height:31px!important}
+.ed-fv2-lead{font-size:14.5px!important;line-height:20px!important}.ed-fv2-time{font-size:23px!important;line-height:29px!important}
+.ed-fv2-cc{width:87px!important}.ed-fv2-cv{width:72px!important;height:102px!important}
+}
+@media only screen and (max-width:375px){
+.ed-fv2-panel{padding:16px 16px 9px!important}.ed-fv2-ic{display:none!important}.ed-fv2-time{font-size:22px!important}
+.ed-fv2-cc{width:75px!important}.ed-fv2-cv{width:62px!important;height:88px!important}
+}
+@media only screen and (max-width:330px){
+.ed-fv2-cc{display:none!important}
+}`;
+const isSecond = (d: Design) => d.kind === FIRST_VISIT_KIND && d.edition === 2;
+
 /** One section exactly as the email shows it (the editor uses this for the first visit invitation). */
 export function sectionHtml(design: Design, b: Block, assetBase: string): string {
   const visit = design.kind === FIRST_VISIT_KIND;
-  return block(b, { base: assetBase, link: visit ? WELCOME_INK : C.lilacInk, welcome: false });
+  return block(b, { base: assetBase, link: visit ? WELCOME_INK : C.lilacInk, welcome: false, second: isSecond(design) });
 }
 
 /** The complete HTML email in the Earlydesk look. */
@@ -603,7 +671,7 @@ export function renderEarlydeskEmail(design: Design, opts: { subject: string; pr
   // Welcome emails (the beach-walk banner) use deep green for links, to match the artwork.
   const welcome = design.blocks.some((b) => b.type === "banner" && b.art?.builtin === "welcome");
   const visit = design.kind === FIRST_VISIT_KIND;
-  const ctx: Ctx = { base, link: welcome || visit ? WELCOME_INK : C.lilacInk, welcome };
+  const ctx: Ctx = { base, link: welcome || visit ? WELCOME_INK : C.lilacInk, welcome, second: isSecond(design) };
   const pre = opts.previewText.trim();
   return `<!DOCTYPE html>
 <html lang="en-NZ" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
@@ -618,7 +686,7 @@ export function renderEarlydeskEmail(design: Design, opts: { subject: string; pr
 <!--[if mso]><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml><style>p,h1,h2,td,a,span,div,li{font-family:Arial,sans-serif!important}</style><![endif]-->
 <!--[if !mso]><!--><style>@font-face{font-family:'DM Sans';font-style:normal;font-weight:400;src:url(${base}/dm-sans-400.woff) format('woff')}@font-face{font-family:'DM Sans';font-style:normal;font-weight:700;src:url(${base}/dm-sans-700.woff) format('woff')}</style><!--<![endif]-->
 <style>
-body,table,td,a{-ms-text-size-adjust:100%;-webkit-text-size-adjust:100%}table,td{mso-table-lspace:0;mso-table-rspace:0}img{border:0;outline:none;height:auto}a[x-apple-data-detectors]{color:inherit!important;text-decoration:none!important}${MEDIA}${visit ? VISIT_MEDIA : ""}
+body,table,td,a{-ms-text-size-adjust:100%;-webkit-text-size-adjust:100%}table,td{mso-table-lspace:0;mso-table-rspace:0}img{border:0;outline:none;height:auto}a[x-apple-data-detectors]{color:inherit!important;text-decoration:none!important}${MEDIA}${visit ? VISIT_MEDIA : ""}${isSecond(design) ? VISIT_MEDIA_2 : ""}
 </style>
 </head>
 <body style="margin:0;padding:0;background:${C.canvas};${F}color:${C.charcoal};">

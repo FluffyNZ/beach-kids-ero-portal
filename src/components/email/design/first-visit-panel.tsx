@@ -54,6 +54,9 @@ export function FirstVisitPanel({
   onRecipient,
   onEmailFixed,
   onLinks,
+  times,
+  usualTimes,
+  onTimes,
 }: {
   value: FirstVisitOptions;
   setup: FirstVisitSetup;
@@ -66,6 +69,10 @@ export function FirstVisitPanel({
   /** The same person, with their typed address corrected. */
   onEmailFixed: (email: string) => void;
   onLinks: (links: { enrol: string; handbook: string }) => void;
+  /** The visit times in this email (null: the bold line was taken out), the usual ones, and changing them for this email only. */
+  times: string | null;
+  usualTimes: string | null;
+  onTimes: (times: string) => void;
 }) {
   const id = useId();
   const [choosing, setChoosing] = useState(!recipient);
@@ -111,6 +118,8 @@ export function FirstVisitPanel({
     el.style.height = `${Math.min(el.scrollHeight + 2, 420)}px`;
   }, [value.reply]);
 
+  // The times box can be cleared while typing; leaving it empty puts the usual times back.
+  const [clearing, setClearing] = useState(false);
   const own = hasOwnReply(value);
   const saveLink = async () => {
     setLinkState({ busy: true, error: null });
@@ -335,6 +344,44 @@ export function FirstVisitPanel({
           />
           <Switch name="handbook" label="Whānau handbook" on={value.show.handbook && Boolean(value.links.handbook)} disabled={!value.links.handbook} hint={value.links.handbook ? undefined : "Left out: no handbook is published right now"} onChange={(v) => show({ handbook: v })} />
         </div>
+        {value.show.visit && (
+          <div className="flex flex-col gap-1" data-fv-times-row>
+            <label htmlFor={`${id}-times`} className="text-sm text-charcoal">
+              Visit times for this family
+            </label>
+            {times === null ? (
+              <p className={quiet} data-fv-times-gone>The bold times line isn&apos;t in this email any more. Change the visit words in the email below.</p>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    id={`${id}-times`}
+                    className="input min-w-0 flex-1 sm:max-w-xs"
+                    maxLength={FIRST_VISIT_LIMITS.times}
+                    autoComplete="off"
+                    value={clearing ? "" : times}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setClearing(!v.trim());
+                      if (v.trim()) onTimes(v);
+                    }}
+                    onBlur={() => {
+                      if (clearing && usualTimes) onTimes(usualTimes);
+                      setClearing(false);
+                    }}
+                    data-fv-times
+                  />
+                  {usualTimes && times.trim() !== usualTimes.trim() && (
+                    <button type="button" className="btn-ghost min-h-[40px] px-2.5 py-1 text-sm" onClick={() => onTimes(usualTimes)} data-fv-times-usual>
+                      Use usual times
+                    </button>
+                  )}
+                </div>
+                <p className={quiet}>Follows &ldquo;We usually arrange first visits between&rdquo;. This changes this email only.</p>
+              </>
+            )}
+          </div>
+        )}
         {(!value.links.enrol || linkEdit) && (
           <div className="flex flex-col gap-2 rounded-xl bg-status-attentionBg/50 px-3 py-2.5 text-sm text-charcoal" data-fv-enrol-setup>
             {setup.enrolReady ? (
@@ -402,6 +449,7 @@ export function FirstVisitPanel({
         </details>
       </div>
 
+      <p className={quiet}>Every other word can be changed too: click it in the email below.</p>
       <p className={quiet} data-fv-sender>
         Sent from <span className="break-all text-charcoal">{sender}</span>. Replies go to <span className="break-all text-charcoal">{setup.replyTo}</span>.
       </p>

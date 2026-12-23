@@ -1,6 +1,7 @@
 import "server-only";
 import { handbookUrlValue } from "@/lib/handbook/link";
 import { BUILT_IN_EMAIL_LABELS } from "@/lib/email-design/presets";
+import { readableVisitSubject } from "@/lib/email-design/first-visit";
 import { CERTIFICATE_KEY } from "@/lib/certificates/constants";
 import { isPayParityKind } from "@/lib/pay-parity/email-values";
 import { payParityEmailContext, senderValues } from "@/lib/data/pay-parity-email";
@@ -269,7 +270,7 @@ export async function getHistory(filters: HistoryFilters): Promise<MessageRow[]>
   if (s) q = q.or(`subject.ilike.%${s}%,recipient_name.ilike.%${s}%,recipient_email.ilike.%${s}%`);
   const { data, error } = await q;
   if (error) throw new Error(`Could not load email history: ${error.message}`);
-  return mapRows(data ?? []);
+  return (await mapRows(data ?? [])).map((m) => ({ ...m, subject: readableVisitSubject(m.subject, m.design) }));
 }
 
 // ---------------------------------------------------------------------------
@@ -297,7 +298,7 @@ function groupDrafts(rows: MessageRow[]): DraftGroup[] {
   return Array.from(groups.values())
     .map((g) => ({
       leadId: g[0].id,
-      subject: g[0].subject,
+      subject: readableVisitSubject(g[0].subject, g[0].design),
       recipients: g.map((r) => r.recipientName || r.recipientEmail),
       count: g.length,
       failed: g.some((r) => r.status === "failed"),
@@ -316,7 +317,7 @@ export async function getEnquiriesWithActivity(): Promise<EnquiryWithActivity[]>
     getFamilyEnquiries(),
     supabase.from("email_messages").select("*").not("family_enquiry_id", "is", null).order("created_at", { ascending: false }),
   ]);
-  const messages = await mapRows(rows ?? []);
+  const messages = (await mapRows(rows ?? [])).map((m) => ({ ...m, subject: readableVisitSubject(m.subject, m.design) }));
   return enquiries.map((e) => {
     const m = messages.filter((x) => x.enquiryId === e.id);
     const sent = m.filter((x) => x.status === "sent");
