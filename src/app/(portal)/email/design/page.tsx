@@ -11,10 +11,13 @@ import { EmailPage } from "@/components/email/email-page";
 import { DesignFlow, type DesignInitial } from "@/components/email/design/design-flow";
 import { getDraftBatch, getRecipientDirectory, getScheduledView, getSenderIdentity, getTemplatesForCompose, scheduledInfo } from "@/lib/data/email-hub";
 import { ScheduledEmailView } from "@/components/email/scheduled-view";
+import { currentFirstVisitLinks, signatureNames } from "@/lib/data/first-visit";
+import { firstNameOf, firstVisitDefaults } from "@/lib/email-design/first-visit";
+import { BUILT_IN_EMAIL_LABELS, FIRST_VISIT_PREVIEW, FIRST_VISIT_SUBJECT, FIRST_VISIT_TEMPLATE_KEY, firstVisitDesign } from "@/lib/email-design/presets";
 import { getAuthorisedTestAddresses } from "@/lib/email/test-addresses";
 import { createClient } from "@/lib/supabase/server";
 import { WELCOME_TEMPLATE_KEY } from "@/lib/email-design/presets";
-import { cloneDesign, contentFingerprint, emptyDesign, normalizeDesign, withHandbookSection } from "@/lib/email-design/model";
+import { cloneDesign, contentFingerprint, emptyDesign, isFirstVisit, normalizeDesign, withoutFamily, withHandbookSection } from "@/lib/email-design/model";
 import { fmtDate } from "@/lib/finance-format";
 import type { EmailReminderKind } from "@/lib/types";
 import { birthdayFacts } from "@/lib/data/email";
@@ -51,7 +54,7 @@ function NotFound({ title, text }: { title: string; text: string }) {
 export default async function DesignEmailPage({
   searchParams,
 }: {
-  searchParams: { draftId?: string; template?: string; editTemplate?: string; childId?: string; staffId?: string; reminderKind?: string; reminderDate?: string; payParity?: string; stepChangeId?: string; endorserId?: string; scheduled?: string };
+  searchParams: { draftId?: string; template?: string; editTemplate?: string; childId?: string; staffId?: string; reminderKind?: string; reminderDate?: string; payParity?: string; stepChangeId?: string; endorserId?: string; scheduled?: string; familyEnquiryId?: string };
 }) {
   if (searchParams.template === CERTIFICATE_KEY && !searchParams.draftId) {
     if (!(await certificateAdmin())) return <NotFound title="Admin only" text="Certificate reminders are for admin logins." />;
@@ -75,10 +78,11 @@ export default async function DesignEmailPage({
   const [directory, templates, testAddresses] = await Promise.all([getRecipientDirectory(), getTemplatesForCompose(), getAuthorisedTestAddresses().catch(() => [] as string[])]);
   const sender = getSenderIdentity();
   const editing = Boolean(searchParams.editTemplate && !searchParams.draftId);
+  let invitation = false;
   const frame = (content: React.ReactNode) => (
     <EmailPage
-      title={editing ? "Edit design template" : "Design email"}
-      description={editing ? "Change the template itself: its wording, sections and banner artwork. Emails already started from it stay as they are." : "Build the email on the page: click any part to change it, and add sections where you want them."}
+      title={invitation ? "First visit invitation" : editing ? "Edit design template" : "Design email"}
+      description={invitation ? "Choose the family, add your reply if they asked something, then check it and send." : editing ? "Change the template itself: its wording, sections and banner artwork. Emails already started from it stay as they are." : "Build the email on the page: click any part to change it, and add sections where you want them."}
     >
       {content}
     </EmailPage>
@@ -240,7 +244,9 @@ export default async function DesignEmailPage({
     const builtIn =
       searchParams.template === STAFF_BIRTHDAY_TEMPLATE_KEY
         ? { key: STAFF_BIRTHDAY_TEMPLATE_KEY, label: STAFF_BIRTHDAY_TEMPLATE_LABEL, subject: STAFF_BIRTHDAY_SUBJECT, preview_text: STAFF_BIRTHDAY_PREVIEW, design: staffBirthdayDesign() }
-        : null;
+        : searchParams.template === FIRST_VISIT_TEMPLATE_KEY
+          ? { key: FIRST_VISIT_TEMPLATE_KEY, label: BUILT_IN_EMAIL_LABELS[FIRST_VISIT_TEMPLATE_KEY], subject: FIRST_VISIT_SUBJECT, preview_text: FIRST_VISIT_PREVIEW, design: firstVisitDesign() }
+          : null;
     const t = templates.find((x) => x.key === searchParams.template) ?? (builtIn as (typeof templates)[number] | null);
     if (!t) return frame(<NotFound title="Template not found" text="It may have been removed. Choose another from Email → Templates." />);
     if (!t.design) redirect(`/email/compose?template=${encodeURIComponent(t.key)}`);
@@ -250,6 +256,75 @@ export default async function DesignEmailPage({
     initial.previewText = t.preview_text ?? "";
     initial.templateKey = t.key;
     initial.templateLabel = t.label;
+  }
+
+  // First visit invitation (p206): its links as they are now, the names that
+  // can sign it, and (from an open enquiry) that family. Opening it saves
+  // and sends nothing.
+  if (initial.mode !== "template" && isFirstVisit(initial.design)) {
+    invitation = true;
+    const key = initial.templateKey;
+    const stored = templates.find((x) => x.key === key && x.design && isFirstVisit(normalizeDesign(x.design)));
+    const [now, staffNames] = await Promise.all([currentFirstVisitLinks(), signatureNames().catch(() => [] as string[])]);
+    const links = { enrol: now.enrol, handbook: now.handbook };
+    initial.photosAvailable = false;
+    initial.templateLabel = initial.templateLabel ?? BUILT_IN_EMAIL_LABELS[FIRST_VISIT_TEMPLATE_KEY];
+    initial.firstVisit = {
+      base: { subject: stored?.subject ?? FIRST_VISIT_SUBJECT, previewText: stored?.preview_text ?? FIRST_VISIT_PREVIEW },
+      baseDesign: withoutFamily(normalizeDesign(stored?.design ?? firstVisitDesign())),
+      links,
+      enrolReady: now.enrolReady,
+      staffNames,
+      replyTo: sender.from.match(/<([^>]+)>/)?.[1] ?? sender.from,
+      existing: null,
+    };
+    const saved = initial.design.firstVisit;
+    if (!saved) initial.design = { ...withoutFamily(initial.design), firstVisit: firstVisitDefaults(links) };
+    else if (saved.links.enrol !== links.enrol || saved.links.handbook !== links.handbook) {
+      // Part of what's approved: a changed link means looking at it again.
+      initial.design = { ...initial.design, firstVisit: { ...saved, links } };
+      initial.feesRefreshed = true;
+      if (initial.approval) {
+        initial.approval = null;
+        initial.notice = "The handbook or enrolment form link has changed since this was approved. Check the email, then approve it again.";
+      }
+    }
+    if (searchParams.draftId) {
+      const linked = initial.recipients[0]?.enquiryId;
+      if (linked && !directory.enquiries.some((e) => e.id === linked)) initial.notice = "This family's enquiry isn't open any more (it was converted or dismissed). Reopen it in Email → Enquiries before sending this.";
+    } else {
+      initial.notice = null;
+      const asked = searchParams.familyEnquiryId;
+      if (asked) {
+        // Only an enquiry that's open right now, from this login's own list.
+        const e = directory.enquiries.find((x) => x.id === asked);
+        if (!e)
+          return frame(
+            <div className="flex flex-col items-start gap-3 rounded-2xl border border-charcoal/10 bg-white p-6" data-enquiry-closed>
+              <h2 className="text-lg font-semibold text-charcoal">This enquiry isn&apos;t open</h2>
+              <p className="text-sm text-charcoal/70">It may have been converted, dismissed or removed. Reopen it in Enquiries to send from it, or start an invitation without it.</p>
+              <span className="flex flex-wrap gap-2">
+                <Link href="/email/enquiries" className="btn-secondary">
+                  Enquiries
+                </Link>
+                <Link href={`/email/design?template=${FIRST_VISIT_TEMPLATE_KEY}`} className="btn-secondary">
+                  Start without an enquiry
+                </Link>
+              </span>
+            </div>
+          );
+        initial.recipients = [{ key: e.email.trim().toLowerCase(), email: e.email.trim(), name: e.parentName, relationship: `Enquiry for ${e.childName}`, childIds: [], childNames: [], billPayerId: null, staffId: null, enquiryId: e.id }];
+        initial.design = { ...initial.design, firstVisit: { ...initial.design.firstVisit!, parent: firstNameOf(e.parentName), child: firstNameOf(e.childName) } };
+        const { data: other } = await (createClient().from("email_messages") as any)
+          .select("id, status, scheduled_for, design, created_at")
+          .eq("family_enquiry_id", e.id)
+          .in("status", ["draft", "failed"])
+          .order("created_at", { ascending: false })
+          .limit(10);
+        const open = ((other ?? []) as Array<{ id: string; status: string; scheduled_for: string | null; design: unknown }>).find((r) => r.design && isFirstVisit(normalizeDesign(r.design)));
+        if (open) initial.firstVisit.existing = { href: `/email/design?draftId=${open.id}`, label: open.scheduled_for && open.status === "draft" ? "An invitation to this family is already scheduled." : "There's already an unsent invitation for this family." };
+      }
+    }
   }
 
   const isBirthdayTemplate = () =>

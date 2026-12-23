@@ -9,11 +9,14 @@ import { DesignCanvas, type PhotoSide } from "@/components/email/design/design-c
 import { CropDialog, uploadPhotoFile } from "@/components/email/design/design-photo";
 import { PreviewDialog, ReviewDialog, SentPanel, TemplateDialog, TestDialog } from "@/components/email/design/design-dialogs";
 import { ChildPhotoDialog, ChildRecordPhotos } from "@/components/email/design/child-photos";
+import { FirstVisitPanel, type FirstVisitSetup } from "@/components/email/design/first-visit-panel";
+import { firstVisitLinksNow } from "@/lib/actions/first-visit";
+import { firstVisitDefaults, type FirstVisitOptions } from "@/lib/email-design/first-visit";
 import { PhotoPickerDialog } from "@/components/photos/photo-picker";
 import { ScheduledBar } from "@/components/email/schedule-send";
 import { cancelScheduledEmail } from "@/lib/actions/email-schedule";
 import { designPreviewValues, remakeDraftLetter, saveDesignDraft, updateDesignTemplate, type Approval, type DesignReminder, type PreviewTarget } from "@/lib/actions/email-design";
-import { clearPhotos, contentFingerprint, designPhotoUse, normalizeDesign, photoAt, photosIn, withPhoto, type Block, type Design, type Photo } from "@/lib/email-design/model";
+import { clearPhotos, cloneDesign, contentFingerprint, designPhotoUse, isFirstVisit, normalizeDesign, photoAt, photosIn, withPhoto, type Block, type Design, type Photo } from "@/lib/email-design/model";
 import type { RecipientDirectory } from "@/lib/data/email-hub";
 import { cn } from "@/lib/utils";
 import { CERTIFICATE_KEY } from "@/lib/certificates/constants";
@@ -43,6 +46,8 @@ export type DesignInitial = {
   attachmentNote?: { name: string; href: string } | null;
   /** Photos (stage 4): this login can choose from the Photos gallery. */
   photosAvailable?: boolean;
+  /** First visit invitation (p206): its links, names and starting wording. */
+  firstVisit?: (FirstVisitSetup & { baseDesign: Design }) | null;
 };
 
 const TRIO_ASPECT = 3 / 4;
@@ -52,6 +57,14 @@ type SaveState = "idle" | "dirty" | "saving" | "saved" | "error" | "needs_recipi
 const LOGO_PATH = "/brand/beach-kids-logo-email.png";
 const UNDO_LIMIT = 60;
 const fmtTime = (iso: string) => new Intl.DateTimeFormat("en-NZ", { hour: "numeric", minute: "2-digit", timeZone: "Pacific/Auckland" }).format(new Date(iso));
+
+/** What changed when a link was checked again, in a sentence. */
+function linkNotice(was: { enrol: string; handbook: string }, now: { enrol: string; handbook: string }): string {
+  const parts: string[] = [];
+  if (was.handbook !== now.handbook) parts.push(now.handbook ? "The whānau handbook link was updated." : "The whānau handbook isn't published right now, so that section is left out.");
+  if (was.enrol !== now.enrol) parts.push(now.enrol ? "The enrolment form link was updated." : "The enrolment form link has been removed.");
+  return `${parts.join(" ")} Check the email before you approve it.`;
+}
 
 export function DesignFlow({
   directory,
@@ -77,7 +90,7 @@ export function DesignFlow({
   const editSnapshot = useRef<Design | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [rows, setRows] = useState<Array<{ id: string; email: string }>>(() => initial.batchIds.map((id, i) => ({ id, email: initial.recipients[i]?.email ?? "" })));
-  const [save, setSave] = useState<SaveState>(initial.feesRefreshed ? "dirty" : initial.mode === "template" || initial.batchIds.length ? "saved" : initial.recipients.length ? "dirty" : "needs_recipients");
+  const [save, setSave] = useState<SaveState>(initial.feesRefreshed ? "dirty" : initial.mode === "template" || initial.batchIds.length ? "saved" : initial.firstVisit && initial.recipients.length ? "idle" : initial.recipients.length ? "dirty" : "needs_recipients");
   const [savedAt, setSavedAt] = useState<string | null>(initial.savedAt);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [approval, setApproval] = useState<Approval>(initial.approval);
@@ -102,7 +115,7 @@ export function DesignFlow({
     initial.notice ??
       (templateMode
         ? `Editing the "${initial.templateLabel}" template. Changes are saved to this template only. Emails already started from it don't change.`
-        : initial.templateLabel && !initial.batchIds.length
+        : initial.templateLabel && !initial.batchIds.length && !initial.firstVisit
           ? `Started from the "${initial.templateLabel}" template. This is a new draft: changing it won't change the template.`
           : null)
   );
@@ -138,17 +151,19 @@ export function DesignFlow({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [design]
   );
+  // Undo changes the wording, never who a first visit invitation is for.
+  const keepFamily = (d: Design): Design => (design.firstVisit ? { ...d, firstVisit: design.firstVisit } : d);
   const undo = () => {
     if (!past.length) return;
     setFuture((f) => [design, ...f]);
-    setDesignState(past[past.length - 1]);
+    setDesignState(keepFamily(past[past.length - 1]));
     setPast((p) => p.slice(0, -1));
     setSave((s) => (s === "needs_recipients" ? s : "dirty"));
   };
   const redo = () => {
     if (!future.length) return;
     setPast((p) => [...p, design]);
-    setDesignState(future[0]);
+    setDesignState(keepFamily(future[0]));
     setFuture((f) => f.slice(1));
     setSave((s) => (s === "needs_recipients" ? s : "dirty"));
   };
@@ -216,7 +231,7 @@ export function DesignFlow({
     setSaveError(null);
     const res = await saveDesignDraft({
       batchIds: cur.rows.map((r) => r.id),
-      recipients: cur.recipients.map((r) => ({ email: r.email, name: r.name, childId: r.childIds.length === 1 ? r.childIds[0] : null, billPayerId: r.billPayerId, staffId: r.staffId, enquiryId: r.enquiryId })),
+      recipients: cur.recipients.map((r) => ({ email: r.email, name: cur.design.firstVisit && !r.enquiryId ? cur.design.firstVisit.parent.trim() || null : r.name, childId: r.childIds.length === 1 ? r.childIds[0] : null, billPayerId: r.billPayerId, staffId: r.staffId, enquiryId: r.enquiryId })),
       subject: cur.subject,
       previewText: cur.previewText,
       design: cur.design,
@@ -272,6 +287,75 @@ export function DesignFlow({
   }, [save, past.length, result]);
 
   const touch = () => setSave(!templateMode && latest.current.recipients.length === 0 ? "needs_recipients" : "dirty");
+
+  // ---- First visit invitation ----
+  const visitSetup = initial.firstVisit ?? null;
+  const visit: FirstVisitOptions | null = !templateMode && visitSetup && isFirstVisit(design) ? design.firstVisit ?? firstVisitDefaults(visitSetup.links) : null;
+  const [checking, setChecking] = useState(false);
+  const patchVisit = (patch: Partial<FirstVisitOptions>) => {
+    const cur = latest.current.design;
+    const next: Design = { ...cur, firstVisit: { ...(cur.firstVisit ?? firstVisitDefaults(visitSetup?.links)), ...patch } };
+    // Two changes in one click build on each other.
+    latest.current = { ...latest.current, design: next };
+    setDesignState(next);
+    touch();
+  };
+  /** A different family: the last one's names, reply, fees note and any
+   * wording changed for them all go, along with undo, so nothing about them
+   * can end up in someone else's email. */
+  const chooseFamily = (r: Recipient | null, names: { parent: string; child: string }) => {
+    if (!visit || !visitSetup || !r) return;
+    const before = latest.current.recipients[0] ?? null;
+    if (before && before.key === r.key && (before.enquiryId === r.enquiryId || !before.enquiryId)) {
+      // The same person (perhaps now linked to their enquiry): keep what's written.
+      setRecipients([r]);
+      patchVisit({ parent: visit.parent || names.parent, child: visit.child || names.child });
+      return;
+    }
+    if (!before) {
+      setRecipients([r]);
+      patchVisit({ parent: names.parent || visit.parent, child: names.child || visit.child });
+    } else {
+      setRecipients([r]);
+      setDesignState({ ...cloneDesign(visitSetup.baseDesign), firstVisit: { ...visit, parent: names.parent, child: names.child, reply: "", replyOn: false, fees: "", feesChecked: false, show: { ...visit.show, fees: false } } });
+      setSubject(visitSetup.base.subject);
+      setPreviewText(visitSetup.base.previewText);
+      setPast([]);
+      setFuture([]);
+      editSnapshot.current = null;
+      setSelectedId(null);
+      setTestedTo(null);
+      setNotice("You chose a different family, so the last one's names, reply and wording changes were cleared.");
+    }
+    setSave("dirty");
+  };
+  const settle = async () => {
+    await new Promise((r) => setTimeout(r, 0));
+    while (saving.current) await new Promise((r) => setTimeout(r, 120));
+    await saveNow();
+    await new Promise((r) => setTimeout(r, 0));
+  };
+  /** Checks the two links again and saves, then opens the review. */
+  const reviewVisit = async () => {
+    if (!visit || checking) return;
+    setChecking(true);
+    try {
+      const now = await firstVisitLinksNow();
+      if (!now.success) {
+        setNotice(now.error);
+        return;
+      }
+      const was = latest.current.design.firstVisit?.links;
+      if (was && (was.enrol !== now.links.enrol || was.handbook !== now.links.handbook)) {
+        patchVisit({ links: now.links });
+        setNotice(linkNotice(was, now.links));
+      }
+      await settle();
+      setPanel("review");
+    } finally {
+      setChecking(false);
+    }
+  };
 
   // ---- Photos ----
   const beforePhoto = useRef<Design | null>(null);
@@ -394,7 +478,8 @@ export function DesignFlow({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [previewAs, certificate]);
-  const previewChoices = recipients.slice(0, 20).map((r) => ({ key: r.key, label: r.childNames.length === 1 ? `${r.name} (${r.childNames[0]})` : r.name }));
+  // An invitation already holds its one family's details, so there's nothing to pick.
+  const previewChoices = (visit ? [] : recipients).slice(0, 20).map((r) => ({ key: r.key, label: r.childNames.length === 1 ? `${r.name} (${r.childNames[0]})` : r.name }));
   if (!certificate) previewChoices.unshift({ key: "sample", label: "Sample names" });
 
   // A change (wording, design, photos, recipients) takes it off the
@@ -416,6 +501,8 @@ export function DesignFlow({
         ? `Saved${savedAt ? ` ${fmtTime(savedAt)}` : ""}`
         : save === "error"
           ? "Not saved"
+          : save === "idle"
+            ? "Not saved yet"
           : save === "needs_recipients"
             ? "Not saved yet: choose who it's to"
             : "Unsaved changes";
@@ -451,9 +538,26 @@ export function DesignFlow({
         />
       )}
 
+      {visit && visitSetup && (
+        <FirstVisitPanel
+          value={visit}
+          setup={visitSetup}
+          recipient={recipients[0] ?? null}
+          enquiries={directory.enquiries}
+          sender={sender.from}
+          onChange={patchVisit}
+          onRecipient={chooseFamily}
+          onEmailFixed={(email) => {
+            setRecipients((rs) => rs.map((r) => ({ ...r, key: email.toLowerCase(), email, name: email })));
+            touch();
+          }}
+          onLinks={(links) => patchVisit({ links })}
+        />
+      )}
+
       {/* To, subject and preview text */}
       <section className="flex flex-col gap-3 rounded-2xl border border-charcoal/10 bg-white p-4" aria-label="Email details">
-        {!templateMode && (
+        {!templateMode && !visit && (
         <div className="flex flex-wrap items-center gap-2">
           <span className="w-24 shrink-0 text-sm font-medium text-charcoal">To</span>
           <span className="min-w-0 flex-1 truncate text-sm text-charcoal" data-to-summary>
@@ -540,7 +644,7 @@ export function DesignFlow({
             placeholder={certificate ? "Shown next to the subject in the teacher's inbox" : "Shown next to the subject in a parent's inbox"}
           />
         </label>
-        {!photoChild && !lockRecipients && (
+        {!photoChild && !lockRecipients && !isFirstVisit(design) && (
           <fieldset className="flex flex-wrap items-center gap-x-3 gap-y-1" data-photo-use={designPhotoUse(design)}>
             <legend className="sr-only">What kind of email is this, for photo permission</legend>
             <span className="w-24 shrink-0 text-sm font-medium text-charcoal">Photos as</span>
@@ -615,15 +719,16 @@ export function DesignFlow({
           <button
             type="button"
             className="btn-primary px-3 py-1.5 text-sm"
-            disabled={!leadId || recipients.length === 0}
-            title={!leadId ? "Choose recipients first" : undefined}
+            disabled={visit ? recipients.length === 0 || checking : !leadId || recipients.length === 0}
+            title={visit ? (recipients.length === 0 ? "Choose who it's for first" : undefined) : !leadId ? "Choose recipients first" : undefined}
             onClick={() => {
+              if (visit) return void reviewVisit();
               if (save === "dirty") void saveNow();
               setPanel("review");
             }}
             data-open-review
           >
-            {approvedNow ? "Send…" : "Review & send"}
+            {checking ? "Checking…" : approvedNow ? "Send…" : "Review & send"}
           </button>
           )}
         </span>
@@ -705,6 +810,7 @@ export function DesignFlow({
           as={previewAs}
           onAs={setPreviewAs}
           values={previewAs === "sample" ? null : previewValues}
+          note={visit ? `Exactly as ${visit.parent.trim() || "this family"} will see it.` : undefined}
         />
       )}
       {panel === "test" && (
@@ -720,11 +826,12 @@ export function DesignFlow({
           onAs={setPreviewAs}
           target={previewAs === "sample" ? null : targetFor(previewAs)}
           onTested={setTestedTo}
+          filledAs={visit ? visit.parent.trim() || "this family" : null}
         />
       )}
       {panel === "template" && (
         <TemplateDialog
-          childName={photoChild?.name ?? null}
+          childName={visit ? visit.child.trim() || visit.parent.trim() || null : photoChild?.name ?? null}
           design={normalized}
           subject={subject}
           previewText={previewText}
@@ -753,6 +860,23 @@ export function DesignFlow({
           childName={reminder?.kind === "birthday" ? photoChild?.name ?? null : null}
           scheduledAt={scheduled?.at ?? null}
           testedTo={testedTo}
+          details={
+            visit && visitSetup && recipients[0] ? (
+              <dl className="grid grid-cols-[6.5rem_1fr] gap-x-3 gap-y-1 rounded-xl bg-lilac-50 px-3 py-2.5" data-review-details>
+                <dt className="text-charcoal/70">To</dt>
+                <dd className="break-all">
+                  <strong>{recipients[0].email}</strong>
+                  {recipients[0].enquiryId ? ` (${recipients[0].name}, from their enquiry)` : visit.parent.trim() ? ` (${visit.parent.trim()})` : ""}
+                </dd>
+                <dt className="text-charcoal/70">From</dt>
+                <dd className="break-all">{sender.from}</dd>
+                <dt className="text-charcoal/70">Replies go to</dt>
+                <dd className="break-all">{visitSetup.replyTo}</dd>
+                <dt className="text-charcoal/70">Subject</dt>
+                <dd>{subject}</dd>
+              </dl>
+            ) : null
+          }
           onScheduled={(s) => {
             setPanel(null);
             setScheduled({ at: s.at, byName: "you" });

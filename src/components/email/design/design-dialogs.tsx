@@ -67,7 +67,10 @@ export function PreviewDialog({
   as = "sample",
   onAs = () => undefined,
   values = null,
+  note,
 }: {
+  /** Said beside the screen sizes instead of "Sample names are shown…". */
+  note?: string;
   certificate?: boolean;
   design: Design;
   subject: string;
@@ -115,7 +118,7 @@ export function PreviewDialog({
         ) : choices.length > 1 ? (
           <AsPicker choices={choices} as={as} onAs={onAs} />
         ) : (
-          <span className="hidden text-xs text-charcoal/60 sm:inline">Sample names are shown in place of each family&apos;s details.</span>
+          <span className="hidden text-xs text-charcoal/60 sm:inline">{note ?? "Sample names are shown in place of each family's details."}</span>
         )}
         {loading && <span className="text-xs text-charcoal/60">Loading their details…</span>}
         {!loading && filled.missing.length > 0 && <span className="text-xs text-status-attention" data-preview-missing>Not on file: {filled.missing.map(tokenLabel).join(", ").toLowerCase()}</span>}
@@ -153,7 +156,10 @@ export function TestDialog({
   onAs = () => undefined,
   target = null,
   onTested,
+  filledAs = null,
 }: {
+  /** The email already holds one family's details, so a test shows those. */
+  filledAs?: string | null;
   addresses: string[];
   design: Design;
   subject: string;
@@ -204,7 +210,7 @@ export function TestDialog({
         <p className="rounded-xl bg-lilac-50 px-3 py-2" data-test-destination>
           This test goes <strong>only to {to || "…"}</strong>.{" "}
           {recipientCount > 0 ? `The ${recipientCount === 1 ? "1 recipient" : `${recipientCount} recipients`} on this draft won't get anything.` : ""}{" "}
-          {target ? `It's filled in as ${choices.find((c) => c.key === as)?.label ?? "the recipient"} would see it` : "It uses sample names (Sample Parent, Sample Child, Sample Room)"}, has &quot;[Test]&quot; in front of the subject, and doesn&apos;t save, approve or send the real email.
+          {filledAs ? `It shows the email exactly as ${filledAs} would get it` : target ? `It's filled in as ${choices.find((c) => c.key === as)?.label ?? "the recipient"} would see it` : "It uses sample names (Sample Parent, Sample Child, Sample Room)"}, has &quot;[Test]&quot; in front of the subject, and doesn&apos;t save, approve or send the real email.
         </p>
         {payParity && (
           <p className="rounded-xl bg-lilac-50 px-3 py-2" data-test-pay-parity>
@@ -342,7 +348,10 @@ export function ReviewDialog({
   scheduledAt = null,
   testedTo = null,
   onScheduled,
+  details = null,
 }: {
+  /** Who it goes to, who it's from and where replies go. */
+  details?: React.ReactNode;
   leadId: string;
   fingerprint: string;
   saved: boolean;
@@ -481,9 +490,10 @@ export function ReviewDialog({
         {!review && !error && <p>Checking the email…</p>}
         {review && (
           <>
-            <p>
+            {details}
+            {!details && <p>
               Goes to <strong>{recipientCount === 1 ? "1 recipient" : `${recipientCount} recipients`}</strong>, each with their own copy and their own names filled in.
-            </p>
+            </p>}
             {blockers.length > 0 && (
               <ul className="list-disc rounded-xl border border-status-action/40 bg-status-actionBg py-2 pl-8 pr-3" data-review-blockers>
                 {blockers.map((b) => (

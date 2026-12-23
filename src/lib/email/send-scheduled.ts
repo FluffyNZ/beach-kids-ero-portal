@@ -22,6 +22,8 @@ import { hasGalleryPhotos, syncEmailPhotoUses } from "@/lib/photos/usage";
 import type { ScheduledContent } from "@/lib/email/schedule";
 import type { EmailAttachment } from "@/lib/types";
 import { renewalProblem } from "@/lib/data/certificate-renewals";
+import { firstVisitProblem } from "@/lib/data/first-visit";
+import { isFirstVisit } from "@/lib/email-design/model";
 import { nzParts } from "@/lib/nz-time";
 import { CERTIFICATE_KEY } from "@/lib/certificates/constants";
 import { isPayParityKind, sameFigures } from "@/lib/pay-parity/email-values";
@@ -47,6 +49,13 @@ export async function recheckBeforeSending(supabase: any, row: any, groupChildId
     // Check the approved snapshot being sent, including a send delayed
     // across midnight in New Zealand. Never silently rewrite an approval.
     const problem = await renewalProblem([{ ...row, design: c.design }], supabase, nzParts(now).date);
+    if (problem) return problem;
+  }
+  // First visit invitation: the saved draft (with its links and enquiry) is
+  // checked again now. A handbook that's been taken down, a changed form or a
+  // closed enquiry holds it for review; what was approved is never rewritten.
+  {
+    const problem = await firstVisitProblem([row], supabase);
     if (problem) return problem;
   }
   if (row.child_id) {
@@ -140,7 +149,7 @@ export async function sendScheduledEmails(supabase: any, now?: Date): Promise<Sc
       await fail(`Not sent at the scheduled time: ${problem}`);
       // A held pay parity email is taken off the schedule and needs approving
       // again once it's been checked: nothing goes on its own after that.
-      if (isPayParityKind(row.reminder_kind) || row.template_key === CERTIFICATE_KEY) {
+      if (isPayParityKind(row.reminder_kind) || row.template_key === CERTIFICATE_KEY || (row.design && isFirstVisit(normalizeDesign(row.design)))) {
         await supabase.from("email_messages").update({ scheduled_for: null, scheduled_by: null, scheduled_content: null, approved_at: null, approved_by: null, approved_hash: null }).eq("id", row.id).eq("status", "failed");
       }
       continue;

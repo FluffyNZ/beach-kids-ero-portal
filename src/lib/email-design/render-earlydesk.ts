@@ -13,6 +13,7 @@
 //     ignore them (some Gmail accounts) get the desktop layout, scaled.
 
 import { BUILTIN_ART, FONTS, SAMPLE_WHEN, handbookHref, type Block, type Design, type Photo, type TextPanel, type TextStyle, type WelcomeFill } from "@/lib/email-design/model";
+import { FIRST_VISIT_KIND } from "@/lib/email-design/first-visit";
 import { escapeHtml, sanitizeRichHtml } from "@/lib/email-design/sanitize";
 
 const C = { charcoal: "#292735", lilacInk: "#62527E", canvas: "#FAF9F6", muted: "#625F6D", line: "#E8E5EB" };
@@ -104,11 +105,34 @@ function welcomeBannerRow(b: Extract<Block, { type: "banner" }>, kicker: string,
   );
 }
 
+/** First visit invitation: the title as two live lines over the clear left
+ * of the sandpit picture. The banner keeps the picture's shape on phones, so
+ * the words never reach the artwork. Images blocked: cream and dark words. */
+const VISIT_BANNER = 182;
+function visitBannerRow(b: Extract<Block, { type: "banner" }>, kicker: string, title: string, assetBase: string): string {
+  const art = escapeHtml(`${assetBase}/${BUILTIN_ART.firstVisit.file}`);
+  // Two short lines by design; a longer title steps down so it still stays off the picture.
+  const longest = Math.max(...title.split(/<br>/).map(visibleLength));
+  const long = longest > 13;
+  const size = long ? 26 : 35;
+  const text = `${kicker ? `<p class="ed-fv-k" style="margin:0 0 4px;${F}font-size:17px;line-height:22px;font-weight:bold;color:${W.ink};">${kicker}</p>` : ""}${
+    title ? `<h1 class="ed-fv-t${long ? " ed-fv-tl" : ""}" style="margin:0;${F}font-size:${size}px;line-height:${size + 3}px;letter-spacing:-1px;font-weight:bold;color:${W.ink};overflow-wrap:break-word;">${title}</h1>` : ""
+  }`;
+  const inner = `${tb()}<tr><td class="ed-fv-txt" width="48%" valign="middle" align="left" style="width:48%;text-align:left;padding:0 0 0 26px;">${text}</td><td width="52%" style="width:52%;font-size:1px;line-height:1px;">&nbsp;</td></tr></table>`;
+  const vmlOpen = `<!--[if gte mso 9]><v:rect xmlns:v="urn:schemas-microsoft-com:vml" fill="true" stroke="false" style="width:${CONTENT_WIDTH}px;height:${VISIT_BANNER}px;v-text-anchor:middle;"><v:fill type="frame" src="${art}" color="${b.tint}" /><v:textbox inset="0,0,0,0"><![endif]-->`;
+  const vmlClose = `<!--[if gte mso 9]></v:textbox></v:rect><![endif]-->`;
+  return row(
+    `${tb(`background-color:${b.tint};background-image:url('${art}');background-repeat:no-repeat;background-position:50% 54%;background-size:cover;border-radius:15px;`, `bgcolor="${b.tint}" background="${art}" data-banner data-visit-banner`)}<tr><td valign="middle" height="${VISIT_BANNER}" class="ed-fv-hero" style="height:${VISIT_BANNER}px;">${vmlOpen}${inner}${vmlClose}</td></tr></table>`,
+    "padding:12px 0 6px;"
+  );
+}
+
 export function bannerRow(b: Extract<Block, { type: "banner" }>, assetBase: string): string {
   const kicker = sanitizeRichHtml(b.kicker, { inlineOnly: true });
   const title = sanitizeRichHtml(b.title, { inlineOnly: true });
   if (!kicker && !title && !b.art) return "";
   if (b.art?.builtin === "welcome") return welcomeBannerRow(b, kicker, title, assetBase);
+  if (b.art?.builtin === "firstVisit") return visitBannerRow(b, kicker, title, assetBase);
   const art = b.art ? escapeHtml(artUrl(b.art, assetBase)) : null;
   const size = bannerTitleSize(visibleLength(title));
   const kickSmall = visibleLength(kicker) > 26;
@@ -356,6 +380,7 @@ const PANEL: Record<TextPanel, { bg: string; pad: string; outer: string; extra?:
   allergy: { bg: W.allergy, pad: "14px 18px 2px 16px", outer: "padding:8px 0 10px;", extra: `border-left:4px solid ${W.allergyEdge};`, strong: W.allergyInk },
   soft: { bg: W.soft, pad: "18px 20px 8px", outer: "padding:14px 0 12px;" },
   pin: { bg: W.mint, pad: "16px 18px 6px", outer: "padding:6px 0 12px;" },
+  visit: { bg: "#ebf5f0", pad: "18px 20px 8px", outer: "padding:8px 0 6px;" },
 };
 
 /** The inside of a heading or paragraph (no row around it). */
@@ -379,6 +404,12 @@ function textInner(b: Extract<Block, { type: "heading" | "text" }>, ctx: Ctx, in
     styled = styled.replace('<p style="margin:0 0 12px 0;">', '<p style="margin:0 0 2px 0;">');
     // The note under it is quieter.
     styled = styled.replace(/(data-pin-code[\s\S]*?<\/p>)<p style="margin:0 0 12px 0;">/, `$1<p style="margin:0 0 12px 0;font-size:14px;line-height:20px;color:${W.label};">`);
+  }
+  if (inPanel === "visit") {
+    // The visit times: the line above in green, and a line that's all bold shown large.
+    const P = '<p style="margin:0 0 12px 0;">';
+    styled = styled.replace(new RegExp(`^${P}`), `<p style="margin:0 0 2px 0;color:${W.ink};">`);
+    styled = styled.replace(new RegExp(`${P}\\s*<strong>((?:(?!</p>|</strong>)[\\s\\S])*)</strong>\\s*</p>`), (_m, t: string) => `<p data-visit-times style="margin:0 0 8px 0;font-size:24px;line-height:31px;letter-spacing:-.5px;font-weight:bold;color:${W.ink};">${t}</p>`);
   }
   return `<div style="${css}overflow-wrap:anywhere;">${styled}</div>`;
 }
@@ -415,6 +446,7 @@ function block(b: Block, ctx: Ctx): string {
     case "photos3":
       return trioRow(b.main, b.top, b.bottom);
     case "button": {
+      if (b.wide) return wideButtonRow(b);
       const href = /^(https?:\/\/|mailto:|tel:)[^\s"'<>]+$/i.test(b.url.trim()) ? b.url.trim() : null;
       const label = escapeHtml(b.label);
       const align = b.align === "left" ? "left" : b.align === "right" ? "right" : "center";
@@ -443,6 +475,17 @@ function block(b: Block, ctx: Ctx): string {
   }
 }
 
+/** The one full-width button in the first visit invitation. */
+function wideButtonRow(b: Extract<Block, { type: "button" }>): string {
+  const href = /^https:\/\/[^\s"'<>]+$/i.test(b.url.trim()) ? b.url.trim() : null;
+  const label = escapeHtml(b.label);
+  const css = `display:block;padding:15px 8px;${F}font-size:17px;line-height:23px;font-weight:bold;color:#ffffff;text-align:center;text-decoration:none;border-radius:13px;`;
+  return row(
+    `${tb()}<tr><td align="center" bgcolor="${b.color}" style="background:${b.color};border-radius:13px;">${href ? `<a href="${escapeHtml(href)}" target="_blank" class="cta" style="${css}"><span style="color:#ffffff;">${label}</span></a>` : `<span style="${css}">${label}</span>`}</td></tr></table>`,
+    "padding:6px 0 16px;"
+  );
+}
+
 /** The whānau handbook: a soft lilac panel with a title, a line or two and
  * a button, while a handbook is published. Otherwise the fallback paragraph
  * (or nothing). The button is a real link with live text, so it reads the
@@ -450,6 +493,14 @@ function block(b: Block, ctx: Ctx): string {
 export const HANDBOOK_PANEL = { bg: "#f3effa", edge: "#e4dcf1", button: C.lilacInk } as const;
 function handbookRow(b: Extract<Block, { type: "handbook" }>, ctx: Ctx): string {
   const url = handbookHref(b.url);
+  if (b.look === "link") {
+    // First visit invitation: heading, paragraph and a quiet underlined link, all or nothing.
+    if (!url) return "";
+    const heading = b.title.trim() ? row(`<h2 style="margin:0;${F}font-size:21px;line-height:28px;letter-spacing:-.3px;font-weight:bold;color:${W.ink};overflow-wrap:anywhere;">${escapeHtml(b.title.trim())}</h2>`, "padding:20px 0 6px;") : "";
+    const words = textInner({ id: b.id, type: "text", html: b.html, style: { font: "dm_sans", size: 16, color: C.charcoal, align: "left" } }, ctx, null);
+    const link = `<a href="${escapeHtml(url)}" target="_blank" data-handbook-link style="display:inline-block;padding:8px 0;${F}font-size:16px;line-height:24px;font-weight:bold;color:#59468a;text-decoration:underline;text-underline-offset:3px;">${escapeHtml(b.label.trim() || "Read our whānau handbook")}&nbsp;&rarr;</a>`;
+    return `${heading}${words ? row(words, "padding:4px 0 0;") : ""}${row(link, "padding:0 0 12px;")}`;
+  }
   if (!url) {
     const inner = textInner({ id: b.id, type: "text", html: b.fallback, style: { font: "dm_sans", size: 16, color: C.charcoal, align: "left" } }, ctx, null);
     return inner ? row(inner, "padding:4px 0 0;") : "";
@@ -525,12 +576,34 @@ const MEDIA = `
 .ed-sunrise+.ed-title{font-size:21px!important;line-height:24px!important}
 }`;
 
+/** First visit invitation only (no other email gets these rules). */
+const VISIT_MEDIA = `
+@media only screen and (max-width:600px){
+.ed-fv-hero{height:134px!important}.ed-fv-txt{padding:0 0 0 20px!important}
+.ed-fv-t{font-size:26px!important;line-height:29px!important}.ed-fv-tl{font-size:20px!important;line-height:23px!important}
+}
+@media only screen and (max-width:424px){
+.ed-fv-hero{height:110px!important}.ed-fv-txt{padding:0 0 0 14px!important}
+.ed-fv-t{font-size:22px!important;line-height:26px!important;letter-spacing:-.7px!important}.ed-fv-tl{font-size:16px!important;line-height:19px!important}.ed-fv-k{font-size:13px!important;line-height:17px!important}
+}
+@media only screen and (max-width:365px){
+.ed-fv-hero{height:95px!important}.ed-fv-txt{padding:0 0 0 11px!important}
+.ed-fv-t{font-size:19px!important;line-height:23px!important}.ed-fv-tl{font-size:14px!important;line-height:17px!important}
+}`;
+
+/** One section exactly as the email shows it (the editor uses this for the first visit invitation). */
+export function sectionHtml(design: Design, b: Block, assetBase: string): string {
+  const visit = design.kind === FIRST_VISIT_KIND;
+  return block(b, { base: assetBase, link: visit ? WELCOME_INK : C.lilacInk, welcome: false });
+}
+
 /** The complete HTML email in the Earlydesk look. */
 export function renderEarlydeskEmail(design: Design, opts: { subject: string; previewText: string; assetBase: string }): string {
   const base = opts.assetBase.replace(/\/$/, "");
   // Welcome emails (the beach-walk banner) use deep green for links, to match the artwork.
   const welcome = design.blocks.some((b) => b.type === "banner" && b.art?.builtin === "welcome");
-  const ctx: Ctx = { base, link: welcome ? WELCOME_INK : C.lilacInk, welcome };
+  const visit = design.kind === FIRST_VISIT_KIND;
+  const ctx: Ctx = { base, link: welcome || visit ? WELCOME_INK : C.lilacInk, welcome };
   const pre = opts.previewText.trim();
   return `<!DOCTYPE html>
 <html lang="en-NZ" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
@@ -545,7 +618,7 @@ export function renderEarlydeskEmail(design: Design, opts: { subject: string; pr
 <!--[if mso]><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml><style>p,h1,h2,td,a,span,div,li{font-family:Arial,sans-serif!important}</style><![endif]-->
 <!--[if !mso]><!--><style>@font-face{font-family:'DM Sans';font-style:normal;font-weight:400;src:url(${base}/dm-sans-400.woff) format('woff')}@font-face{font-family:'DM Sans';font-style:normal;font-weight:700;src:url(${base}/dm-sans-700.woff) format('woff')}</style><!--<![endif]-->
 <style>
-body,table,td,a{-ms-text-size-adjust:100%;-webkit-text-size-adjust:100%}table,td{mso-table-lspace:0;mso-table-rspace:0}img{border:0;outline:none;height:auto}a[x-apple-data-detectors]{color:inherit!important;text-decoration:none!important}${MEDIA}
+body,table,td,a{-ms-text-size-adjust:100%;-webkit-text-size-adjust:100%}table,td{mso-table-lspace:0;mso-table-rspace:0}img{border:0;outline:none;height:auto}a[x-apple-data-detectors]{color:inherit!important;text-decoration:none!important}${MEDIA}${visit ? VISIT_MEDIA : ""}
 </style>
 </head>
 <body style="margin:0;padding:0;background:${C.canvas};${F}color:${C.charcoal};">

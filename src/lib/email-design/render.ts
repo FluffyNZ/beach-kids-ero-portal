@@ -7,7 +7,8 @@
 // themselves on a narrow screen (and the phone rule below makes each one
 // full width where the app supports it).
 
-import { FONTS, handbookHref, isEarlydesk, photosIn, type Block, type Design, type Photo, type TextStyle } from "@/lib/email-design/model";
+import { FONTS, handbookHref, isEarlydesk, isFirstVisit, photosIn, type Block, type Design, type Photo, type TextStyle } from "@/lib/email-design/model";
+import { FIRST_VISIT_SAMPLE, firstVisitProblems, firstVisitValues, resolveFirstVisit } from "@/lib/email-design/first-visit";
 import { escapeHtml, richToText, safeHref, sanitizeRichHtml } from "@/lib/email-design/sanitize";
 import { PAY_PARITY_SAMPLE_VALUES } from "@/lib/pay-parity/email-values";
 import { bannerRow, progressRow, renderEarlydeskEmail, resolveSampleWhen, trioRow, welcomeRow, WELCOME_SAMPLE } from "@/lib/email-design/render-earlydesk";
@@ -171,7 +172,11 @@ export function designToText(design: Design): string {
   for (const b of resolveSampleWhen(design).blocks) {
     if (b.type === "banner") parts.push([b.kicker, b.title].map((h) => richToText(sanitizeRichHtml(h, { inlineOnly: true }))).filter((t) => t.trim()).map(upper).join("\n"));
     else if (b.type === "heading") parts.push(upper(richToText(sanitizeRichHtml(b.html, { inlineOnly: true }))));
-    else if (b.type === "text") parts.push(richToText(sanitizeRichHtml(b.html)));
+    else if (b.type === "text") {
+      const text = richToText(sanitizeRichHtml(b.html));
+      // A phone number reads on its own; no need to repeat it as an address.
+      parts.push(isFirstVisit(design) ? text.replace(/ \(tel:[^)]*\)/g, "") : text);
+    }
     else if (b.type === "photo") parts.push(photo(b.photo));
     else if (b.type === "photos2") parts.push([photo(b.left), photo(b.right)].filter(Boolean).join("\n"));
     else if (b.type === "photos3") parts.push([photo(b.main), photo(b.top), photo(b.bottom)].filter(Boolean).join("\n"));
@@ -235,6 +240,8 @@ export const SAMPLE_VALUES: Record<string, string> = {
   centre_address: "1 Sample Street, Waihi",
   // Preview shows the handbook button as it looks once a handbook is published.
   handbook_url: "https://www.earlydesk.nz/handbook/beach-kids",
+  // Marks a sample fill: a first visit invitation with nobody chosen shows its made-up family.
+  first_visit_sample: "yes",
 };
 
 export function designTokens(design: Design, ...texts: string[]): string[] {
@@ -259,7 +266,7 @@ export function designTokens(design: Design, ...texts: string[]): string[] {
 /** Fields left out (with the space beside them) when they aren't known,
  * rather than holding up the email: "Happy Birthday, Mia!" instead of
  * "Happy 4th Birthday, Mia!" for a child with no date of birth. */
-export const OPTIONAL_TOKENS = new Set(["turning_age"]);
+export const OPTIONAL_TOKENS = new Set(["turning_age", "visit_parent"]);
 /** A heading or paragraph that uses one of these is left out whole when it
  * isn't known: a pay parity estimate that can't be made reliably. */
 export const OPTIONAL_BLOCK_TOKENS = new Set(["estimated_weeks", "personal_note", "staff_note"]);
@@ -295,6 +302,16 @@ export function fillDesign(
   values: Record<string, string | null | undefined>
 ): { design: Design; subject: string; previewText: string; missing: string[] } {
   const missing = new Set<string>();
+  // First visit invitation: this family's saved choices decide the sections,
+  // names and links, whoever is asking. The template itself (no choices) is
+  // only ever filled for a sample.
+  if (isFirstVisit(design)) {
+    const choices = design.firstVisit ?? (values.first_visit_sample ? FIRST_VISIT_SAMPLE : null);
+    if (choices) {
+      design = resolveFirstVisit(design, choices);
+      values = { ...values, ...firstVisitValues(choices) };
+    }
+  }
   const photo = (p: Photo): Photo => ({ ...p, caption: fillText(p.caption, values, missing), alt: fillText(p.alt, values, missing) });
   const unknown = (t: string) => Array.from(OPTIONAL_BLOCK_TOKENS).some((k) => t.includes(`{{${k}}}`) && (values[k] === null || values[k] === undefined || values[k] === ""));
   const kept = design.blocks.filter((b) => !((b.type === "heading" || b.type === "text") && unknown(b.html)));
@@ -389,6 +406,13 @@ function welcomeText(b: Extract<Block, { type: "welcome" }>): string {
 /** Things that stop a real send (Preview and tests still work). */
 export function designProblems(design: Design): string[] {
   const problems: string[] = [];
+  if (isFirstVisit(design)) {
+    if (!design.firstVisit) return ["This invitation isn't set up for a family. Start a new one from Email → Templates → First visit invitation."];
+    problems.push(...firstVisitProblems(design.firstVisit));
+    // The rest is checked on the finished sections, with the real link in the button.
+    design = fillDesign(design, "", "", {}).design;
+    if (problems.length) design = { ...design, blocks: design.blocks.filter((b) => b.type !== "button" || safeHref(b.url)) };
+  }
   if (design.blocks.some((b) => (b.type === "welcome" && !b.fill) || ("when" in b && b.when))) problems.push("The welcome details (enrolment cards, teachers, fees) are filled in for each family when you prepare the email.");
   // Empty spots in "Three photos" are simply left out of the email.
   const trio = new Set(design.blocks.filter((b) => b.type === "photos3").map((b) => b.id));

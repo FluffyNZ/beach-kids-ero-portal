@@ -16,6 +16,7 @@ import { CERTIFICATE_CHOOSER } from "@/lib/certificates/constants";
 import { BUILTIN_ART, normalizeDesign, type BuiltinArtKey } from "@/lib/email-design/model";
 import {
   BIRTHDAY_TEMPLATE_KEY,
+  FIRST_VISIT_TEMPLATE_KEY,
   PAY_PARITY_PROGRESS_TEMPLATE_KEY,
   PAY_PARITY_STEP_TEMPLATE_KEY,
   STAFF_BIRTHDAY_TEMPLATE_KEY,
@@ -108,6 +109,17 @@ export async function getTemplateCatalogue(): Promise<TemplateCatalogue> {
     action: { label: "Choose an invoice", href: "/finances/invoices" },
     menu: [],
     aliases: ["invoice", "invoices", "weekly fees", "fees", "bill", "payment link", "pdf"],
+  });
+  add({
+    id: "first-visit",
+    title: "First visit invitation",
+    blurb: "Invite a new family in for a play and share how to enrol.",
+    art: art("firstVisit"),
+    // Works from the built-in design until migration 0158 saves the shared one.
+    action: { label: "Use template", href: `/email/design?template=${FIRST_VISIT_TEMPLATE_KEY}` },
+    menu: shared(FIRST_VISIT_TEMPLATE_KEY),
+    aliases: ["first visit", "enquiry", "enquiries", "potential families", "potential family", "prospective", "new family", "new families", "enrolment", "enrollment", "enrol", "come in for a play", "tour", "walk-in", "popped in"],
+    templateKey: byKey.has(FIRST_VISIT_TEMPLATE_KEY) ? FIRST_VISIT_TEMPLATE_KEY : null,
   });
   add({
     id: "welcome",

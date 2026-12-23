@@ -314,12 +314,85 @@ export function welcomeDesign(): Design {
   };
 }
 
+// ---------------------------------------------------------------------------
+// First visit invitation (p206): for a family who's thinking about Beach Kids
+// (an email, a call, or they popped in). One family at a time; no child
+// record, booking or place is needed or created. Every word can be changed
+// in the designer. Paragraphs marked `when` are chosen from how they got in
+// touch and what's switched on. The enrolment form's address is never here:
+// it's saved once for the centre and filled in as {{enrol_url}}.
+// Migration 0158 saves this as the shared template; a unit test keeps the
+// two the same.
+// ---------------------------------------------------------------------------
+export const FIRST_VISIT_TEMPLATE_KEY = "first_visit_design";
+export const FIRST_VISIT_TEMPLATE_LABEL = "First visit invitation (design)";
+export const FIRST_VISIT_SUBJECT = "A little hello from Beach Kids Waihi 🌿";
+export const FIRST_VISIT_PREVIEW = "Come in for a play, meet our team and have a look around.";
+
+export function firstVisitDesign(): Design {
+  const invite = "<p>We’d love to welcome you both in for a visit, show you around and introduce you to our wonderful team. {{visit_child_start}} is more than welcome to have a play and explore while we have a chat and answer any questions you might have.</p>";
+  return {
+    version: 1,
+    background: EARLYDESK_BACKGROUND,
+    theme: "earlydesk",
+    kind: "first_visit",
+    blocks: [
+      { id: "fv-logo", type: "logo", width: 96, align: "center" },
+      { id: "fv-banner", type: "banner", art: { builtin: "firstVisit" }, tint: "#fde8c2", kicker: "", title: "Come in<br>for a play!" },
+      { id: "fv-greeting", type: "heading", html: "Kia ora {{visit_parent}},", style: { ...EARLYDESK_HEADING } },
+
+      wText("fv-reply", "<p>{{personal_reply}}</p>", { when: "fv_reply" }),
+      wText("fv-open-email", `<p>Thanks so much for getting in touch! It’s lovely to hear you’re thinking about Beach Kids for {{visit_child}}.</p>${invite}`, { when: "fv_email" }),
+      wText("fv-open-phone", "<p>It was so lovely chatting with you earlier! As promised, I’ve popped some information below {{visit_topics}}.</p>", { when: "fv_phone" }),
+      wText("fv-open-phone-only", "<p>It was so lovely chatting with you earlier!</p>", { when: "fv_phone_only" }),
+      wText("fv-open-popped", "<p>Thanks so much for popping in to see us! It was lovely to meet you. I’ve included a little more information below, and you’re welcome to come back for a play.</p>", { when: "fv_popped" }),
+      wText("fv-open-popped-only", "<p>Thanks so much for popping in to see us! It was lovely to meet you, and you’re welcome to come back for a play.</p>", { when: "fv_popped_only" }),
+      wText("fv-open-general", `<p>Thanks for your interest in Beach Kids!</p>${invite.replace("We’d love to welcome you both in for a visit", "We’d love to welcome you in for a visit")}`, { when: "fv_general" }),
+
+      wHead("fv-s-visit", "Come and say hello!", "fv_visit"),
+      wText(
+        "fv-visit",
+        "<p>We usually arrange first visits between</p><p><strong>9.30am and 11.00am</strong></p>" +
+          "<p>If there’s a particular day that suits you, just reply to this email and we’ll organise a time together. We’d love to meet you!</p>",
+        { panel: "visit", when: "fv_visit" }
+      ),
+
+      wHead("fv-s-enrol", "Thinking about enrolling?", "fv_enrol"),
+      wText("fv-enrol", "<p>Whenever you’re ready, you can complete our online enrolment form below. It’s completely fine to come in for a visit first, too!</p>", { when: "fv_enrol" }),
+      { id: "fv-enrol-button", type: "button", label: "Start online enrolment", url: "{{enrol_url}}", color: "#1d4a44", align: "center", wide: true, when: "fv_enrol" },
+      wText("fv-enrol-after", "<p>Once we receive your form, we’ll have a look at your preferred days and get back to you about availability.</p>", { when: "fv_enrol" }),
+
+      wHead("fv-s-fees", "Session times and fees", "fv_fees"),
+      wText("fv-fees", "<p>{{visit_fees}}</p>", { when: "fv_fees" }),
+
+      {
+        id: "fv-handbook",
+        type: "handbook",
+        title: "A little more about us",
+        html: "<p>If you’d like to get to know us a little better before visiting, our whānau handbook has lots of helpful information about our centre, daily routines and what to expect.</p>",
+        label: "Read our whānau handbook",
+        fallback: "",
+        look: "link",
+        when: "fv_handbook",
+      },
+
+      wText("fv-anything", "<p>If there’s anything else you’d like to know in the meantime, please don’t hesitate to get in touch. We’re always happy to help!</p>", { keep: true }),
+      wText("fv-closing", "<p>Looking forward to meeting you and your whānau.</p>", { when: "fv_not_met", keep: true }),
+      wText("fv-closing-met", "<p>Looking forward to seeing you and your whānau again.</p>", { when: "fv_met", keep: true }),
+      // The staff name's line goes when no name is chosen.
+      wText("fv-signoff", "<p>Ngā mihi,<br>{{visit_staff}}<br><strong>The Beach Kids Waihi Team</strong></p>", { keep: true }),
+      { id: "fv-rule", type: "divider", color: "#e8e5eb", keep: true },
+      { id: "fv-contact", type: "text", html: '<p><a href="tel:+6478639022">07 863 9022</a> &nbsp;·&nbsp; 4 Elliot Street, Waihi</p>', style: { ...EARLYDESK_TEXT, size: 14, color: "#625f6d" }, keep: true },
+    ],
+  };
+}
+
 /** Recorded on each sent "Updated settling visits" copy, so email history names it (there's no stored template for it). */
 export const SETTLING_UPDATE_TEMPLATE_KEY = "settling_update_design";
 /** Names for emails built into Earlydesk that have no row in email_templates. */
 /** Recorded on each sent "Your sign-in code" email (one adult, one code; never a stored template). */
 export const SIGN_IN_CODE_TEMPLATE_KEY = "sign_in_code_email";
-export const BUILT_IN_EMAIL_LABELS: Record<string, string> = { [SETTLING_UPDATE_TEMPLATE_KEY]: "Updated settling visits", [SIGN_IN_CODE_TEMPLATE_KEY]: "Sign-in code", statement: "Statement" };
+export const BUILT_IN_EMAIL_LABELS: Record<string, string> = { [SETTLING_UPDATE_TEMPLATE_KEY]: "Updated settling visits", [SIGN_IN_CODE_TEMPLATE_KEY]: "Sign-in code", [FIRST_VISIT_TEMPLATE_KEY]: "First visit invitation", statement: "Statement" };
 const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 export const SIGN_IN_CODE_SUBJECT = "Your sign-in code for Beach Kids";
 export const SIGN_IN_CODE_PREVIEW = "Your own code for the tablet in the foyer.";

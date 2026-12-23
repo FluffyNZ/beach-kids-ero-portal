@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { PhotoSettings, PhotoView } from "@/components/email/design/design-photo";
 import { RichText, type RichTextHandle } from "@/components/email/design/rich-text";
 import {
@@ -18,6 +18,7 @@ import {
   TEXT_SIZES,
   cloneBlock,
   isEarlydesk,
+  isFirstVisit,
   WELCOME_PART_LABEL,
   WHEN_LABEL,
   newBlock,
@@ -30,7 +31,9 @@ import {
   type PhotoSlot,
   type TextStyle,
 } from "@/lib/email-design/model";
-import { WELCOME_INK, bannerTitleSize, percentOf, visibleLength, welcomeRow, welcomeTitleSize } from "@/lib/email-design/render-earlydesk";
+import { firstVisitVisible } from "@/lib/email-design/first-visit";
+import { fillDesign } from "@/lib/email-design/render";
+import { WELCOME_INK, bannerTitleSize, percentOf, sectionHtml, visibleLength, welcomeRow, welcomeTitleSize } from "@/lib/email-design/render-earlydesk";
 import { escapeHtml, richToText, safeHref, sanitizeRichHtml } from "@/lib/email-design/sanitize";
 
 /** The handbook section's paragraphs are edited as plain text: blank lines
@@ -51,6 +54,14 @@ const FIELDS = [
   { token: "turning_age", label: "Age turning (e.g. 4th)" },
   { token: "room_name", label: "Child's room" },
 ];
+
+/** First visit invitation: its own fields (a missing child's name reads "your little one"). */
+const VISIT_FIELDS = [
+  { token: "visit_parent", label: "Parent's first name" },
+  { token: "visit_child", label: "Child's first name" },
+  { token: "visit_child_start", label: "Child's first name (starting a sentence)" },
+];
+const SAMPLE_HANDBOOK = "https://www.earlydesk.nz/handbook/beach-kids";
 
 /** Built-in artwork in the editor (the email uses the full web address). */
 const builtinSrc = (key: keyof typeof BUILTIN_ART) => `/email/${BUILTIN_ART[key].file}`;
@@ -96,6 +107,11 @@ function galleryFor(p: { onGalleryPhoto?: ((blockId: string, side: PhotoSide) =>
 export function DesignCanvas(props: Props) {
   const { design, selectedId, onSelect, onChange } = props;
   const blocks = design.blocks;
+  // First visit invitation: only the sections this family gets, with their
+  // names in (a section shows its fields while it's being edited).
+  const family = isFirstVisit(design) && Boolean(design.firstVisit);
+  const shown = useMemo(() => firstVisitVisible(design), [design]);
+  const filled = useMemo(() => (family ? new Map(fillDesign(design, "", "", {}).design.blocks.map((b) => [b.id, b])) : null), [design, family]);
   const set = (blocksNext: Block[], record = true) => onChange({ ...design, blocks: blocksNext }, record);
   const update = (id: string, patch: (b: Block) => Block, record = true) => set(blocks.map((b) => (b.id === id ? patch(b) : b)), record);
 
@@ -107,10 +123,13 @@ export function DesignCanvas(props: Props) {
   };
   const move = (id: string, dir: -1 | 1) => {
     const i = blocks.findIndex((b) => b.id === id);
-    const j = i + dir;
+    let j = i + dir;
+    // Past any sections that aren't in this email, so a move is always seen.
+    while (j >= 0 && j < blocks.length && !shown(blocks[j])) j += dir;
     if (i < 0 || j < 0 || j >= blocks.length) return;
     const next = [...blocks];
-    [next[i], next[j]] = [next[j], next[i]];
+    if (Math.abs(j - i) === 1) [next[i], next[j]] = [next[j], next[i]];
+    else next.splice(j, 0, next.splice(i, 1)[0]);
     set(next);
   };
   const duplicate = (id: string) => {
@@ -126,11 +145,12 @@ export function DesignCanvas(props: Props) {
 
   const content = (
     <>
-      <AddSection index={0} onAdd={insertAt} first />
-      {blocks.map((b, i) => (
+      <AddSection index={0} onAdd={insertAt} first quiet={family} />
+      {blocks.map((b, i) => shown(b) && (
         <div key={b.id}>
           <BlockFrame
             {...props}
+            filled={filled?.get(b.id) ?? null}
             block={b}
             index={i}
             count={blocks.length}
@@ -140,7 +160,7 @@ export function DesignCanvas(props: Props) {
             onDelete={() => remove(b.id)}
             update={(patch, record) => update(b.id, patch, record)}
           />
-          <AddSection index={i + 1} onAdd={insertAt} last={i === blocks.length - 1} />
+          <AddSection index={i + 1} onAdd={insertAt} last={i === blocks.length - 1} quiet={family} />
         </div>
       ))}
     </>
@@ -166,10 +186,10 @@ export function DesignCanvas(props: Props) {
 }
 
 /** "+ Add section" between sections and at the bottom. */
-function AddSection({ index, onAdd, first, last }: { index: number; onAdd: (index: number, type: BlockType) => void; first?: boolean; last?: boolean }) {
+function AddSection({ index, onAdd, first, last, quiet }: { index: number; onAdd: (index: number, type: BlockType) => void; first?: boolean; last?: boolean; /** Only shown when pointed at (a ready-made invitation). */ quiet?: boolean }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className={cn("group relative flex justify-center print:hidden", last ? "py-4" : "py-1")} data-add-section={index}>
+    <div className={cn("group relative flex justify-center print:hidden", last ? "py-4" : "py-1", quiet && !first && !last && !open && "-my-3")} data-add-section={index}>
       {!last && <div className="pointer-events-none absolute inset-x-6 top-1/2 border-t border-dashed border-lilac-300 opacity-0 transition-opacity group-hover:opacity-100" />}
       <button
         type="button"
@@ -178,7 +198,8 @@ function AddSection({ index, onAdd, first, last }: { index: number; onAdd: (inde
         className={cn(
           "relative z-[1] rounded-full border bg-white px-3 py-1 text-xs font-medium transition-colors",
           last || open ? "border-lilac-300 text-lilac-700" : "border-charcoal/10 text-charcoal/50 hover:border-lilac-300 hover:text-lilac-700",
-          first && !open && "opacity-70"
+          first && !open && "opacity-70",
+          quiet && !last && !open && "opacity-0 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:pointer-events-none"
         )}
       >
         + Add section
@@ -208,6 +229,8 @@ function AddSection({ index, onAdd, first, last }: { index: number; onAdd: (inde
 }
 
 type FrameProps = Props & {
+  /** First visit invitation: this section as the family will see it. */
+  filled?: Block | null;
   block: Block;
   index: number;
   count: number;
@@ -226,6 +249,16 @@ function BlockFrame(p: FrameProps) {
   const [bannerField, setBannerField] = useState<"kicker" | "title">("title");
   const [side, setSide] = useState<"left" | "right">("left");
   const [slot, setSlot] = useState<"main" | "top" | "bottom">("main");
+  // Sections of a family's invitation read as finished until they're clicked.
+  const finished = p.filled && (block.type === "heading" || block.type === "text" || block.type === "button" || block.type === "handbook") ? p.filled : null;
+  const isReply = block.type === "text" && /\{\{(personal_reply|visit_fees)\}\}/.test(block.html);
+  const editing = selected && !isReply;
+  const wasFinished = useRef(!selected);
+  useEffect(() => {
+    if (editing && finished && wasFinished.current && (block.type === "heading" || block.type === "text")) rich.current?.focus();
+    wasFinished.current = !editing;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editing]);
   const activeRich = block.type === "banner" ? (bannerField === "kicker" ? kickerRef : titleRef) : rich;
   return (
     <section
@@ -236,7 +269,28 @@ function BlockFrame(p: FrameProps) {
       aria-label={`${BLOCK_LABEL[block.type]} section`}
     >
       {selected && <Toolbar {...p} rich={activeRich} side={side} setSide={setSide} />}
-      <BlockBody {...p} rich={rich} kickerRef={kickerRef} titleRef={titleRef} onBannerField={setBannerField} onPickSide={setSide} onPickSlot={setSlot} />
+      {finished && !(editing && (block.type === "heading" || block.type === "text")) ? (
+        <div
+          tabIndex={0}
+          role="button"
+          aria-label={`Edit this ${BLOCK_LABEL[block.type].toLowerCase()}`}
+          className="cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lilac-600"
+          onClickCapture={(e) => (e.target as HTMLElement).closest("a") && e.preventDefault()}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && e.target === e.currentTarget) {
+              e.preventDefault();
+              p.onSelect(block.id);
+            }
+          }}
+          data-finished
+          // Our own renderer's HTML: the same function that makes the email.
+          dangerouslySetInnerHTML={{ __html: `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${sectionHtml(p.design, finished, "/email")}</table>` }}
+        />
+      ) : (
+        <BlockBody {...p} rich={rich} kickerRef={kickerRef} titleRef={titleRef} onBannerField={setBannerField} onPickSide={setSide} onPickSlot={setSlot} />
+      )}
+      {selected && isReply && finished && <p className="px-2 pb-2 text-xs text-charcoal/60">Change these words in the panel above.</p>}
+      {editing && finished && block.type === "text" && /\{\{/.test(block.html) && <p className="px-2 pb-2 text-xs text-charcoal/60">Keep the {"{{…}}"} parts as they are: the names are filled in for you.</p>}
       {selected && block.type === "photo" && (
         <div className="border-t border-lilac-200 bg-lilac-50/60 p-3">
           <PhotoSettings
@@ -354,6 +408,11 @@ function BannerSettings(p: FrameProps & { block: Extract<Block, { type: "banner"
     <div className="flex flex-col gap-3 border-t border-lilac-200 bg-lilac-50/60 p-3 text-sm" data-banner-settings>
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-medium text-charcoal">Artwork</span>
+        {block.art?.builtin === "firstVisit" && (
+          <button type="button" className="btn-secondary px-3 py-1.5 ring-2 ring-charcoal" data-art-first-visit>
+            {BUILTIN_ART.firstVisit.label}
+          </button>
+        )}
         <button type="button" className={cn("btn-secondary px-3 py-1.5", block.art?.builtin === "birthday" && "ring-2 ring-charcoal")} onClick={() => set({ art: { builtin: "birthday" } })} data-art-birthday>
           Birthday balloons
         </button>
@@ -423,6 +482,7 @@ function BlockBody(
       // Sized on the words as typed here (a {{field}} is longer than most
       // names); Preview shows the real size for a family.
       const size = bannerTitleSize(visibleLength(block.title));
+      const sandpit = block.art?.builtin === "firstVisit";
       const focus = (f: "kicker" | "title") => () => {
         p.onSelect(block.id);
         p.onBannerField(f);
@@ -431,12 +491,12 @@ function BlockBody(
       return (
         <div className={cn(ed ? "py-2.5" : `${CLASSIC_PAD} py-2.5`)}>
           <div
-            className="flex min-h-[120px] items-center overflow-hidden rounded-2xl sm:min-h-[160px]"
-            style={{ backgroundColor: block.tint, backgroundImage: src ? `url("${src}")` : undefined, backgroundSize: "cover", backgroundPosition: "right center", backgroundRepeat: "no-repeat" }}
+            className={cn("flex items-center overflow-hidden rounded-2xl", sandpit ? "aspect-[3/1]" : "min-h-[120px] sm:min-h-[160px]")}
+            style={{ backgroundColor: block.tint, backgroundImage: src ? `url("${src}")` : undefined, backgroundSize: "cover", backgroundPosition: sandpit ? "50% 54%" : "right center", backgroundRepeat: "no-repeat" }}
             data-banner-art={src ?? "none"}
           >
-            <div className={cn("flex flex-col gap-1 py-5 pl-4 sm:py-6 sm:pl-7", src ? "w-[62%] sm:w-[58%]" : "w-full pr-4 sm:pr-7")}>
-              <RichText
+            <div className={cn("flex flex-col", sandpit ? "pl-3 sm:pl-[26px]" : "gap-1 py-5 pl-4 sm:py-6 sm:pl-7", sandpit ? "w-[48%]" : src ? "w-[62%] sm:w-[58%]" : "w-full pr-4 sm:pr-7")}>
+              {(!sandpit || p.selected || block.kicker) && <RichText
                 ref={p.kickerRef}
                 html={block.kicker}
                 inline
@@ -444,17 +504,17 @@ function BlockBody(
                 className="font-bold [&:empty]:before:text-charcoal/40 [&:empty]:before:content-['Line_above_(optional)']"
                 style={block.art?.builtin === "sunrise"
                   ? { fontFamily: fontStack("dm_sans"), fontSize: 12, lineHeight: 1.4, color: "#163f49", letterSpacing: "1px", textTransform: "uppercase" }
-                  : { fontFamily: fontStack("dm_sans"), fontSize: 19, lineHeight: 1.3, color: block.art?.builtin === "welcome" ? WELCOME_INK : "#62527e" }}
+                  : { fontFamily: fontStack("dm_sans"), fontSize: 19, lineHeight: 1.3, color: block.art?.builtin === "welcome" || sandpit ? WELCOME_INK : "#62527e", ...(sandpit ? { fontSize: 13 } : {}) }}
                 onFocus={focus("kicker")}
                 onChange={(html) => p.update((b) => ({ ...(b as Extract<Block, { type: "banner" }>), kicker: html }), false)}
-              />
+              />}
               <RichText
                 ref={p.titleRef}
                 html={block.title}
                 inline
                 label="Banner title"
                 className="font-bold [overflow-wrap:anywhere]"
-                style={{ fontFamily: fontStack("dm_sans"), fontSize: block.art?.builtin === "welcome" ? welcomeTitleSize(visibleLength(block.title)).desktop : Math.round(size.desktop * 0.85), lineHeight: 1.1, letterSpacing: "-1px", color: block.art?.builtin === "welcome" ? WELCOME_INK : "#292735" }}
+                style={{ fontFamily: fontStack("dm_sans"), fontSize: sandpit ? "clamp(18px, 5.4vw, 35px)" : block.art?.builtin === "welcome" ? welcomeTitleSize(visibleLength(block.title)).desktop : Math.round(size.desktop * 0.85), lineHeight: 1.1, letterSpacing: "-1px", color: block.art?.builtin === "welcome" || sandpit ? WELCOME_INK : "#292735" }}
                 onFocus={focus("title")}
                 onChange={(html) => p.update((b) => ({ ...(b as Extract<Block, { type: "banner" }>), title: html }), false)}
               />
@@ -483,14 +543,14 @@ function BlockBody(
     case "text": {
       const s = block.style;
       const panel = block.type === "text" ? block.panel ?? null : null;
-      const panelClass = panel ? { sea: "bg-[#eaf5f3]", apricot: "bg-[#fdf0dc]", allergy: "border-l-4 border-[#e8825a] bg-[#fdeee3]", soft: "bg-[#f5f3ee]", pin: "bg-[#e3f1e8]" }[panel] : "";
-      const cond = "when" in block && block.when ? WHEN_LABEL[block.when] : null;
-      const kept = block.type === "text" && block.keep;
+      const panelClass = panel ? { sea: "bg-[#eaf5f3]", apricot: "bg-[#fdf0dc]", allergy: "border-l-4 border-[#e8825a] bg-[#fdeee3]", soft: "bg-[#f5f3ee]", pin: "bg-[#e3f1e8]", visit: "bg-[#ebf5f0]" }[panel] : "";
+      const cond = "when" in block && block.when && !p.filled ? WHEN_LABEL[block.when] : null;
+      const kept = block.type === "text" && block.keep && !p.filled;
       return (
         <div className={panel ? cn("mb-4 mt-0.5 rounded-xl px-[18px] pb-0.5 pt-3.5", panelClass) : cn(PAD, block.type === "heading" ? (ed ? "pb-1.5 pt-5" : "pb-2.5 pt-5") : "py-1.5")}>
           {(cond || kept || panel === "pin") && (
             <p className="mb-1 text-[11px] font-medium uppercase tracking-wide text-charcoal/60" contentEditable={false} data-block-when={"when" in block ? block.when ?? "" : ""}>
-              {[cond, kept ? "Always included" : null, panel === "pin" ? "The code is typed in when a family's email is approved, never here" : null].filter(Boolean).join(" · ")}
+              {[cond, kept && !("when" in block && block.when?.startsWith("fv_")) ? "Always included" : null, panel === "pin" ? "The code is typed in when a family's email is approved, never here" : null].filter(Boolean).join(" · ")}
             </p>
           )}
           <RichText
@@ -526,6 +586,13 @@ function BlockBody(
         </div>
       );
     case "button":
+      if (block.wide)
+        return (
+          <div className={PAD} data-visit-button>
+            <div dangerouslySetInnerHTML={{ __html: `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${sectionHtml(p.design, block, "/email")}</table>` }} />
+            <p className="-mt-2 pb-2 text-xs text-charcoal/60">Opens the centre&apos;s saved enrolment form. {block.when ? WHEN_LABEL[block.when] : ""}</p>
+          </div>
+        );
       return (
         <div className={cn(PAD, "py-3")} style={{ textAlign: block.align }}>
           <span className="inline-block rounded-md px-6 py-3 font-bold text-white" style={{ background: block.color, fontFamily: fontStack("arial"), fontSize: 16 }}>
@@ -571,6 +638,13 @@ function BlockBody(
       );
     }
     case "handbook":
+      if (block.look === "link")
+        return (
+          <div className={PAD} data-handbook-block onClickCapture={(e) => (e.target as HTMLElement).closest("a") && e.preventDefault()}>
+            <div dangerouslySetInnerHTML={{ __html: `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${sectionHtml(p.design, { ...block, url: SAMPLE_HANDBOOK }, "/email")}</table>` }} />
+            <p className="pb-2 text-xs text-charcoal/60">Shown while the handbook is published, linking to its latest version. Otherwise the whole section is left out.</p>
+          </div>
+        );
       return (
         <div className={cn(PAD, "py-3")} data-handbook-block>
           <div className="rounded-2xl border border-[#e4dcf1] bg-[#f3effa] px-5 py-4" style={{ fontFamily: fontStack("dm_sans") }}>
@@ -645,6 +719,7 @@ function Toolbar(p: FrameProps & { rich: React.RefObject<RichTextHandle>; side: 
   const [linkOpen, setLinkOpen] = useState(false);
   const [href, setHref] = useState("https://");
   const isText = block.type === "heading" || block.type === "text";
+  const fields = isFirstVisit(p.design) ? VISIT_FIELDS : FIELDS;
   const setStyle = (patch: Partial<TextStyle>) =>
     p.update((b) => ({ ...(b as Extract<Block, { type: "heading" | "text" }>), style: { ...(b as Extract<Block, { type: "heading" | "text" }>).style, ...patch } }));
   const align = (a: Align) => (isText ? setStyle({ align: a }) : p.update((b) => ({ ...(b as any), align: a })));
@@ -712,7 +787,7 @@ function Toolbar(p: FrameProps & { rich: React.RefObject<RichTextHandle>; side: 
               }}
             >
               <option value="">+ Field</option>
-              {FIELDS.map((f) => (
+              {fields.map((f) => (
                 <option key={f.token} value={f.token}>
                   {f.label}
                 </option>
@@ -741,7 +816,7 @@ function Toolbar(p: FrameProps & { rich: React.RefObject<RichTextHandle>; side: 
             data-banner-field
           >
             <option value="">+ Field</option>
-            {FIELDS.map((f) => (
+            {fields.map((f) => (
               <option key={f.token} value={f.token}>
                 {f.label}
               </option>
@@ -808,10 +883,10 @@ function Toolbar(p: FrameProps & { rich: React.RefObject<RichTextHandle>; side: 
             <span className="font-medium text-charcoal">Button words</span>
             <input className="input py-1.5 text-sm" maxLength={80} value={block.label} onFocus={p.onBeginTextEdit} onChange={(e) => p.update((b) => ({ ...(b as any), label: e.target.value }), false)} />
           </label>
-          <label className="flex flex-col gap-0.5 text-xs">
+          {/^\{\{\w+\}\}$/.test(block.url) ? <p className="self-end pb-2 text-xs text-charcoal/60">Opens the centre&apos;s saved enrolment form.</p> : <label className="flex flex-col gap-0.5 text-xs">
             <span className="font-medium text-charcoal">Opens this web page</span>
             <input className="input py-1.5 text-sm" maxLength={500} inputMode="url" value={block.url} onFocus={p.onBeginTextEdit} onChange={(e) => p.update((b) => ({ ...(b as any), url: e.target.value.trim() }), false)} placeholder="https://" />
-          </label>
+          </label>}
         </div>
       )}
       {block.type === "handbook" && (
@@ -821,17 +896,17 @@ function Toolbar(p: FrameProps & { rich: React.RefObject<RichTextHandle>; side: 
             <input className="input py-1.5 text-sm" maxLength={120} value={block.title} onFocus={p.onBeginTextEdit} onChange={(e) => p.update((b) => ({ ...(b as any), title: e.target.value }), false)} data-handbook-title />
           </label>
           <label className="flex flex-col gap-0.5 text-xs">
-            <span className="font-medium text-charcoal">Button words</span>
+            <span className="font-medium text-charcoal">{block.look === "link" ? "Link words" : "Button words"}</span>
             <input className="input py-1.5 text-sm" maxLength={80} value={block.label} onFocus={p.onBeginTextEdit} onChange={(e) => p.update((b) => ({ ...(b as any), label: e.target.value }), false)} data-handbook-label />
           </label>
           <label className="flex flex-col gap-0.5 text-xs sm:col-span-2">
-            <span className="font-medium text-charcoal">Words above the button</span>
+            <span className="font-medium text-charcoal">{block.look === "link" ? "Words above the link" : "Words above the button"}</span>
             <textarea className="input min-h-[4.5rem] py-1.5 text-sm" maxLength={1500} defaultValue={htmlToPlain(block.html)} onFocus={p.onBeginTextEdit} onChange={(e) => p.update((b) => ({ ...(b as any), html: plainToHtml(e.target.value) }), false)} data-handbook-text />
           </label>
-          <label className="flex flex-col gap-0.5 text-xs sm:col-span-2">
+          {block.look !== "link" && <label className="flex flex-col gap-0.5 text-xs sm:col-span-2">
             <span className="font-medium text-charcoal">While no handbook is published, show instead</span>
             <textarea className="input min-h-[4.5rem] py-1.5 text-sm" maxLength={1500} defaultValue={htmlToPlain(block.fallback)} onFocus={p.onBeginTextEdit} onChange={(e) => p.update((b) => ({ ...(b as any), fallback: plainToHtml(e.target.value) }), false)} data-handbook-fallback-input placeholder="Leave empty to leave the section out" />
-          </label>
+          </label>}
         </div>
       )}
       {linkOpen && isText && (

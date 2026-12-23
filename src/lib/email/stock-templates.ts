@@ -49,6 +49,7 @@ export function isEditedStarter(t: TemplateOrigin): boolean {
 /** The keys a design or workflow row in Templates already stands for (not listed twice). */
 export const WORKFLOW_TEMPLATE_KEYS = new Set<string>([
   "welcome_design",
+  "first_visit_design",
   "settling_update_design",
   "birthday_design",
   "staff_birthday_design",

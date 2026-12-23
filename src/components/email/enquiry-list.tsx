@@ -38,6 +38,9 @@ function Actions({ e }: { e: EnquiryWithActivity }) {
             <Link href={`/email/compose?familyEnquiryId=${e.id}`} className="btn-primary px-3 py-1.5">
               {e.messages.some((m) => m.status === "sent") ? "Email again" : "Reply"}
             </Link>
+            <Link href={`/email/design?template=first_visit_design&familyEnquiryId=${e.id}`} className="btn-secondary px-3 py-1.5" data-first-visit-link>
+              First visit invitation
+            </Link>
             <button type="button" className="btn-secondary px-3 py-1.5" disabled={state.saving} onClick={() => set("converted")}>
               Mark converted
             </button>

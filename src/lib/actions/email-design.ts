@@ -14,11 +14,12 @@ import { getResendClient } from "@/lib/email/resend-client";
 import { buildFamilyEmail } from "@/lib/email/family-email";
 import { getAuthorisedTestAddresses } from "@/lib/email/test-addresses";
 import { explainTestSendError, normaliseAddress } from "@/lib/email/test-email";
-import { contentFingerprint, normalizeDesign, templateSafe, type Design, type DesignPhotoUse } from "@/lib/email-design/model";
+import { contentFingerprint, isFirstVisit, normalizeDesign, templateSafe, type Design, type DesignPhotoUse } from "@/lib/email-design/model";
 import { checkDesignPhotos, type PhotoCheck as SharedPhotoCheck } from "@/lib/email-design/photo-check";
 import { blockedText, PURPOSE_OF } from "@/lib/email-design/photo-words";
 import { hasGalleryPhotos, syncEmailPhotoUses } from "@/lib/photos/usage";
 import { designProblems, designToText, fillDesign, SAMPLE_VALUES } from "@/lib/email-design/render";
+import { enquiryProblem, firstVisitProblem } from "@/lib/data/first-visit";
 import type { EmailReminderKind, EmailTemplateCategory } from "@/lib/types";
 import { getCurrentProfile, managementOnly } from "@/lib/data/profiles";
 import { isPayParityKind, PAY_PARITY_SAMPLE_VALUES, type PayParityEmailKind } from "@/lib/pay-parity/email-values";
@@ -140,7 +141,8 @@ export async function saveDesignDraft(input: {
   const subject = input.subject.slice(0, 250);
   const previewText = input.previewText.slice(0, 200);
   const design = normalizeDesign(input.design);
-  const body = designToText(design) || subject || "(design email)";
+  // An invitation's saved wording is the finished one, so lists and history never show its raw fields.
+  const body = designToText(isFirstVisit(design) && design.firstVisit ? fillDesign(design, subject, previewText, {}).design : design) || subject || "(design email)";
 
   const me = await userAndName();
   if (!me) return { success: false, error: "Please sign in again." };
@@ -167,6 +169,20 @@ export async function saveDesignDraft(input: {
         input.reminder || to.staffId !== renewal.staff_id || normaliseAddress(to.email) !== normaliseAddress(renewal.recipient_email) ||
         to.childId || to.enquiryId || to.billPayerId || !(await certificateAdmin())) {
       return { success: false, error: "Prepare the reminder from the teacher’s own practising certificate." };
+    }
+  }
+  // First visit invitation: one family, and never an enrolled one, a staff
+  // member or an account. An enquiry it's linked to must be that person's
+  // own, and still open when it's first linked.
+  if (isFirstVisit(design)) {
+    const refused = await managementOnly();
+    if (refused) return { success: false, error: refused };
+    const to = input.recipients[0];
+    if (input.recipients.length !== 1 || to.childId || to.billPayerId || to.staffId || input.reminder) return { success: false, error: "A first visit invitation goes to one family at a time: an open enquiry, or an email address you type." };
+    const already = existing.length === 1 && existing[0].family_enquiry_id === to.enquiryId && normaliseAddress(existing[0].recipient_email) === normaliseAddress(to.email);
+    if (to.enquiryId && !already) {
+      const problem = await enquiryProblem(to.enquiryId, to.email);
+      if (problem) return { success: false, error: problem };
     }
   }
   const shared = { subject, body, design, preview_text: previewText, template_key: input.templateKey };
@@ -640,7 +656,7 @@ export async function reviewDesignDraft(leadId: string): Promise<{ success: true
     success: true,
     review: {
       recipients,
-      problems: designProblems(design),
+      problems: [...designProblems(design), ...[await firstVisitProblem(all.filter((r) => r.status === "draft" || r.status === "failed"))].filter((x): x is string => Boolean(x))],
       photos: await checkPhotos(design, rows.map((r) => r.childId)),
       approval: approved ? { at: lead.approvedAt!, byName: await profileName(lead.approvedBy), hash: lead.approvedHash! } : null,
       fingerprint: fp,
@@ -662,7 +678,7 @@ export async function approveDesignDraft(leadId: string, expectedHash: string): 
   if (!fp || fp !== expectedHash) return { success: false, error: "The saved draft is different from what's on screen. Wait for it to save, then approve again." };
   const problems = designProblems(normalizeDesign(unsent[0].design));
   if (problems.length) return { success: false, error: problems[0] };
-  const problem = await renewalProblem(unsent);
+  const problem = (await renewalProblem(unsent)) ?? (await firstVisitProblem(unsent));
   if (problem) return { success: false, error: problem };
   const pp = await payParityCheck(unsent, "approve");
   if (!pp.ok) return { success: false, error: pp.error };
@@ -711,7 +727,7 @@ export async function sendDesignDraft(input: { leadId: string; ids: string[]; ap
   if (photos.blocked.length) return { success: false, error: blockedText(photos.blocked[0], photos.use) };
   if (photos.unknown.length && !input.photosConfirmed) return { success: false, error: "Confirm you've checked permission for everyone in the photos first." };
   // Pay parity: refreshed figures and the teacher's own address, right now.
-  const problem = await renewalProblem(unsent);
+  const problem = (await renewalProblem(unsent)) ?? (await firstVisitProblem(unsent));
   if (problem) return { success: false, error: problem };
   const pp = await payParityCheck(unsent, "send");
   if (!pp.ok) {

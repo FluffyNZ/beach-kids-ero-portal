@@ -4,6 +4,8 @@
 // the browser goes through normalizeDesign() before it's used, so a damaged
 // or hand-edited design can never break the editor or the sent email.
 
+import { FIRST_VISIT_KIND, normFirstVisit, type FirstVisitOptions } from "@/lib/email-design/first-visit";
+
 export const DESIGN_VERSION = 1;
 
 export type Align = "left" | "center" | "right";
@@ -88,6 +90,9 @@ export const BUILTIN_ART = {
    * the two lines are live text over the pale left side. Phones get the
    * squarer crop under the words, so names never cover the birds. */
   welcome: { file: "banner-welcome.jpg", label: "Beach walk (welcome)", width: 1092, height: 320, phone: { file: "banner-welcome-phone.jpg", width: 750, height: 440 } },
+  /** Gumboots, sandpit, pīwakawaka and pōhutukawa (first visit invitation
+   * only). No words in it: the title is live text over the clear left side. */
+  firstVisit: { file: "banner-first-visit.jpg", label: "Sandpit (first visit)", width: 1200, height: 400 },
 } as const;
 export type BuiltinArtKey = keyof typeof BUILTIN_ART;
 
@@ -130,9 +135,10 @@ export type Block =
   | { id: string; type: "photos3"; main: Photo; top: Photo; bottom: Photo }
   /** `icon: "calendar"` puts a small calendar icon before the words (and the
    * button goes full width on a phone): first aid "Add to calendar". */
-  | { id: string; type: "button"; label: string; url: string; color: string; align: Align; icon?: "calendar" }
+  | { id: string; type: "button"; label: string; url: string; color: string; align: Align; icon?: "calendar"; wide?: true; when?: When }
   | { id: string; type: "divider"; color: string; keep?: true }
   | { id: string; type: "spacer"; height: number }
+  /* `wide` (first visit invitation) is the full-width button. */
   /** Pay parity (stage 4): a lilac panel with a title, a figure on the
    * right, an optional progress bar and a note under it. Every part is live
    * text filled in from payroll records ({{fields}}), never an image, so it
@@ -150,14 +156,14 @@ export type Block =
    * The address is never typed in: `url` is filled in when the email is
    * prepared (from the published handbook), so a new edition carries through
    * without changing the template. Empty `url` = not published. */
-  | { id: string; type: "handbook"; title: string; html: string; label: string; fallback: string; url?: string };
+  | { id: string; type: "handbook"; title: string; html: string; label: string; fallback: string; url?: string; /** First visit invitation: a heading, a paragraph and an underlined link, with no panel. */ look?: "link"; when?: When };
 
 /** A coloured panel behind a paragraph (Earlydesk look). "pin" is the
  * personal sign-in code panel: a line holding only the four digits is
  * shown large. */
-export type TextPanel = "sea" | "apricot" | "allergy" | "soft" | "pin";
-export const TEXT_PANELS: TextPanel[] = ["sea", "apricot", "allergy", "soft", "pin"];
-export const TEXT_PANEL_LABEL: Record<TextPanel, string> = { sea: "Sea panel", apricot: "Apricot panel", allergy: "Allergy callout", soft: "Soft panel", pin: "Sign-in code panel" };
+export type TextPanel = "sea" | "apricot" | "allergy" | "soft" | "pin" | "visit";
+export const TEXT_PANELS: TextPanel[] = ["sea", "apricot", "allergy", "soft", "pin", "visit"];
+export const TEXT_PANEL_LABEL: Record<TextPanel, string> = { sea: "Sea panel", apricot: "Apricot panel", allergy: "Allergy callout", soft: "Soft panel", pin: "Sign-in code panel", visit: "Visit times panel" };
 
 /** Welcome emails: a section that's only in a family's copy when it applies
  * to them (two wordings of the same thing sit one after the other in the
@@ -170,7 +176,11 @@ export type When =
   | "one_room" | "many_rooms"
   | "bottles"
   | "fees_one" | "fees_steps"
-  | "bill_invoices" | "bill_auto" | "bill_other";
+  | "bill_invoices" | "bill_auto" | "bill_other"
+  // First visit invitation: the opening for how they got in touch (or the
+  // personal reply instead), and the sections that can be switched off.
+  | "fv_reply" | "fv_email" | "fv_phone" | "fv_phone_only" | "fv_popped" | "fv_popped_only" | "fv_general"
+  | "fv_visit" | "fv_enrol" | "fv_handbook" | "fv_fees" | "fv_not_met" | "fv_met";
 export const WHEN_LABEL: Record<When, string> = {
   visit: "Only when a settling visit is booked",
   no_visit: "Only when no settling visit is booked",
@@ -184,9 +194,22 @@ export const WHEN_LABEL: Record<When, string> = {
   bill_invoices: "Only when invoices are emailed each week",
   bill_auto: "Only for automatic payment with invoice emails off",
   bill_other: "Only for other payment arrangements",
+  fv_reply: "Your personal reply, when one is typed (it replaces the opening below)",
+  fv_email: "Opening for an email enquiry",
+  fv_phone: "Opening after a phone call",
+  fv_phone_only: "Opening after a phone call, when nothing else is included",
+  fv_popped: "Opening after they popped in",
+  fv_popped_only: "Opening after they popped in, when nothing else is included",
+  fv_general: "Opening for a general enquiry",
+  fv_visit: "Only while First visit times is on",
+  fv_enrol: "Only while Online enrolment is on",
+  fv_handbook: "Only while Whānau handbook is on and a handbook is published",
+  fv_fees: "Only while Session times and fees is on",
+  fv_not_met: "Closing for a family you haven't met",
+  fv_met: "Closing for a family who popped in",
 };
 /** What the template's own Preview shows (a fictional two-child family). */
-export const SAMPLE_WHEN: When[] = ["visit", "pin", "one_room", "fees_steps", "bill_invoices"];
+export const SAMPLE_WHEN: When[] = ["visit", "pin", "one_room", "fees_steps", "bill_invoices", "fv_email", "fv_visit", "fv_enrol", "fv_handbook", "fv_not_met"];
 
 export type WelcomePart = "cards" | "teachers" | "fees";
 export type WelcomeCard = {
@@ -221,7 +244,13 @@ export type Theme = "earlydesk";
  * default) or centre notices. Stored only when it's notices, so emails
  * made before this existed are unchanged. */
 export type DesignPhotoUse = "newsletter" | "notices";
-export type Design = { version: 1; background: string; theme?: Theme; blocks: Block[]; photoUse?: "notices" };
+export type Design = { version: 1; background: string; theme?: Theme; blocks: Block[]; photoUse?: "notices"; /** The first visit invitation: turns on its own styles and its prepare panel. */ kind?: typeof FIRST_VISIT_KIND; /** The choices for one family's invitation. Only ever on a draft. */ firstVisit?: FirstVisitOptions };
+export const isFirstVisit = (d: Pick<Design, "kind">) => d.kind === FIRST_VISIT_KIND;
+/** The design with one family's choices taken out (before it's kept as a template). */
+export function withoutFamily(d: Design): Design {
+  const { firstVisit: _f, ...rest } = d;
+  return rest;
+}
 
 export const designPhotoUse = (d: Pick<Design, "photoUse">): DesignPhotoUse => (d.photoUse === "notices" ? "notices" : "newsletter");
 
@@ -521,7 +550,7 @@ export function normalizeDesign(raw: unknown): Design {
         blocks.push({ id, type: "photos3", main: normPhoto(b.main), top: normPhoto(b.top), bottom: normPhoto(b.bottom) });
         break;
       case "button":
-        blocks.push({ id, type: "button", label: str(b.label, 80) || "Find out more", url: str(b.url, 500), color: colour(b.color, "#a61e22"), align: pick(b.align, ALIGNS, "center"), ...(b.icon === "calendar" ? { icon: "calendar" as const } : {}) });
+        blocks.push({ id, type: "button", label: str(b.label, 80) || "Find out more", url: str(b.url, 500), color: colour(b.color, "#a61e22"), align: pick(b.align, ALIGNS, "center"), ...(b.icon === "calendar" ? { icon: "calendar" as const } : {}), ...(earlydesk && b.wide === true ? { wide: true as const } : {}), ...normWhen(b.when, earlydesk) });
         break;
       case "divider":
         blocks.push({ id, type: "divider", color: colour(b.color, "#dddddd"), ...(earlydesk && b.keep === true ? { keep: true as const } : {}) });
@@ -556,6 +585,8 @@ export function normalizeDesign(raw: unknown): Design {
           label: str(b.label, 80) || HANDBOOK_BLOCK_DEFAULTS.label,
           fallback: str(b.fallback, 4000),
           ...(url ? { url } : {}),
+          ...(earlydesk && b.look === "link" ? { look: "link" as const } : {}),
+          ...normWhen(b.when, earlydesk),
         });
         break;
       }
@@ -567,7 +598,10 @@ export function normalizeDesign(raw: unknown): Design {
   // approved before themes existed keep their approval.
   // photoUse only when it's centre notices (same reason).
   const use = d?.photoUse === "notices" ? { photoUse: "notices" as const } : {};
-  if (earlydesk) return { version: 1, background: colour(d?.background, EARLYDESK_BACKGROUND), theme: "earlydesk", blocks, ...use };
+  // The first visit invitation and its choices (nothing is added to any other design).
+  const first = earlydesk && d?.kind === FIRST_VISIT_KIND ? normFirstVisit(d.firstVisit, handbookHref) : null;
+  const visit = earlydesk && d?.kind === FIRST_VISIT_KIND ? { kind: FIRST_VISIT_KIND, ...(first ? { firstVisit: first } : {}) } : {};
+  if (earlydesk) return { version: 1, background: colour(d?.background, EARLYDESK_BACKGROUND), theme: "earlydesk", blocks, ...use, ...visit };
   return { version: 1, background: colour(d?.background, "#ffffff"), blocks, ...use };
 }
 
@@ -625,7 +659,7 @@ export function templateSafe(design: Design): { design: Design; removed: number 
       return withPhoto(acc, p.side, emptyPhoto());
     }, b)
   );
-  return { design: { ...design, blocks }, removed };
+  return { design: withoutFamily({ ...design, blocks }), removed };
 }
 
 /** Simple, stable fingerprint (not security) of what was approved. */
