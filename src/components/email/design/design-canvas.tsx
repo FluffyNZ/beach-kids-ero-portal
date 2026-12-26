@@ -13,6 +13,7 @@ import {
   COLOURS,
   FONTS,
   HEADING_SIZES,
+  HOURS_LIMITS,
   LOGO_WIDTHS,
   SPACER_HEIGHTS,
   TEXT_SIZES,
@@ -27,13 +28,14 @@ import {
   type BlockType,
   type Design,
   type DesignPhotoUse,
+  type HoursRow,
   type Photo,
   type PhotoSlot,
   type TextStyle,
 } from "@/lib/email-design/model";
 import { firstVisitVisible } from "@/lib/email-design/first-visit";
 import { fillDesign } from "@/lib/email-design/render";
-import { WELCOME_INK, bannerTitleSize, percentOf, sectionHtml, visibleLength, welcomeRow, welcomeTitleSize } from "@/lib/email-design/render-earlydesk";
+import { WELCOME_INK, bannerTitleSize, hoursRow, percentOf, sectionHtml, visibleLength, welcomeRow, welcomeTitleSize } from "@/lib/email-design/render-earlydesk";
 import { escapeHtml, richToText, safeHref, sanitizeRichHtml } from "@/lib/email-design/sanitize";
 
 /** The handbook section's paragraphs are edited as plain text: blank lines
@@ -329,6 +331,7 @@ function BlockFrame(p: FrameProps) {
       )}
       {selected && block.type === "photos3" && <TrioSettings {...p} block={block} slot={slot} setSlot={setSlot} />}
       {selected && block.type === "banner" && <BannerSettings {...p} block={block} />}
+      {selected && block.type === "hours" && <HoursSettings {...p} block={block} />}
     </section>
   );
 }
@@ -398,6 +401,99 @@ function TrioSettings(p: FrameProps & { block: Extract<Block, { type: "photos3" 
   );
 }
 
+/** Opening hours: every date, time and label is a plain box to type in. */
+function HoursSettings(p: FrameProps & { block: Extract<Block, { type: "hours" }> }) {
+  const { block } = p;
+  type H = Extract<Block, { type: "hours" }>;
+  const set = (patch: Partial<H>, record = false) => p.update((b) => ({ ...(b as H), ...patch }), record);
+  const setRow = (i: number, patch: Partial<HoursRow>, record = false) =>
+    p.update((b) => {
+      const h = b as H;
+      return {
+        ...h,
+        rows: h.rows.map((r, j) => {
+          if (j !== i) return r;
+          const { closed, ...rest } = { ...r, ...patch };
+          return closed ? { ...rest, closed: true as const } : rest;
+        }),
+      };
+    }, record);
+  const swap = (i: number, j: number) => {
+    const rows = [...block.rows];
+    [rows[i], rows[j]] = [rows[j], rows[i]];
+    set({ rows }, true);
+  };
+  const box = "input min-h-[40px] py-1.5 text-sm";
+  const small = "font-medium text-charcoal";
+  return (
+    <div className="flex flex-col gap-4 border-t border-lilac-200 bg-lilac-50/60 p-3 text-sm" data-hours-settings>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="flex flex-col gap-1 text-xs">
+          <span className={small}>Heading</span>
+          <input className={box} maxLength={HOURS_LIMITS.title} value={block.title} onFocus={p.onBeginTextEdit} onChange={(e) => set({ title: e.target.value })} data-hours-title />
+        </label>
+        <label className="flex flex-col gap-1 text-xs">
+          <span className={small}>Which year these dates are for</span>
+          <input className={box} maxLength={HOURS_LIMITS.period} value={block.period} onFocus={p.onBeginTextEdit} onChange={(e) => set({ period: e.target.value })} placeholder="December 2026 and January 2027" data-hours-period />
+          <span className="text-charcoal/60">A reminder for you. It isn&apos;t in the email.</span>
+        </label>
+      </div>
+      <div className="flex flex-col gap-2">
+        <div className="hidden gap-2 text-xs font-medium text-charcoal sm:grid sm:grid-cols-[1.25fr_1fr_3rem_6rem]" aria-hidden="true">
+          <span>Dates</span>
+          <span>Hours</span>
+          <span>Closed</span>
+          <span />
+        </div>
+        <ul className="flex flex-col gap-3 sm:gap-2">
+          {block.rows.map((r, i) => (
+            <li key={i} className="grid grid-cols-[1fr_auto] items-center gap-2 rounded-xl bg-white p-2 ring-1 ring-charcoal/10 sm:grid-cols-[1.25fr_1fr_3rem_6rem] sm:bg-transparent sm:p-0 sm:ring-0" data-hours-row={i}>
+              <input className={cn(box, "col-span-2 sm:col-span-1")} maxLength={HOURS_LIMITS.when} aria-label={`Row ${i + 1} dates`} placeholder="Thu 24 – Mon 28 Dec" value={r.when} onFocus={p.onBeginTextEdit} onChange={(e) => setRow(i, { when: e.target.value })} data-hours-when />
+              <input className={cn(box, "col-span-2 sm:col-span-1")} maxLength={HOURS_LIMITS.hours} aria-label={`Row ${i + 1} hours`} placeholder="8.30am – 2.30pm" value={r.hours} onFocus={p.onBeginTextEdit} onChange={(e) => setRow(i, { hours: e.target.value })} data-hours-hours />
+              <label className="flex min-h-[40px] items-center gap-2 text-sm text-charcoal">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 accent-charcoal"
+                  checked={Boolean(r.closed)}
+                  aria-label={`Row ${i + 1} closed`}
+                  onChange={(e) => setRow(i, e.target.checked ? { closed: true, hours: "Closed" } : { closed: undefined, ...(r.hours.trim() === "Closed" ? { hours: "" } : {}) }, true)}
+                  data-hours-closed
+                />
+                <span className="sm:hidden">Closed</span>
+              </label>
+              <span className="flex justify-end gap-0.5">
+                <button type="button" className={toolBtn} disabled={i === 0} aria-label={`Move row ${i + 1} up`} title="Move up" onClick={() => swap(i, i - 1)}>
+                  ↑
+                </button>
+                <button type="button" className={toolBtn} disabled={i === block.rows.length - 1} aria-label={`Move row ${i + 1} down`} title="Move down" onClick={() => swap(i, i + 1)}>
+                  ↓
+                </button>
+                <button type="button" className={cn(toolBtn, "text-status-action")} aria-label={`Remove row ${i + 1}`} title="Remove row" onClick={() => set({ rows: block.rows.filter((_, j) => j !== i) }, true)} data-hours-remove>
+                  ✕
+                </button>
+              </span>
+            </li>
+          ))}
+        </ul>
+        <button type="button" className="btn-secondary self-start px-3 py-1.5" disabled={block.rows.length >= HOURS_LIMITS.rows} onClick={() => set({ rows: [...block.rows, { when: "", hours: "" }] }, true)} data-hours-add>
+          + Add row
+        </button>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="flex flex-col gap-1 text-xs">
+          <span className={small}>Line under the hours</span>
+          <input className={box} maxLength={HOURS_LIMITS.note} value={block.note} onFocus={p.onBeginTextEdit} onChange={(e) => set({ note: e.target.value })} data-hours-note />
+        </label>
+        <label className="flex flex-col gap-1 text-xs">
+          <span className={small}>Its ending, in bold</span>
+          <input className={box} maxLength={HOURS_LIMITS.note} value={block.noteBold} onFocus={p.onBeginTextEdit} onChange={(e) => set({ noteBold: e.target.value })} data-hours-note-bold />
+        </label>
+      </div>
+      <p className="text-xs text-charcoal/60">Only the words in this email change. The calendar, bookings, absences and fees aren&apos;t touched. Remember the subject, preview text and pick-up line too.</p>
+    </div>
+  );
+}
+
 /** Banner artwork and background colour. */
 function BannerSettings(p: FrameProps & { block: Extract<Block, { type: "banner" }> }) {
   const { block } = p;
@@ -408,6 +504,11 @@ function BannerSettings(p: FrameProps & { block: Extract<Block, { type: "banner"
     <div className="flex flex-col gap-3 border-t border-lilac-200 bg-lilac-50/60 p-3 text-sm" data-banner-settings>
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-medium text-charcoal">Artwork</span>
+        {block.art?.builtin === "christmas" && (
+          <button type="button" className="btn-secondary px-3 py-1.5 ring-2 ring-charcoal" data-art-christmas>
+            {BUILTIN_ART.christmas.label}
+          </button>
+        )}
         {block.art?.builtin === "firstVisit" && (
           <button type="button" className="btn-secondary px-3 py-1.5 ring-2 ring-charcoal" data-art-first-visit>
             {BUILTIN_ART.firstVisit.label}
@@ -482,7 +583,9 @@ function BlockBody(
       // Sized on the words as typed here (a {{field}} is longer than most
       // names); Preview shows the real size for a family.
       const size = bannerTitleSize(visibleLength(block.title));
-      const sandpit = block.art?.builtin === "firstVisit";
+      const xmas = block.art?.builtin === "christmas";
+      // Both keep the picture's own shape, with the words on its clear left side.
+      const sandpit = block.art?.builtin === "firstVisit" || xmas;
       const focus = (f: "kicker" | "title") => () => {
         p.onSelect(block.id);
         p.onBannerField(f);
@@ -492,10 +595,10 @@ function BlockBody(
         <div className={cn(ed ? "py-2.5" : `${CLASSIC_PAD} py-2.5`)}>
           <div
             className={cn("flex items-center overflow-hidden rounded-2xl", sandpit ? "aspect-[3/1]" : "min-h-[120px] sm:min-h-[160px]")}
-            style={{ backgroundColor: block.tint, backgroundImage: src ? `url("${src}")` : undefined, backgroundSize: "cover", backgroundPosition: sandpit ? "50% 54%" : "right center", backgroundRepeat: "no-repeat" }}
+            style={{ backgroundColor: block.tint, backgroundImage: src ? `url("${src}")` : undefined, backgroundSize: "cover", backgroundPosition: xmas ? "center" : sandpit ? "50% 54%" : "right center", backgroundRepeat: "no-repeat" }}
             data-banner-art={src ?? "none"}
           >
-            <div className={cn("flex flex-col", sandpit ? "pl-3 sm:pl-[26px]" : "gap-1 py-5 pl-4 sm:py-6 sm:pl-7", sandpit ? "w-[48%]" : src ? "w-[62%] sm:w-[58%]" : "w-full pr-4 sm:pr-7")}>
+            <div className={cn("flex flex-col", sandpit ? "pl-3 sm:pl-[26px]" : "gap-1 py-5 pl-4 sm:py-6 sm:pl-7", xmas ? "w-[53%]" : sandpit ? "w-[48%]" : src ? "w-[62%] sm:w-[58%]" : "w-full pr-4 sm:pr-7")}>
               {(!sandpit || p.selected || block.kicker) && <RichText
                 ref={p.kickerRef}
                 html={block.kicker}
@@ -513,8 +616,8 @@ function BlockBody(
                 html={block.title}
                 inline
                 label="Banner title"
-                className="font-bold [overflow-wrap:anywhere]"
-                style={{ fontFamily: fontStack("dm_sans"), fontSize: sandpit ? "clamp(18px, 5.4vw, 35px)" : block.art?.builtin === "welcome" ? welcomeTitleSize(visibleLength(block.title)).desktop : Math.round(size.desktop * 0.85), lineHeight: 1.1, letterSpacing: "-1px", color: block.art?.builtin === "welcome" || sandpit ? WELCOME_INK : "#292735" }}
+                className={cn("font-bold [overflow-wrap:anywhere]", xmas && "first-line:text-[length:clamp(17px,4.9vw,31px)] first-line:text-charcoal")}
+                style={{ fontFamily: fontStack("dm_sans"), fontSize: xmas ? "clamp(12px, 3.5vw, 22px)" : sandpit ? "clamp(18px, 5.4vw, 35px)" : block.art?.builtin === "welcome" ? welcomeTitleSize(visibleLength(block.title)).desktop : Math.round(size.desktop * 0.85), lineHeight: 1.1, letterSpacing: "-1px", color: block.art?.builtin === "welcome" || sandpit ? WELCOME_INK : "#292735" }}
                 onFocus={focus("title")}
                 onChange={(html) => p.update((b) => ({ ...(b as Extract<Block, { type: "banner" }>), title: html }), false)}
               />
@@ -657,6 +760,16 @@ function BlockBody(
           </p>
           <p className="mt-1 whitespace-pre-line rounded-lg border border-dashed border-charcoal/20 px-3 py-2 text-sm text-charcoal/80" data-handbook-fallback>
             {htmlToPlain(block.fallback) || "Nothing (the section is left out)."}
+          </p>
+        </div>
+      );
+    case "hours":
+      return (
+        <div className={PAD} data-hours-block>
+          {/* Our own renderer's HTML (escaped text, no user markup). */}
+          <div dangerouslySetInnerHTML={{ __html: `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${hoursRow(block)}</table>` }} />
+          <p className="-mt-2.5 pb-3 text-xs text-charcoal/60" data-hours-period-note>
+            {block.period.trim() ? `Dates for ${block.period.trim()}. ` : ""}Click the panel to change dates and times. This line isn&apos;t in the email.
           </p>
         </div>
       );

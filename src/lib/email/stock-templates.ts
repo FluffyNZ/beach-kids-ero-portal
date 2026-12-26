@@ -50,6 +50,7 @@ export function isEditedStarter(t: TemplateOrigin): boolean {
 export const WORKFLOW_TEMPLATE_KEYS = new Set<string>([
   "welcome_design",
   "first_visit_design",
+  "christmas_holiday_hours_design",
   "settling_update_design",
   "birthday_design",
   "staff_birthday_design",

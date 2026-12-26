@@ -93,6 +93,9 @@ export const BUILTIN_ART = {
   /** Gumboots, sandpit, pīwakawaka and pōhutukawa (first visit invitation
    * only). No words in it: the title is live text over the clear left side. */
   firstVisit: { file: "banner-first-visit.jpg", label: "Sandpit (first visit)", width: 1200, height: 400 },
+  /** Two dotterels in Santa hats, a sandcastle and pōhutukawa (Christmas &
+   * New Year only). No words in it: both lines are live text on the left. */
+  christmas: { file: "banner-christmas.jpg", label: "Christmas at the beach", width: 2172, height: 724 },
 } as const;
 export type BuiltinArtKey = keyof typeof BUILTIN_ART;
 
@@ -156,7 +159,15 @@ export type Block =
    * The address is never typed in: `url` is filled in when the email is
    * prepared (from the published handbook), so a new edition carries through
    * without changing the template. Empty `url` = not published. */
-  | { id: string; type: "handbook"; title: string; html: string; label: string; fallback: string; url?: string; /** First visit invitation: a heading, a paragraph and an underlined link, with no panel. */ look?: "link"; when?: When };
+  | { id: string; type: "handbook"; title: string; html: string; label: string; fallback: string; url?: string; /** First visit invitation: a heading, a paragraph and an underlined link, with no panel. */ look?: "link"; when?: When }
+  | { id: string; type: "hours"; title: string; rows: HoursRow[]; /** The line under the rows, and its bold ending. */ note: string; noteBold: string; period: string };
+
+/** Opening hours (Christmas & New Year): a lilac panel of dates and hours.
+ * Typed words only, never worked out from the calendar or changed by the
+ * date. `closed` shows the hours in muted lilac. `period` is a reminder of
+ * which years the dates are for: it shows in the editor, never in the email. */
+export type HoursRow = { when: string; hours: string; closed?: true };
+export const HOURS_LIMITS = { rows: 12, title: 80, when: 60, hours: 60, note: 200, period: 60 } as const;
 
 /** A coloured panel behind a paragraph (Earlydesk look). "pin" is the
  * personal sign-in code panel: a line holding only the four digits is
@@ -286,6 +297,7 @@ export const BLOCK_LABEL: Record<BlockType, string> = {
   progress: "Pay parity summary",
   welcome: "Welcome details",
   handbook: "Whānau handbook",
+  hours: "Opening hours",
 };
 
 /** The handbook section's starting wording. The fallback is what families
@@ -366,6 +378,8 @@ export function newBlock(type: BlockType, theme?: Theme): Block {
       return { id, type, part: "cards" };
     case "handbook":
       return { id, type, ...HANDBOOK_BLOCK_DEFAULTS };
+    case "hours":
+      return { id, type, title: "Our opening hours", rows: [{ when: "", hours: "" }], note: "", noteBold: "", period: "" };
   }
 }
 
@@ -590,6 +604,18 @@ export function normalizeDesign(raw: unknown): Design {
         });
         break;
       }
+      case "hours":
+        if (earlydesk)
+          blocks.push({
+            id,
+            type: "hours",
+            title: str(b.title, HOURS_LIMITS.title),
+            rows: (Array.isArray(b.rows) ? b.rows : []).slice(0, HOURS_LIMITS.rows).map((r: any): HoursRow => ({ when: str(r?.when, HOURS_LIMITS.when), hours: str(r?.hours, HOURS_LIMITS.hours), ...(r?.closed === true ? { closed: true as const } : {}) })),
+            note: str(b.note, HOURS_LIMITS.note),
+            noteBold: str(b.noteBold, HOURS_LIMITS.note),
+            period: str(b.period, HOURS_LIMITS.period),
+          });
+        break;
       default:
         break;
     }

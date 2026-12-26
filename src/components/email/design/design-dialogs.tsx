@@ -18,7 +18,7 @@ import { birthdayForSchedule, scheduleDesignEmail } from "@/lib/actions/email-sc
 import { ScheduleSendDialog } from "@/components/email/schedule-send";
 import { photosIn, type Design } from "@/lib/email-design/model";
 import { blockedText } from "@/lib/email-design/photo-words";
-import { richToText, sanitizeRichHtml } from "@/lib/email-design/sanitize";
+import { escapeHtml, richToText, sanitizeRichHtml } from "@/lib/email-design/sanitize";
 import { TEMPLATE_GROUPS, tokenLabel } from "@/lib/email-format";
 import type { EmailTemplateCategory } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -265,7 +265,7 @@ export function TemplateDialog({
   const photoCount = photosIn(design).filter((p) => p.photo.src && p.photo.people.status !== "none").length;
   const words = useMemo(
     () =>
-      [subject, previewText, ...design.blocks.flatMap((b) => (b.type === "heading" || b.type === "text" ? [b.html] : b.type === "banner" ? [b.kicker, b.title] : b.type === "button" ? [b.label] : b.type === "handbook" ? [b.title, b.html, b.label, b.fallback] : []))]
+      [subject, previewText, ...design.blocks.flatMap((b) => (b.type === "heading" || b.type === "text" ? [b.html] : b.type === "banner" ? [b.kicker, b.title] : b.type === "button" ? [b.label] : b.type === "handbook" ? [b.title, b.html, b.label, b.fallback] : b.type === "hours" ? [b.title, b.note, b.noteBold, ...b.rows.flatMap((r) => [r.when, r.hours])].map(escapeHtml) : []))]
         .map((h) => richToText(sanitizeRichHtml(h)))
         .join(" "),
     [design, subject, previewText]

@@ -16,6 +16,7 @@ import { CERTIFICATE_CHOOSER } from "@/lib/certificates/constants";
 import { BUILTIN_ART, normalizeDesign, type BuiltinArtKey } from "@/lib/email-design/model";
 import {
   BIRTHDAY_TEMPLATE_KEY,
+  CHRISTMAS_TEMPLATE_KEY,
   FIRST_VISIT_TEMPLATE_KEY,
   PAY_PARITY_PROGRESS_TEMPLATE_KEY,
   PAY_PARITY_STEP_TEMPLATE_KEY,
@@ -109,6 +110,17 @@ export async function getTemplateCatalogue(): Promise<TemplateCatalogue> {
     action: { label: "Choose an invoice", href: "/finances/invoices" },
     menu: [],
     aliases: ["invoice", "invoices", "weekly fees", "fees", "bill", "payment link", "pdf"],
+  });
+  add({
+    id: "christmas",
+    title: "Christmas & New Year",
+    blurb: "Share a Christmas greeting, holiday closures and shorter opening hours with whānau.",
+    art: art("christmas", "88% center"),
+    // Built in: nothing is stored until someone saves a draft from it.
+    action: { label: "Use template", href: `/email/design?template=${CHRISTMAS_TEMPLATE_KEY}` },
+    menu: shared(CHRISTMAS_TEMPLATE_KEY),
+    aliases: ["christmas", "xmas", "new year", "holiday", "holidays", "holiday hours", "opening hours", "summer", "closure", "closures", "closed", "closing", "meri kirihimete"],
+    templateKey: byKey.has(CHRISTMAS_TEMPLATE_KEY) ? CHRISTMAS_TEMPLATE_KEY : null,
   });
   add({
     id: "first-visit",

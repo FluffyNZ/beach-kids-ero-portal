@@ -11,7 +11,7 @@ import { FONTS, handbookHref, isEarlydesk, isFirstVisit, photosIn, type Block, t
 import { FIRST_VISIT_SAMPLE, firstVisitProblems, firstVisitValues, resolveFirstVisit } from "@/lib/email-design/first-visit";
 import { escapeHtml, richToText, safeHref, sanitizeRichHtml } from "@/lib/email-design/sanitize";
 import { PAY_PARITY_SAMPLE_VALUES } from "@/lib/pay-parity/email-values";
-import { bannerRow, progressRow, renderEarlydeskEmail, resolveSampleWhen, trioRow, welcomeRow, WELCOME_SAMPLE } from "@/lib/email-design/render-earlydesk";
+import { hoursRows, bannerRow, progressRow, renderEarlydeskEmail, resolveSampleWhen, trioRow, welcomeRow, WELCOME_SAMPLE } from "@/lib/email-design/render-earlydesk";
 
 /** Where the email's built-in images and fonts are (…/email), worked out
  * from the logo address the caller already passes. */
@@ -103,6 +103,8 @@ function blockRow(b: Block, logoUrl: string): string {
       return nested(progressRow(b));
     case "welcome":
       return nested(welcomeRow(b));
+    case "hours":
+      return ""; // Earlydesk look only (a classic design never keeps one).
     case "handbook": {
       const url = handbookHref(b.url);
       if (!url) return blockRow({ id: b.id, type: "text", html: b.fallback, style: TEXT_STYLE_CLASSIC }, logoUrl);
@@ -167,7 +169,9 @@ ${design.blocks.map((b) => blockRow(b, opts.logoUrl)).join("\n")}
 export function designToText(design: Design): string {
   const parts: string[] = [];
   // Headings in capitals, leaving any {{field}} as it is.
-  const upper = (t: string) => t.split(/(\{\{\w+\}\})/g).map((x) => (/^\{\{\w+\}\}$/.test(x) ? x : x.toUpperCase())).join("");
+  // The Christmas email keeps its words exactly as they were written.
+  const asWritten = design.blocks.some((b) => b.type === "hours" || (b.type === "banner" && b.art?.builtin === "christmas"));
+  const upper = (t: string) => asWritten ? t : t.split(/(\{\{\w+\}\})/g).map((x) => (/^\{\{\w+\}\}$/.test(x) ? x : x.toUpperCase())).join("");
   const photo = (p: Photo) => (p.src ? `[Photo${p.alt ? `: ${p.alt}` : ""}]${p.caption ? `\n${p.caption}` : ""}` : "");
   for (const b of resolveSampleWhen(design).blocks) {
     if (b.type === "banner") parts.push([b.kicker, b.title].map((h) => richToText(sanitizeRichHtml(h, { inlineOnly: true }))).filter((t) => t.trim()).map(upper).join("\n"));
@@ -183,6 +187,10 @@ export function designToText(design: Design): string {
     else if (b.type === "button") parts.push(`${b.label}: ${safeHref(b.url) ?? ""}`.trim());
     else if (b.type === "divider") parts.push("----------");
     else if (b.type === "progress") parts.push([b.title, b.value, ...(b.rows ?? []).map((r) => `${r.label}: ${r.value}`), b.note].map((x) => x.trim()).filter(Boolean).join("\n"));
+    else if (b.type === "hours") {
+      const rows = hoursRows(b).map((r) => [r.when.trim(), r.hours.trim()].filter(Boolean).join("   •   "));
+      parts.push([b.title.trim(), ...rows].filter(Boolean).join("\n"), [b.note.trim(), b.noteBold.trim()].filter(Boolean).join(" "));
+    }
     else if (b.type === "welcome") parts.push(welcomeText(b));
     else if (b.type === "handbook") {
       const url = handbookHref(b.url);
@@ -258,6 +266,7 @@ export function designTokens(design: Design, ...texts: string[]): string[] {
     if (b.type === "handbook") scan(`${b.title} ${b.html} ${b.label} ${b.fallback}`);
     if (b.type === "photo") scan(`${b.photo.caption} ${b.photo.alt}`);
     if (b.type === "photos2") scan(`${b.left.caption} ${b.left.alt} ${b.right.caption} ${b.right.alt}`);
+    if (b.type === "hours") scan([b.title, b.note, b.noteBold, ...b.rows.flatMap((r) => [r.when, r.hours])].join(" "));
     if (b.type === "progress") scan(`${b.title} ${b.value} ${b.percent} ${b.note} ${(b.rows ?? []).map((r) => `${r.label} ${r.value}`).join(" ")}`);
   }
   return Array.from(seen);
@@ -344,6 +353,8 @@ export function fillDesign(
         return { ...b, main: photo(b.main), top: photo(b.top), bottom: photo(b.bottom) };
       case "banner":
         return { ...b, kicker: fillText(b.kicker, values, missing, true), title: fillText(b.title, values, missing, true) };
+      case "hours":
+        return { ...b, title: fillText(b.title, values, missing), note: fillText(b.note, values, missing), noteBold: fillText(b.noteBold, values, missing), rows: b.rows.map((r) => ({ ...r, when: fillText(r.when, values, missing), hours: fillText(r.hours, values, missing) })) };
       case "progress":
         return {
           ...b,
@@ -414,6 +425,8 @@ export function designProblems(design: Design): string[] {
     if (problems.length) design = { ...design, blocks: design.blocks.filter((b) => b.type !== "button" || safeHref(b.url)) };
   }
   if (design.blocks.some((b) => (b.type === "welcome" && !b.fill) || ("when" in b && b.when))) problems.push("The welcome details (enrolment cards, teachers, fees) are filled in for each family when you prepare the email.");
+  // Opening hours: a row with dates and no hours (or hours and no dates) would mislead families.
+  if (design.blocks.some((b) => b.type === "hours" && b.rows.some((r) => Boolean(r.when.trim()) !== Boolean(r.hours.trim())))) problems.push("A row in the opening hours is missing its dates or its hours. Finish it, or remove the row.");
   // Empty spots in "Three photos" are simply left out of the email.
   const trio = new Set(design.blocks.filter((b) => b.type === "photos3").map((b) => b.id));
   const empty = photosIn(design).filter((p) => !p.photo.src && !trio.has(p.blockId)).length;

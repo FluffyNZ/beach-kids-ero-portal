@@ -393,12 +393,58 @@ export function firstVisitDesign(): Design {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Christmas & New Year (p208): the greeting, holiday closures and shorter
+// days, for all enrolled families. Built in (no stored template), so every
+// "Use template" starts from this. The dates are December 2026 and January
+// 2027 and never move by themselves: whoever sends it next year types the
+// new ones. Ethan's exact wording.
+// ---------------------------------------------------------------------------
+export const CHRISTMAS_TEMPLATE_KEY = "christmas_holiday_hours_design";
+export const CHRISTMAS_SUBJECT = "Merry Christmas from Beach Kids Waihi 🎄 Our holiday hours";
+export const CHRISTMAS_PREVIEW = "We’re closed 24–28 December and 31 December–4 January. Pick-up is by 2.30pm on our shorter days.";
+export const CHRISTMAS_NOTICE = "These are the December 2026 and January 2027 dates. Using it for another year? Change the dates in the subject, preview text, opening hours and pick-up line first.";
+
+export function christmasDesign(): Design {
+  return {
+    version: 1,
+    background: EARLYDESK_BACKGROUND,
+    theme: "earlydesk",
+    photoUse: "notices",
+    blocks: [
+      { id: "xmas-logo", type: "logo", width: 120, align: "center" },
+      // The first line is large; anything after the line break is smaller and green.
+      { id: "xmas-banner", type: "banner", art: { builtin: "christmas" }, tint: "#fde8c2", kicker: "", title: "Merry Christmas<br>and a Happy New Year!" },
+      { id: "xmas-greeting", type: "heading", html: "Kia ora whānau,", style: { ...EARLYDESK_HEADING } },
+      wText("xmas-opening", "<p>As we head into the festive season, we’re feeling very grateful for the wonderful little community we have here at Beach Kids. We get to spend our days surrounded by some pretty amazing little people and have the pleasure of getting to know their equally wonderful families.</p>"),
+      {
+        id: "xmas-hours",
+        type: "hours",
+        title: "Our holiday hours",
+        rows: [
+          { when: "Thu 24 – Mon 28 Dec", hours: "Closed", closed: true },
+          { when: "Tue 29 & Wed 30 Dec", hours: "8.30am – 2.30pm" },
+          { when: "Thu 31 Dec – Mon 4 Jan", hours: "Closed", closed: true },
+          { when: "Tue 5 – Fri 8 Jan", hours: "8.30am – 2.30pm" },
+        ],
+        note: "Our usual hours resume at",
+        noteBold: "8am on Monday 11 January 2027.",
+        period: "December 2026 and January 2027",
+      },
+      wText("xmas-pickup", "<p>Please <strong>pick up by 2.30pm</strong> on our shorter days. If your holiday plans change, just reply to this email to let us know.</p>"),
+      wText("xmas-wish", "<p>We hope you find some time over the coming weeks to enjoy the little things, make some wonderful memories and spend quality time with those who mean the most to you.</p>"),
+      wText("xmas-closing", "<p>From our family to yours, we wish you a very Happy Christmas and a safe and Happy&nbsp;New&nbsp;Year!</p>"),
+      wText("xmas-signoff", "<p>Ngā mihi nui,<br><strong>The Beach Kids Waihi Team</strong></p>"),
+    ],
+  };
+}
+
 /** Recorded on each sent "Updated settling visits" copy, so email history names it (there's no stored template for it). */
 export const SETTLING_UPDATE_TEMPLATE_KEY = "settling_update_design";
 /** Names for emails built into Earlydesk that have no row in email_templates. */
 /** Recorded on each sent "Your sign-in code" email (one adult, one code; never a stored template). */
 export const SIGN_IN_CODE_TEMPLATE_KEY = "sign_in_code_email";
-export const BUILT_IN_EMAIL_LABELS: Record<string, string> = { [SETTLING_UPDATE_TEMPLATE_KEY]: "Updated settling visits", [SIGN_IN_CODE_TEMPLATE_KEY]: "Sign-in code", [FIRST_VISIT_TEMPLATE_KEY]: "First visit invitation", statement: "Statement" };
+export const BUILT_IN_EMAIL_LABELS: Record<string, string> = { [SETTLING_UPDATE_TEMPLATE_KEY]: "Updated settling visits", [SIGN_IN_CODE_TEMPLATE_KEY]: "Sign-in code", [FIRST_VISIT_TEMPLATE_KEY]: "First visit invitation", [CHRISTMAS_TEMPLATE_KEY]: "Christmas & New Year", statement: "Statement" };
 const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 export const SIGN_IN_CODE_SUBJECT = "Your sign-in code for Beach Kids";
 export const SIGN_IN_CODE_PREVIEW = "Your own code for the tablet in the foyer.";

@@ -13,7 +13,7 @@ import { getDraftBatch, getRecipientDirectory, getScheduledView, getSenderIdenti
 import { ScheduledEmailView } from "@/components/email/scheduled-view";
 import { currentFirstVisitLinks, signatureNames } from "@/lib/data/first-visit";
 import { firstNameOf, firstVisitDefaults } from "@/lib/email-design/first-visit";
-import { BUILT_IN_EMAIL_LABELS, FIRST_VISIT_PREVIEW, FIRST_VISIT_SUBJECT, FIRST_VISIT_TEMPLATE_KEY, firstVisitDesign } from "@/lib/email-design/presets";
+import { BUILT_IN_EMAIL_LABELS, CHRISTMAS_NOTICE, CHRISTMAS_PREVIEW, CHRISTMAS_SUBJECT, CHRISTMAS_TEMPLATE_KEY, christmasDesign, FIRST_VISIT_PREVIEW, FIRST_VISIT_SUBJECT, FIRST_VISIT_TEMPLATE_KEY, firstVisitDesign } from "@/lib/email-design/presets";
 import { getAuthorisedTestAddresses } from "@/lib/email/test-addresses";
 import { createClient } from "@/lib/supabase/server";
 import { WELCOME_TEMPLATE_KEY } from "@/lib/email-design/presets";
@@ -246,7 +246,9 @@ export default async function DesignEmailPage({
         ? { key: STAFF_BIRTHDAY_TEMPLATE_KEY, label: STAFF_BIRTHDAY_TEMPLATE_LABEL, subject: STAFF_BIRTHDAY_SUBJECT, preview_text: STAFF_BIRTHDAY_PREVIEW, design: staffBirthdayDesign() }
         : searchParams.template === FIRST_VISIT_TEMPLATE_KEY
           ? { key: FIRST_VISIT_TEMPLATE_KEY, label: BUILT_IN_EMAIL_LABELS[FIRST_VISIT_TEMPLATE_KEY], subject: FIRST_VISIT_SUBJECT, preview_text: FIRST_VISIT_PREVIEW, design: firstVisitDesign() }
-          : null;
+          : searchParams.template === CHRISTMAS_TEMPLATE_KEY
+            ? { key: CHRISTMAS_TEMPLATE_KEY, label: BUILT_IN_EMAIL_LABELS[CHRISTMAS_TEMPLATE_KEY], subject: CHRISTMAS_SUBJECT, preview_text: CHRISTMAS_PREVIEW, design: christmasDesign() }
+            : null;
     const t = templates.find((x) => x.key === searchParams.template) ?? (builtIn as (typeof templates)[number] | null);
     if (!t) return frame(<NotFound title="Template not found" text="It may have been removed. Choose another from Email → Templates." />);
     if (!t.design) redirect(`/email/compose?template=${encodeURIComponent(t.key)}`);
@@ -256,6 +258,8 @@ export default async function DesignEmailPage({
     initial.previewText = t.preview_text ?? "";
     initial.templateKey = t.key;
     initial.templateLabel = t.label;
+    // Only while it still starts from the built-in dates.
+    if (t.key === CHRISTMAS_TEMPLATE_KEY && t === builtIn) initial.notice = CHRISTMAS_NOTICE;
   }
 
   // First visit invitation (p206): its links as they are now, the names that

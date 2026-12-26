@@ -127,12 +127,38 @@ function visitBannerRow(b: Extract<Block, { type: "banner" }>, kicker: string, t
   );
 }
 
+/** Christmas & New Year: "Merry Christmas" large, and what follows the line
+ * break smaller and green, over the clear left of the picture. The banner
+ * keeps the picture's shape on phones. Images blocked: cream and dark words. */
+function christmasBannerRow(b: Extract<Block, { type: "banner" }>, kicker: string, title: string, assetBase: string): string {
+  const art = escapeHtml(`${assetBase}/${BUILTIN_ART.christmas.file}`);
+  const at = title.search(/<br>/);
+  const first = at < 0 ? title : title.slice(0, at);
+  const rest = at < 0 ? "" : title.slice(at + 4);
+  // Other words can be longer than these: they step down so they stay off the birds.
+  const long = visibleLength(first) > 17 || Math.max(0, ...rest.split(/<br>/).map(visibleLength)) > 24;
+  const cls = long ? " ed-xm-l" : "";
+  const text = `${kicker ? `<p class="ed-xm-s${cls}" style="margin:0 0 3px;${F}font-size:${long ? 17 : 20}px;line-height:${long ? 22 : 26}px;letter-spacing:-.5px;font-weight:bold;color:${W.ink};">${kicker}</p>` : ""}${
+    title
+      ? `<h1 class="ed-xm-t${cls}" style="margin:0;${F}font-size:${long ? 24 : 31}px;line-height:${long ? 28 : 36}px;letter-spacing:-1.1px;font-weight:bold;color:${C.charcoal};overflow-wrap:break-word;">${first}${rest ? `<br><span class="ed-xm-s${cls}" style="font-size:${long ? 17 : 22}px;line-height:${long ? 23 : 29}px;letter-spacing:-.6px;color:${W.ink};">${rest}</span>` : ""}</h1>`
+      : ""
+  }`;
+  const inner = `${tb()}<tr><td class="ed-xm-txt" width="53%" valign="middle" align="left" style="width:53%;text-align:left;padding:0 0 0 25px;">${text}</td><td width="47%" style="width:47%;font-size:1px;line-height:1px;">&nbsp;</td></tr></table>`;
+  const vmlOpen = `<!--[if gte mso 9]><v:rect xmlns:v="urn:schemas-microsoft-com:vml" fill="true" stroke="false" style="width:${CONTENT_WIDTH}px;height:182px;v-text-anchor:middle;"><v:fill type="frame" src="${art}" color="${b.tint}" /><v:textbox inset="0,0,0,0"><![endif]-->`;
+  const vmlClose = `<!--[if gte mso 9]></v:textbox></v:rect><![endif]-->`;
+  return row(
+    `${tb(`background-color:${b.tint};background-image:url('${art}');background-repeat:no-repeat;background-position:100% 50%;background-size:cover;border-radius:16px;`, `bgcolor="${b.tint}" background="${art}" class="ed-xm" data-banner data-christmas-banner`)}<tr><td valign="middle" height="182" class="ed-xm-hero" style="height:182px;">${vmlOpen}${inner}${vmlClose}</td></tr></table>`,
+    "padding:0 0 4px;"
+  );
+}
+
 export function bannerRow(b: Extract<Block, { type: "banner" }>, assetBase: string): string {
   const kicker = sanitizeRichHtml(b.kicker, { inlineOnly: true });
   const title = sanitizeRichHtml(b.title, { inlineOnly: true });
   if (!kicker && !title && !b.art) return "";
   if (b.art?.builtin === "welcome") return welcomeBannerRow(b, kicker, title, assetBase);
   if (b.art?.builtin === "firstVisit") return visitBannerRow(b, kicker, title, assetBase);
+  if (b.art?.builtin === "christmas") return christmasBannerRow(b, kicker, title, assetBase);
   const art = b.art ? escapeHtml(artUrl(b.art, assetBase)) : null;
   const size = bannerTitleSize(visibleLength(title));
   const kickSmall = visibleLength(kicker) > 26;
@@ -201,6 +227,36 @@ export function progressRow(b: Extract<Block, { type: "progress" }>): string {
   }</tr></table>`;
   const note = n ? `<p style="margin:${pct === null ? 8 : 12}px 0 0;${F}font-size:14px;line-height:20px;color:${C.muted};">${n}</p>` : "";
   return row(`${tb("background:#F3F0F8;border-radius:16px;", 'bgcolor="#F3F0F8" class="ed-pp" data-progress')}<tr><td style="padding:20px 24px;">${head}${bar}${note}</td></tr></table>`, "padding:14px 0 10px;");
+}
+
+/** Rows with something in them (an empty one is left out). */
+export const hoursRows = (b: Extract<Block, { type: "hours" }>) => b.rows.filter((r) => r.when.trim() || r.hours.trim());
+
+/** Opening hours: dates on the left, hours on the right, a fine line between
+ * rows, and when the usual hours are back. A real table of live text, so it
+ * reads the same with pictures blocked; on a very narrow phone the hours sit
+ * under their dates. */
+export function hoursRow(b: Extract<Block, { type: "hours" }>): string {
+  const rows = hoursRows(b);
+  const title = b.title.trim();
+  const note = b.note.trim();
+  const bold = b.noteBold.trim();
+  if (!title && !rows.length && !note && !bold) return "";
+  const edge = "border-top:1px solid #ded8e8;";
+  const cell = `${F}font-size:15.5px;line-height:22px;`;
+  const lines = rows
+    .map(
+      (r, i) =>
+        `<tr><th scope="row" class="ed-hr-w" align="left" valign="top" style="${cell}color:${C.charcoal};text-align:left;font-weight:normal;padding:10px 7px 10px 0;${i ? edge : ""}">${escapeHtml(r.when.trim())}</th><td class="ed-hr-h" align="right" valign="top" style="${cell}color:${r.closed ? C.lilacInk : C.charcoal};text-align:right;font-weight:bold;padding:10px 0;${i ? edge : ""}">${escapeHtml(r.hours.trim())}</td></tr>`
+    )
+    .join("");
+  // "8am on Monday 11 January 2027.": the date stays in one piece where it can.
+  const cut = bold.lastIndexOf(" on ");
+  const boldHtml = cut < 0 ? escapeHtml(bold) : `${escapeHtml(bold.slice(0, cut + 4))}<span style="display:inline-block;">${escapeHtml(bold.slice(cut + 4))}</span>`;
+  const after = note || bold ? `<p class="ed-hr-n" style="margin:0;padding:13px 0 0;${rows.length ? edge : ""}${cell}color:${C.charcoal};">${escapeHtml(note)}${note && bold ? " " : ""}${bold ? `<strong>${boldHtml}</strong>` : ""}</p>` : "";
+  const table = rows.length ? `<table class="ed-hr" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-spacing:0;"${title ? ` aria-label="${escapeHtml(title)}"` : ""}>${lines}</table>` : "";
+  const head = title ? `<h2 class="ed-hr-t" style="margin:0 0 4px;${F}font-size:20px;line-height:26px;letter-spacing:-.5px;font-weight:bold;color:${C.charcoal};overflow-wrap:anywhere;">${escapeHtml(title)}</h2>` : "";
+  return row(`${tb("background:#f3f0f8;border-radius:16px;", 'bgcolor="#f3f0f8" data-hours')}<tr><td class="ed-hr-p" style="padding:19px 22px 18px;">${head}${table}${after}</td></tr></table>`, "padding:8px 0 16px;");
 }
 
 /** A fictional family shown in the welcome template until it's prepared for a real one. */
@@ -372,7 +428,7 @@ export function trioRow(main: Photo, top: Photo, bottom: Photo): string {
   );
 }
 
-type Ctx = { base: string; link: string; welcome: boolean; /** The first visit invitation's second look (p207). */ second?: boolean };
+type Ctx = { base: string; link: string; welcome: boolean; /** The first visit invitation's second look (p207). */ second?: boolean; /** Christmas & New Year (p208). */ festive?: boolean };
 
 const PANEL: Record<TextPanel, { bg: string; pad: string; outer: string; extra?: string; strong?: string }> = {
   sea: { bg: "#eaf5f3", pad: "14px 18px 2px", outer: "padding:2px 0 16px;" },
@@ -460,6 +516,10 @@ function block(b: Block, ctx: Ctx): string {
   const assetBase = ctx.base;
   switch (b.type) {
     case "logo":
+      if (ctx.festive) {
+        const w = b.width === 120 ? 110 : b.width;
+        return row(`<img class="ed-logo" src="${escapeHtml(assetBase)}/beach-kids.png" width="${w}" height="${w}" alt="Beach Kids Waihi" style="display:inline-block;width:${w}px;height:${w}px;border:0;vertical-align:top;${F}font-size:14px;color:${C.charcoal};">`, `padding:0 0 3px;text-align:${b.align};`);
+      }
       return row(
         `<img class="ed-logo" src="${escapeHtml(assetBase)}/beach-kids.png" width="${b.width}" height="${b.width}" alt="Beach Kids Waihi" style="display:inline-block;width:${b.width}px;height:${b.width}px;border:0;${F}font-size:14px;color:${C.charcoal};">`,
         `padding:16px 0 4px;text-align:${b.align};`
@@ -513,6 +573,8 @@ function block(b: Block, ctx: Ctx): string {
       return welcomeRow(b);
     case "handbook":
       return handbookRow(b, ctx);
+    case "hours":
+      return hoursRow(b);
   }
 }
 
@@ -657,12 +719,31 @@ const VISIT_MEDIA_2 = `
 @media only screen and (max-width:330px){
 .ed-fv2-cc{display:none!important}
 }`;
+/** Christmas & New Year's own rules, and the opening hours panel's (p208). Only added when they're used. */
+const FESTIVE_MEDIA = `
+@media only screen and (max-width:645px){
+.ed-outer{padding:12px 8px 18px!important}.ed-pad{padding:4px 20px 20px!important}.ed-wrap{border:1px solid ${C.line}!important;border-radius:22px!important}
+.ed-logo{width:94px!important;height:94px!important}
+.ed-xm-hero{height:150px!important;height:29vw!important}.ed-xm-txt{padding:0 0 0 16px!important;padding:0 0 0 4.2vw!important}
+.ed-xm-t{font-size:22px!important;font-size:4.94vw!important;line-height:1.17!important;letter-spacing:-.03em!important}.ed-xm-s{font-size:16px!important;font-size:3.54vw!important;line-height:1.28!important;letter-spacing:-.02em!important}
+.ed-xm-t.ed-xm-l{font-size:18px!important;font-size:3.9vw!important}.ed-xm-s.ed-xm-l{font-size:13px!important;font-size:2.95vw!important}
+}
+@media only screen and (max-width:450px){
+.ed-outer{padding:8px 6px 14px!important}.ed-pad{padding:2px 16px 15px!important}
+.ed-xm{border-radius:12px!important}.ed-xm-hero{height:113px!important;height:29vw!important}.ed-xm-txt{padding:0 0 0 14px!important;padding:0 0 0 3.6vw!important}
+.ed-xm-t{font-size:19px!important;font-size:4.94vw!important}.ed-xm-s{font-size:13px!important;font-size:3.54vw!important}
+}`;
+const HOURS_MEDIA = `
+@media only screen and (max-width:645px){.ed-hr-p{padding:17px 16px 15px!important}.ed-hr-w,.ed-hr-h{font-size:15px!important;line-height:21px!important}}
+@media only screen and (max-width:450px){.ed-hr-p{padding:15px 13px 14px!important}.ed-hr-t{font-size:19px!important}.ed-hr-w,.ed-hr-h{font-size:14px!important;line-height:20px!important}.ed-hr-w{padding-right:5px!important}.ed-hr-n{font-size:15px!important;line-height:21px!important}}
+@media only screen and (max-width:379px){.ed-hr-w,.ed-hr-h{display:block!important;width:auto!important;text-align:left!important}.ed-hr-w{padding:10px 0 0!important}.ed-hr-h{padding:2px 0 10px!important;border-top:0!important}}`;
+const isFestive = (d: Design) => d.blocks.some((b) => b.type === "banner" && b.art?.builtin === "christmas");
 const isSecond = (d: Design) => d.kind === FIRST_VISIT_KIND && d.edition === 2;
 
 /** One section exactly as the email shows it (the editor uses this for the first visit invitation). */
 export function sectionHtml(design: Design, b: Block, assetBase: string): string {
   const visit = design.kind === FIRST_VISIT_KIND;
-  return block(b, { base: assetBase, link: visit ? WELCOME_INK : C.lilacInk, welcome: false, second: isSecond(design) });
+  return block(b, { base: assetBase, link: visit ? WELCOME_INK : C.lilacInk, welcome: false, second: isSecond(design), festive: isFestive(design) });
 }
 
 /** The complete HTML email in the Earlydesk look. */
@@ -671,7 +752,7 @@ export function renderEarlydeskEmail(design: Design, opts: { subject: string; pr
   // Welcome emails (the beach-walk banner) use deep green for links, to match the artwork.
   const welcome = design.blocks.some((b) => b.type === "banner" && b.art?.builtin === "welcome");
   const visit = design.kind === FIRST_VISIT_KIND;
-  const ctx: Ctx = { base, link: welcome || visit ? WELCOME_INK : C.lilacInk, welcome, second: isSecond(design) };
+  const ctx: Ctx = { base, link: welcome || visit ? WELCOME_INK : C.lilacInk, welcome, second: isSecond(design), festive: isFestive(design) };
   const pre = opts.previewText.trim();
   return `<!DOCTYPE html>
 <html lang="en-NZ" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
@@ -686,7 +767,7 @@ export function renderEarlydeskEmail(design: Design, opts: { subject: string; pr
 <!--[if mso]><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml><style>p,h1,h2,td,a,span,div,li{font-family:Arial,sans-serif!important}</style><![endif]-->
 <!--[if !mso]><!--><style>@font-face{font-family:'DM Sans';font-style:normal;font-weight:400;src:url(${base}/dm-sans-400.woff) format('woff')}@font-face{font-family:'DM Sans';font-style:normal;font-weight:700;src:url(${base}/dm-sans-700.woff) format('woff')}</style><!--<![endif]-->
 <style>
-body,table,td,a{-ms-text-size-adjust:100%;-webkit-text-size-adjust:100%}table,td{mso-table-lspace:0;mso-table-rspace:0}img{border:0;outline:none;height:auto}a[x-apple-data-detectors]{color:inherit!important;text-decoration:none!important}${MEDIA}${visit ? VISIT_MEDIA : ""}${isSecond(design) ? VISIT_MEDIA_2 : ""}
+body,table,td,a{-ms-text-size-adjust:100%;-webkit-text-size-adjust:100%}table,td{mso-table-lspace:0;mso-table-rspace:0}img{border:0;outline:none;height:auto}a[x-apple-data-detectors]{color:inherit!important;text-decoration:none!important}${MEDIA}${visit ? VISIT_MEDIA : ""}${isSecond(design) ? VISIT_MEDIA_2 : ""}${isFestive(design) ? FESTIVE_MEDIA : ""}${design.blocks.some((b) => b.type === "hours") ? HOURS_MEDIA : ""}
 </style>
 </head>
 <body style="margin:0;padding:0;background:${C.canvas};${F}color:${C.charcoal};">
@@ -694,7 +775,7 @@ ${pre ? `<div style="display:none;font-size:1px;line-height:1px;max-height:0;max
 ${tb(`background:${C.canvas};`, `bgcolor="${C.canvas}"`)}<tr><td align="center" class="ed-outer" style="padding:24px 12px;">
 <!--[if mso]><table role="presentation" width="624" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
 ${tb(`max-width:624px;background:#ffffff;table-layout:fixed;border:1px solid ${C.line};border-radius:22px;`, 'class="ed-wrap" bgcolor="#ffffff"')}
-<tr><td class="ed-pad" style="padding:8px 38px 30px;">
+<tr><td class="ed-pad" style="padding:${ctx.festive ? "4px 38px 18px" : "8px 38px 30px"};">
 ${tb()}
 ${rows(design, ctx)}
 </table>
