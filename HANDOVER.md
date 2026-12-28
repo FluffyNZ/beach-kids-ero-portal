@@ -1,6 +1,6 @@
 # Earlydesk handover
 
-**Last updated:** Monday 28 December 2026, by Claude (p209 Holiday fees, for branch `claude/holiday-fees`).
+**Last updated:** Monday 28 December 2026 (evening), by Claude (p209 Holiday fees: migration 0160 applied live; follow-up 0161 written, not applied).
 
 Update this file at the end of every piece of work. Keep it to the current state; history belongs in git and `EARLYDESK_ROADMAP.md`. No personal staff, child or family details, passwords or confidential records here.
 
@@ -28,8 +28,9 @@ Update this file at the end of every piece of work. Keep it to the current state
 - p207 First visit invitation, new look and words: committed and pushed on `main` by Ethan (1edd1cc8, 23 Dec) and live. Migration **0159 is applied live** (23 Dec 2026, with Ethan's approval, after the new code was live).
 - Written to Ethan's computer, **for branch `claude/christmas-holiday-email` (from `main` 1b76ff1d), not on `main`**: p208 Christmas & New Year email template. No migration. Don't merge or deploy until Ethan approves.
 - On 28 Dec Ethan's local `main` was at `6fca7b10` (commit "Push"), with p208 (Christmas & New Year email) included.
-- Written to Ethan's computer, **for branch `claude/holiday-fees` (from `main` 6fca7b10), not on `main`**: p209 Holiday fees (pause weekly fees, No fees this week, Clear drafts, what whānau see, read-only report). Migration **0160 is NOT applied live**. Nothing is paused, waived or cleared live. Don't merge, deploy, apply 0160, pause or clear until Ethan approves each step (see Waiting on Ethan).
-- Next Claude package number: **p210**. Next migration number: **0161**.
+- p209 Holiday fees (pause weekly fees, No fees this week, Clear drafts, what whānau see, read-only report): committed by Ethan on his local `main` (8e348cbb, 28 Dec, titled "push"). Migration **0160 is applied live** (28 Dec 2026, with Ethan's approval). **Nothing is paused, waived or cleared live**: those are Ethan's own steps in Earlydesk (see Waiting on Ethan).
+- Written to Ethan's computer, not committed: `supabase/migrations/0161_holiday_fees_signed_in_only.sql` and its rollback (a permissions-only follow-up to 0160). **0161 is NOT applied live.**
+- Next Claude package number: **p210**. Next migration number: **0162**.
 
 ## Work in progress
 
@@ -54,7 +55,9 @@ ChatGPT: p183–p188 are on `main` and ready for independent review. Please don'
 
 ## Database migrations not yet applied live
 
-**0160 (holiday fees, p209): NOT applied.** It adds `fee_pauses` and `fee_change_log`, four columns on `child_fee_waivers`, four on `invoices`, two guard triggers and five admin-only functions. It changes no existing row and switches nothing on: with 0160 applied and no pause started, billing is exactly as before. The p209 code also runs safely before 0160 (the controls say the update is needed; billing is unchanged). Rollback: `supabase/rollbacks/0160_holiday_fees_down.sql` (always removes the guards and functions; removes the tables and columns only if they were never used, otherwise keeps them and says so). Apply only with Ethan's yes, after the p209 code is live.
+**0161 (holiday fees: signed-in access only): NOT applied.** Permissions only, no rows. 0160 left `fee_week_paused(date)` callable by a signed-out caller (it answers only true or false for "are fees paused that week?"), and left the project's default signed-out table grants on `fee_pauses` and `fee_change_log` (row-level security already returns nothing and refuses every write). 0161 removes both and takes the unused write grants off signed-in logins; signed-in logins and the scheduled jobs keep what they need. Tested locally: the 0160 suite passes 103/103 with 0161 added. Rollback: `supabase/rollbacks/0161_holiday_fees_signed_in_only_down.sql`. Apply only with Ethan's yes.
+
+**0160 (holiday fees, p209) applied live 28 Dec 2026 with Ethan's approval.** Checked before and after: invoices, invoice lines, waivers, payment allocations, fee agreements, bookings, WINZ and billing preferences unchanged (same fingerprints; the four new invoice columns are empty on every row); the 11 new functions, 4 triggers, columns, constraints, indexes and policies are identical to the tested copy (same fingerprints); both new tables are empty; no week is paused; the 13 drafts for 21 Dec are still drafts. It adds `fee_pauses` and `fee_change_log`, four columns on `child_fee_waivers`, four on `invoices`, two guard triggers and five admin-only functions, and switches nothing on. Rollback: `supabase/rollbacks/0160_holiday_fees_down.sql` (always removes the guards and functions; removes the tables and columns only if they were never used, otherwise keeps them and says so).
 
 **0159 (first visit invitation refresh, p207) applied live 23 Dec 2026 with Ethan's approval.** Same template row updated in place; the other 29 templates and every email record unchanged (same fingerprint before and after). Rollback included.
 
@@ -115,7 +118,7 @@ Everything else is applied. **0156 applied live 22 Dec 2026 with Ethan's approva
 
 ## Waiting on Ethan
 
-- **p209 Holiday fees**: review the previews and the affected-invoice list. Then, as separate decisions and in this order: (1) commit `claude/holiday-fees`, merge and deploy; (2) say yes to applying migration 0160 live; (3) in Earlydesk, Fees → billing week 21 Dec → Pause weekly fees → Christmas holidays → Review → Pause; (4) Invoices → Drafts → Clear drafts → The paused weeks → Clear. To resume later: Resume fees, and choose the first Monday to charge again. Two questions are open: what the existing credit arrangement for the family Ethan named is (Earlydesk has no credit recorded on that account beyond a small unallocated amount), and whether the invoices already emailed on 22 Dec for the week of 14 Dec should be left as they are (they are outside the pause and untouched).
+- **p209 Holiday fees**: code committed on Ethan's local `main` and 0160 applied live (28 Dec). Still Ethan's to do, in Earlydesk once the deploy is live: (1) Fees → billing week 21 Dec → Pause weekly fees → Christmas holidays → Review → Pause; (2) Invoices → Drafts → Clear drafts → The paused weeks → Clear. Also: say yes or no to applying the small follow-up 0161 (signed-in access only), and commit its two files. To resume later: Resume fees, and choose the first Monday to charge again. Two questions are open: what the existing credit arrangement for the family Ethan named is (Earlydesk has no credit recorded on that account beyond a small unallocated amount), and whether the invoices already emailed on 22 Dec for the week of 14 Dec should be left as they are (they are outside the pause and untouched).
 - **p207 First visit invitation refresh**: live. Send test to a real Gmail, Outlook and Apple Mail inbox before the first real one. The handbook cover is a picture of the handbook's front page as published on 23 Dec 2026; if that page's look changes, `public/email/handbook-cover.jpg` needs remaking.
 - **p206 First visit invitation**: one step left: open Email → Templates → First visit invitation and paste the centre's online enrolment form address once under "Online enrolment" (it is the button's address in the supplied reference email; it isn't written in the code, the migration or these files). Not possible yet: inserting a design into a Business Inbox reply, because that composer sends plain replies; its behaviour is unchanged. Not tested: real Gmail, Outlook or Apple Mail (only simulated in a browser).
 - **p204 Internal evaluation**: committed on `main`, migration 0157 live. (1) Deploy when ready, with p205 (navigation) once Ethan approves its screenshots; (2) in Earlydesk, create the evaluation from the 2026 starter, choose the lead by login in Set up, confirm dates, then Open. Nothing is shared with staff until step 2.
