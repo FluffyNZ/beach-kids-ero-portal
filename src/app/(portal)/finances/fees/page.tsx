@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { getHolidayState } from "@/lib/data/holiday-fees";
+import { FeePauseBanner, HolidayFeeActions, HolidayFeesProvider } from "@/components/finances/holiday-fees";
 import { FinancePage, FigureStrip } from "@/components/finances/finance-page";
 import { FinanceWeekPicker } from "@/components/finances/finance-week-picker";
 import { FeeReviewTable } from "@/components/finances/fee-review-table";
@@ -15,16 +17,16 @@ export const metadata = { title: "Fees" };
 
 export const dynamic = "force-dynamic";
 
-const FILTERS = ["ready", "invoiced", "changed", "unlinked", "on_hold"] as const;
+const FILTERS = ["ready", "invoiced", "changed", "unlinked", "on_hold", "paused", "no_fee"] as const;
 const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri"] as const;
 const dayFmt = new Intl.DateTimeFormat("en-NZ", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 
 export default async function FeesPage({ searchParams }: { searchParams: { week?: string; status?: string } }) {
   const thisWeek = mondayOfDateString(nzTodayDateString());
   const weekStart = searchParams.week && /^\d{4}-\d{2}-\d{2}$/.test(searchParams.week) ? mondayOfDateString(searchParams.week) : thisWeek;
-  const [data, movers] = await Promise.all([getFeeReview(weekStart), getWeekMovers(weekStart).catch(() => null)]);
+  const [data, movers, holiday] = await Promise.all([getFeeReview(weekStart), getWeekMovers(weekStart).catch(() => null), getHolidayState()]);
   // F3: the check before the drafts, from the Friday before until the drafts exist.
-  const showCheck = readyCheckVisible(data.today, weekStart, data.rows);
+  const showCheck = !data.pause && readyCheckVisible(data.today, weekStart, data.rows);
   const checkLines = showCheck ? readyCheckLines({ weekStart, closures: data.closures, rows: data.rows, movers }) : [];
   const nextWeek = addDays(thisWeek, 7);
   const nextWeekSoon = weekStart === thisWeek && data.today >= addDays(nextWeek, -3);
@@ -39,7 +41,18 @@ export default async function FeesPage({ searchParams }: { searchParams: { week?
 
   return (
     <FinancePage title="Fees" description="Review each family account's fees for a billing week before invoicing.">
-      <FinanceWeekPicker weekStart={weekStart} thisWeek={thisWeek} basePath="/finances/fees" />
+     <HolidayFeesProvider state={holiday} week={weekStart}>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <FinanceWeekPicker weekStart={weekStart} thisWeek={thisWeek} basePath="/finances/fees" />
+        <HolidayFeeActions />
+      </div>
+      <FeePauseBanner where="fees" />
+      {data.feeStateComplete === false && holiday.ok && (
+        <div role="alert" className="rounded-xl border border-status-action/40 bg-status-actionBg px-4 py-3 text-sm text-charcoal" data-fee-state-unknown>
+          <p className="font-medium">Fee waivers couldn&apos;t be checked for this week.</p>
+          <p className="mt-0.5">Fees are shown as needing a check and nothing can be drafted until they can be read. Refresh the page.</p>
+        </div>
+      )}
 
       {data.copiedFrom && (
         <div role="note" className="rounded-xl border border-lilac-200 bg-lilac-50 px-4 py-3 text-sm text-charcoal" data-fees-copied-week>
@@ -124,8 +137,8 @@ export default async function FeesPage({ searchParams }: { searchParams: { week?
           {
             label: "Families pay",
             value: formatCurrency(data.totals.parentPays),
-            scope: "Total across family accounts this week",
-            detail: data.totals.unlinkedParentPays > 0 ? `Plus ${formatCurrency(data.totals.unlinkedParentPays)} for children with no family account` : undefined,
+            scope: data.pause ? `Fees paused · ${data.pause.reason}` : "Total across family accounts this week",
+            detail: (data.notCharged ?? 0) > 0 ? `${formatCurrency(data.notCharged ?? 0)} of fees not charged this week` : data.totals.unlinkedParentPays > 0 ? `Plus ${formatCurrency(data.totals.unlinkedParentPays)} for children with no family account` : undefined,
           },
           {
             label: "WINZ subsidies",
@@ -143,7 +156,7 @@ export default async function FeesPage({ searchParams }: { searchParams: { week?
         ]}
       />
 
-      <FeeReviewTable rows={data.rows} weekStart={weekStart} initialFilter={initialFilter} historical={Boolean(data.copiedFrom)} />
+      <FeeReviewTable rows={data.rows} weekStart={weekStart} initialFilter={initialFilter} historical={Boolean(data.copiedFrom)} paused={Boolean(data.pause)} noDrafting={data.feeStateComplete === false || !holiday.ok} />
 
       <p className="text-xs text-charcoal/70">
         Fees use the rates, 20 Hours ECE caps and sibling discount in{" "}
@@ -152,6 +165,7 @@ export default async function FeesPage({ searchParams }: { searchParams: { week?
         </Link>
         . Invoices keep the amount they were drafted with, even if hours change later.
       </p>
+     </HolidayFeesProvider>
     </FinancePage>
   );
 }

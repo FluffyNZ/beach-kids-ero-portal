@@ -7,6 +7,7 @@
 // shows exactly what the family gets.
 
 import type { Invoice, InvoiceLineItem } from "@/lib/types";
+import { waivedView, noFeeWeeksSentence } from "@/lib/fees/pause";
 import { ART, EARLYDESK, LOGO } from "@/lib/invoices/pdf-assets";
 import { DM_SANS_BOLD, DM_SANS_REGULAR, type PdfFontData } from "@/lib/invoices/pdf-fonts";
 import { accountHeadline, accountSummaryRows, summaryMoney, type AccountSummary } from "@/lib/invoices/account-summary";
@@ -219,6 +220,9 @@ export function bookedDaysText(days: Partial<Record<keyof typeof DAY_SHORT, numb
 export function feeDetailText(li: Pick<InvoiceLineItem, "fee_total" | "is_estimated" | "fee_detail">): string {
   const parts: string[] = [];
   const d = li.fee_detail;
+  // No fees this week for this child: the reason families were given, and the usual fee it replaced.
+  const waived = waivedView(li);
+  if (waived) return [waived.reason, "No charge", ...(waived.usual > 0 ? [`Usual fee ${money(waived.usual)}`, `Waived -${money(waived.usual)}`] : [])].join("  ·  ");
   // Charged on the child's booking (no hours were entered for the week).
   const current = Boolean(d && d.v === 1 && cents(d.fee_total) === cents(li.fee_total));
   if (li.is_estimated) parts.push((current ? bookedDaysText(d?.days) : null) ?? "Booked hours");
@@ -264,7 +268,10 @@ function drawInvoice(inv: InvoicePdfInput, pay: PaymentInfo, sum: AccountSummary
   // Spacing follows the design (measured in points on A4). With more
   // children, a breakdown under each name or a note, it tightens so the
   // invoice stays on one page; past that it carries on over the page.
-  const noteLines = inv.notes && inv.notes.trim() ? wrapText(inv.notes.trim(), 11, RIGHT - LEFT) : [];
+  // The note to the family, and under it any earlier no-fee weeks to mention (0160).
+  const noFeeNote = sum?.noFeeWeeks?.length && inv.status !== "void" ? noFeeWeeksSentence(sum.noFeeWeeks) : "";
+  const ownNote = inv.notes && inv.notes.trim() ? wrapText(inv.notes.trim(), 11, RIGHT - LEFT) : [];
+  const noteLines = [...ownNote, ...(ownNote.length && noFeeNote ? [""] : []), ...(noFeeNote ? wrapText(noFeeNote, 11, RIGHT - LEFT) : [])];
   const subLines = new Map(inv.line_items.map((li) => [li, feeDetailText(li) ? wrapText(feeDetailText(li), 8.6, cols().net - cols().child) : []] as const));
   const extra = (li: (typeof inv.line_items)[number]) => { const n = subLines.get(li)?.length ?? 0; return n ? 4 + n * 11 : 0; };
   const roomy = { row: 38.1, rowBase: 24.5, totals: 93.4, tStep: 25.2, bankHead: 35.1, bankFirst: 35.3, bankStep: 35.4, bankNote: 29.3, gapPanel: 37.8, footGap: 20.8, footer: 123.2, foot: [28.7, 49.8, 69.2, 101.1], sumHead: 34, sumStep: 24, sumTotal: 44 };

@@ -1,4 +1,7 @@
 import Link from "next/link";
+import { getHolidayState, getFamilyNoFeeWeeks } from "@/lib/data/holiday-fees";
+import { HolidayFeesProvider, NoFeeChildButton } from "@/components/finances/holiday-fees";
+import { pauseDate } from "@/lib/fees/pause";
 import { formatNzDateTime } from "@/lib/nz-time";
 import { getSettlingPlans } from "@/lib/data/settling";
 import { SettlingPlanEditor } from "@/components/children/settling-plan";
@@ -41,7 +44,7 @@ import { ChildInvoicesPanel } from "@/components/children/child-invoices-panel";
 import { ChildEmailsPanel } from "@/components/children/child-emails-panel";
 import { ChevronRightIcon, EditIcon, MailIcon } from "@/components/icons";
 import { childAgeInfo, enrolmentStatus } from "@/lib/child-format";
-import { mondayOfDateString, nzTodayDateString } from "@/lib/utils";
+import { formatCurrency as money0, mondayOfDateString, nzTodayDateString } from "@/lib/utils";
 import { CHILD_TAB_TITLES, tabTitle } from "@/lib/page-titles";
 import { TimeAwayPanel } from "@/components/children/time-away-panel";
 import { getChildTimeAway } from "@/lib/data/time-away";
@@ -102,6 +105,11 @@ export default async function ChildDetailPage({
   // One fee calculation for both Bookings and Fee settings (and the same
   // one Finance → Fees and invoices use).
   const fee = await getChildFeeView(child as any, feeWeek, thisWeek);
+  // 0160: pausing fees and no-fee weeks (the same dialog as Finance → Fees), and this child's no-fee weeks.
+  const holiday = await getHolidayState();
+  const childNoFeeWeeks = (child as any).bill_payer_id
+    ? (await getFamilyNoFeeWeeks((child as any).bill_payer_id, addDays(thisWeek, -26 * 7), addDays(thisWeek, 7)).catch(() => [])).filter((w) => w.lines.some((l) => l.childId === child.id)).reverse()
+    : [];
   const feeSummary = {
     weekStart: fee.weekStart,
     thisWeek: fee.thisWeek,
@@ -352,6 +360,12 @@ export default async function ChildDetailPage({
               <h3 id="fee-waivers-heading" className="text-base font-semibold text-charcoal">
                 Waivers for a week
               </h3>
+              <HolidayFeesProvider state={holiday} week={feeWeek}>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1" data-child-no-fee>
+                  <NoFeeChildButton childId={child.id} week={feeWeek} className="btn-secondary px-3 py-1.5" label="No fees this week…" />
+                  {holiday.canManage && <p className="text-sm text-charcoal/70">Makes one whole week free for this child, with a reason their family sees on the invoice.</p>}
+                </div>
+              </HolidayFeesProvider>
               <FeeWaivers childId={child.id} canEdit={fee.canEdit} thisWeek={feeWeek} waivers={fee.waivers} />
             </section>
           </Panel>
@@ -364,6 +378,26 @@ export default async function ChildDetailPage({
             <h2 id="invoice-history-heading" className="text-base font-semibold text-charcoal">
               Invoice history
             </h2>
+            {childNoFeeWeeks.length > 0 && (
+              <ul className="flex flex-col divide-y divide-charcoal/10 rounded-2xl border border-charcoal/10 bg-white px-5 text-sm text-charcoal" data-child-no-fee-weeks>
+                {childNoFeeWeeks.map((w) => {
+                  const line = w.lines.find((l) => l.childId === child.id)!;
+                  return (
+                    <li key={w.week} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 py-3" data-child-no-fee-week={w.week}>
+                      <span>
+                        <span className="font-medium">Week of {pauseDate(w.week)}</span> · {(line.reason ?? "").trim() || "Fee waived"} · No charge
+                      </span>
+                      <span className="flex items-baseline gap-4">
+                        <span className="tabular-nums">{money0(0)}</span>
+                        <Link href={`/finances/clients/${(child as any).bill_payer_id}/no-fee-week?week=${w.week}`} className="font-medium text-lilac-700 underline-offset-4 hover:underline">
+                          View summary
+                        </Link>
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
             <ChildInvoicesPanel invoices={invoices} />
           </section>
         </div>

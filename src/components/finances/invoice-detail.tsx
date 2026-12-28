@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { waivedView } from "@/lib/fees/pause";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -227,8 +228,14 @@ export function InvoiceDetailBody({
                     {li.child_name}
                     <span className="block text-xs font-normal text-charcoal/70">
                       {li.room_name ?? "No room"}
-                      {li.is_estimated ? " · booked hours" : ""}
+                      {li.is_estimated && !waivedView(li) ? " · booked hours" : ""}
                     </span>
+                    {waivedView(li) && (
+                      <span className="block text-xs font-medium text-lilac-700" data-line-waived={li.child_name}>
+                        {waivedView(li)!.text}
+                        {waivedView(li)!.usual > 0 ? ` · usual fee ${formatCurrency(waivedView(li)!.usual)} waived` : ""}
+                      </span>
+                    )}
                   </th>
                   <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{formatCurrency(li.fee_total)}</td>
                   <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{li.winz_payment > 0 ? `−${formatCurrency(li.winz_payment)}` : "—"}</td>

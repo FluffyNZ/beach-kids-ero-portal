@@ -1,4 +1,6 @@
 import "server-only";
+import { getFamilyNoFeeWeeks } from "@/lib/data/holiday-fees";
+import type { FeePause } from "@/lib/fees/pause";
 import { deliveryState } from "@/lib/invoices/workflow";
 import { bankReferenceFor } from "@/lib/billing/bank-reference-store";
 import { bankReferenceOf } from "@/lib/billing/bank-reference";
@@ -381,7 +383,7 @@ export async function getFinanceOverviewData(key: FinancePeriodKey): Promise<Fin
 // Fees review
 // ---------------------------------------------------------------------------
 
-export type FeeReviewStatus = "ready" | "invoiced" | "changed" | "unlinked" | "on_hold";
+export type FeeReviewStatus = "ready" | "invoiced" | "changed" | "unlinked" | "on_hold" | "paused" | "no_fee";
 
 export type FeeReviewRow = {
   key: string;
@@ -395,6 +397,8 @@ export type FeeReviewRow = {
   isEstimated: boolean;
   invoice: { id: string; number: string; state: ReturnType<typeof invoiceState>; total: number } | null;
   status: FeeReviewStatus;
+  /** The fees not charged this week because fees are paused or a child's week is free (0 otherwise). */
+  notCharged?: number;
   /** The family pays by automatic payment (Billing & payment settings). */
   automaticPayment?: boolean;
 };
@@ -409,6 +413,12 @@ export type FeeReviewData = {
   winzUnused: number;
   /** Closed / reduced-hours days this week, left out of estimated fees. */
   closures: WeeklyFeesSummary["closures"];
+  /** Weekly fees are paused for this week (0160). */
+  pause?: FeePause | null;
+  /** False when pauses or waivers couldn't be read: nothing can be drafted until they can. */
+  feeStateComplete?: boolean;
+  /** Fees not charged this week (pause or no-fee weeks), across family accounts. */
+  notCharged?: number;
   rows: FeeReviewRow[];
   totals: { families: number; parentPays: number; winz: number; feeTotal: number; unlinkedParentPays: number };
 };
@@ -448,19 +458,25 @@ export async function getFeeReview(weekStart: string): Promise<FeeReviewData> {
     const inv = weekInvoices.find((i) => i.bill_payer_id === f.bill_payer_id) ?? null;
     const invoice = inv ? { id: inv.id, number: inv.invoice_number, state: invoiceState(inv, today), total: inv.total_due } : null;
     const changed = invoice !== null && Math.abs(invoice.total - f.totalParentPays) > 0.005;
+    const kids = [...f.children, ...(f.heldChildren ?? [])].map((c) => detailById.get(c.child_id)!).filter(Boolean);
+    const notCharged = round2(kids.reduce((s, c) => s + (c.no_charge?.amount ?? 0), 0));
+    // Every child free this week (their own no-fee week), so there is nothing to invoice.
+    const allFree = kids.length > 0 && kids.every((c) => c.no_charge?.kind === "waiver");
     return {
       key: f.bill_payer_id,
       billPayerId: f.bill_payer_id,
       familyName: f.bill_payer_name,
       email: f.bill_payer_email,
-      children: [...f.children, ...(f.heldChildren ?? [])].map((c) => detailById.get(c.child_id)!).filter(Boolean),
+      children: kids,
+      notCharged,
       feeTotal: f.totalFeeTotal,
       winz: f.totalWinz,
       parentPays: f.totalParentPays,
       isEstimated: f.isEstimated,
       invoice,
       automaticPayment: apPayers.has(f.bill_payer_id),
-      status: invoice ? (changed ? "changed" : "invoiced") : (f.heldChildren ?? []).length + (f.estimateChildren ?? []).length > 0 ? "on_hold" : "ready",
+      // In a paused week an unsent invoice is simply a draft to clear; an issued one is flagged as changed.
+      status: summary.pause && (!inv || inv.status === "draft") ? "paused" : invoice ? (changed ? "changed" : "invoiced") : allFree ? "no_fee" : (f.heldChildren ?? []).length + (f.estimateChildren ?? []).length > 0 ? "on_hold" : "ready",
     };
   });
 
@@ -487,7 +503,11 @@ export async function getFeeReview(weekStart: string): Promise<FeeReviewData> {
     weekStart,
     hoursConfirmed: summary.hasAnyHoursEntered,
     copiedFrom: summary.copiedFrom ?? null,
-    winzUnused: round2(summary.children.filter((c) => c.fee_status !== "needs_checking").reduce((n, c) => n + Math.max(0, (c.winz_on_file ?? c.winz_payment) - c.winz_payment), 0)),
+    pause: summary.pause ?? null,
+    feeStateComplete: summary.feeStateComplete !== false,
+    notCharged: round2(linked.reduce((s, r) => s + (r.notCharged ?? 0), 0)),
+    // A child who isn't charged this week has no fee for WINZ to go against: not a mismatch to check.
+    winzUnused: round2(summary.children.filter((c) => c.fee_status !== "needs_checking" && !c.no_charge).reduce((n, c) => n + Math.max(0, (c.winz_on_file ?? c.winz_payment) - c.winz_payment), 0)),
     closures: summary.closures,
     rows,
     totals: {
@@ -731,13 +751,17 @@ export async function getStatementData(billPayerId: string, from: string, to: st
     bankReferenceFor(supabase, billPayerId, { save: false }).catch(() => bankReferenceOf(account as BillPayer)),
     getFamilyBillingPreferences(supabase, billPayerId),
   ]);
+  // 0160: whole weeks in the period with no fees for this family (information only).
+  const firstMonday = mondayOfDateString(from) < from ? addDays(mondayOfDateString(from), 7) : mondayOfDateString(from);
+  const noFee = await getFamilyNoFeeWeeks(billPayerId, firstMonday, to).catch(() => []);
+  const noFeeWeeks = noFee.filter((w) => w.whole).map((w) => ({ week: w.week, reason: w.reason, children: w.lines.map((l) => l.childName) }));
   return {
     today,
     account: account as BillPayer,
     reference,
     statementsOff: prefs?.statementFrequency === "disabled",
     children: (kids ?? []).map((k: { full_name: string }) => k.full_name),
-    statement: buildStatement(invoices, from, to, credits),
+    statement: { ...buildStatement(invoices, from, to, credits), ...(noFeeWeeks.length ? { noFeeWeeks } : {}) },
     unpaid: invoices.filter((i) => i.status === "sent").sort((a, b) => (a.issued_date < b.issued_date ? -1 : 1)),
   };
 }

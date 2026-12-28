@@ -12,6 +12,8 @@ import { deliverInvoice } from "@/lib/invoices/deliver";
 import { sendInvoiceTest } from "@/lib/actions/invoice-workflow";
 import { addDays, nzTodayDateString } from "@/lib/utils";
 import { copiedFromWeek } from "@/lib/fee-week-copies";
+import { weekBillingBlock } from "@/lib/data/fee-pauses";
+import { holidayFeeError } from "@/lib/fees/pause";
 
 /** The two weeks copied for the move to Earlydesk are invoiced from Starting balances only, so they're never emailed. */
 const HISTORICAL_WEEK = "Invoices for this week are created from Fees → Starting balances (issued without emailing), not drafted here. Nothing was drafted.";
@@ -70,6 +72,7 @@ async function insertDraft(
     if (error?.code === "23505") {
       return { error: "An invoice already exists for this family for this week — void it first if you need to redo it.", duplicate: true };
     }
+    if (holidayFeeError(error?.message)) return { error: holidayFeeError(error?.message)! };
     return { error: `Could not create the invoice: ${error?.message ?? "unknown error"}` };
   }
 
@@ -97,7 +100,14 @@ function revalidateInvoicing() {
  * week just surfaces a clear error instead of double-billing. */
 export async function createDraftInvoice(billPayerId: string, weekStartDate: string): Promise<{ id: string }> {
   if (copiedFromWeek(weekStartDate)) throw new Error(HISTORICAL_WEEK);
+  const paused = await weekBillingBlock(weekStartDate);
+  if (paused) throw new Error(`${paused} Nothing was drafted.`);
   const summary = await getWeeklyFeesByFamily(weekStartDate);
+  if (summary.feeStateComplete === false) throw new Error("Fee pauses and waivers couldn't be loaded, so nothing was drafted. Refresh the page and try again.");
+  const family = summary.families.find((f) => f.bill_payer_id === billPayerId);
+  if (family && invoiceTotals(family).total_due <= 0 && !invoiceTotals(family).hold_reason && family.children.some((c) => c.no_charge)) {
+    throw new Error("There's nothing to charge this family for this week (no fees this week), so there's no invoice to draft.");
+  }
   const supabase = createClient();
   const result = await insertDraft(supabase, summary, billPayerId, weekStartDate, await currentUserId());
   if ("error" in result) throw new Error(result.error);
@@ -120,6 +130,8 @@ export async function createDraftInvoices(weekStartDate: string, billPayerIds: s
   if (refused) throw new Error(refused);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(weekStartDate)) throw new Error("Choose a billing week first.");
   if (copiedFromWeek(weekStartDate)) throw new Error(HISTORICAL_WEEK);
+  const paused = await weekBillingBlock(weekStartDate);
+  if (paused) throw new Error(`${paused} Nothing was drafted.`);
   const ids = Array.from(new Set(billPayerIds.filter(Boolean)));
   if (ids.length === 0) throw new Error("Tick at least one family account.");
   if (ids.length > 300) throw new Error("Draft at most 300 family accounts at a time.");
@@ -133,6 +145,7 @@ export async function createDraftInvoices(weekStartDate: string, billPayerIds: s
   if (!summary.closures.complete) {
     throw new Error("Centre closures couldn't be loaded, so fees could include closed days. Refresh the page and try again — nothing was drafted.");
   }
+  if (summary.feeStateComplete === false) throw new Error("Fee pauses and waivers couldn't be loaded, so nothing was drafted. Refresh the page and try again.");
   if (existingRes.error) throw new Error(`Couldn't check this week's invoices: ${existingRes.error.message}`);
   const existing = new Set(((existingRes.data ?? []) as Array<{ bill_payer_id: string }>).map((r) => r.bill_payer_id));
   const nameOf = (id: string) => summary.families.find((f) => f.bill_payer_id === id)?.bill_payer_name ?? "Family account";
@@ -167,13 +180,16 @@ export async function createDraftInvoices(weekStartDate: string, billPayerIds: s
 /** Recalculates a DRAFT invoice from the current fee agreements (e.g. once
  * a held child's 20 Hours ECE allocation is verified). Issued invoices are
  * never recalculated. */
-export async function recalculateDraftInvoice(invoiceId: string): Promise<{ held: boolean; total: number }> {
+export async function recalculateDraftInvoice(invoiceId: string): Promise<{ held: boolean; total: number; /** Nothing was left to charge (no fees this week), so the draft was retired. */ retired?: boolean }> {
   const supabase = createClient();
   const { data: inv } = await (supabase.from("invoices") as any).select("id, status, bill_payer_id, week_start_date").eq("id", invoiceId).maybeSingle();
   if (!inv) throw new Error("Invoice not found.");
   if (inv.status !== "draft") throw new Error("Only a draft can be recalculated — issued invoices are never changed.");
   const week = String(inv.week_start_date).slice(0, 10);
+  const paused = await weekBillingBlock(week);
+  if (paused) throw new Error(`${paused} This draft can't be recalculated: clear it from Invoices → Drafts instead.`);
   const summary = await getWeeklyFeesByFamily(week);
+  if (summary.feeStateComplete === false) throw new Error("Fee pauses and waivers couldn't be loaded, so the draft wasn't changed. Refresh the page and try again.");
   const family = summary.families.find((f) => f.bill_payer_id === inv.bill_payer_id);
   if (!family) throw new Error("This family has no active children with fees for that week.");
   const totals = invoiceTotals(family);
@@ -189,12 +205,24 @@ export async function recalculateDraftInvoice(invoiceId: string): Promise<{ held
     .update({ ...totals, recalculated_at: new Date().toISOString() })
     .eq("id", invoiceId)
     .eq("status", "draft");
-  if (error) throw new Error(`Couldn't update the invoice: ${error.message}`);
+  if (error) throw new Error(holidayFeeError(error.message) ?? `Couldn't update the invoice: ${error.message}`);
+
+  // Every charge on it is now a no-fee week: there is nothing to invoice, so
+  // the charge draft is retired (voided, never deleted). The no-fee record stays.
+  let retired = false;
+  if (totals.total_due <= 0 && !totals.hold_reason && family.children.some((c) => c.no_charge)) {
+    const { data: { user } } = await supabase.auth.getUser();
+    const cleared = { status: "void", cleared_at: new Date().toISOString(), cleared_by: user?.id ?? null, cleared_reason: "No fees this week: nothing left to charge" };
+    let res = await (supabase.from("invoices") as any).update(cleared).eq("id", invoiceId).eq("status", "draft").select("id");
+    // Before the 0160 update the cleared_* columns aren't there: void it as before.
+    if (res.error && /cleared_/.test(res.error.message ?? "")) res = await (supabase.from("invoices") as any).update({ status: "void" }).eq("id", invoiceId).eq("status", "draft").select("id");
+    retired = !res.error && Boolean(res.data?.length);
+  }
 
   revalidatePath("/finances/invoices");
   revalidatePath("/finances/fees", "layout");
   revalidatePath("/finances/statements");
-  return { held: !!totals.hold_reason, total: totals.total_due };
+  return { held: !!totals.hold_reason, total: totals.total_due, ...(retired ? { retired } : {}) };
 }
 
 /** Emails one approved invoice to its family now (the same delivery as

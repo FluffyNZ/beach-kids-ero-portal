@@ -25,6 +25,7 @@ Status words, used in every shared file:
 | Email → Templates redesign (p201): one consistent, searchable list of the centre's own designed emails and workflows; old generic starters hidden | Built for branch `claude/email-templates`; no migration | Ethan reviews previews, then merge and deploy |
 | Professional Growth Cycle (p202): staff work, My growth, coaching, annual review, connections | Built for branch `claude/professional-growth`; migration 0156 applied live 22 Dec | Ethan reviews, merges and deploys, sets up access |
 | Internal evaluation (p204): all five stages, lead view, My day card, contribution form, kōrero, actions and impact, whānau voice, outputs and release | Built for branch `claude/internal-evaluation`; migration 0157 applied live 23 Dec | Ethan merges and deploys, then creates and opens the 2026 focus and chooses the lead |
+| Holiday fees (p209): pause weekly fees for the whole centre, No fees this week for chosen children, Clear drafts, waived fees shown on invoices, read-only report | Built for branch `claude/holiday-fees`; migration 0160 **not applied** | Ethan reviews; then merge and deploy, apply 0160, pause, clear drafts (each his decision) |
 | First aid bookings (p198): book one or two staff, personalised emails with Add to calendar, Calendar event | Committed; migration 0152 applied live 21 Dec | Deploy when ready |
 
 ## Next (approved or waiting for Ethan's choice)

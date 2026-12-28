@@ -1,6 +1,8 @@
 "use client";
 
 import { Fragment, useMemo, useRef, useState } from "react";
+import { NoFeeChildButton } from "@/components/finances/holiday-fees";
+import { noChargeText } from "@/lib/fees/pause";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { StatusPill, type PillTone } from "@/components/ui/status-pill";
@@ -19,6 +21,8 @@ const STATUS: Record<FeeReviewStatus, { label: string; tone: PillTone }> = {
   changed: { label: "Changed since invoiced", tone: "attention" },
   unlinked: { label: "No family account", tone: "action" },
   on_hold: { label: "20 Hours ECE to confirm", tone: "attention" },
+  paused: { label: "Fees paused · no charge", tone: "neutral" },
+  no_fee: { label: "No fees this week", tone: "neutral" },
 };
 
 type Filter = "all" | FeeReviewStatus;
@@ -185,7 +189,7 @@ function BulkDraftBar({
   );
 }
 
-function Breakdown({ row, weekStart, historical = false }: { row: FeeReviewRow; weekStart: string; historical?: boolean }) {
+function Breakdown({ row, weekStart, historical = false, paused = false }: { row: FeeReviewRow; weekStart: string; historical?: boolean; paused?: boolean }) {
   return (
     <div className="flex flex-col gap-4 bg-canvas/60 px-4 py-4 sm:px-5">
       <div className="overflow-x-auto rounded-xl border border-charcoal/10 bg-white">
@@ -232,7 +236,13 @@ function Breakdown({ row, weekStart, historical = false }: { row: FeeReviewRow; 
                   {(c.day_notes ?? []).map((d) => (
                     <span key={d.day} className="block text-xs font-normal text-charcoal/80" data-day-note={d.kind}>{DAY_SHORT[d.day]}: {d.note}</span>
                   ))}
-                  {c.fee_status === "estimate" && (
+                  {c.no_charge && (
+                    <span className="block text-xs font-medium text-lilac-700" data-no-charge={c.no_charge.kind}>
+                      {noChargeText(c.no_charge)}
+                    </span>
+                  )}
+                  {!c.no_charge && !historical && !row.invoice && c.fee_total > 0 && <NoFeeChildButton childId={c.child_id} week={weekStart} className="mt-0.5 block text-left text-xs font-medium text-lilac-700 underline-offset-4 hover:underline" />}
+                  {c.fee_status === "estimate" && !c.no_charge && (
                     <Link href={`/children/${c.child_id}?tab=invoices`} className="mt-0.5 inline-block rounded-full bg-status-attentionBg px-2 py-0.5 text-xs font-medium text-charcoal underline-offset-4 hover:underline" data-estimate-child={c.child_id}>
                       Estimate — confirm 20 Hours ECE
                     </Link>
@@ -247,11 +257,12 @@ function Breakdown({ row, weekStart, historical = false }: { row: FeeReviewRow; 
                 </td>
                 <td className="px-3 py-2 text-right tabular-nums">
                   {formatCurrency(c.fee_total)}
+                  {c.no_charge && c.no_charge.amount > 0 && <span className="block text-xs text-charcoal/70" data-usual-fee>usual {formatCurrency(c.no_charge.amount)}</span>}
                   {c.is_special_override && <span className="block text-xs text-charcoal/70">Fixed weekly fee</span>}
                 </td>
                 <td className="px-3 py-2 text-right tabular-nums">
                   {c.winz_payment > 0 ? `−${formatCurrency(c.winz_payment)}` : "—"}
-                  {(c.winz_on_file ?? 0) > c.winz_payment + 0.004 && (
+                  {!c.no_charge && (c.winz_on_file ?? 0) > c.winz_payment + 0.004 && (
                     <span className="block text-xs text-status-action" data-winz-over-fee>
                       {formatCurrency(c.winz_on_file ?? 0)} on file — more than the fee
                     </span>
@@ -275,7 +286,15 @@ function Breakdown({ row, weekStart, historical = false }: { row: FeeReviewRow; 
         </table>
       </div>
 
-      {row.status === "changed" && row.invoice && (
+      {paused && row.invoice && (row.invoice.state === "draft" || row.invoice.state === "void") && (
+        <p className="text-sm text-charcoal" data-paused-draft>
+          Fees are paused for this week, so {row.invoice.number} can&apos;t be approved or sent.{" "}
+          <Link href="/finances/invoices?status=drafts&clear=1" className="font-medium text-lilac-700 underline-offset-4 hover:underline">
+            Clear it from Drafts
+          </Link>
+        </p>
+      )}
+      {row.status === "changed" && row.invoice && !paused && (
         <p className="text-sm text-charcoal">
           {row.invoice.number} was issued for {formatCurrency(row.invoice.total)}; the current fees come to {formatCurrency(row.parentPays)}.
           The invoice keeps its original amount — void and redraft it only if it should change.
@@ -283,7 +302,7 @@ function Breakdown({ row, weekStart, historical = false }: { row: FeeReviewRow; 
       )}
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        {row.billPayerId && !row.invoice && !historical && <DraftButton billPayerId={row.billPayerId} weekStart={weekStart} held={row.status === "on_hold"} />}
+        {row.billPayerId && !row.invoice && !historical && row.status !== "paused" && row.status !== "no_fee" && <DraftButton billPayerId={row.billPayerId} weekStart={weekStart} held={row.status === "on_hold"} />}
         {row.invoice && (
           <Link href={`/finances/invoices?invoice=${row.invoice.id}`} className="btn-secondary px-3 py-1.5">
             Open {row.invoice.number}
@@ -315,10 +334,16 @@ export function FeeReviewTable({
   weekStart,
   initialFilter,
   historical = false,
+  paused = false,
+  noDrafting = false,
 }: {
   rows: FeeReviewRow[];
   weekStart: string;
   initialFilter?: Filter;
+  /** Weekly fees are paused for this week (0160): nothing can be drafted. */
+  paused?: boolean;
+  /** Pauses or waivers couldn't be read: drafting is held until they can. */
+  noDrafting?: boolean;
   /** One of the weeks copied for the move to Earlydesk: invoiced from Starting balances, never drafted (or emailed) from here. */
   historical?: boolean;
 }) {
@@ -329,7 +354,7 @@ export function FeeReviewTable({
   const [showBar, setShowBar] = useState(false);
 
   const counts = useMemo(() => {
-    const c: Record<Filter, number> = { all: rows.length, ready: 0, invoiced: 0, changed: 0, unlinked: 0, on_hold: 0 };
+    const c: Record<Filter, number> = { all: rows.length, ready: 0, invoiced: 0, changed: 0, unlinked: 0, on_hold: 0, paused: 0, no_fee: 0 };
     rows.forEach((r) => (c[r.status] += 1));
     return c;
   }, [rows]);
@@ -341,7 +366,7 @@ export function FeeReviewTable({
       (!q || r.familyName.toLowerCase().includes(q) || r.children.some((c) => c.full_name.toLowerCase().includes(q)))
   );
 
-  const draftable = historical ? [] : visible.filter(canDraft);
+  const draftable = historical || noDrafting ? [] : visible.filter(canDraft);
   const allTicked = draftable.length > 0 && draftable.every((r) => ticked.has(r.key));
   // Ticks for accounts that have since been invoiced drop off.
   const liveTicked = new Set(Array.from(ticked).filter((k) => rows.some((r) => r.key === k && canDraft(r))));
@@ -373,6 +398,8 @@ export function FeeReviewTable({
     { value: "invoiced", label: "Invoiced", count: counts.invoiced },
     { value: "changed", label: "Changed since invoiced", count: counts.changed },
     { value: "unlinked", label: "No family account", count: counts.unlinked },
+    { value: "paused", label: "Fees paused", count: counts.paused },
+    { value: "no_fee", label: "No fees this week", count: counts.no_fee },
   ];
 
   return (
@@ -389,7 +416,7 @@ export function FeeReviewTable({
             , so they&apos;re issued without being emailed. They can&apos;t be drafted here.
           </p>
         )}
-        {!historical && rows.some(canDraft) && (
+        {!historical && !noDrafting && rows.some(canDraft) && (
           <p className="text-xs text-charcoal/70">Tick family accounts to create their draft invoices together. Accounts already invoiced for this week can&apos;t be ticked.</p>
         )}
       </div>
@@ -431,7 +458,7 @@ export function FeeReviewTable({
                   <Fragment key={row.key}>
                     <tr className={cn("border-b border-charcoal/10 align-top", (expanded || liveTicked.has(row.key)) && "bg-lilac-50/60")} data-fee-row={row.familyName}>
                       <td className="pl-4 pr-0 py-3">
-                        {!historical && canDraft(row) && (
+                        {!historical && !noDrafting && canDraft(row) && (
                           <input
                             type="checkbox"
                             data-fee-tick={row.familyName}
@@ -472,6 +499,7 @@ export function FeeReviewTable({
                       <td className="hidden whitespace-nowrap px-3 py-2.5 text-charcoal/70 md:table-cell">{fmtWeek(weekStart)}</td>
                       <td className="whitespace-nowrap px-3 py-2.5 text-right">
                         <span className="font-semibold tabular-nums text-charcoal">{formatCurrency(row.parentPays)}</span>
+                        {(row.notCharged ?? 0) > 0 && <span className="block text-xs text-charcoal/70" data-not-charged>{formatCurrency(row.notCharged ?? 0)} not charged</span>}
                         {row.winz > 0 && <span className="block text-xs text-charcoal/70">after {formatCurrency(row.winz)} WINZ</span>}
                       </td>
                       <td className="px-3 py-2.5 pr-5">
@@ -486,7 +514,7 @@ export function FeeReviewTable({
                     {expanded && (
                       <tr id={panelId} className="border-b border-charcoal/10">
                         <td colSpan={7} className="p-0">
-                          <Breakdown row={row} weekStart={weekStart} historical={historical} />
+                          <Breakdown row={row} weekStart={weekStart} historical={historical || noDrafting} paused={paused} />
                         </td>
                       </tr>
                     )}

@@ -200,6 +200,8 @@ export type DraftCandidate = {
 
 /** A family account can get a new draft for the week: it has an account, no invoice yet, and something to bill (or a held fee to show). */
 export function canDraft(row: DraftCandidate): boolean {
+  // Never in a paused week, or when every child's week is free (0160).
+  if (row.status === "paused" || row.status === "no_fee") return false;
   return Boolean(row.billPayerId) && !row.invoice && (row.parentPays > 0 || row.status === "on_hold");
 }
 

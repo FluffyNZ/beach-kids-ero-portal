@@ -662,6 +662,8 @@ export type ChildWeeklyFee = {
   day_notes?: Array<{ day: "mon" | "tue" | "wed" | "thu" | "fri"; kind: "absence_charge" | "absence_waive" | "attended" | "extra" | "booked_minimum" | "closed"; note: string }>;
   /** The full calculation (lib/fees/agreement.ts) for this week. */
   calc?: import("@/lib/fees/agreement").FeeCalc;
+  /** The whole week is free for this child (fees paused, or "No fees this week"): reason and the fee not charged. */
+  no_charge?: import("@/lib/fees/pause").NoCharge | null;
 };
 
 export type WeeklyFeesSummary = {
@@ -676,6 +678,11 @@ export type WeeklyFeesSummary = {
   children: ChildWeeklyFee[];
   /** Whether the 0089 fee agreements update is in place. */
   agreementsReady?: boolean;
+  /** The centre-wide pause covering this week (0160), if any. */
+  pause?: import("@/lib/fees/pause").FeePause | null;
+  pauseReady?: boolean;
+  /** False when pauses or waivers couldn't be read. */
+  feeStateComplete?: boolean;
   totalFees: number;
   totalWinz: number;
   totalParentPays: number;
@@ -696,6 +703,8 @@ export type FamilyWeeklyFeeChild = {
   fee_problems?: string[];
   /** How the fee was worked out, kept on the invoice line for the PDF. */
   fee_detail?: FeeLineDetail | null;
+  /** No charge this week (fees paused, or "No fees this week"). */
+  no_charge?: import("@/lib/fees/pause").NoCharge | null;
 };
 
 /** How one child's fee was worked out when their invoice line was made
@@ -716,6 +725,8 @@ export type FeeLineDetail = {
   fee_total: number;
   /** Hours charged each day (closed days and days with no booking left out). Added for F1; older lines don't have it. */
   days?: Partial<Record<"mon" | "tue" | "wed" | "thu" | "fri", number>>;
+  /** No charge this week (0160): the family-facing reason and the fee not charged. `was` is kept when a draft's line was set to no charge, so withdrawing puts it back exactly. */
+  waived?: { amount: number; reason: string | null; kind: "pause" | "waiver"; was?: { fee_total: number; winz_payment: number; parent_pays: number } };
 };
 
 // One family's (one bill payer's) weekly fee total — this is the number
@@ -752,6 +763,9 @@ export type WeeklyFeesByFamily = {
   unassignedChildren: FamilyWeeklyFeeChild[];
   totalParentPays: number;
   agreementsReady?: boolean;
+  pause?: import("@/lib/fees/pause").FeePause | null;
+  pauseReady?: boolean;
+  feeStateComplete?: boolean;
 };
 
 // ---------------------------------------------------------------------------
@@ -830,6 +844,9 @@ export type Invoice = {
   posted_automatically_at?: string | null;
   /** 0103: the family's invoice emails are switched off (sending issues the invoice without emailing it). */
   bill_payer_emails_off?: boolean;
+  /** 0160: a draft that was cleared (voided, never sent), when and why. Empty for every other invoice. */
+  cleared_at?: string | null;
+  cleared_reason?: string | null;
 };
 
 /** Part (or all) of a bank payment, approved against an invoice. */

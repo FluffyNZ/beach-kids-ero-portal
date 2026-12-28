@@ -18,6 +18,8 @@ import {
   type FeeWaiver,
 } from "@/lib/fees/agreement";
 import type { FeeSettings, WeekdayHours } from "@/lib/types";
+import { missingRelation, readFeePauses } from "@/lib/data/fee-pauses";
+import { pauseCovering, type FeePause } from "@/lib/fees/pause";
 
 // Everything the fee calculation needs for a set of children and one week,
 // read once and shared by every screen that shows a fee — Bookings, Fee
@@ -58,6 +60,12 @@ export type FeeInputs = {
   agreementsReady: boolean;
   hasAnyHoursEntered: boolean;
   byChild: Map<string, ChildFeeInputs>;
+  /** The centre-wide pause covering this week, if any (0160). */
+  pause?: FeePause | null;
+  /** False before the 0160 update. */
+  pauseReady?: boolean;
+  /** False when pauses or waivers couldn't be read: fees for the week can't be relied on. */
+  feeStateComplete?: boolean;
 };
 
 export async function getFeeSettingsFrom(supabase: Client): Promise<FeeSettings> {
@@ -95,11 +103,18 @@ function legacyAgreement(c: FeeChildInfo): FeeAgreement {
   });
 }
 
-export async function loadFeeInputs(children: FeeChildInfo[], weekStart: string, client?: Client, absenceRead?: ReturnType<typeof readWeekAbsences>): Promise<FeeInputs> {
+export async function loadFeeInputs(
+  children: FeeChildInfo[],
+  weekStart: string,
+  client?: Client,
+  absenceRead?: ReturnType<typeof readWeekAbsences>,
+  /** The billing week to check for a pause, when it differs from the week the fees are worked out for (the copied weeks). */
+  opts: { pauseWeek?: string } = {}
+): Promise<FeeInputs> {
   const supabase = client ?? createClient();
   const ids = children.map((c) => c.id);
   const none = ids.length === 0;
-  const [settings, centreRes, weekRes, agreementRes, bookingRes, scheduleRes, waiverRes, winzRes, absences] = await Promise.all([
+  const [settings, centreRes, weekRes, agreementRes, bookingRes, scheduleRes, waiverRes, winzRes, absences, pauseRead] = await Promise.all([
     getFeeSettingsFrom(supabase),
     getCentreDays(weekStart, addDays(weekStart, 4), client),
     supabase.from("fee_weeks").select("id").eq("week_start_date", weekStart).maybeSingle(),
@@ -109,7 +124,12 @@ export async function loadFeeInputs(children: FeeChildInfo[], weekStart: string,
     none ? Promise.resolve({ data: [], error: null }) : (supabase.from("child_fee_waivers") as any).select("*").in("child_id", ids).eq("week_start", weekStart).is("revoked_at", null),
     none ? Promise.resolve({ data: [], error: null }) : supabase.from("child_winz_subsidies").select("child_id, weekly_payment").in("child_id", ids),
     absenceRead ?? readWeekAbsences(supabase, weekStart, ids),
+    readFeePauses(supabase),
   ]);
+  // Pauses or waivers that can't be read are never treated as "none": the fee is held instead.
+  const waiversUnread = Boolean((waiverRes as any).error) && !missingRelation((waiverRes as any).error, "child_fee_waivers");
+  const feeStateComplete = pauseRead.ok && !waiversUnread;
+  const pause = pauseCovering(pauseRead.pauses, opts.pauseWeek ?? weekStart);
   const centre = centreWeek(weekStart, centreRes.days);
   const agreementsReady = !(agreementRes as any).error;
 
@@ -139,7 +159,7 @@ export async function loadFeeInputs(children: FeeChildInfo[], weekStart: string,
   const waiverBy = new Map<string, FeeWaiver>(
     ((waiverRes as any).error ? [] : ((waiverRes as any).data ?? [])).map((w: any) => [
       w.child_id,
-      { id: w.id, week_start: String(w.week_start).slice(0, 10), kind: w.kind, amount: w.amount === null ? null : Number(w.amount), reason: w.reason, created_at: w.created_at } as FeeWaiver,
+      { id: w.id, week_start: String(w.week_start).slice(0, 10), kind: w.kind, amount: w.amount === null ? null : Number(w.amount), reason: w.reason, public_reason: w.public_reason ?? null, created_at: w.created_at } as FeeWaiver,
     ])
   );
   const winzBy = new Map<string, number>(((winzRes as any).data ?? []).map((w: any) => [w.child_id, Number(w.weekly_payment)]));
@@ -174,11 +194,13 @@ export async function loadFeeInputs(children: FeeChildInfo[], weekStart: string,
         turnsThreeOn: age.turnsThreeOn,
         waiver: waiverBy.get(c.id) ?? null,
         startsOn: c.start_date ?? null,
+        pause: pause ? { reason: pause.reason } : null,
+        ...(feeStateComplete ? {} : { feeStateUnavailable: true }),
       },
     });
   }
 
-  return { weekStart, settings, centre, plannerDataComplete, closuresComplete: centreRes.complete, agreementsReady, hasAnyHoursEntered: actualByChild.size > 0, byChild };
+  return { weekStart, settings, centre, plannerDataComplete, closuresComplete: centreRes.complete, agreementsReady, hasAnyHoursEntered: actualByChild.size > 0, byChild, pause, pauseReady: pauseRead.ready, feeStateComplete };
 }
 
 // ---------------------------------------------------------------------------
@@ -259,6 +281,7 @@ export async function getChildFeeView(
     kind: w.kind,
     amount: w.amount === null ? null : Number(w.amount),
     reason: w.reason,
+    public_reason: w.public_reason ?? null,
     created_at: w.created_at,
     created_by_name: w.created_by ? names.get(w.created_by)?.full_name ?? null : null,
     revoked: !!w.revoked_at,

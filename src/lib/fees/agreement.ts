@@ -23,6 +23,7 @@ import { openIntervals, openSessionHours, type CentreWeek } from "@/lib/centre-d
 import type { FeeSettings, WeekdayHours } from "@/lib/types";
 import { hasStarted, notStartedNote } from "@/lib/attending";
 import { addDays } from "@/lib/utils";
+import type { NoCharge } from "@/lib/fees/pause";
 
 export const DAYS = ["mon", "tue", "wed", "thu", "fri"] as const;
 export type Day = (typeof DAYS)[number];
@@ -74,6 +75,8 @@ export type FeeWaiver = {
   kind: "full" | "amount";
   amount: number | null;
   reason: string;
+  /** What families see (0160). Older waivers have none: the reason above may be private. */
+  public_reason?: string | null;
   created_at: string;
   created_by_name?: string | null;
 };
@@ -97,6 +100,10 @@ export type FeeContext = {
   waiver: FeeWaiver | null;
   /** The child's start date, if recorded: booked days before it aren't charged. */
   startsOn?: string | null;
+  /** Weekly fees are paused for the whole centre this week (0160): nothing is charged. */
+  pause?: { reason: string } | null;
+  /** Pauses or waivers couldn't be read, so the fee can't be relied on. */
+  feeStateUnavailable?: boolean;
 };
 
 /** Where this week's 20 Hours ECE figures come from. */
@@ -170,6 +177,10 @@ export type FeeCalc = {
   agreementDiscount: number;
   fixedAbsenceDiscount?: number;
   waiverAmount: number;
+  /** The fee not charged because weekly fees are paused (0 otherwise). */
+  pauseAmount?: number;
+  /** Set when the whole week is free for this child: a centre-wide pause, or a full waiver. */
+  noCharge?: NoCharge | null;
   /** Booked (or counted) hours not covered by 20 Hours ECE. */
   remainingHours: number;
   /** Fee for the week before WINZ (an estimate when status is "estimate");
@@ -367,6 +378,7 @@ export function calculateFee(agreement: FeeAgreement | null, booking: BookingVer
   const actual = week ? ctx.actualHours : null;
   const absences = week ? ctx.absenceCharges : undefined;
   const waiver = week ? ctx.waiver : null;
+  const pause = week ? ctx.pause ?? null : null;
   const applies = eceApplies(ctx);
   const a = agreement;
   const feeType = a?.fee_type ?? "hourly";
@@ -397,6 +409,7 @@ export function calculateFee(agreement: FeeAgreement | null, booking: BookingVer
   const allocation = eceSource === "confirmed" && a ? a : null;
 
   if (week && ctx.absenceChargesUnavailable) problems.push("Planned absences could not be checked. Reload before drafting fees.");
+  if (week && ctx.feeStateUnavailable) problems.push("Fee pauses and waivers could not be checked. Reload before drafting fees.");
   if (!a) problems.push("No fee agreement is recorded for this child.");
   if (!booking) problems.push("No booked sessions are recorded.");
   else if (booking.tbc) problems.push("Booked times are marked “to be confirmed”.");
@@ -505,8 +518,12 @@ export function calculateFee(agreement: FeeAgreement | null, booking: BookingVer
   const waivedDays = feeType === "fixed" ? days.filter((d) => d.absenceCharge === "waive").length : 0;
   const fixedAbsenceDiscount = waivedDays ? round2(fee * waivedDays / openBookedDays) : 0;
   fee = round2(fee - fixedAbsenceDiscount);
-  const waiverAmount = waiver ? round2(waiver.kind === "full" ? fee : Math.min(Number(waiver.amount) || 0, fee)) : 0;
-  fee = round2(fee - waiverAmount);
+  // A centre-wide pause comes first: nothing is charged, and a waiver for the
+  // same week adds nothing on top (the week is never discounted twice).
+  const pauseAmount = pause ? fee : 0;
+  const waiverAmount = pause ? 0 : waiver ? round2(waiver.kind === "full" ? fee : Math.min(Number(waiver.amount) || 0, fee)) : 0;
+  fee = round2(fee - waiverAmount - pauseAmount);
+  const noCharge: NoCharge | null = pause ? { kind: "pause", reason: pause.reason, amount: pauseAmount } : waiver?.kind === "full" ? { kind: "waiver", reason: waiver.public_reason?.trim() || null, amount: waiverAmount } : null;
   const winz = round2(ctx.winzWeekly ?? 0);
   const ok = status !== "needs_checking";
 
@@ -524,7 +541,8 @@ export function calculateFee(agreement: FeeAgreement | null, booking: BookingVer
       }
     }
     if (waivedDays) differences.push(`Fixed fee: ${waivedDays} of ${openBookedDays} open booked ${openBookedDays === 1 ? "day" : "days"} waived (−$${fixedAbsenceDiscount.toFixed(2)}).`);
-    if (waiver) differences.push(`Fee ${waiver.kind === "full" ? "waived for this week" : `reduced by a ${waiver.amount !== null ? `$${Number(waiver.amount).toFixed(2)}` : ""} waiver`}: ${waiver.reason}.`);
+    if (pause) differences.push(`Fees paused (${pause.reason}): no charge this week.`);
+    else if (waiver) differences.push(`Fee ${waiver.kind === "full" ? "waived for this week" : `reduced by a ${waiver.amount !== null ? `$${Number(waiver.amount).toFixed(2)}` : ""} waiver`}: ${waiver.reason}.`);
   }
 
   return {
@@ -549,6 +567,8 @@ export function calculateFee(agreement: FeeAgreement | null, booking: BookingVer
     agreementDiscount,
     ...(waivedDays ? { fixedAbsenceDiscount } : {}),
     waiverAmount,
+    ...(pause ? { pauseAmount } : {}),
+    ...(noCharge ? { noCharge } : {}),
     feeTotal: ok ? fee : null,
     winz,
     parentPays: ok ? round2(Math.max(0, fee - winz)) : null,

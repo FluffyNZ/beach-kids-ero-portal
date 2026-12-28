@@ -23,6 +23,8 @@ import {
 } from "@/lib/invoices/workflow";
 import { checkScheduleTime, formatNzDateTime } from "@/lib/nz-time";
 import type { Invoice } from "@/lib/types";
+import { billingBlock, readFeePauses, type PauseRead } from "@/lib/data/fee-pauses";
+import { holidayFeeError } from "@/lib/fees/pause";
 
 export type InvoiceOutcome = { id: string; number: string; reason?: string };
 export type BulkInvoiceResult = {
@@ -43,7 +45,7 @@ const SEND_BUDGET_MS = 40_000;
 const NOT_READY =
   "The invoice approval update (0098) hasn't been run in Supabase yet, so invoices can't be approved or scheduled. Nothing was changed.";
 
-async function prepare(ids: string[]): Promise<{ error: string } | { supabase: ReturnType<typeof createClient>; userId: string | null; invoices: Invoice[] }> {
+async function prepare(ids: string[]): Promise<{ error: string } | { supabase: ReturnType<typeof createClient>; userId: string | null; invoices: Invoice[]; pauses: PauseRead }> {
   const refused = await managementOnly();
   if (refused) return { error: refused };
   const unique = Array.from(new Set(ids.filter(Boolean)));
@@ -52,8 +54,8 @@ async function prepare(ids: string[]): Promise<{ error: string } | { supabase: R
   const supabase = createClient();
   const probe = await (supabase.from("invoices") as any).select("approved_at").limit(1);
   if (probe.error) return { error: probe.error.code === "42703" ? NOT_READY : `Couldn't load invoices: ${probe.error.message}` };
-  const [{ data: auth }, invoices] = await Promise.all([supabase.auth.getUser(), getInvoicesList({ ids: unique })]);
-  return { supabase, userId: auth?.user?.id ?? null, invoices };
+  const [{ data: auth }, invoices, pauses] = await Promise.all([supabase.auth.getUser(), getInvoicesList({ ids: unique }), readFeePauses(supabase)]);
+  return { supabase, userId: auth?.user?.id ?? null, invoices, pauses };
 }
 
 function finish(verb: string, r: Omit<BulkInvoiceResult, "ok" | "message">, extra = ""): BulkInvoiceResult {
@@ -76,7 +78,8 @@ export async function approveInvoices(ids: string[]): Promise<BulkInvoiceResult>
   const now = new Date();
   const r = { done: [] as InvoiceOutcome[], skipped: [] as InvoiceOutcome[], failed: [] as InvoiceOutcome[] };
   for (const inv of p.invoices) {
-    const why = cannotApprove(inv, now);
+    // Paused weeks (0160) can't move towards being owed.
+    const why = cannotApprove(inv, now) ?? billingBlock(p.pauses, inv.week_start_date);
     if (why) {
       r.skipped.push({ id: inv.id, number: inv.invoice_number, reason: why });
       continue;
@@ -88,7 +91,7 @@ export async function approveInvoices(ids: string[]): Promise<BulkInvoiceResult>
       .is("approved_at", null)
       .is("hold_reason", null)
       .select("id");
-    if (error) r.failed.push({ id: inv.id, number: inv.invoice_number, reason: error.message });
+    if (error) r.failed.push({ id: inv.id, number: inv.invoice_number, reason: holidayFeeError(error.message) ?? error.message });
     else if (!data?.length) r.skipped.push({ id: inv.id, number: inv.invoice_number, reason: "Changed since the page loaded — refresh." });
     else r.done.push({ id: inv.id, number: inv.invoice_number });
   }
@@ -120,10 +123,10 @@ export async function returnInvoicesToDraft(ids: string[]): Promise<BulkInvoiceR
   return finish("returned to draft", r);
 }
 
-async function schedule(p: { supabase: ReturnType<typeof createClient>; userId: string | null; invoices: Invoice[] }, at: Date, now: Date) {
+async function schedule(p: { supabase: ReturnType<typeof createClient>; userId: string | null; invoices: Invoice[]; pauses: PauseRead }, at: Date, now: Date) {
   const r = { done: [] as InvoiceOutcome[], skipped: [] as InvoiceOutcome[], failed: [] as InvoiceOutcome[] };
   for (const inv of p.invoices) {
-    const why = cannotSchedule(inv, now);
+    const why = cannotSchedule(inv, now) ?? billingBlock(p.pauses, inv.week_start_date);
     if (why) {
       r.skipped.push({ id: inv.id, number: inv.invoice_number, reason: why });
       continue;
@@ -135,7 +138,7 @@ async function schedule(p: { supabase: ReturnType<typeof createClient>; userId: 
       .not("approved_at", "is", null)
       .or(claimFree(now))
       .select("id");
-    if (error) r.failed.push({ id: inv.id, number: inv.invoice_number, reason: error.message });
+    if (error) r.failed.push({ id: inv.id, number: inv.invoice_number, reason: holidayFeeError(error.message) ?? error.message });
     else if (!data?.length) r.skipped.push({ id: inv.id, number: inv.invoice_number, reason: "Changed or being sent — refresh." });
     else r.done.push({ id: inv.id, number: inv.invoice_number });
   }
@@ -167,7 +170,7 @@ export async function approveAndScheduleInvoices(ids: string[], date: string, ti
       ready.push(inv);
       continue;
     }
-    const why = cannotApprove(inv, now);
+    const why = cannotApprove(inv, now) ?? billingBlock(p.pauses, inv.week_start_date);
     if (why) {
       skipped.push({ id: inv.id, number: inv.invoice_number, reason: why });
       continue;
@@ -179,7 +182,7 @@ export async function approveAndScheduleInvoices(ids: string[], date: string, ti
       .is("approved_at", null)
       .is("hold_reason", null)
       .select("id");
-    if (error) failed.push({ id: inv.id, number: inv.invoice_number, reason: error.message });
+    if (error) failed.push({ id: inv.id, number: inv.invoice_number, reason: holidayFeeError(error.message) ?? error.message });
     else if (!data?.length) skipped.push({ id: inv.id, number: inv.invoice_number, reason: "Changed since the page loaded — refresh." });
     else ready.push({ ...inv, approved_at: now.toISOString() });
   }
@@ -224,8 +227,9 @@ export async function sendInvoicesNow(ids: string[]): Promise<BulkInvoiceResult>
     if (Date.now() - started > SEND_BUDGET_MS) {
       // Out of time for this request: due now, so the scheduler sends it.
       const now = new Date();
-      if (cannotSchedule(inv, now)) {
-        r.skipped.push({ id: inv.id, number: inv.invoice_number, reason: cannotSchedule(inv, now) as string });
+      const blocked = cannotSchedule(inv, now) ?? billingBlock(p.pauses, inv.week_start_date);
+      if (blocked) {
+        r.skipped.push({ id: inv.id, number: inv.invoice_number, reason: blocked });
         continue;
       }
       const { error } = await (p.supabase.from("invoices") as any)
@@ -330,6 +334,8 @@ export async function updateDraftInvoice(edit: DraftEdit): Promise<{ success: tr
   if (!inv) return { success: false, error: "Invoice not found." };
   const why = cannotEdit(inv);
   if (why) return { success: false, error: why };
+  const paused = billingBlock(await readFeePauses(supabase), inv.week_start_date);
+  if (paused) return { success: false, error: `${paused} This draft can't be edited: clear it from Invoices → Drafts instead.` };
   if (!/^\d{4}-\d{2}-\d{2}$/.test(edit.dueDate)) return { success: false, error: "Choose a due date." };
   if (edit.dueDate < inv.issued_date) return { success: false, error: "The due date can't be before the issue date." };
   const notes = edit.notes.trim();
@@ -356,7 +362,7 @@ export async function updateDraftInvoice(edit: DraftEdit): Promise<{ success: tr
 
   for (const c of changedLines) {
     const { error } = await (supabase.from("invoice_line_items") as any).update({ fee_total: c.fee_total, parent_pays: c.parent_pays }).eq("id", c.id).eq("invoice_id", inv.id);
-    if (error) return { success: false, error: `Couldn't save the line: ${error.message}` };
+    if (error) return { success: false, error: holidayFeeError(error.message) ?? `Couldn't save the line: ${error.message}` };
   }
   const { data, error } = await (supabase.from("invoices") as any)
     .update({
@@ -370,7 +376,7 @@ export async function updateDraftInvoice(edit: DraftEdit): Promise<{ success: tr
     .eq("id", inv.id)
     .eq("status", "draft")
     .select("id");
-  if (error) return { success: false, error: `Couldn't save the invoice: ${error.message}` };
+  if (error) return { success: false, error: holidayFeeError(error.message) ?? `Couldn't save the invoice: ${error.message}` };
   if (!data?.length) return { success: false, error: "This invoice was sent or changed meanwhile — refresh." };
   revalidatePath("/finances/invoices");
   return { success: true, reapprove: Boolean(inv.approved_at) };

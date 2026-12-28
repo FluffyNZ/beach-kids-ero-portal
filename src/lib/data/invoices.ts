@@ -111,6 +111,8 @@ export async function getInvoicesList(filters?: { status?: InvoiceStatus; weekSt
       last_send_attempt_at: (row as any).last_send_attempt_at ?? null,
       delivery_id: (row as any).delivery_id ?? null,
       transition_run_id: (row as any).transition_run_id ?? null,
+      cleared_at: (row as any).cleared_at ?? null,
+      cleared_reason: (row as any).cleared_reason ?? null,
       bill_payer_ap: (billPayer as any)?.pays_by_automatic_payment === true,
       allocations: (paymentsByInvoiceId.get(row.id) ?? []).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)),
       paid_amount: Math.round((paymentsByInvoiceId.get(row.id) ?? []).reduce((n, a) => n + a.amount, 0) * 100) / 100,

@@ -65,3 +65,13 @@ No personal staff, child or family details here: describe the problem, not the p
 - Reminders are in-app (My day card shows the next kōrero or follow-up).
 - Uses DM Sans inside evaluation content and print only (the Inter shell is unchanged).
 
+## I-16 Holiday fees (p209)
+
+- The pause is centre-wide. There is one centre today; the tables carry no centre column.
+- The printable no-fee summary is a page to print or save as PDF from the browser. It isn't emailed and isn't generated as a stored PDF.
+- Statement emails don't list no-fee weeks; the statement shown and printed in Earlydesk does.
+- The invoice drawer still offers Approve and Send for a draft in a paused week; the server refuses with a plain message. The buttons aren't hidden.
+- A family's own automatic payment at their bank isn't stopped by a pause. If one arrives it is matched as family credit in the usual way.
+- A full waiver added from the older "Waivers for a week" form on a child's fee settings has no family-facing reason, so families read "Fee waived". Use No fees this week when the reason should be shown.
+- `feeagree`, `ecesuggest` and `timeaway` browser tests depend on the calendar week they run in (public holidays); `timeaway` also has three older expectations that no longer match Attendance and Ratios. Not caused by p209.
+

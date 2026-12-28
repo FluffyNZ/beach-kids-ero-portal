@@ -123,7 +123,7 @@ function InvoiceJobFacts({ job }: { job: InvoiceJobStatus }) {
             <span data-invoice-job="schedule">
               <span className="font-medium">Tuesdays, between 8 and 9am</span>
               <span className="mt-0.5 block text-charcoal/70">
-                7–8am during NZ standard time. Drafts that week&apos;s invoices from confirmed hours, or booked hours where none are confirmed yet. Nothing is emailed.
+                7–8am during NZ standard time. Drafts that week&apos;s invoices from confirmed hours, or booked hours where none are confirmed yet. Drafts aren&apos;t owed and aren&apos;t emailed. Families set to automatic posting in their Billing &amp; payment settings have theirs issued in the same run, and emailed unless their invoice emails are switched off. While weekly fees are paused, the run creates and issues nothing.
               </span>
               {!job.scheduleAccepted && (
                 <span className="mt-1 block">
@@ -141,6 +141,11 @@ function InvoiceJobFacts({ job }: { job: InvoiceJobStatus }) {
               {s ? (
                 <>
                   <span className="font-medium">{nzDateTime(s.finishedAt)}</span>
+                  {s.pausedNote && (
+                    <span className="mt-0.5 block font-medium text-charcoal" data-invoice-job="paused">
+                      {s.pausedNote}
+                    </span>
+                  )}
                   <span className="mt-0.5 block text-charcoal/70">
                     {[
                       weekLabel(s.weekStartDate),
@@ -380,7 +385,7 @@ export default async function SettingsPage() {
               See this week&apos;s fees <ChevronRightIcon className="h-3.5 w-3.5" />
             </Link>
           </Card>
-          <Card title="Weekly draft invoices" description="Drafts only — you review and send each invoice yourself.">
+          <Card title="Weekly draft invoices" description="Creates each week's drafts for you to review. It issues and emails an invoice itself only for a family you've set to automatic posting, and creates nothing while weekly fees are paused.">
             <InvoiceJobFacts job={data.invoiceJob} />
             <Link href="/finances/invoices" className="mt-4 inline-flex items-center gap-1 text-sm font-medium text-lilac-700 underline-offset-4 hover:underline">
               Review invoices <ChevronRightIcon className="h-3.5 w-3.5" />

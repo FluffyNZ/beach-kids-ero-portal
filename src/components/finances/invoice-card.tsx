@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { waivedView } from "@/lib/fees/pause";
 import { useRouter } from "next/navigation";
 import type { Invoice, InvoiceStatus } from "@/lib/types";
 import { formatCurrency, formatShortDate } from "@/lib/utils";
@@ -69,7 +70,8 @@ export function InvoiceCard({ invoice }: { invoice: Invoice }) {
             <tr key={li.id} className="border-b border-sand-100 last:border-0">
               <td className="py-1 pr-2 text-charcoal">
                 {li.child_name}
-                {li.is_estimated && <span className="ml-1 text-xs text-charcoal/60">(booked)</span>}
+                {li.is_estimated && !waivedView(li) && <span className="ml-1 text-xs text-charcoal/60">(booked)</span>}
+                {waivedView(li) && <span className="block text-xs font-medium text-lilac-700" data-line-waived={li.child_name}>{waivedView(li)!.text}</span>}
               </td>
               <td className="py-1 text-right text-charcoal/80">{formatCurrency(li.parent_pays)}</td>
             </tr>

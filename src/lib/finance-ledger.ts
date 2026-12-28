@@ -1,4 +1,5 @@
 import type { FamilyCredit, Invoice } from "@/lib/types";
+import { waivedView } from "@/lib/fees/pause";
 import { fmtDate, fmtWeek, invoiceBalance, isOverdueInvoice, isUnpaidInvoice, nzDateOf, sentAsTest } from "@/lib/finance-format";
 
 // A family account's ledger, built from its invoices and approved payments:
@@ -23,6 +24,15 @@ export type LedgerEntry = {
   balance: number;
 };
 
+/** " · Mia: Christmas holidays, no charge" for each child on the invoice who wasn't charged (0160). */
+function noChargeNote(inv: Invoice): string {
+  return inv.line_items
+    .map((l) => ({ l, w: waivedView(l) }))
+    .filter((x) => x.w)
+    .map((x) => ` · ${x.l.child_name}: ${x.w!.reason}, no charge`)
+    .join("");
+}
+
 export function ledgerEntries(invoices: Invoice[], credits: FamilyCredit[] = []): LedgerEntry[] {
   const raw: Omit<LedgerEntry, "balance">[] = [];
   for (const inv of invoices) {
@@ -32,7 +42,7 @@ export function ledgerEntries(invoices: Invoice[], credits: FamilyCredit[] = [])
       kind: "charge",
       invoiceId: inv.id,
       invoiceNumber: inv.invoice_number,
-      description: `Invoice ${inv.invoice_number} · week of ${fmtWeek(inv.week_start_date)}${sentAsTest(inv) ? " (sent as a test)" : ""}`,
+      description: `Invoice ${inv.invoice_number} · week of ${fmtWeek(inv.week_start_date)}${sentAsTest(inv) ? " (sent as a test)" : ""}${noChargeNote(inv)}`,
       amount: inv.total_due,
     });
     const matched = inv.allocations ?? [];
@@ -97,6 +107,8 @@ export type StatementSummary = {
    * period. Shown for information only: they are never charges, so they
    * don't change any total or balance. */
   voided: VoidedInvoiceLine[];
+  /** 0160: weeks in the period with no fees for this family and no invoice (a pause, or every child's week made free). Information only. */
+  noFeeWeeks?: Array<{ week: string; reason: string; children: string[] }>;
 };
 
 export type VoidedInvoiceLine = {

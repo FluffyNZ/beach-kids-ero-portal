@@ -141,6 +141,19 @@ export function accountSummaryBlock(rows: Array<{ label: string; amount: string;
   );
 }
 
+/**
+ * "This week's fees" when a child on the invoice isn't charged (0160): one row
+ * per child with the reason and usual fee under the name, then the week's new fees.
+ */
+export function weekFeesBlock(rows: Array<{ child: string; label: string; note?: string; amount: string }>, total: { label: string; amount: string }): string {
+  const cell = `${F}padding:9px 2px;font-size:15px;line-height:21px;color:${BRAND.charcoal};border-bottom:1px solid ${BRAND.line};`;
+  const body = rows
+    .map((r) => `<tr><td style="${cell}">${esc(r.child)}<br><span style="font-size:13px;line-height:19px;color:${BRAND.muted};">${esc(r.label)}${r.note ? ` · ${esc(r.note)}` : ""}</span></td><td align="right" valign="top" style="${cell}white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums;">${esc(r.amount)}</td></tr>`)
+    .join("");
+  const sum = `${F}padding:10px 2px 0;font-size:15px;line-height:21px;font-weight:bold;color:${BRAND.charcoal};`;
+  return row(`${sectionHead("This week’s fees")}${tb("margin-top:4px;")}${body}<tr><td style="${sum}">${esc(total.label)}</td><td align="right" style="${sum}white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums;">${esc(total.amount)}</td></tr></table>`, "padding:20px 0 0;");
+}
+
 /** The rounded charcoal button, with a short line under it. */
 export function button(href: string, label: string, underHtml?: string): string {
   return row(

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { ClearDraftsButton } from "@/components/finances/clear-drafts";
 import { Drawer } from "@/components/ui/drawer";
 import { StatusPill } from "@/components/ui/status-pill";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -51,6 +52,8 @@ export function InvoiceList({
   workflowReady = true,
   testAddresses = [],
   nowIso,
+  canClearDrafts = false,
+  openClearDrafts = false,
 }: {
   invoices: Invoice[];
   today: string;
@@ -59,6 +62,10 @@ export function InvoiceList({
   workflowReady?: boolean;
   testAddresses?: string[];
   nowIso?: string;
+  /** An admin login with the 0160 update: shows Clear drafts on the Drafts tab. */
+  canClearDrafts?: boolean;
+  /** Arrived from "Clear drafts for these weeks": open the review straight away. */
+  openClearDrafts?: boolean;
 }) {
   const [now, setNow] = useState(() => (nowIso ? new Date(nowIso) : new Date()));
   useEffect(() => {
@@ -202,6 +209,12 @@ export function InvoiceList({
                 <option value="3months">Last 3 months</option>
               </select>
             </div>
+            {/* Stays in place after the last draft is cleared, so the result can be read. */}
+            {canClearDrafts && (tab === "drafts" || openClearDrafts) && (
+              <div className="sm:ml-auto">
+                <ClearDraftsButton tickedIds={selected.map((i) => i.id)} autoOpen={openClearDrafts} />
+              </div>
+            )}
           </div>
           {tab === "sent" && (
             <FilterChips
@@ -306,7 +319,7 @@ export function InvoiceList({
                               {balance !== null && balance > 0 && <span className="text-xs tabular-nums text-charcoal/70">{formatCurrency(balance)} owed</span>}
                             </div>
                           ) : (
-                            <span className="text-xs text-charcoal/70">{inv.status === "void" ? "—" : "Not owed until sent"}</span>
+                            <span className="text-xs text-charcoal/70" title={inv.cleared_reason ?? undefined}>{inv.status === "void" ? (inv.cleared_at ? "Draft cleared, never sent" : "—") : "Not owed until sent"}</span>
                           )}
                         </td>
                       </tr>

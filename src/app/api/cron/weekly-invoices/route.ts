@@ -7,7 +7,8 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 // Triggered by Vercel Cron (see vercel.json) every Tuesday morning NZ
-// time. Not behind the normal login wall — a cron request carries no user
+// time. It drafts the week's invoices, then posts the charge for any family
+// set to "post automatically". While weekly fees are paused it does neither. Not behind the normal login wall — a cron request carries no user
 // session at all — so this route is public in middleware.ts (the
 // "/api/cron" prefix) and instead checks this shared secret itself.
 // Vercel automatically sends "Authorization: Bearer $CRON_SECRET" on cron
@@ -29,7 +30,7 @@ export async function GET(request: NextRequest) {
     // Then post that week's charge for families set to post automatically (0106).
     let autoPost: AutoPostResult = { posted: [], waiting: [], failed: [] };
     try {
-      autoPost = await postAutomaticCharges(result.weekStartDate);
+      if (!result.paused) autoPost = await postAutomaticCharges(result.weekStartDate);
     } catch (err) {
       autoPost.failed.push({ number: "(all)", reason: err instanceof Error ? err.message : String(err) });
     }

@@ -3,6 +3,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { getWeeklyFeesByFamily, type FeesReadClient } from "@/lib/data/fees";
 import { addDays, mondayOfDateString, nzTodayDateString } from "@/lib/utils";
 import { insertInvoiceLines, invoiceLines, invoiceTotals } from "@/lib/invoice-build";
+import { readFeePauses } from "@/lib/data/fee-pauses";
+import { PAUSE_UNKNOWN, pauseCovering, pausedMessage } from "@/lib/fees/pause";
 
 // Same billing terms as the manual draft flow (src/lib/actions/invoices.ts)
 // — kept as a separate constant here rather than importing that file's,
@@ -23,6 +25,8 @@ export type WeeklyAutoDraftResult = {
   /** Drafted but flagged: a fee is an estimate (20 Hours ECE not confirmed) or needs checking. */
   held: number;
   failed: { billPayerName: string; error: string }[];
+  /** Weekly fees are paused for this week (0160): nothing was drafted or posted. */
+  paused?: { since: string; reason: string; note: string };
 };
 
 /** The Monday of the current Beach Kids week, in New Zealand time. The
@@ -36,13 +40,22 @@ export function currentBillingWeek(): string {
 /** Drafts this week's invoice for every active family that owes something
  * — same numbers, same uniqueness guarantee (one invoice per family per
  * week) as clicking "Create draft" by hand on Fees by Family, just done
- * for everyone at once. Deliberately only DRAFTS; nothing is ever emailed
- * from here — that's still a manual "Send invoice" click, by design (see
- * the cron route this is called from). Runs with the Supabase service-role
+ * for everyone at once. This function only DRAFTS. (The cron route then
+ * posts that week's charge for the few families set to "post automatically";
+ * everyone else's invoice still waits for a person to approve and send it.)
+ * While weekly fees are paused (0160) it drafts nothing at all, and if the
+ * pause can't be checked it stops with an error rather than guessing. Runs with the Supabase service-role
  * client since a cron-triggered request has no logged-in user/session for
  * ordinary RLS-protected reads and writes to authenticate as. */
 export async function createWeeklyDraftInvoices(weekStartDate = currentBillingWeek()): Promise<WeeklyAutoDraftResult> {
   const supabase = createAdminClient();
+  // Paused weeks are never drafted. An unreadable pause holds the run (it is recorded as failed).
+  const pauseRead = await readFeePauses(supabase as unknown as FeesReadClient);
+  if (!pauseRead.ok) throw new Error(`${PAUSE_UNKNOWN} No invoices were drafted for the week of ${weekStartDate}.`);
+  const pause = pauseCovering(pauseRead.pauses, weekStartDate);
+  if (pause) {
+    return { weekStartDate, created: 0, skippedNoFee: 0, alreadyExisted: 0, unassignedChildren: 0, held: 0, failed: [], paused: { since: pause.starts_on, reason: pause.reason, note: `${pausedMessage(pause, weekStartDate)} No drafts were made and nothing was posted.` } };
+  }
   // The fee reads must use the service-role client too. With the default
   // (session) client a cron request is anonymous, RLS returns no children,
   // and the run "succeeds" having drafted nothing — which is what happened
@@ -54,6 +67,9 @@ export async function createWeeklyDraftInvoices(weekStartDate = currentBillingWe
   // Estimates leave out the days the centre is closed. If the Calendar's
   // closures couldn't be read, drafting now could charge families for a
   // closed day — so draft nothing and record the run as failed instead.
+  if (summary.feeStateComplete === false) {
+    throw new Error(`Fee pauses and waivers couldn't be read, so no invoices were drafted for the week of ${weekStartDate}. Draft them from Finance → Fees once it loads.`);
+  }
   if (!summary.closures.complete) {
     throw new Error(
       "Centre closures couldn't be read from the Calendar, so no invoices were drafted (fees could have included closed days). Draft this week's invoices from Finance → Fees once the Calendar loads."
@@ -116,6 +132,11 @@ export async function createWeeklyDraftInvoices(weekStartDate = currentBillingWe
       .single();
 
     if (error || !invoiceRow) {
+      if (/fees_paused/.test(error?.message ?? "")) {
+        // Fees were paused while this run was under way: the database refused the draft. Stop here.
+        result.paused = { since: weekStartDate, reason: "", note: `Weekly fees were paused during this run, so drafting stopped for the week of ${weekStartDate}.` };
+        break;
+      }
       if (error?.code === "23505") {
         // This family already has a draft, sent or paid invoice for this
         // week (made by hand, or by an earlier run) — left exactly as it
@@ -167,7 +188,8 @@ export async function recordWeeklyInvoiceRun(run: {
       skipped_no_fee_count: r?.skippedNoFee ?? 0,
       unassigned_children_count: r?.unassignedChildren ?? 0,
       failed_count: r?.failed.length ?? 0,
-      error: run.error ?? (r && r.failed.length > 0 ? r.failed.map((f) => `${f.billPayerName}: ${f.error}`).join("; ").slice(0, 2000) : null),
+      // A paused week is a successful run with a note saying why nothing was drafted.
+      error: run.error ?? (r && r.failed.length > 0 ? r.failed.map((f) => `${f.billPayerName}: ${f.error}`).join("; ").slice(0, 2000) : r?.paused ? r.paused.note : null),
     });
     if (error) console.error(`[weekly-invoices] couldn't record this run: ${error.message}`);
   } catch (err) {

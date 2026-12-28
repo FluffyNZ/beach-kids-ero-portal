@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { getFamilyNoFeeWeeks } from "@/lib/data/holiday-fees";
 import { notFound } from "next/navigation";
 import { FinancePage, FigureStrip } from "@/components/finances/finance-page";
 import { EditFamilyAccountButton } from "@/components/finances/family-account-forms";
@@ -8,7 +9,7 @@ import { StatusPill } from "@/components/ui/status-pill";
 import { EmptyState } from "@/components/ui/empty-state";
 import { getFamilyAccountDetail } from "@/lib/data/finance-hub";
 import { INVOICE_STATE_LABEL, INVOICE_STATE_TONE, fmtDate, fmtWeek, invoiceBalance, invoiceState, linkedChildrenSummary, plural, splitLinkedChildren } from "@/lib/finance-format";
-import { formatCurrency } from "@/lib/utils";
+import { addDays, formatCurrency, mondayOfDateString } from "@/lib/utils";
 import { displayName } from "@/lib/name-format";
 import { FamilyBillingSettings } from "@/components/finances/family-billing-settings";
 import { DEFAULT_PREFERENCES, describeExpectedPayment } from "@/lib/billing/preferences";
@@ -30,6 +31,8 @@ export default async function FamilyAccountPage({ params }: { params: { id: stri
   const [d, fbStatements] = await Promise.all([getFamilyAccountDetail(params.id), loadStoredStatements(createClient(), null, params.id)]);
   if (!d) notFound();
   const { account, balances, today } = d;
+  // 0160: weeks in the last six months with no fees for this family (a pause, or a child's week made free).
+  const noFeeWeeks = (await getFamilyNoFeeWeeks(params.id, addDays(mondayOfDateString(today), -26 * 7), addDays(mondayOfDateString(today), 7)).catch(() => [])).reverse();
   // The family's welcome email, if one has been started (draft, partly sent or sent).
   const welcome = await welcomeStatusFor({ familyId: params.id });
   // Current children first, then former ones — the summary counts this same list.
@@ -220,6 +223,27 @@ export default async function FamilyAccountPage({ params }: { params: { id: stri
           </div>
         )}
       </Panel>
+
+      {noFeeWeeks.length > 0 && (
+        <Panel title="Weeks with no fees" count={noFeeWeeks.length} description="Nothing was charged. These aren't invoices and don't change the balance." bodyClassName="px-5 pb-5">
+          <ul className="flex flex-col divide-y divide-charcoal/10 text-sm text-charcoal" data-family-no-fee-weeks>
+            {noFeeWeeks.map((w) => (
+              <li key={w.week} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 py-2" data-family-no-fee-week={w.week}>
+                <span>
+                  <span className="font-medium">{fmtWeek(w.week)}</span> · {w.reason} · {w.whole ? "No fees charged this week" : "No charge"}
+                  <span className="block text-xs text-charcoal/70">{w.lines.map((l) => l.childName).join(", ")}</span>
+                </span>
+                <span className="flex items-baseline gap-4">
+                  <span className="tabular-nums">{formatCurrency(0)}</span>
+                  <Link href={`/finances/clients/${account.id}/no-fee-week?week=${w.week}`} className="font-medium text-lilac-700 underline-offset-4 hover:underline">
+                    View summary
+                  </Link>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Panel title="Invoices" count={d.invoices.length} action={{ label: "Open in Invoices", href: "/finances/invoices" }} bodyClassName="">

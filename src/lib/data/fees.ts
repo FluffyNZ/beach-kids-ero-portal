@@ -67,7 +67,8 @@ async function weeklyFees(weekStartDate: string, client?: FeesReadClient) {
   // A child who starts after this week isn't in this week's fees at all;
   // one who starts during it is charged from their start date.
   const children = (await getChildrenList({ status: "active", photos: false }, client)).filter((c) => startsByWeekEnd(c.start_date, feesWeek));
-  const inputs = await loadFeeInputs(children, feesWeek, client);
+  // The pause is for the billing week itself, even when the fees are a copy of another week's.
+  const inputs = await loadFeeInputs(children, feesWeek, client, undefined, { pauseWeek: weekStartDate });
 
   const fees: ChildWeeklyFee[] = children.map((child) => {
     const input = inputs.byChild.get(child.id)!;
@@ -104,6 +105,7 @@ async function weeklyFees(weekStartDate: string, client?: FeesReadClient) {
       fee_problems: calc.problems,
       ece_status: calc.eceStatus,
       calc,
+      ...(calc.noCharge ? { no_charge: calc.noCharge } : {}),
     };
   });
 
@@ -116,6 +118,9 @@ async function weeklyFees(weekStartDate: string, client?: FeesReadClient) {
     closures: { days: inputs.centre, complete: inputs.closuresComplete },
     children: fees,
     agreementsReady: inputs.agreementsReady,
+    pause: inputs.pause ?? null,
+    pauseReady: inputs.pauseReady,
+    feeStateComplete: inputs.feeStateComplete,
     totalFees: ok.reduce((sum, f) => sum + f.fee_total, 0),
     totalWinz: ok.reduce((sum, f) => sum + f.winz_payment, 0),
     totalParentPays: ok.reduce((sum, f) => sum + f.parent_pays, 0),
@@ -163,9 +168,12 @@ export async function getWeeklyFeesWithFamilies(weekStartDate: string, client?: 
       fee_status: fee.fee_status,
       fee_problems: fee.fee_problems,
       fee_detail: feeLineDetail(fee),
+      ...(fee.no_charge ? { no_charge: fee.no_charge } : {}),
     };
     const held = fee.fee_status === "needs_checking";
-    const estimate = fee.fee_status === "estimate";
+    // Nothing is charged for a no-fee week, so an unconfirmed 20 Hours ECE
+    // estimate behind it doesn't hold the family's invoice.
+    const estimate = fee.fee_status === "estimate" && !fee.no_charge;
 
     const billPayer = billPayerByChildId.get(fee.child_id);
     if (!billPayer?.bill_payer_id) {
@@ -223,6 +231,9 @@ export async function getWeeklyFeesWithFamilies(weekStartDate: string, client?: 
     families,
     unassignedChildren,
     agreementsReady: summary.agreementsReady,
+    pause: summary.pause ?? null,
+    pauseReady: summary.pauseReady,
+    feeStateComplete: summary.feeStateComplete,
     totalParentPays: families.reduce((sum, f) => sum + f.totalParentPays, 0) +
       unassignedChildren.reduce((sum, c) => sum + c.parent_pays, 0),
   };
@@ -245,9 +256,11 @@ export function feeLineDetail(fee: ChildWeeklyFee): FeeLineDetail | null {
     hourly_rate: r2(c.hourlyRate),
     base_fee: r2(c.baseFee),
     sibling_discount: r2(c.siblingDiscount),
-    other_discounts: r2(c.agreementDiscount + (c.fixedAbsenceDiscount ?? 0) + c.waiverAmount),
+    // A whole-week waiver is shown on its own line (below), never folded into the discounts as well.
+    other_discounts: r2(c.agreementDiscount + (c.fixedAbsenceDiscount ?? 0) + (c.noCharge ? 0 : c.waiverAmount)),
     fee_total: r2(c.feeTotal),
     ...(chargedDays(c) ? { days: chargedDays(c)! } : {}),
+    ...(c.noCharge ? { waived: { amount: r2(c.noCharge.amount), reason: c.noCharge.reason, kind: c.noCharge.kind } } : {}),
   };
 }
 

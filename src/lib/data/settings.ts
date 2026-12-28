@@ -84,6 +84,8 @@ export type InvoiceJobStatus = {
     alreadyExisted: number;
     skippedNoFee: number;
     unassignedChildren: number;
+    /** Set when the run made no drafts because weekly fees were paused (0160). */
+    pausedNote?: string | null;
   } | null;
   /** Only set when the most recent run did NOT succeed. */
   lastProblem: { at: string; weekStartDate: string | null; error: string | null; created: number; failed: number } | null;
@@ -124,6 +126,7 @@ async function getInvoiceJobStatus(supabase: ReturnType<typeof createClient>): P
           alreadyExisted: success.already_existed_count,
           skippedNoFee: success.skipped_no_fee_count,
           unassignedChildren: success.unassigned_children_count,
+          pausedNote: typeof success.error === "string" && /paused/i.test(success.error) ? success.error : null,
         }
       : null,
     lastProblem:

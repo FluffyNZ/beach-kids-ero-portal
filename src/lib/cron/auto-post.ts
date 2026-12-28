@@ -8,6 +8,7 @@ import { getInvoicesList } from "@/lib/data/invoices";
 import { deliverInvoice } from "@/lib/invoices/deliver";
 import { autoPostDecision } from "@/lib/billing/auto-post";
 import { preferencesFromRow } from "@/lib/billing/preferences";
+import { weekBillingBlock } from "@/lib/data/fee-pauses";
 
 export type AutoPostResult = {
   posted: Array<{ number: string; emailed: boolean }>;
@@ -18,6 +19,12 @@ export type AutoPostResult = {
 export async function postAutomaticCharges(weekStartDate: string, client?: any): Promise<AutoPostResult> {
   const supabase = client ?? createAdminClient();
   const result: AutoPostResult = { posted: [], waiting: [], failed: [] };
+  // Nothing is posted for a paused week; if the pause can't be checked, nothing is posted either.
+  const blocked = await weekBillingBlock(weekStartDate, supabase);
+  if (blocked) {
+    result.waiting.push({ number: "(all)", family: "All families", reason: blocked });
+    return result;
+  }
   const { data: prefRows, error } = await supabase.from("family_billing_preferences").select("*").eq("auto_post", true);
   // Before 0106 (or nobody ticked): nothing to do.
   if (error || !prefRows?.length) return result;

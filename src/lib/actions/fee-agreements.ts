@@ -131,6 +131,14 @@ export async function addFeeWaiver(
 export async function withdrawFeeWaiver(childId: string, waiverId: string): Promise<FeeActionResult> {
   const userId = await requireFeesAdmin();
   if (!userId) return { ok: false, error: "Only an authorised admin can change waivers." };
+  // 0160: one database step that also puts a draft's line back if "No fees this week" had set it to no charge.
+  const viaFunction = await (createClient() as any).rpc("fee_no_charge_withdraw", { p_waiver: waiverId, p_request: crypto.randomUUID() });
+  if (!viaFunction.error) {
+    refresh(childId);
+    return { ok: true };
+  }
+  if (!/does not exist|schema cache|could not find/i.test(viaFunction.error.message ?? "")) return { ok: false, error: friendly(viaFunction.error.message) };
+  // Before the 0160 update: as it always worked.
   const { error } = await (createClient().from("child_fee_waivers") as any)
     .update({ revoked_at: new Date().toISOString(), revoked_by: userId })
     .eq("id", waiverId)

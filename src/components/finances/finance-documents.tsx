@@ -1,4 +1,5 @@
 import { formatCurrency } from "@/lib/utils";
+import { waivedView } from "@/lib/fees/pause";
 import { fmtDate, fmtRange, fmtWeek, invoiceBalance } from "@/lib/finance-format";
 import type { StatementSummary } from "@/lib/finance-ledger";
 import type { Invoice } from "@/lib/types";
@@ -80,7 +81,13 @@ export function InvoiceDocument({ invoice, payment }: { invoice: Invoice; paymen
             <tr key={li.id} className="border-b border-charcoal/20">
               <td className="py-2 pr-2">
                 {li.child_name}
-                {li.is_estimated && <span className="block text-xs text-charcoal/80">Based on booked hours</span>}
+                {li.is_estimated && !waivedView(li) && <span className="block text-xs text-charcoal/80">Based on booked hours</span>}
+                {waivedView(li) && (
+                  <span className="block text-xs text-charcoal/80" data-line-waived={li.child_name}>
+                    {waivedView(li)!.text}
+                    {waivedView(li)!.usual > 0 ? ` · usual fee ${formatCurrency(waivedView(li)!.usual)} waived` : ""}
+                  </span>
+                )}
               </td>
               <td className="px-2 py-2 text-right tabular-nums">{formatCurrency(li.fee_total)}</td>
               <td className="px-2 py-2 text-right tabular-nums">{li.winz_payment > 0 ? `−${formatCurrency(li.winz_payment)}` : "—"}</td>
@@ -235,6 +242,23 @@ export function StatementDocument({
           </tfoot>
         </table>
         </div>
+      )}
+      {(statement.noFeeWeeks ?? []).length > 0 && (
+        <section className="flex flex-col gap-2 text-sm" aria-labelledby="statement-no-fee" data-statement-no-fee>
+          <h3 id="statement-no-fee" className="font-semibold">Weeks with no fees</h3>
+          <p className="text-charcoal/80">Nothing was charged for these weeks. They aren&apos;t invoices and don&apos;t change the balances above.</p>
+          <ul className="flex flex-col">
+            {(statement.noFeeWeeks ?? []).map((w) => (
+              <li key={w.week} className="flex flex-wrap items-baseline justify-between gap-x-4 border-b border-charcoal/20 py-2" data-no-fee-week={w.week}>
+                <span>
+                  Week of {fmtDate(w.week)} · {w.reason} · No fees charged
+                  {w.children.length ? <span className="block text-xs text-charcoal/80">{w.children.join(", ")}</span> : null}
+                </span>
+                <span className="tabular-nums">{formatCurrency(0)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
       {statement.voided.length > 0 && <VoidedInvoices lines={statement.voided} />}
       {payment}

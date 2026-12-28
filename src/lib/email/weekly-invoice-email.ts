@@ -8,7 +8,7 @@
 // What the family sees adapts to where the invoice stands:
 //   due · partial · overdue · ap (automatic payment) · pending · credit · paid
 
-import { accountSummaryBlock, amountPanel, bankDetails, button, closing, esc as escHtml, greeting, money as moneyOf, notice, para, plainText, renderEmailDocument, row } from "@/lib/email/brand";
+import { accountSummaryBlock, weekFeesBlock, amountPanel, bankDetails, button, closing, esc as escHtml, greeting, money as moneyOf, notice, para, plainText, renderEmailDocument, row } from "@/lib/email/brand";
 import { accountHeadline, accountSummaryRows, summaryMoney, type AccountSummary } from "@/lib/invoices/account-summary";
 
 export type InvoiceEmailMode = "due" | "partial" | "overdue" | "ap" | "pending" | "credit" | "paid";
@@ -52,6 +52,10 @@ export type InvoiceEmailInput = {
   assetBase?: string;
   /** The account summary (balance brought forward and total outstanding). Invoices sent before it existed have none. */
   summary?: AccountSummary | null;
+  /** 0160: one row per child, only when a child on this invoice isn't charged this week (empty otherwise). */
+  feeRows?: Array<{ child: string; label: string; usual: number | null; waived: number | null; amount: number }>;
+  /** 0160: a sentence about earlier weeks with no fees, when the centre chose to mention them. */
+  noFeeNote?: string;
 };
 
 export type InvoiceEmailFacts = {
@@ -214,6 +218,10 @@ export function renderWeeklyInvoiceEmail(d: InvoiceEmailInput): RenderedInvoiceE
   const intro = `Your invoice for ${period} is attached.`;
   const family = d.note?.trim() ? d.note.trim() : "";
 
+  // A child with no fees this week: say so, with the reason, beside the children who are charged.
+  const feeRows = (d.feeRows ?? []).map((r) => ({ child: r.child, label: r.label, note: r.waived && r.waived > 0 ? `usual fee ${money(r.waived)} waived` : undefined, amount: money(r.amount) }));
+  const feesText = feeRows.length ? `This week’s fees\n${feeRows.map((r) => `${r.child}: ${r.label}${r.note ? ` (${r.note})` : ""}   ${r.amount}`).join("\n")}\nNew fees this week   ${money(d.net)}` : "";
+  const noFeeNote = d.noFeeNote?.trim() ?? "";
   const rows = sum ? accountSummaryRows(sum).map((r) => ({ label: r.label, amount: summaryMoney(r.amount, r.minus), emphasis: r.emphasis })) : [];
   const summaryText = rows.length ? `Account summary\n${rows.map((r) => `${r.label}   ${r.amount}`).join("\n")}` : "";
   const text = plainText([
@@ -221,7 +229,9 @@ export function renderWeeklyInvoiceEmail(d: InvoiceEmailInput): RenderedInvoiceE
     intro,
     `Invoice ${d.number}\nIssued ${issued}`,
     `${label}   ${amount} NZD\n${hint.split(" · ").join("\n")}`,
+    feesText,
     summaryText,
+    noFeeNote,
     detail,
     family ? `Note: ${family}` : "",
     canPay ? `Bank transfer (no fee)\nAccount name   ${payee}\nAccount number   ${bankNo}\nReference   ${d.reference}${payUrl ? `\nCopy bank details\n${payUrl}` : ""}` : "",
@@ -235,7 +245,9 @@ export function renderWeeklyInvoiceEmail(d: InvoiceEmailInput): RenderedInvoiceE
     greeting(name, `Your invoice for <strong>${esc(period)}</strong> is attached.`),
     // "Includes $90.00 of previous outstanding fees" and "Due …" on their own lines.
     amountPanel({ label, figure: amount, hint: hint.split(" · ")[0], hintMore: hint.split(" · ").slice(1), assetBase: d.assetBase }),
+    feeRows.length ? weekFeesBlock(feeRows, { label: "New fees this week", amount: money(d.net) }) : "",
     rows.length ? accountSummaryBlock(rows) : "",
+    noFeeNote ? `<tr><td style="font-size:1px;line-height:14px;height:14px;">&nbsp;</td></tr>${notice(esc(noFeeNote), "canvas")}` : "",
     detail ? row(para(esc(detail), "font-size:15px;line-height:22px;"), "padding:14px 0 0;") : "",
     family ? `<tr><td style="font-size:1px;line-height:14px;height:14px;">&nbsp;</td></tr>${notice(`<strong>Note:</strong> ${esc(family).replace(/\n/g, "<br>")}`, "canvas")}` : "",
     canPay ? bankDetails({ payee, account: bankNo, reference: d.reference, copyUrl: payUrl }) : "",

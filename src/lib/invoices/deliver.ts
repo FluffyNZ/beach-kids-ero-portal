@@ -11,6 +11,8 @@ import { buildInvoiceDocuments } from "@/lib/invoices/document";
 import { toBase64 } from "@/lib/invoices/pdf";
 import { CLAIM_STALE_MINUTES, cannotIssue, cannotSend } from "@/lib/invoices/workflow";
 import type { Invoice } from "@/lib/types";
+import { weekBillingBlock } from "@/lib/data/fee-pauses";
+import { holidayFeeError } from "@/lib/fees/pause";
 
 // Either the signed-in user's client or the scheduler's service client.
 type Client = any;
@@ -72,6 +74,9 @@ export async function deliverInvoice(
   if (invoice.last_send_error && !opts.retryFailed) {
     return { outcome: "skipped", id: invoiceId, number, reason: "Failed earlier — waiting for a retry." };
   }
+  // Weekly fees paused for this week (0160): never claimed, emailed or issued — by a person, a retry or the scheduler.
+  const paused = await weekBillingBlock(invoice.week_start_date, client);
+  if (paused) return { outcome: "skipped", id: invoiceId, number, reason: paused };
 
   // Claim it. Only one claim can succeed, so two clicks, two tabs or the
   // scheduler running at the same moment can't send it twice.
@@ -85,7 +90,7 @@ export async function deliverInvoice(
     .or(`send_claimed_at.is.null,send_claimed_at.lt."${stale}"`);
   if (!opts.retryFailed) claim = claim.is("last_send_error", null);
   const { data: claimed, error: claimError } = await claim.select("id");
-  if (claimError) return { outcome: "skipped", id: invoiceId, number, reason: `Couldn't start the send: ${claimError.message}` };
+  if (claimError) return { outcome: "skipped", id: invoiceId, number, reason: holidayFeeError(claimError.message) ?? `Couldn't start the send: ${claimError.message}` };
   if (!claimed || claimed.length === 0) return { outcome: "skipped", id: invoiceId, number, reason: "Already sent, being sent, or changed — refresh to see." };
 
   // Send what's in the database now (after the claim), not what was on screen.

@@ -342,6 +342,7 @@ export function FeeWaivers({ childId, canEdit, thisWeek, waivers }: { childId: s
             <li key={w.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-canvas px-3 py-2" data-waiver={w.week_start}>
               <span>
                 <span className="font-medium">{weekLabel(w.week_start)}</span>: {w.kind === "full" ? "fee waived" : `${nzd(w.amount ?? 0)} waived`} — {w.reason}
+                {w.kind === "full" ? <span className="text-charcoal/60"> · families see “{w.public_reason?.trim() || "Fee waived"} · No charge”</span> : null}
                 {w.created_by_name ? <span className="text-charcoal/60"> · by {w.created_by_name}</span> : null}
               </span>
               {canEdit && (

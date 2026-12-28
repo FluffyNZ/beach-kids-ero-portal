@@ -138,7 +138,8 @@ export function buildFamilyStatement(input: {
       if (winzFull > fee + 0.004) issues.push({ kind: "subsidy", level: "block", text: `${inv.invoice_number}, ${li.child_name}: WINZ (${money(winzFull)}) is more than the fee (${money(fee)}).` });
       if (cents(fee - winzFull) !== cents(pays)) issues.push({ kind: "calculation", level: "block", text: `${inv.invoice_number}, ${li.child_name}: fee ${money(fee)} less WINZ ${money(winzFull)} isn't ${money(pays)}.` });
       const d = li.fee_detail;
-      const discountsFull = d && d.v === 1 && cents(d.fee_total) === cents(fee) ? r2(d.sibling_discount + d.other_discounts) : 0;
+      // A week made free (0160) has no fee and no discount: nothing of it is reported.
+      const discountsFull = d && d.v === 1 && !d.waived && cents(d.fee_total) === cents(fee) ? r2(d.sibling_discount + d.other_discounts) : 0;
       const key = li.child_id ?? `name:${li.child_name}`;
       const fees = r2((fee + discountsFull) * ws.share);
       const discounts = r2(discountsFull * ws.share);

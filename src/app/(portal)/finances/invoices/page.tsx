@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { getHolidayState } from "@/lib/data/holiday-fees";
+import { FeePauseBanner, HolidayFeesProvider } from "@/components/finances/holiday-fees";
 import { FinancePage, FigureStrip } from "@/components/finances/finance-page";
 import { InvoiceList } from "@/components/finances/invoice-list";
 import { ExportInvoicesButton } from "@/components/finances/export-invoices-button";
@@ -14,12 +16,13 @@ export const dynamic = "force-dynamic";
 // Send now emails invoices one at a time, so give it room.
 export const maxDuration = 60;
 
-export default async function InvoicesPage({ searchParams }: { searchParams: { status?: string; invoice?: string } }) {
+export default async function InvoicesPage({ searchParams }: { searchParams: { status?: string; invoice?: string; clear?: string } }) {
   const today = nzTodayDateString();
-  const [invoices, workflowReady, testAddresses] = await Promise.all([
+  const [invoices, workflowReady, testAddresses, holiday] = await Promise.all([
     getInvoicesList(),
     invoiceWorkflowReady(),
     getAuthorisedTestAddresses().catch(() => [] as string[]),
+    getHolidayState(),
   ]);
   const balances = accountBalances(invoices, today);
 
@@ -36,6 +39,9 @@ export default async function InvoicesPage({ searchParams }: { searchParams: { s
         </>
       }
     >
+      <HolidayFeesProvider state={holiday} week={holiday.thisWeek}>
+        <FeePauseBanner where="invoices" />
+      </HolidayFeesProvider>
       <FigureStrip
         figures={[
           {
@@ -62,6 +68,8 @@ export default async function InvoicesPage({ searchParams }: { searchParams: { s
         workflowReady={workflowReady}
         testAddresses={testAddresses}
         nowIso={new Date().toISOString()}
+        canClearDrafts={holiday.canManage}
+        openClearDrafts={searchParams.clear === "1" && holiday.canManage}
       />
 
       <p className="text-xs text-charcoal/70">

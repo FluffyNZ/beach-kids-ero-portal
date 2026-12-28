@@ -36,6 +36,8 @@ export type AccountSummary = {
   invoiceTotal: number;
   /** Balance brought forward plus this invoice. Negative = in credit. */
   totalOutstanding: number;
+  /** 0160: earlier weeks with no fees for this family (a pause, or every child's week made free) to mention on this invoice. Information only: no figure above includes them. */
+  noFeeWeeks?: Array<{ week: string; reason: string }>;
 };
 
 type SummaryInvoice = Pick<Invoice, "id" | "total_due" | "line_items">;

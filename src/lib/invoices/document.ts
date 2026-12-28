@@ -16,6 +16,9 @@ import { getFamilyCredits, getInvoicesList } from "@/lib/data/invoices";
 import { bankReferenceFor } from "@/lib/billing/bank-reference-store";
 import { computeAccountSummary, currentAccountSummary, readAccountSummary, type AccountSummary } from "@/lib/invoices/account-summary";
 import type { Invoice } from "@/lib/types";
+import { getFamilyNoFeeWeeks } from "@/lib/data/holiday-fees";
+import { weekFeeRows, noFeeWeeksSentence } from "@/lib/fees/pause";
+import { addDays } from "@/lib/utils";
 
 type Client = ReturnType<typeof createClient>;
 
@@ -80,7 +83,29 @@ export async function emailInputFor(invoice: Invoice, settings: BillingSettings,
     cardFee: cardFee(Math.max(0, invoice.status === "paid" ? 0 : invoice.total_due - (invoice.paid_amount ?? 0)), settings.cardFee).fee,
     note: invoice.notes,
     assetBase: extras.assetBase,
+    feeRows: weekFeeRows(invoice.line_items),
+    noFeeNote: extras.account?.noFeeWeeks?.length ? noFeeWeeksSentence(extras.account.noFeeWeeks) : "",
   };
+}
+
+/**
+ * Whole weeks with no fees for this family since their last issued invoice
+ * (at most 12 weeks back) that were set to be mentioned on the next invoice.
+ * Information for the family only. If it can't be read, nothing is mentioned.
+ */
+async function earlierNoFeeWeeks(supabase: Client, invoice: Invoice, family: Invoice[]): Promise<Array<{ week: string; reason: string }>> {
+  const week = String(invoice.week_start_date).slice(0, 10);
+  const lastIssued = family.filter((i) => i.id !== invoice.id && (i.status === "sent" || i.status === "paid") && !i.transition_run_id && String(i.week_start_date).slice(0, 10) < week).map((i) => String(i.week_start_date).slice(0, 10)).sort().pop();
+  const earliest = addDays(week, -84);
+  const from = lastIssued && addDays(lastIssued, 7) > earliest ? addDays(lastIssued, 7) : earliest;
+  const to = addDays(week, -7);
+  if (from > to) return [];
+  try {
+    const weeks = await getFamilyNoFeeWeeks(invoice.bill_payer_id, from, to, { client: supabase });
+    return weeks.filter((w) => w.whole && w.mention).map((w) => ({ week: w.week, reason: w.reason }));
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -104,7 +129,9 @@ export async function accountSummaryFor(supabase: Client, invoice: Invoice, toda
   }
   // A draft (preview, test send, Send now, scheduled send): always worked out now from the family's account.
   const [family, credits] = await Promise.all([getInvoicesList({ billPayerId: invoice.bill_payer_id }, supabase), getFamilyCredits(invoice.bill_payer_id, supabase)]);
-  return computeAccountSummary(invoice, family, credits, today);
+  const summary = computeAccountSummary(invoice, family, credits, today);
+  const noFeeWeeks = await earlierNoFeeWeeks(supabase, invoice, family);
+  return noFeeWeeks.length ? { ...summary, noFeeWeeks } : summary;
 }
 
 /**
