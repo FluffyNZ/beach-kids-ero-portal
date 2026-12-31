@@ -2,6 +2,7 @@ import "server-only";
 import { getFamilyNoFeeWeeks } from "@/lib/data/holiday-fees";
 import type { FeePause } from "@/lib/fees/pause";
 import { deliveryState } from "@/lib/invoices/workflow";
+import { weekDaysOf, type WeekInvoice } from "@/lib/fees/weekly-view";
 import { bankReferenceFor } from "@/lib/billing/bank-reference-store";
 import { bankReferenceOf } from "@/lib/billing/bank-reference";
 import { billingPreferencesReady, getFamilyBillingPreferences } from "@/lib/data/billing-preferences";
@@ -401,6 +402,14 @@ export type FeeReviewRow = {
   notCharged?: number;
   /** The family pays by automatic payment (Billing & payment settings). */
   automaticPayment?: boolean;
+  /** p210: this week's invoice as the weekly list needs it (stage, email, saved lines). */
+  week?: import("@/lib/fees/weekly-view").WeekInvoice | null;
+  /** p210: family credit not yet on an invoice (0 when none, or when credit can't be read). */
+  credit?: number;
+  /** p210: the family's invoice emails are switched off. */
+  emailsOff?: boolean;
+  /** p210: what the family puts on a bank transfer (for search). */
+  reference?: string | null;
 };
 
 export type FeeReviewData = {
@@ -448,11 +457,34 @@ export async function getFeeReview(weekStart: string): Promise<FeeReviewData> {
   const [{ summary, byFamily }, invoices] = await Promise.all([getWeeklyFeesWithFamilies(weekStart), getInvoicesList({ weekStart })]);
   // The table shows each child's figures, not the full day-by-day working
   // (calc), so that isn't sent to the browser — it was most of the page.
-  const detailById = new Map(summary.children.map(({ calc, ...c }) => [c.child_id, { ...c, day_notes: dayNotesOf(calc), ...(calc ? { fee_hours: calc.countedHours } : {}) } as ChildWeeklyFee]));
+  const detailById = new Map(summary.children.map(({ calc, ...c }) => [c.child_id, { ...c, day_notes: dayNotesOf(calc), ...(calc ? { fee_hours: calc.countedHours, week_days: weekDaysOf(calc), fee_parts: { basis: calc.feeType, other_discounts: round2((calc.agreementDiscount ?? 0) + (calc.fixedAbsenceDiscount ?? 0)), waived: round2((calc.waiverAmount ?? 0) + (calc.pauseAmount ?? 0)) } } : {}) } as ChildWeeklyFee]));
   const weekInvoices = invoices.filter((i) => i.week_start_date === weekStart && i.status !== "void");
   // Which families pay by automatic payment (0103) — none before that update.
-  const prefRes = await (createClient().from("family_billing_preferences") as any).select("bill_payer_id, payment_method");
+  const prefRes = await (createClient().from("family_billing_preferences") as any).select("bill_payer_id, payment_method, invoice_emails");
+  const emailsOffPayers = new Set<string>(((prefRes as any)?.error ? [] : ((prefRes as any)?.data ?? [])).filter((r: any) => r.invoice_emails === "none").map((r: any) => r.bill_payer_id));
   const apPayers = new Set<string>(((prefRes as any)?.error ? [] : ((prefRes as any)?.data ?? [])).filter((r: any) => r.payment_method === "automatic_payment").map((r: any) => r.bill_payer_id));
+  // Family credit not yet on an invoice (shown as "Credit to review" beside an unpaid invoice). None before payment matching.
+  const creditRes = await (createClient().from("fee_payment_allocations") as any).select("bill_payer_id, amount").is("invoice_id", null).is("reversed_at", null);
+  const refRes = await (createClient().from("bill_payers") as any).select("id, payment_reference");
+  const referenceBy = new Map<string, string | null>((((refRes as any)?.error ? [] : ((refRes as any)?.data ?? [])) as any[]).map((b) => [b.id, b.payment_reference ?? null]));
+  const creditBy = new Map<string, number>();
+  for (const a of ((creditRes as any)?.error ? [] : ((creditRes as any)?.data ?? [])) as any[]) creditBy.set(a.bill_payer_id, round2((creditBy.get(a.bill_payer_id) ?? 0) + Number(a.amount)));
+  const weekInvoice = (inv: (typeof invoices)[number]): WeekInvoice => ({
+    id: inv.id,
+    number: inv.invoice_number,
+    status: inv.status as WeekInvoice["status"],
+    total: inv.total_due,
+    approved: Boolean(inv.approved_at),
+    scheduledFor: inv.scheduled_for ?? null,
+    failed: inv.status === "draft" ? inv.last_send_error ?? null : null,
+    holdReason: inv.hold_reason ?? null,
+    emailed: inv.status === "draft" ? null : Boolean(inv.sent_to_email),
+    issuedOn: inv.status === "draft" ? null : inv.sent_at ? nzDateOf(inv.sent_at) : inv.issued_date,
+    dueOn: inv.due_date,
+    paid: inv.paid_amount ?? 0,
+    manualEdit: inv.line_items.some((l) => typeof l.fee_detail?.fee_total === "number" && Math.abs(l.fee_detail.fee_total - l.fee_total) > 0.005),
+    lines: inv.line_items.map((l) => ({ childId: l.child_id, childName: l.child_name, feeTotal: l.fee_total, winz: l.winz_payment, parentPays: l.parent_pays, calculated: typeof l.fee_detail?.fee_total === "number" ? l.fee_detail.fee_total : null })),
+  });
 
   const rows: FeeReviewRow[] = byFamily.families.map((f) => {
     const inv = weekInvoices.find((i) => i.bill_payer_id === f.bill_payer_id) ?? null;
@@ -475,6 +507,10 @@ export async function getFeeReview(weekStart: string): Promise<FeeReviewData> {
       isEstimated: f.isEstimated,
       invoice,
       automaticPayment: apPayers.has(f.bill_payer_id),
+      week: inv ? weekInvoice(inv) : null,
+      credit: creditBy.get(f.bill_payer_id) ?? 0,
+      emailsOff: emailsOffPayers.has(f.bill_payer_id),
+      reference: referenceBy.get(f.bill_payer_id) ?? null,
       // In a paused week an unsent invoice is simply a draft to clear; an issued one is flagged as changed.
       status: summary.pause && (!inv || inv.status === "draft") ? "paused" : invoice ? (changed ? "changed" : "invoiced") : allFree ? "no_fee" : (f.heldChildren ?? []).length + (f.estimateChildren ?? []).length > 0 ? "on_hold" : "ready",
     };

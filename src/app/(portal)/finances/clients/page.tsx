@@ -30,20 +30,22 @@ export default async function FamilyAccountsPage({ searchParams }: { searchParam
   const enrolled = rows.filter((r) => r.children.length > 0);
   const outstanding = rows.reduce((s, r) => s + r.outstanding, 0);
   const overdue = rows.reduce((s, r) => s + r.overdue, 0);
+  const credit = rows.reduce((s, r) => s + (r.credit ?? 0), 0);
   const noEmail = enrolled.filter((r) => !r.email).length;
   const initialFilter = FILTERS.includes(searchParams.filter as FamilyFilter) ? (searchParams.filter as FamilyFilter) : "enrolled";
 
   return (
     <FinancePage
       title="Family accounts"
-      description="Who pays for each child, their contact details and what they owe."
+      description="Find a family by payer, child or reference, and see what they owe."
       actions={<AddFamilyAccountButton />}
     >
       <FigureStrip
         figures={[
           { label: "With enrolled children", value: enrolled.length, scope: `${rows.length} family accounts on file` },
-          { label: "Outstanding", value: formatCurrency(outstanding), scope: `All family accounts, as of ${fmtDate(today)}` },
-          { label: "Overdue", value: formatCurrency(overdue), scope: "Part of outstanding", emphasis: overdue > 0 ? "action" : undefined },
+          { label: "Unpaid invoices", value: formatCurrency(outstanding), scope: `Issued and not yet paid, all family accounts, as of ${fmtDate(today)}` },
+          { label: "Available credit", value: formatCurrency(credit), scope: "Paid in, not yet on an invoice. Never moved between families." },
+          { label: "Overdue", value: formatCurrency(overdue), scope: "Part of unpaid invoices, past the due date", emphasis: overdue > 0 ? "action" : undefined },
           { label: "No email on file", value: noEmail, scope: "Family accounts with enrolled children", emphasis: noEmail > 0 ? "attention" : undefined },
         ]}
       />

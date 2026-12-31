@@ -68,7 +68,9 @@ export function FamilyBulkActions({ ids, periods, onClear }: { ids: string[]; pe
   }
 
   const sendable = (rows ?? []).filter((r) => !r.skip && r.recipient);
-  const skipped = (rows ?? []).filter((r) => r.skip);
+  // Held for a person to look at first (credit on the account, a payment waiting to be matched, or a check that failed).
+  const held = (rows ?? []).filter((r) => r.skip && r.hold);
+  const skipped = (rows ?? []).filter((r) => r.skip && !r.hold);
   const noun = mode === "statements" ? "statement" : "reminder";
   const plural = (n: number) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 
@@ -175,6 +177,24 @@ export function FamilyBulkActions({ ids, periods, onClear }: { ids: string[]; pe
                   </ul>
                 )}
               </div>
+              {held.length > 0 && (
+                <div data-bulk-held className="rounded-xl border border-lilac-200 bg-lilac-50 px-3 py-2">
+                  <p className="text-sm font-medium text-charcoal">On hold for review ({held.length})</p>
+                  <p className="text-xs text-charcoal/70">No reminder goes to these families until someone has looked at their account.</p>
+                  <ul className="mt-1.5 space-y-1 text-sm text-charcoal/80">
+                    {held.map((r) => (
+                      <li key={r.billPayerId} data-bulk-hold={r.name} className="flex flex-wrap justify-between gap-x-3">
+                        <span>
+                          <span className="font-medium text-charcoal">{r.name}</span>: {(r.skip ?? "").replace(/^On hold: /, "")}
+                        </span>
+                        <a href={`/finances/clients/${r.billPayerId}`} className="shrink-0 font-medium text-lilac-700 underline-offset-2 hover:underline">
+                          {r.hold === "payment" ? "View account" : r.hold === "credit" ? "Review credit" : "View account"}
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               {skipped.length > 0 && (
                 <div data-bulk-skipped>
                   <p className="text-sm font-medium text-charcoal">Not sent ({skipped.length})</p>

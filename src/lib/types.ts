@@ -664,6 +664,12 @@ export type ChildWeeklyFee = {
   calc?: import("@/lib/fees/agreement").FeeCalc;
   /** The whole week is free for this child (fees paused, or "No fees this week"): reason and the fee not charged. */
   no_charge?: import("@/lib/fees/pause").NoCharge | null;
+  /** p210: why a person should look at this week's fee before it's billed (the amount itself isn't changed). */
+  review?: string[];
+  /** p210: the week day by day in hours (booked, not charged, 20 Hours ECE, fee hours), kept when the full calculation isn't sent. */
+  week_days?: import("@/lib/fees/weekly-view").WeekDay[];
+  /** p210: the pieces of the fee the weekly breakdown shows that aren't elsewhere on this row. */
+  fee_parts?: { basis: "hourly" | "fixed"; other_discounts: number; waived: number };
 };
 
 export type WeeklyFeesSummary = {
@@ -705,6 +711,8 @@ export type FamilyWeeklyFeeChild = {
   fee_detail?: FeeLineDetail | null;
   /** No charge this week (fees paused, or "No fees this week"). */
   no_charge?: import("@/lib/fees/pause").NoCharge | null;
+  /** p210: why a person should look at this week's fee before it's billed (the amount itself isn't changed). */
+  review?: string[];
 };
 
 /** How one child's fee was worked out when their invoice line was made
@@ -726,6 +734,8 @@ export type FeeLineDetail = {
   /** Hours charged each day (closed days and days with no booking left out). Added for F1; older lines don't have it. */
   days?: Partial<Record<"mon" | "tue" | "wed" | "thu" | "fri", number>>;
   /** No charge this week (0160): the family-facing reason and the fee not charged. `was` is kept when a draft's line was set to no charge, so withdrawing puts it back exactly. */
+  /** p210: the child's WINZ subsidy on file when this was drafted (what's applied is never more than the fee). */
+  winz_on_file?: number;
   waived?: { amount: number; reason: string | null; kind: "pause" | "waiver"; was?: { fee_total: number; winz_payment: number; parent_pays: number } };
 };
 

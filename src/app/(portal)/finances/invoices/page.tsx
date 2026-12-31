@@ -16,7 +16,7 @@ export const dynamic = "force-dynamic";
 // Send now emails invoices one at a time, so give it room.
 export const maxDuration = 60;
 
-export default async function InvoicesPage({ searchParams }: { searchParams: { status?: string; invoice?: string; clear?: string } }) {
+export default async function InvoicesPage({ searchParams }: { searchParams: { status?: string; invoice?: string; clear?: string; week?: string } }) {
   const today = nzTodayDateString();
   const [invoices, workflowReady, testAddresses, holiday] = await Promise.all([
     getInvoicesList(),
@@ -29,12 +29,12 @@ export default async function InvoicesPage({ searchParams }: { searchParams: { s
   return (
     <FinancePage
       title="Invoices"
-      description="Approve, schedule and send each week's invoices. Only sent invoices are owed."
+      description="Every invoice: its stage, whether an email went out, and what's been paid. Only issued invoices are owed."
       actions={
         <>
           <ExportInvoicesButton invoices={invoices} today={today} />
           <Link href="/finances/fees" className="btn-primary">
-            Create drafts in Fees
+            Weekly fees
           </Link>
         </>
       }
@@ -45,15 +45,15 @@ export default async function InvoicesPage({ searchParams }: { searchParams: { s
       <FigureStrip
         figures={[
           {
-            label: "Outstanding",
+            label: "Unpaid invoices",
             value: formatCurrency(balances.outstanding),
-            scope: `Unpaid sent invoices as of ${fmtDate(today)}`,
+            scope: `Issued and not yet paid, as of ${fmtDate(today)}. Family credit isn't taken off here.`,
             detail: plural(balances.unpaidCount, "invoice"),
           },
           {
             label: "Overdue",
             value: formatCurrency(balances.overdue),
-            scope: "Part of outstanding, past the due date",
+            scope: "Part of unpaid invoices, past the due date",
             detail: plural(balances.overdueCount, "invoice"),
             emphasis: balances.overdue > 0 ? "action" : undefined,
           },
@@ -70,10 +70,11 @@ export default async function InvoicesPage({ searchParams }: { searchParams: { s
         nowIso={new Date().toISOString()}
         canClearDrafts={holiday.canManage}
         openClearDrafts={searchParams.clear === "1" && holiday.canManage}
+        initialWeek={searchParams.week && /^\d{4}-\d{2}-\d{2}$/.test(searchParams.week) ? searchParams.week : null}
       />
 
       <p className="text-xs text-charcoal/70">
-        Each invoice keeps the amounts it was drafted with. Drafts, approved and scheduled invoices aren&apos;t owed and don&apos;t appear on statements until they&apos;re sent.
+        Each invoice keeps the amounts it was drafted with. Drafts, approved and scheduled invoices aren&apos;t owed and don&apos;t appear on statements until they&apos;re issued.
       </p>
     </FinancePage>
   );

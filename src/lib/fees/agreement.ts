@@ -177,6 +177,8 @@ export type FeeCalc = {
   agreementDiscount: number;
   fixedAbsenceDiscount?: number;
   waiverAmount: number;
+  /** Things a person should look at before this week's fee is billed. The amount is not changed by these (p210). */
+  review?: Array<{ code: "fixed_fee_closed_week"; text: string }>;
   /** The fee not charged because weekly fees are paused (0 otherwise). */
   pauseAmount?: number;
   /** Set when the whole week is free for this child: a centre-wide pause, or a full waiver. */
@@ -524,6 +526,20 @@ export function calculateFee(agreement: FeeAgreement | null, booking: BookingVer
   const waiverAmount = pause ? 0 : waiver ? round2(waiver.kind === "full" ? fee : Math.min(Number(waiver.amount) || 0, fee)) : 0;
   fee = round2(fee - waiverAmount - pauseAmount);
   const noCharge: NoCharge | null = pause ? { kind: "pause", reason: pause.reason, amount: pauseAmount } : waiver?.kind === "full" ? { kind: "waiver", reason: waiver.public_reason?.trim() || null, amount: waiverAmount } : null;
+
+  // A fixed weekly fee is the agreed amount whatever the week holds. When the
+  // centre is closed on every day the child is booked, that agreed fee is
+  // still charged unless a pause or a waiver says otherwise: it is kept, and
+  // flagged so a person decides before it is billed. (Centre policy, not a
+  // calculation, decides whether it should be waived.)
+  const review: NonNullable<FeeCalc["review"]> = [];
+  if (week && status !== "needs_checking" && feeType === "fixed" && fee > 0) {
+    const bookedDays = days.filter((d) => d.bookedHours > 0);
+    const closedDays = bookedDays.filter((d) => centre[d.day]?.state === "closed");
+    if (bookedDays.length > 0 && closedDays.length === bookedDays.length) {
+      review.push({ code: "fixed_fee_closed_week", text: `Fixed weekly fee of $${fee.toFixed(2)} in a week the centre is closed on every booked day` });
+    }
+  }
   const winz = round2(ctx.winzWeekly ?? 0);
   const ok = status !== "needs_checking";
 
@@ -569,6 +585,7 @@ export function calculateFee(agreement: FeeAgreement | null, booking: BookingVer
     waiverAmount,
     ...(pause ? { pauseAmount } : {}),
     ...(noCharge ? { noCharge } : {}),
+    ...(review.length ? { review } : {}),
     feeTotal: ok ? fee : null,
     winz,
     parentPays: ok ? round2(Math.max(0, fee - winz)) : null,

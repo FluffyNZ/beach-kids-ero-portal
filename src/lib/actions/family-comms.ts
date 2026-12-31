@@ -7,6 +7,7 @@
 // address only, are marked [Test] and are never logged as sent to a family.
 
 import { revalidatePath } from "next/cache";
+import { familyCreditsChecked, pendingPaymentsByFamily } from "@/lib/data/reminder-checks";
 import { createClient } from "@/lib/supabase/server";
 import { managementOnly } from "@/lib/data/profiles";
 import { getFamilyCredits, getInvoicesList } from "@/lib/data/invoices";
@@ -36,6 +37,10 @@ export type BulkRow = {
   /** Reminder: how many invoices are overdue. */
   invoices?: number;
   skip: string | null;
+  /** Reminder: kept back for a person to look first (their credit, a bank payment to match, or a check that failed). */
+  hold?: "credit" | "payment" | "unchecked";
+  /** Reminder: the family's available credit. */
+  credit?: number;
 };
 export type PrepareResult = { ok: true; rows: BulkRow[] } | { ok: false; error: string };
 export type SendOneResult = { success: true; recipient: string } | { success: false; error: string };
@@ -71,7 +76,7 @@ function overdueOf(invoices: Invoice[], credits: FamilyCredit[], today: string) 
     .sort((a, b) => ((a.due_date ?? "") + a.invoice_number < (b.due_date ?? "") + b.invoice_number ? -1 : 1))
     .map((i) => ({ id: i.id, number: i.invoice_number, weekStart: i.week_start_date, due: i.due_date ?? i.issued_date, owing: invoiceBalance(i) ?? 0 }));
   const b = accountBalances(invoices, today, credits);
-  return { overdue, total: b.overdue, owing: b.net };
+  return { overdue, total: b.overdue, owing: b.net, credit: b.credit };
 }
 
 /** Who would get a statement for `from`…`to`, with each closing balance, and who is left out. */
@@ -102,20 +107,24 @@ export async function prepareOverdueReminders(ids: string[]): Promise<PrepareRes
   if (unique.length > BULK_MAX) return { ok: false, error: `Choose at most ${BULK_MAX} families at a time.` };
   const supabase = createClient();
   const today = nzTodayDateString();
-  const [{ data: payers, error }, invoices, credits, prefs, last] = await Promise.all([
+  const [{ data: payers, error }, invoices, creditRead, prefs, last, pending] = await Promise.all([
     supabase.from("bill_payers").select("*").in("id", unique),
     getInvoicesList(),
-    getFamilyCredits(),
+    familyCreditsChecked(),
     prefsByFamily(supabase),
     lastReminders(supabase, unique),
+    pendingPaymentsByFamily(),
   ]);
+  const credits = creditRead.credits;
+  const checksOk = creditRead.ok && pending.ok;
   if (error) return { ok: false, error: `Couldn't load the families: ${error.message}` };
   const rows = ((payers ?? []) as BillPayer[])
     .map((p) => {
       const o = overdueOf(invoices.filter((i) => i.bill_payer_id === p.id), credits.filter((c) => c.billPayerId === p.id), today);
       const recipient = p.email?.trim() || null;
-      const plan = reminderPlan({ email: recipient, remindersOff: prefs.get(p.id)?.overdueReminders === false, overdue: o.total, lastReminder: last.get(p.id) ?? null, today });
-      return { billPayerId: p.id, name: p.full_name, recipient, amount: o.total, owing: o.owing, invoices: o.overdue.length, skip: plan.send ? null : plan.reason };
+      // Only this family's own credit and bank payments count: one family's credit never offsets another's debt.
+      const plan = reminderPlan({ email: recipient, remindersOff: prefs.get(p.id)?.overdueReminders === false, overdue: o.total, lastReminder: last.get(p.id) ?? null, today, credit: o.credit, pendingPayments: pending.byFamily.get(p.id) ?? 0, checksOk });
+      return { billPayerId: p.id, name: p.full_name, recipient, amount: o.total, owing: o.owing, credit: o.credit, invoices: o.overdue.length, skip: plan.send ? null : plan.reason, ...(!plan.send && plan.hold ? { hold: plan.hold } : {}) };
     })
     .sort((a, b) => a.name.localeCompare(b.name));
   return { ok: true, rows };
@@ -124,14 +133,15 @@ export async function prepareOverdueReminders(ids: string[]): Promise<PrepareRes
 async function buildReminder(supabase: any, billPayerId: string, today: string, test: boolean) {
   const { data: account } = await supabase.from("bill_payers").select("*").eq("id", billPayerId).maybeSingle();
   if (!account) return null;
-  const [invoices, credits, settings, reference, prefRes] = await Promise.all([
+  const [invoices, creditRead, settings, reference, prefRes] = await Promise.all([
     getInvoicesList({ billPayerId }),
-    getFamilyCredits(billPayerId),
+    familyCreditsChecked(billPayerId),
     getBillingSettings(supabase),
     bankReferenceFor(supabase, billPayerId, { save: false }).catch(() => null),
     (supabase.from("family_billing_preferences") as any).select("*").eq("bill_payer_id", billPayerId).maybeSingle(),
   ]);
   const prefs = prefRes?.error || !prefRes?.data ? null : preferencesFromRow(prefRes.data);
+  const credits = creditRead.credits;
   const o = overdueOf(invoices, credits, today);
   const link = o.overdue[0] ? await payUrl(o.overdue[0].id) : null;
   const email = renderOverdueReminderEmail({
@@ -149,13 +159,19 @@ async function buildReminder(supabase: any, billPayerId: string, today: string, 
     automaticPayment: (prefs?.paymentMethod ?? ((account as any).pays_by_automatic_payment ? "automatic_payment" : "bank_transfer")) === "automatic_payment",
     test,
   });
-  return { account: account as BillPayer, prefs, o, email, replyTo: settings.email };
+  return { account: account as BillPayer, prefs, o, email, replyTo: settings.email, creditsOk: creditRead.ok };
 }
 
 /**
  * Sends one family their overdue reminder. Worked out again here, so it
  * only goes if the address and overdue amount are what you confirmed, their
  * reminders are on, and they haven't had one in the last week.
+ *
+ * p210: their approved payments, available credit and any bank payment
+ * waiting to be matched are read again here, immediately before sending.
+ * A family with credit, or with a payment waiting, is never reminded: the
+ * reminder is held for a person to review. Nothing is allocated or netted
+ * off by this.
  */
 export async function sendOverdueReminder(input: { billPayerId: string; expectedRecipient: string; expectedOverdue: number }): Promise<SendOneResult> {
   const refused = await managementOnly();
@@ -165,8 +181,9 @@ export async function sendOverdueReminder(input: { billPayerId: string; expected
   const built = await buildReminder(supabase, input.billPayerId, today, false);
   if (!built) return { success: false, error: "This family account couldn't be found." };
   const recipient = built.account.email?.trim() || null;
-  const last = (await lastReminders(supabase, [input.billPayerId])).get(input.billPayerId) ?? null;
-  const plan = reminderPlan({ email: recipient, remindersOff: built.prefs?.overdueReminders === false, overdue: built.o.total, lastReminder: last, today });
+  const [lastMap, pending] = await Promise.all([lastReminders(supabase, [input.billPayerId]), pendingPaymentsByFamily()]);
+  const last = lastMap.get(input.billPayerId) ?? null;
+  const plan = reminderPlan({ email: recipient, remindersOff: built.prefs?.overdueReminders === false, overdue: built.o.total, lastReminder: last, today, credit: built.o.credit, pendingPayments: pending.byFamily.get(input.billPayerId) ?? 0, checksOk: built.creditsOk && pending.ok });
   if (!plan.send) return { success: false, error: plan.reason };
   if (recipient !== input.expectedRecipient) return { success: false, error: "Their email address changed since you checked the list. Check it and try again." };
   if (Math.abs(built.o.total - input.expectedOverdue) > 0.005) return { success: false, error: "The overdue amount changed since you checked the list (a payment may have been approved). Check it and try again." };

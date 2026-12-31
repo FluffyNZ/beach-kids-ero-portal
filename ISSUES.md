@@ -75,3 +75,12 @@ No personal staff, child or family details here: describe the problem, not the p
 - A full waiver added from the older "Waivers for a week" form on a child's fee settings has no family-facing reason, so families read "Fee waived". Use No fees this week when the reason should be shown.
 - `feeagree`, `ecesuggest` and `timeaway` browser tests depend on the calendar week they run in (public holidays); `timeaway` also has three older expectations that no longer match Attendance and Ratios. Not caused by p209.
 
+## I-17 Fees workflow (p210)
+
+- Tested on fictional data in Claude's workspace only (browser harness with a stand-in database and mocked email, Xero and Stripe). Not tested against the live database, real email delivery, or real phones.
+- Only the final state of all four stages was type-checked, built and tested. Committing the stages separately gives a readable history, but the earlier commits on their own were not built.
+- The reminder hold reads pending bank lines with the server key. If the key is missing in an environment, every overdue reminder is held (by design).
+- The weekly list is a five-column table from 1280px wide with no breakdown open; narrower screens and the open breakdown use stacked rows.
+- Family account sections moved behind tabs. Old links to a family account open Overview; billing settings are at `?tab=billing`, history at `?tab=transactions`.
+- The preview artifact contains the whole test harness (fictional data for every area), with the date fixed at 19 Jan 2027. It is not the real app and saves only in the viewer's browser.
+- `components/finances/fee-review-table.tsx` is unused after p210.

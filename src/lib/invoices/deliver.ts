@@ -60,7 +60,7 @@ const clip = (s: string) => (s.length > 900 ? `${s.slice(0, 900)}…` : s);
 export async function deliverInvoice(
   client: Client,
   invoiceId: string,
-  opts: { due?: boolean; retryFailed?: boolean; now?: Date; /** Issue it (owed from now) without emailing it. */ noEmail?: boolean } = {}
+  opts: { due?: boolean; retryFailed?: boolean; now?: Date; /** Issue it (owed from now) without emailing it. */ noEmail?: boolean; /** Automatic posting (p210): never takes an invoice that has a send time. */ auto?: boolean } = {}
 ): Promise<DeliveryResult> {
   const now = opts.now ?? new Date();
   const invoice = await getInvoiceById(invoiceId, client);
@@ -71,6 +71,7 @@ export async function deliverInvoice(
   if (opts.due && (!invoice.scheduled_for || new Date(invoice.scheduled_for) > now)) {
     return { outcome: "skipped", id: invoiceId, number, reason: "Not due yet." };
   }
+  if (opts.auto && invoice.scheduled_for) return { outcome: "skipped", id: invoiceId, number, reason: "Scheduled to send, so it's left on its schedule." };
   if (invoice.last_send_error && !opts.retryFailed) {
     return { outcome: "skipped", id: invoiceId, number, reason: "Failed earlier — waiting for a retry." };
   }
@@ -89,6 +90,10 @@ export async function deliverInvoice(
     .not("approved_at", "is", null)
     .or(`send_claimed_at.is.null,send_claimed_at.lt."${stale}"`);
   if (!opts.retryFailed) claim = claim.is("last_send_error", null);
+  // p210: checked again in the claim itself, so a schedule set, moved or cancelled a moment ago still wins.
+  // The scheduler only takes an invoice that is still scheduled and due; automatic posting never takes a scheduled one.
+  if (opts.due) claim = claim.not("scheduled_for", "is", null).lte("scheduled_for", now.toISOString());
+  if (opts.auto) claim = claim.is("scheduled_for", null);
   const { data: claimed, error: claimError } = await claim.select("id");
   if (claimError) return { outcome: "skipped", id: invoiceId, number, reason: holidayFeeError(claimError.message) ?? `Couldn't start the send: ${claimError.message}` };
   if (!claimed || claimed.length === 0) return { outcome: "skipped", id: invoiceId, number, reason: "Already sent, being sent, or changed — refresh to see." };

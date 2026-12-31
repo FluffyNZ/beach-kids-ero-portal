@@ -50,6 +50,22 @@ Decisions Ethan has made. Add new ones at the top of the right table with the da
 | 12 Dec 2026 | Fees | Bill from bookings, no charge for closed days, short days charge only open hours. |
 
 
+## Fees workflow (p210, 31 Dec 2026)
+
+Status: Built (holding folder for branch `claude/fees-workflow`). Not committed, not live.
+
+- **Nothing in the repo until reviewed.** There is no way for Claude to make a branch on Ethan's computer, and `main` deploys. So p210 is delivered as a preview plus a holding folder outside the repo.
+- **Reminders are held, never netted.** Any available family credit, a pending bank payment whose one clear suggestion is that family, or a check that fails holds the overdue reminder. The amount overdue is still shown in full beside the credit. The pending-payment check runs with the server's own access and returns only a count per family, so a manager gets the same hold without seeing bank lines.
+- **Automatic posting only touches plain drafts.** A draft someone approved or scheduled, or one flagged for review, is left alone. The delivery claim itself now checks the schedule. The one exception is its own unfinished post: a draft the job approved itself (approved by nobody, marked as posted automatically) whose delivery failed is finished on a retry, once.
+- **WINZ applied is never more than the fee.** The subsidy on file is saved on the draft line, so lowering a fee by hand lowers what is applied and raising it brings it back. The child's subsidy record is never changed by an edit.
+- **A fixed weekly fee is not changed by a closed week.** It is flagged for a person to review and kept out of automatic posting. Whether it should be reduced is Ethan's policy decision. Proposed, not decided.
+- **Existing rule kept: credit goes onto an invoice when it is issued** (0105, a database trigger). The brief says credit is never allocated silently, so the review screen now says, per family, that the credit will go onto the invoice. Changing the rule itself needs a migration and Ethan's decision. Proposed, not decided.
+- **Issued invoices are never rewritten.** When the fee has changed since, Weekly fees shows a correction review (issued, revised, payment received) and stops when money is on the invoice. Correcting stays the existing manual step (void with a reason, then redraft). A stored link from a correction to its original would need a migration (0162); proposed only.
+- **Recalculating an approved or scheduled draft returns it to a plain draft.** It needs approving again; nothing is sent on amounts nobody reviewed.
+- **Words:** "Issued" is the stage; whether an email went is separate ("Emailed" / "No email sent"); "Unpaid invoices", "Available family credit" and "To pay now" replace "Outstanding" and "Account balance". URL values (`status=sent`) are unchanged.
+- **Each fee setting keeps one home.** The Fee settings page is a map with links and the current centre defaults; it edits nothing.
+- **Font:** the app stays on Inter (see I-11); the brief mentions DM Sans, which Earlydesk uses for emails and printouts only.
+
 ## Holiday fees (p209, 28 Dec 2026)
 
 - **A pause is a true no-charge period, not a hidden draft run.** It covers whole billing weeks from its first Monday for every child, attending or not, fixed or hourly, including children who start during it. It has no end date: it stays on until someone chooses Resume fees and names the first Monday to charge again. The start and the exclusive resume date are kept for good, so those weeks can never be drafted later (no catch-up). Installing 0160 never starts a pause; reopening the centre never ends one.

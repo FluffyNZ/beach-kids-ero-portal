@@ -106,6 +106,7 @@ async function weeklyFees(weekStartDate: string, client?: FeesReadClient) {
       ece_status: calc.eceStatus,
       calc,
       ...(calc.noCharge ? { no_charge: calc.noCharge } : {}),
+      ...(calc.review?.length ? { review: calc.review.map((r) => r.text) } : {}),
     };
   });
 
@@ -169,6 +170,7 @@ export async function getWeeklyFeesWithFamilies(weekStartDate: string, client?: 
       fee_problems: fee.fee_problems,
       fee_detail: feeLineDetail(fee),
       ...(fee.no_charge ? { no_charge: fee.no_charge } : {}),
+      ...(fee.review?.length ? { review: fee.review } : {}),
     };
     const held = fee.fee_status === "needs_checking";
     // Nothing is charged for a no-fee week, so an unconfirmed 20 Hours ECE
@@ -259,6 +261,7 @@ export function feeLineDetail(fee: ChildWeeklyFee): FeeLineDetail | null {
     // A whole-week waiver is shown on its own line (below), never folded into the discounts as well.
     other_discounts: r2(c.agreementDiscount + (c.fixedAbsenceDiscount ?? 0) + (c.noCharge ? 0 : c.waiverAmount)),
     fee_total: r2(c.feeTotal),
+    ...(r2(c.winz) > 0 ? { winz_on_file: r2(c.winz) } : {}),
     ...(chargedDays(c) ? { days: chargedDays(c)! } : {}),
     ...(c.noCharge ? { waived: { amount: r2(c.noCharge.amount), reason: c.noCharge.reason, kind: c.noCharge.kind } } : {}),
   };

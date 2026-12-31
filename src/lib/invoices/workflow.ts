@@ -44,7 +44,8 @@ export const DELIVERY_LABEL: Record<DeliveryState, string> = {
   scheduled: "Scheduled",
   sending: "Sending",
   failed: "Failed",
-  sent: "Sent",
+  // Issued is the stage; whether an email went with it is shown separately (p210).
+  sent: "Issued",
   void: "Void",
 };
 
@@ -53,7 +54,7 @@ export const TAB_LABEL: Record<InvoiceTab, string> = {
   drafts: "Drafts",
   approved: "Approved",
   scheduled: "Scheduled",
-  sent: "Sent",
+  sent: "Issued",
   failed: "Failed",
   void: "Void",
   all: "All",
@@ -228,8 +229,21 @@ export function bulkDraftSummary(rows: DraftCandidate[], selected: Set<string>):
   };
 }
 
-/** A line's family-pays amount after an edit to its fee (WINZ stays as drafted). */
-export function editedLine(fee: number, winz: number): { fee_total: number; parent_pays: number } {
+/**
+ * A line after an edit to its fee. `winzOnFile` is the child's WINZ subsidy
+ * on file (not what happened to be applied before): the amount applied is
+ * never more than the fee, and comes back in full if the fee goes back up.
+ * The subsidy on file itself is never changed by an edit.
+ */
+export function editedLine(fee: number, winzOnFile: number): { fee_total: number; winz_payment: number; parent_pays: number } {
   const f = Math.round(fee * 100) / 100;
-  return { fee_total: f, parent_pays: Math.max(0, Math.round((f - winz) * 100) / 100) };
+  const applied = Math.max(0, Math.min(Math.round((Number(winzOnFile) || 0) * 100) / 100, f));
+  return { fee_total: f, winz_payment: applied, parent_pays: Math.max(0, Math.round((f - applied) * 100) / 100) };
+}
+
+/** The WINZ on file for a drafted line: saved with new drafts (p210); for older drafts, the child's current subsidy, or at least what was applied. */
+export function lineWinzOnFile(line: { winz_payment: number; fee_detail?: { winz_on_file?: number } | null }, currentSubsidy?: number | null): number {
+  const saved = line.fee_detail?.winz_on_file;
+  if (typeof saved === "number" && Number.isFinite(saved)) return saved;
+  return Math.max(Number(line.winz_payment) || 0, Number(currentSubsidy) || 0);
 }

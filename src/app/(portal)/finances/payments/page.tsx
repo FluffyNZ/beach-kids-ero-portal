@@ -2,7 +2,7 @@ import { FinancePage } from "@/components/finances/finance-page";
 import { PaymentMatching } from "@/components/finances/payment-matching";
 import { getMatchPaymentsData } from "@/lib/data/fee-payments";
 
-export const metadata = { title: "Match payments" };
+export const metadata = { title: "Payments" };
 
 export const dynamic = "force-dynamic";
 
@@ -11,8 +11,8 @@ export default async function MatchPaymentsPage({ searchParams }: { searchParams
 
   return (
     <FinancePage
-      title="Match payments"
-      description="Money received into the bank account, read from Xero. Suggestions only — nothing is credited to a family until you approve it."
+      title="Payments"
+      description="Match payments: money received into the bank account, read from Xero. Suggestions only. Nothing is credited to a family until you approve it, and an expected automatic payment isn't counted until it arrives."
     >
       {!data.canApprove ? (
         <p role="note" className="rounded-xl border border-charcoal/10 bg-white px-4 py-3 text-sm text-charcoal">
