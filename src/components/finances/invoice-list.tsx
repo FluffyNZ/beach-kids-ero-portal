@@ -7,7 +7,7 @@ import { StatusPill } from "@/components/ui/status-pill";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FilterChips, SearchField } from "@/components/finances/finance-page";
 import { InvoiceActions, InvoiceDetailBody } from "@/components/finances/invoice-detail";
-import { BulkInvoiceBar, BulkResultNotice, DeliveryStatus, InvoiceOverviewCards } from "@/components/finances/invoice-workflow-ui";
+import { BulkInvoiceBar, BulkResultNotice, DeliveryStatus, EmailStatus, InvoiceOverviewCards } from "@/components/finances/invoice-workflow-ui";
 import { formatCurrency, cn } from "@/lib/utils";
 import {
   INVOICE_STATE_LABEL,
@@ -54,6 +54,7 @@ export function InvoiceList({
   nowIso,
   canClearDrafts = false,
   openClearDrafts = false,
+  initialWeek = null,
 }: {
   invoices: Invoice[];
   today: string;
@@ -66,6 +67,8 @@ export function InvoiceList({
   canClearDrafts?: boolean;
   /** Arrived from "Clear drafts for these weeks": open the review straight away. */
   openClearDrafts?: boolean;
+  /** Arrived from a week in Fees: show that service week's invoices (p210). */
+  initialWeek?: string | null;
 }) {
   const [now, setNow] = useState(() => (nowIso ? new Date(nowIso) : new Date()));
   useEffect(() => {
@@ -79,6 +82,9 @@ export function InvoiceList({
   const [payment, setPayment] = useState<PaymentFilter>(initial.payment);
   const [query, setQuery] = useState("");
   const [issued, setIssued] = useState<Issued>("all");
+  // The service week an invoice is for: not the same thing as the date it was issued.
+  const weeks = useMemo(() => Array.from(new Set(invoices.map((i) => i.week_start_date))).sort().reverse().slice(0, 26), [invoices]);
+  const [week, setWeek] = useState<string>(initialWeek && invoices.some((i) => i.week_start_date === initialWeek) ? initialWeek : "all");
   const [page, setPage] = useState(0);
   const [openId, setOpenId] = useState<string | null>(initialInvoiceId && invoices.some((i) => i.id === initialInvoiceId) ? initialInvoiceId : null);
   const [result, setResult] = useState<{ kind: "success" | "error"; message: string } | null>(null);
@@ -97,6 +103,7 @@ export function InvoiceList({
   const q = query.trim().toLowerCase();
   const inScope = invoices.filter((i) => {
     if (issuedFrom && i.issued_date < issuedFrom) return false;
+    if (week !== "all" && i.week_start_date !== week) return false;
     if (!q) return true;
     return (
       i.invoice_number.toLowerCase().includes(q) ||
@@ -122,7 +129,7 @@ export function InvoiceList({
   const selected = invoices.filter((i) => ticked.has(i.id) && tickable(i));
   const allTicked = tickableRows.length > 0 && tickableRows.every((i) => ticked.has(i.id));
 
-  useEffect(() => setPage(0), [tab, payment, q, issued]);
+  useEffect(() => setPage(0), [tab, payment, q, issued, week]);
   // Ticks that no longer match an unsent invoice (sent, voided) drop off.
   useEffect(() => {
     setTicked((prev) => {
@@ -200,8 +207,29 @@ export function InvoiceList({
           <div className="flex flex-wrap items-center gap-3">
             <SearchField id="invoice-search" label="Search invoices" value={query} onChange={setQuery} placeholder="Invoice number, family or child" />
             <div className="flex items-center gap-2">
+              <label htmlFor="invoice-week" className="text-sm text-charcoal/70">
+                Service week
+              </label>
+              <select
+                id="invoice-week"
+                className="input w-auto py-1.5"
+                value={week}
+                onChange={(e) => {
+                  setWeek(e.target.value);
+                  setUrlParam("week", e.target.value === "all" ? null : e.target.value);
+                }}
+              >
+                <option value="all">Any week</option>
+                {weeks.map((w) => (
+                  <option key={w} value={w}>
+                    {fmtWeek(w)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex items-center gap-2">
               <label htmlFor="invoice-issued" className="text-sm text-charcoal/70">
-                Issued
+                Issued date
               </label>
               <select id="invoice-issued" className="input w-auto py-1.5" value={issued} onChange={(e) => setIssued(e.target.value as Issued)}>
                 <option value="all">Any time</option>
@@ -246,7 +274,7 @@ export function InvoiceList({
         ) : (
           <>
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[860px] text-sm">
+              <table className="w-full min-w-[960px] text-sm">
                 <thead>
                   <tr className="border-b border-charcoal/10 text-left text-xs font-medium text-charcoal/70">
                     <th scope="col" className="w-10 pl-4 pr-1 py-2.5">
@@ -266,7 +294,8 @@ export function InvoiceList({
                     <th scope="col" className="px-3 py-2.5">Billing week</th>
                     <th scope="col" className="px-3 py-2.5">Due date</th>
                     <th scope="col" className="px-3 py-2.5 text-right">Amount</th>
-                    <th scope="col" className="px-3 py-2.5">Delivery</th>
+                    <th scope="col" className="px-3 py-2.5">Stage</th>
+                    <th scope="col" className="px-3 py-2.5">Email</th>
                     <th scope="col" className="px-3 py-2.5 pr-5">Payment</th>
                   </tr>
                 </thead>
@@ -310,7 +339,10 @@ export function InvoiceList({
                         <td className="whitespace-nowrap px-3 py-2.5 align-top text-charcoal">{fmtDate(inv.due_date)}</td>
                         <td className="px-3 py-2.5 text-right align-top tabular-nums">{formatCurrency(inv.total_due)}</td>
                         <td className="px-3 py-2.5 align-top">
-                          <DeliveryStatus invoice={inv} now={now} />
+                          <DeliveryStatus invoice={inv} now={now} stageOnly />
+                        </td>
+                        <td className="px-3 py-2.5 align-top">
+                          <EmailStatus invoice={inv} now={now} />
                         </td>
                         <td className="px-3 py-2.5 pr-5 align-top">
                           {issued ? (
@@ -319,7 +351,7 @@ export function InvoiceList({
                               {balance !== null && balance > 0 && <span className="text-xs tabular-nums text-charcoal/70">{formatCurrency(balance)} owed</span>}
                             </div>
                           ) : (
-                            <span className="text-xs text-charcoal/70" title={inv.cleared_reason ?? undefined}>{inv.status === "void" ? (inv.cleared_at ? "Draft cleared, never sent" : "—") : "Not owed until sent"}</span>
+                            <span className="text-xs text-charcoal/70" title={inv.cleared_reason ?? undefined}>{inv.status === "void" ? (inv.cleared_at ? "Draft cleared, never sent" : "—") : "Not owed until issued"}</span>
                           )}
                         </td>
                       </tr>

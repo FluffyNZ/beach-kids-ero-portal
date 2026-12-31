@@ -1,6 +1,6 @@
 # Earlydesk handover
 
-**Last updated:** Monday 28 December 2026 (evening), by Claude (p209 Holiday fees: migration 0160 applied live; follow-up 0161 written, not applied).
+**Last updated:** Thursday 31 December 2026, by Claude (p210 Fees workflow: built and tested on fictional data, written to Ethan's computer on `main` at his request, for him to commit and push; no migration).
 
 Update this file at the end of every piece of work. Keep it to the current state; history belongs in git and `EARLYDESK_ROADMAP.md`. No personal staff, child or family details, passwords or confidential records here.
 
@@ -33,6 +33,13 @@ Update this file at the end of every piece of work. Keep it to the current state
 - Next Claude package number: **p210**. Next migration number: **0162**.
 
 ## Work in progress
+
+- **p210 Fees workflow (31 Dec 2026), written to Ethan's computer on `main` (31 Dec, at his request after reviewing the preview), not yet committed when written. Live once he pushes. The branch `claude/fees-workflow` holds the same files and is no longer needed.** On 31 Dec `main` = `origin/main` = `7dbd109` (p209 plus the 0161 files). A copy of the files, with a `README.md` (per-stage file list and test results), is also in `BeachkidsERO\claude-fees-workflow\` beside the repo. No migration. A clickable preview on made-up families is published as a private Claude artifact ("Earlydesk Fees preview").
+  - Stage 1 safeguards: overdue reminders are held when a family has credit, when a bank payment that looks like theirs is waiting to be matched, or when either can't be checked (list and send, checked again at send); automatic posting leaves approved, scheduled and flagged drafts alone and the delivery claim honours the schedule; a hand-edited fee never has more WINZ applied than the fee (WINZ on file is kept on the line); an issued invoice with nothing left to pay reads "Nothing to pay"; a fixed fee in a week closed on every booked day is flagged for review and not auto-posted; one draft and recalculation are blocked when closures can't be read (bulk and the weekly job already were); recalculating an approved or scheduled draft returns it to a plain draft.
+  - Stage 2 Weekly fees: tabs Weekly fees, Family accounts, Invoices, Payments, More (Statements, FamilyBoost, Fee settings, Starting balances). One row per family (week's fee, invoice stage, one reason, one action), filters All / Needs review / Ready / Issued / No charge, drafts-ready subtotal, week totals, breakdown beside the list (full screen on a phone) with saved against recalculated per child and Update draft.
+  - Stage 3: `/finances/fees/review` approves exactly the selected week's ready drafts (amounts re-checked on the server), then issues them as a separate confirmed step, emailed or without email by each family's saved choice. Invoices shows Stage, Email and Payment separately and filters by service week. "Sent" is now "Issued".
+  - Stage 4: family account with To pay now / Unpaid invoices / Available family credit, Reminder on hold, tabs Overview / Transactions / Fee agreements / Billing settings (`?tab=`); Week options menu (No fees this week, Pause weekly fees, Clear eligible drafts); Fee settings map page; Payments title.
+  - `components/finances/fee-review-table.tsx` is no longer used by any page (left in place).
 
 | Task | Owner | State | Areas and files |
 |---|---|---|---|
@@ -117,6 +124,8 @@ Everything else is applied. **0156 applied live 22 Dec 2026 with Ethan's approva
 - Sign-in code email and welcome "code on file": nothing to use until codes are imported.
 
 ## Waiting on Ethan
+
+- **p210 Fees workflow:** answer the open decisions below. Decisions in `DECISIONS.md` (Fees workflow): fixed weekly fees through a fully closed week; reminders held on any credit; credit still applied automatically when an invoice is issued (existing 0105 rule); corrections to issued invoices stay manual.
 
 - **p209 Holiday fees**: code committed on Ethan's local `main` and 0160 applied live (28 Dec). Still Ethan's to do, in Earlydesk once the deploy is live: (1) Fees → billing week 21 Dec → Pause weekly fees → Christmas holidays → Review → Pause; (2) Invoices → Drafts → Clear drafts → The paused weeks → Clear. Also: say yes or no to applying the small follow-up 0161 (signed-in access only), and commit its two files. To resume later: Resume fees, and choose the first Monday to charge again. Two questions are open: what the existing credit arrangement for the family Ethan named is (Earlydesk has no credit recorded on that account beyond a small unallocated amount), and whether the invoices already emailed on 22 Dec for the week of 14 Dec should be left as they are (they are outside the pause and untouched).
 - **p207 First visit invitation refresh**: live. Send test to a real Gmail, Outlook and Apple Mail inbox before the first real one. The handbook cover is a picture of the handbook's front page as published on 23 Dec 2026; if that page's look changes, `public/email/handbook-cover.jpg` needs remaking.

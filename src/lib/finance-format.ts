@@ -61,7 +61,7 @@ export function fmtRange(from: string, to: string): string {
 // Invoice status and balance
 // ---------------------------------------------------------------------------
 
-export type InvoiceStateKey = "draft" | "unpaid" | "overdue" | "paid" | "void";
+export type InvoiceStateKey = "draft" | "unpaid" | "overdue" | "paid" | "void" | "nothing_due";
 
 export const INVOICE_STATE_LABEL: Record<InvoiceStateKey, string> = {
   draft: "Draft",
@@ -69,6 +69,7 @@ export const INVOICE_STATE_LABEL: Record<InvoiceStateKey, string> = {
   overdue: "Overdue",
   paid: "Paid",
   void: "Void",
+  nothing_due: "Nothing to pay",
 };
 
 export const INVOICE_STATE_TONE: Record<InvoiceStateKey, PillTone> = {
@@ -77,15 +78,19 @@ export const INVOICE_STATE_TONE: Record<InvoiceStateKey, PillTone> = {
   overdue: "action",
   paid: "ready",
   void: "neutral",
+  nothing_due: "neutral",
 };
 
-type InvoiceLike = Pick<Invoice, "status" | "due_date">;
+type InvoiceLike = Pick<Invoice, "status" | "due_date"> & Partial<Pick<Invoice, "total_due">> & { paid_amount?: number };
 
 /** Overdue = sent, unpaid and past its due date (NZ date). */
 export function invoiceState(invoice: InvoiceLike, today: string): InvoiceStateKey {
   if (invoice.status === "draft") return "draft";
   if (invoice.status === "void") return "void";
   if (invoice.status === "paid") return "paid";
+  // Issued with nothing left to pay (a $0 invoice, or one fully covered by matched payments): never Unpaid or Overdue.
+  // The same test as the Unpaid and Overdue filters and the account balances, so labels, counts and reminders agree.
+  if (typeof invoice.total_due === "number" && Math.round((invoice.total_due - (invoice.paid_amount ?? 0)) * 100) <= 0) return "nothing_due";
   return invoice.due_date && invoice.due_date < today ? "overdue" : "unpaid";
 }
 
@@ -141,6 +146,8 @@ export function invoiceMatchesFilter(invoice: FilterableInvoice, filter: Invoice
       return invoice.status === "paid";
     case "void":
       return invoice.status === "void";
+    case "nothing_due":
+      return invoice.status === "sent" && (balance ?? 0) <= 0;
   }
 }
 

@@ -28,7 +28,7 @@ import {
   cannotSend,
   cannotUnschedule,
   deliveryState,
-  editedLine,
+  editedLine, lineWinzOnFile,
   isScheduleLate,
 } from "@/lib/invoices/workflow";
 import { formatNzDateTime } from "@/lib/nz-time";
@@ -318,7 +318,7 @@ function DraftEditor({ invoice, onClose, onResult }: { invoice: Invoice; onClose
   const [dueDate, setDueDate] = useState(invoice.due_date ?? "");
   const [notes, setNotes] = useState(invoice.notes ?? "");
   const [fees, setFees] = useState<Record<string, string>>(() => Object.fromEntries(invoice.line_items.map((l) => [l.id, l.fee_total.toFixed(2)])));
-  const preview = invoice.line_items.reduce((s, l) => s + editedLine(Number(fees[l.id] || 0), l.winz_payment).parent_pays, 0);
+  const preview = invoice.line_items.reduce((s, l) => s + editedLine(Number(fees[l.id] || 0), lineWinzOnFile(l)).parent_pays, 0);
 
   async function save() {
     if (busy.current) return;
@@ -370,7 +370,12 @@ function DraftEditor({ invoice, onClose, onResult }: { invoice: Invoice; onClose
                 value={fees[l.id]}
                 onChange={(e) => setFees({ ...fees, [l.id]: e.target.value })}
               />
-              {l.winz_payment > 0 && <span className="text-xs text-charcoal/70">− {formatCurrency(l.winz_payment)} WINZ</span>}
+              {lineWinzOnFile(l) > 0 && (
+                <span className="text-xs text-charcoal/70" data-edit-winz={l.child_name}>
+                  − {formatCurrency(editedLine(Number(fees[l.id] || 0), lineWinzOnFile(l)).winz_payment)} WINZ applied
+                  {editedLine(Number(fees[l.id] || 0), lineWinzOnFile(l)).winz_payment < lineWinzOnFile(l) - 0.004 ? ` (${formatCurrency(lineWinzOnFile(l))} on file; never more than the fee)` : ""}
+                </span>
+              )}
             </div>
           ))}
           <p className="text-xs text-charcoal/70">

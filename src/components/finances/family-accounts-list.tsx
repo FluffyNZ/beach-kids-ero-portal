@@ -35,7 +35,7 @@ export function FamilyAccountsList({ rows, initialFilter, periods = [] }: { rows
   const options: Array<{ value: FamilyFilter; label: string; count: number }> = [
     { value: "enrolled", label: "With enrolled children", count: rows.filter(test.enrolled).length },
     { value: "up_to_date", label: "Up to date", count: rows.filter(test.up_to_date).length },
-    { value: "balance", label: "Outstanding", count: rows.filter(test.balance).length },
+    { value: "balance", label: "Something to pay", count: rows.filter(test.balance).length },
     { value: "overdue", label: "Overdue", count: rows.filter(test.overdue).length },
     { value: "credit", label: "In credit", count: rows.filter(test.credit).length },
     { value: "ap", label: "Automatic payment", count: rows.filter(test.ap).length },
@@ -49,7 +49,7 @@ export function FamilyAccountsList({ rows, initialFilter, periods = [] }: { rows
   const visible = rows.filter(
     (r) =>
       test[filter](r) &&
-      (!q || r.name.toLowerCase().includes(q) || (r.email ?? "").toLowerCase().includes(q) || [...r.children, ...r.formerChildren].some((c) => c.toLowerCase().includes(q)))
+      (!q || r.name.toLowerCase().includes(q) || (r.email ?? "").toLowerCase().includes(q) || (r.reference ?? "").toLowerCase().includes(q) || [...r.children, ...r.formerChildren].some((c) => c.toLowerCase().includes(q)))
   );
 
   const allShownTicked = visible.length > 0 && visible.every((r) => ticked.has(r.id));
@@ -65,7 +65,7 @@ export function FamilyAccountsList({ rows, initialFilter, periods = [] }: { rows
   return (
     <section aria-label="Family accounts" className="flex flex-col rounded-2xl border border-charcoal/10 bg-white">
       <div className="flex flex-col gap-3 border-b border-charcoal/10 px-4 py-3 sm:px-5">
-        <SearchField id="family-search" label="Search family accounts" value={query} onChange={setQuery} placeholder="Name, email or child" />
+        <SearchField id="family-search" label="Search family accounts" value={query} onChange={setQuery} placeholder="Payer, child, email or reference" />
         <FilterChips label="Show" options={options} value={filter} onChange={(f) => { setFilter(f); }} />
       </div>
       {ticked.size > 0 && <FamilyBulkActions ids={rows.filter((r) => ticked.has(r.id)).map((r) => r.id)} periods={periods} onClear={() => setTicked(new Set())} />}
@@ -82,7 +82,7 @@ export function FamilyAccountsList({ rows, initialFilter, periods = [] }: { rows
                 <th scope="col" className="px-3 py-2.5">Family account</th>
                 <th scope="col" className="px-3 py-2.5">Linked children</th>
                 <th scope="col" className="px-3 py-2.5">Contact</th>
-                <th scope="col" className="px-3 py-2.5 text-right">Balance</th>
+                <th scope="col" className="px-3 py-2.5 text-right">To pay now</th>
                 <th scope="col" className="px-3 py-2.5 pr-5 text-right">Overdue</th>
               </tr>
             </thead>
@@ -124,6 +124,12 @@ export function FamilyAccountsList({ rows, initialFilter, periods = [] }: { rows
                       <span className="text-status-ready">{formatCurrency(Math.abs(r.outstanding - (r.credit ?? 0)))} credit</span>
                     ) : (
                       formatCurrency(Math.round((r.outstanding - (r.credit ?? 0)) * 100) / 100)
+                    )}
+                    {/* When there's credit, show what it was taken off, so the two are never confused. */}
+                    {(r.credit ?? 0) > 0.004 && r.invoiceCount > 0 && (
+                      <span className="block text-xs text-charcoal/70" data-family-credit-split>
+                        {formatCurrency(r.outstanding)} unpaid · {formatCurrency(r.credit ?? 0)} credit
+                      </span>
                     )}
                   </td>
                   <td className="px-3 py-2.5 pr-5 text-right tabular-nums">{r.overdue > 0 ? <span className="font-semibold">{formatCurrency(r.overdue)}</span> : "—"}</td>

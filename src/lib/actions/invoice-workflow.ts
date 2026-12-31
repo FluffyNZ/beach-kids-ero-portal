@@ -19,7 +19,7 @@ import {
   cannotReturnToDraft,
   cannotSchedule,
   cannotUnschedule,
-  editedLine,
+  editedLine, lineWinzOnFile,
 } from "@/lib/invoices/workflow";
 import { checkScheduleTime, formatNzDateTime } from "@/lib/nz-time";
 import type { Invoice } from "@/lib/types";
@@ -342,12 +342,16 @@ export async function updateDraftInvoice(edit: DraftEdit): Promise<{ success: tr
   if (notes.length > 600) return { success: false, error: "Keep the note under 600 characters." };
 
   const byId = new Map(inv.line_items.map((l) => [l.id, l]));
-  const changedLines: Array<{ id: string; fee_total: number; parent_pays: number }> = [];
+  // WINZ on file for each child (older drafts didn't save it with the line). Only read; never changed by an edit.
+  const childIds = inv.line_items.map((l) => l.child_id).filter((x): x is string => Boolean(x));
+  const subsidyRes = childIds.length ? await (supabase.from("child_winz_subsidies") as any).select("child_id, weekly_payment").in("child_id", childIds) : { data: [], error: null };
+  const subsidy = new Map<string, number>(((subsidyRes as any).error ? [] : ((subsidyRes as any).data ?? [])).map((w: any) => [w.child_id, Number(w.weekly_payment) || 0]));
+  const changedLines: Array<{ id: string; fee_total: number; winz_payment: number; parent_pays: number }> = [];
   for (const l of edit.lines) {
     const line = byId.get(l.id);
     if (!line) return { success: false, error: "A line on this invoice changed — refresh and try again." };
     if (!Number.isFinite(l.fee) || l.fee < 0 || l.fee > 100000) return { success: false, error: `Enter a fee of $0 or more for ${line.child_name}.` };
-    const next = editedLine(l.fee, line.winz_payment);
+    const next = editedLine(l.fee, lineWinzOnFile(line, line.child_id ? subsidy.get(line.child_id) : null));
     if (next.fee_total !== Math.round(line.fee_total * 100) / 100) changedLines.push({ id: line.id, ...next });
   }
   const lines = inv.line_items.map((l) => ({ ...l, ...(changedLines.find((c) => c.id === l.id) ?? {}) }));
@@ -361,7 +365,7 @@ export async function updateDraftInvoice(edit: DraftEdit): Promise<{ success: tr
   if (!changed) return { success: true, reapprove: false };
 
   for (const c of changedLines) {
-    const { error } = await (supabase.from("invoice_line_items") as any).update({ fee_total: c.fee_total, parent_pays: c.parent_pays }).eq("id", c.id).eq("invoice_id", inv.id);
+    const { error } = await (supabase.from("invoice_line_items") as any).update({ fee_total: c.fee_total, winz_payment: c.winz_payment, parent_pays: c.parent_pays }).eq("id", c.id).eq("invoice_id", inv.id);
     if (error) return { success: false, error: holidayFeeError(error.message) ?? `Couldn't save the line: ${error.message}` };
   }
   const { data, error } = await (supabase.from("invoices") as any)

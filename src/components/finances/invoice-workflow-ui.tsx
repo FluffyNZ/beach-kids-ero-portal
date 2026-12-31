@@ -46,17 +46,43 @@ export const DELIVERY_TONE: Record<DeliveryState, PillTone> = {
 };
 
 /** Delivery status, with when/why underneath. */
-export function DeliveryStatus({ invoice, now }: { invoice: Invoice; now: Date }) {
+export function DeliveryStatus({ invoice, now, stageOnly = false }: { invoice: Invoice; now: Date; /** Just the stage: the email is shown in its own column (p210). */ stageOnly?: boolean }) {
   const state = deliveryState(invoice, now);
   const late = isScheduleLate(invoice, now);
   return (
     <div className="flex flex-col items-start gap-0.5" data-delivery={state}>
       <StatusPill tone={late ? "action" : DELIVERY_TONE[state]}>{late ? "Scheduled — late" : DELIVERY_LABEL[state]}</StatusPill>
       {state === "scheduled" && invoice.scheduled_for && <span className="text-xs text-charcoal/70">{formatNzDateTime(invoice.scheduled_for)}</span>}
-      {state === "sent" && invoice.sent_at && <span className="text-xs text-charcoal/70">{invoice.sent_to_email ? fmtDateTime(invoice.sent_at) : "Issued, not emailed"}</span>}
-      {state === "failed" && <span className="max-w-[14rem] truncate text-xs text-status-action" title={invoice.last_send_error ?? ""}>{invoice.last_send_error}</span>}
+      {state === "sent" && invoice.sent_at && <span className="text-xs text-charcoal/70">{stageOnly || invoice.sent_to_email ? fmtDateTime(invoice.sent_at) : "Issued, not emailed"}</span>}
+      {state === "failed" && !stageOnly && <span className="max-w-[14rem] truncate text-xs text-status-action" title={invoice.last_send_error ?? ""}>{invoice.last_send_error}</span>}
       {state === "draft" && invoice.hold_reason && <span className="text-xs text-charcoal/70">Fee to check</span>}
-      {(state === "draft" || state === "approved") && !invoice.bill_payer_email && <span className="text-xs text-charcoal/70">No email address</span>}
+      {(state === "draft" || state === "approved") && !stageOnly && !invoice.bill_payer_email && <span className="text-xs text-charcoal/70">No email address</span>}
+    </div>
+  );
+}
+
+/** Was an email sent with it? Kept apart from the stage: an invoice can be issued without one (p210). */
+export function EmailStatus({ invoice, now }: { invoice: Invoice; now: Date }) {
+  const state = deliveryState(invoice, now);
+  const off = (invoice as { bill_payer_emails_off?: boolean }).bill_payer_emails_off;
+  let main = "Nothing sent";
+  let sub: string | null = null;
+  let warn = false;
+  if (state === "void") main = "—";
+  else if (state === "sent") {
+    main = invoice.sent_to_email ? "Emailed" : "No email sent";
+    sub = invoice.sent_to_email ? invoice.sent_to_email : "Issued without email";
+  } else if (state === "failed") {
+    main = "Didn't send";
+    sub = invoice.last_send_error ?? null;
+    warn = true;
+  } else if (!invoice.bill_payer_email) sub = "No email address";
+  else if (off) sub = "Their invoice emails are off";
+  else if (state === "scheduled" || state === "sending") sub = "Will be emailed";
+  return (
+    <div className="flex flex-col items-start gap-0.5" data-email={state === "sent" ? (invoice.sent_to_email ? "emailed" : "none") : state === "failed" ? "failed" : "not_yet"}>
+      <span className={warn ? "font-medium text-status-action" : "text-charcoal"}>{main}</span>
+      {sub && <span className="max-w-[14rem] truncate text-xs text-charcoal/70" title={sub}>{sub}</span>}
     </div>
   );
 }
@@ -77,7 +103,7 @@ export function InvoiceOverviewCards({ overview, onOpen, active }: { overview: I
         : "Nothing scheduled",
       flag: overview.scheduled.late > 0,
     },
-    { tab: "sent", label: "Sent", value: overview.sent.count, detail: "Payment status shown per invoice" },
+    { tab: "sent", label: "Issued", value: overview.sent.count, detail: "Email and payment shown per invoice" },
     { tab: "failed", label: "Failed delivery", value: overview.failed.count, detail: overview.failed.count ? "Retry or reschedule" : "None", flag: overview.failed.count > 0 },
   ];
   return (

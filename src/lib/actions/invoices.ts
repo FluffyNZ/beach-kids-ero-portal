@@ -104,6 +104,7 @@ export async function createDraftInvoice(billPayerId: string, weekStartDate: str
   if (paused) throw new Error(`${paused} Nothing was drafted.`);
   const summary = await getWeeklyFeesByFamily(weekStartDate);
   if (summary.feeStateComplete === false) throw new Error("Fee pauses and waivers couldn't be loaded, so nothing was drafted. Refresh the page and try again.");
+  if (!summary.closures.complete) throw new Error("Centre closures couldn't be loaded, so fees could include closed days. Refresh the page and try again — nothing was drafted.");
   const family = summary.families.find((f) => f.bill_payer_id === billPayerId);
   if (family && invoiceTotals(family).total_due <= 0 && !invoiceTotals(family).hold_reason && family.children.some((c) => c.no_charge)) {
     throw new Error("There's nothing to charge this family for this week (no fees this week), so there's no invoice to draft.");
@@ -180,9 +181,9 @@ export async function createDraftInvoices(weekStartDate: string, billPayerIds: s
 /** Recalculates a DRAFT invoice from the current fee agreements (e.g. once
  * a held child's 20 Hours ECE allocation is verified). Issued invoices are
  * never recalculated. */
-export async function recalculateDraftInvoice(invoiceId: string): Promise<{ held: boolean; total: number; /** Nothing was left to charge (no fees this week), so the draft was retired. */ retired?: boolean }> {
+export async function recalculateDraftInvoice(invoiceId: string): Promise<{ held: boolean; total: number; /** Nothing was left to charge (no fees this week), so the draft was retired. */ retired?: boolean; /** It had been approved or scheduled: it's a plain draft again and needs a fresh review (p210). */ reapprove?: boolean }> {
   const supabase = createClient();
-  const { data: inv } = await (supabase.from("invoices") as any).select("id, status, bill_payer_id, week_start_date").eq("id", invoiceId).maybeSingle();
+  const { data: inv } = await (supabase.from("invoices") as any).select("*").eq("id", invoiceId).maybeSingle();
   if (!inv) throw new Error("Invoice not found.");
   if (inv.status !== "draft") throw new Error("Only a draft can be recalculated — issued invoices are never changed.");
   const week = String(inv.week_start_date).slice(0, 10);
@@ -190,6 +191,7 @@ export async function recalculateDraftInvoice(invoiceId: string): Promise<{ held
   if (paused) throw new Error(`${paused} This draft can't be recalculated: clear it from Invoices → Drafts instead.`);
   const summary = await getWeeklyFeesByFamily(week);
   if (summary.feeStateComplete === false) throw new Error("Fee pauses and waivers couldn't be loaded, so the draft wasn't changed. Refresh the page and try again.");
+  if (!summary.closures.complete) throw new Error("Centre closures couldn't be loaded, so fees could include closed days. The draft wasn't changed: refresh the page and try again.");
   const family = summary.families.find((f) => f.bill_payer_id === inv.bill_payer_id);
   if (!family) throw new Error("This family has no active children with fees for that week.");
   const totals = invoiceTotals(family);
@@ -202,7 +204,8 @@ export async function recalculateDraftInvoice(invoiceId: string): Promise<{ held
     if (lineError) throw new Error(`Couldn't update the invoice lines: ${lineError.message}`);
   }
   const { error } = await (supabase.from("invoices") as any)
-    .update({ ...totals, recalculated_at: new Date().toISOString() })
+    // An approval or schedule was for the amounts as they were: a recalculated draft goes back to a plain draft for a fresh review (p210).
+    .update({ ...totals, recalculated_at: new Date().toISOString(), ...(inv.approved_at ? { approved_at: null, approved_by: null, scheduled_for: null, scheduled_by: null } : {}) })
     .eq("id", invoiceId)
     .eq("status", "draft");
   if (error) throw new Error(holidayFeeError(error.message) ?? `Couldn't update the invoice: ${error.message}`);
@@ -222,7 +225,7 @@ export async function recalculateDraftInvoice(invoiceId: string): Promise<{ held
   revalidatePath("/finances/invoices");
   revalidatePath("/finances/fees", "layout");
   revalidatePath("/finances/statements");
-  return { held: !!totals.hold_reason, total: totals.total_due, ...(retired ? { retired } : {}) };
+  return { held: !!totals.hold_reason, total: totals.total_due, ...(retired ? { retired } : {}), ...(inv.approved_at ? { reapprove: true } : {}) };
 }
 
 /** Emails one approved invoice to its family now (the same delivery as
