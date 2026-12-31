@@ -87,7 +87,14 @@ export function transactionHistory(invoices: Invoice[], credits: FamilyCredit[] 
   for (const inv of invoices) {
     if (inv.status !== "paid") continue;
     const covered = round2((inv.allocations ?? []).reduce((n, a) => n + a.amount, 0));
-    const rest = round2(inv.total_due - covered);
+    const left = round2(inv.total_due - covered);
+    if (left <= 0) continue;
+    // A small balance written off (0162) is shown as that, never as a payment received.
+    const off = inv.write_off ? round2(Math.min(inv.write_off.amount, left)) : 0;
+    if (off > 0) {
+      rows.push({ key: `writeoff-${inv.id}`, date: inv.write_off!.date, kind: "payment", title: "Written off", detail: `${numberOf.get(inv.id)} $${off.toFixed(2)} · ${inv.write_off!.reason} · not a payment`, amount: off, invoiceId: inv.id, parts: [{ invoiceId: inv.id, invoiceNumber: inv.invoice_number, amount: off, fromCredit: false }] });
+    }
+    const rest = round2(left - off);
     if (rest <= 0) continue;
     rows.push({
       key: `byhand-${inv.id}`,
@@ -115,7 +122,9 @@ export function invoicePaymentLines(inv: Invoice): string[] {
   if (inv.status === "paid") {
     const covered = round2((inv.allocations ?? []).reduce((n, a) => n + a.amount, 0));
     const rest = round2(inv.total_due - covered);
-    if (rest > 0) lines.push(`$${rest.toFixed(2)}${inv.paid_at ? ` on ${fmtDate(nzDateOf(inv.paid_at))}` : ""} · marked paid`);
+    const off = inv.write_off ? round2(Math.min(inv.write_off.amount, Math.max(0, rest))) : 0;
+    if (off > 0) lines.push(`$${off.toFixed(2)} written off on ${fmtDate(inv.write_off!.date)} · ${inv.write_off!.reason}`);
+    if (round2(rest - off) > 0) lines.push(`$${round2(rest - off).toFixed(2)}${inv.paid_at ? ` on ${fmtDate(nzDateOf(inv.paid_at))}` : ""} · marked paid`);
   }
   return lines;
 }

@@ -59,14 +59,19 @@ export function ledgerEntries(invoices: Invoice[], credits: FamilyCredit[] = [])
     if (inv.status === "paid") {
       const covered = round2(matched.reduce((s, a) => s + a.amount, 0));
       const rest = round2(inv.total_due - covered);
-      if (rest > 0) {
+      // A small balance written off (0162): not money received, and said so.
+      const off = inv.write_off ? round2(Math.min(inv.write_off.amount, Math.max(0, rest))) : 0;
+      if (off > 0) {
+        raw.push({ date: inv.write_off!.date, kind: "payment", invoiceId: inv.id, invoiceNumber: inv.invoice_number, description: `Written off for ${inv.invoice_number} · ${inv.write_off!.reason} (not a payment)`, amount: off });
+      }
+      if (round2(rest - off) > 0) {
         raw.push({
           date: inv.paid_at ? nzDateOf(inv.paid_at) : inv.issued_date,
           kind: "payment",
           invoiceId: inv.id,
           invoiceNumber: inv.invoice_number,
           description: `Payment for ${inv.invoice_number}${matched.length ? " (rest, marked paid)" : ""}${inv.xero_transaction_id ? " · Xero bank transaction" : ""}${inv.paid_at ? "" : " · date not recorded"}`,
-          amount: rest,
+          amount: round2(rest - off),
         });
       }
     }

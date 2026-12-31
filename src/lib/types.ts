@@ -821,6 +821,8 @@ export type Invoice = {
   // invoice (see migration 0043) — null for every invoice until then.
   xero_transaction_id: string | null;
   xero_matched_at: string | null;
+  /** 0162: a small balance left on this invoice that was written off (the invoice then reads Paid). */
+  write_off?: { id: string; amount: number; reason: string; date: string } | null;
   /** Fees (0088): payments matched to this invoice and approved — none until then. */
   allocations?: InvoicePayment[];
   /** Total of those payments. */

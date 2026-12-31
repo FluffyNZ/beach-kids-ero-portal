@@ -247,3 +247,6 @@ export function lineWinzOnFile(line: { winz_payment: number; fee_detail?: { winz
   if (typeof saved === "number" && Number.isFinite(saved)) return saved;
   return Math.max(Number(line.winz_payment) || 0, Number(currentSubsidy) || 0);
 }
+
+/** 0162: the most that can be written off as a small balance left on an issued invoice. The database enforces the same limit. */
+export const WRITE_OFF_MAX = 20;

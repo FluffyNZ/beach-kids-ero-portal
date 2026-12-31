@@ -6,6 +6,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { StatusPill } from "@/components/ui/status-pill";
 import { markInvoicePaid, voidInvoice } from "@/lib/actions/invoices";
+import { undoInvoiceWriteOff, writeOffInvoiceBalance } from "@/lib/actions/invoice-write-off";
+import { newRequestKey } from "@/components/finances/holiday-fees";
 import {
   approveInvoices,
   approveAndScheduleInvoices,
@@ -30,6 +32,7 @@ import {
   deliveryState,
   editedLine, lineWinzOnFile,
   isScheduleLate,
+  WRITE_OFF_MAX,
 } from "@/lib/invoices/workflow";
 import { formatNzDateTime } from "@/lib/nz-time";
 import { RecalculateDraftButton } from "@/components/finances/recalculate-draft-button";
@@ -49,7 +52,7 @@ import {
 import type { Invoice } from "@/lib/types";
 
 
-type Confirm = null | "send" | "issue" | "pay" | "void" | "unpay" | "schedule" | "approveSchedule";
+type Confirm = null | "send" | "issue" | "pay" | "void" | "unpay" | "schedule" | "approveSchedule" | "writeOff" | "undoWriteOff";
 type Result = { kind: "success" | "error"; message: string } | null;
 
 function HistoryItem({ when, title, detail }: { when: string; title: string; detail?: string }) {
@@ -484,6 +487,8 @@ export function InvoiceActions({
   const [confirm, setConfirm] = useState<Confirm>(null);
   const [more, setMore] = useState(false);
   const [when, setWhen] = useState(() => defaultScheduleTime(now));
+  const [offReason, setOffReason] = useState("Small balance, not collected");
+  const offKey = useRef(newRequestKey());
   const delivery = deliveryState(invoice, now);
 
   useEffect(() => {
@@ -513,7 +518,7 @@ export function InvoiceActions({
   const amount = formatCurrency(invoiceBalance(invoice) ?? invoice.total_due);
 
   if (confirm) {
-    const copy: Record<Exclude<Confirm, null>, { text: string; button: string; danger?: boolean; go: () => void; schedule?: boolean }> = {
+    const copy: Record<Exclude<Confirm, null>, { text: string; button: string; danger?: boolean; go: () => void; schedule?: boolean; reason?: boolean }> = {
       send: {
         text: `Email ${n} (${formatCurrency(invoice.total_due)}) to ${invoice.bill_payer_email} now? It's sent once, and then counts as owed.`,
         button: delivery === "failed" ? "Retry now" : "Send now",
@@ -547,6 +552,27 @@ export function InvoiceActions({
         danger: true,
         go: () => plain(() => voidInvoice(invoice.id), `${n} was voided.`),
       },
+      writeOff: {
+        text: `Write off the ${amount} left on ${n}? The invoice will read Paid and nobody is chased for it. It's recorded as written off, not as money received. The invoice and the payments on it stay as they are, and you can undo this.`,
+        button: `Write off ${amount}`,
+        reason: true,
+        go: () =>
+          run(async () => {
+            const r = await writeOffInvoiceBalance({ invoiceId: invoice.id, expected: invoiceBalance(invoice) ?? 0, reason: offReason, requestKey: offKey.current });
+            if (r.ok) offKey.current = newRequestKey();
+            return r.ok ? { kind: "success", message: `${formatCurrency(r.amount)} written off on ${n}. It now reads Paid.` } : { kind: "error", message: r.error };
+          }),
+      },
+      undoWriteOff: {
+        text: `Undo the write-off on ${n}? ${formatCurrency(invoice.write_off?.amount ?? 0)} will count as owed again. The write-off stays in the history, marked as undone.`,
+        button: "Undo write-off",
+        danger: true,
+        go: () =>
+          run(async () => {
+            const r = await undoInvoiceWriteOff(invoice.write_off?.id ?? "");
+            return r.ok ? { kind: "success", message: `The write-off was undone. ${n} is owed again.` } : { kind: "error", message: r.error };
+          }),
+      },
       unpay: {
         text: `Remove the recorded payment from ${n}? It will count as owed again${invoice.xero_transaction_id ? " and its Xero match will be cleared" : ""}.`,
         button: "Remove payment",
@@ -559,11 +585,17 @@ export function InvoiceActions({
       <div className="flex flex-col gap-3" role="group" aria-label="Confirm action" data-confirm={confirm}>
         <p className="text-sm text-charcoal">{c.text}</p>
         {c.schedule && <ScheduleFields date={when.date} time={when.time} onChange={setWhen} idPrefix="one-schedule" />}
+        {c.reason && (
+          <div>
+            <label htmlFor="write-off-reason" className="mb-1 block text-sm font-medium text-charcoal">Reason (kept on the family&apos;s history)</label>
+            <input id="write-off-reason" className="input" maxLength={200} value={offReason} onChange={(e) => setOffReason(e.target.value)} data-write-off-reason />
+          </div>
+        )}
         <div className="flex flex-wrap justify-end gap-2">
           <button type="button" className="btn-secondary" disabled={saving} onClick={() => setConfirm(null)}>
             Cancel
           </button>
-          <button type="button" autoFocus className={c.danger ? "btn-danger" : "btn-primary"} disabled={saving} onClick={c.go} data-confirm-go>
+          <button type="button" autoFocus={!c.reason} className={c.danger ? "btn-danger" : "btn-primary"} disabled={saving || (c.reason && !offReason.trim())} onClick={c.go} data-confirm-go>
             {saving ? "Saving…" : c.button}
           </button>
         </div>
@@ -578,9 +610,17 @@ export function InvoiceActions({
   const canSchedule = workflowReady && !cannotSchedule(invoice, now);
   const canUnschedule = workflowReady && !cannotUnschedule(invoice, now);
   const canReturn = workflowReady && !cannotReturnToDraft(invoice, now);
+  // 0162: a small balance left on an issued invoice can be written off (the server checks the login and the amount again).
+  const left = invoiceBalance(invoice) ?? 0;
+  const canWriteOff = invoice.status === "sent" && left > 0 && left <= WRITE_OFF_MAX;
 
   return (
     <div className="flex flex-col gap-3" data-invoice-actions={delivery}>
+      {invoice.write_off && (
+        <p className="rounded-xl bg-charcoal/[0.04] px-3 py-2 text-sm text-charcoal" data-written-off>
+          <span className="font-medium">{formatCurrency(invoice.write_off.amount)} written off</span> on {fmtDate(invoice.write_off.date)} · {invoice.write_off.reason}. Not a payment received.
+        </p>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <a href={`/finances/invoices/${invoice.id}`} target="_blank" rel="noreferrer" className="btn-secondary">
           Printable invoice
@@ -672,7 +712,20 @@ export function InvoiceActions({
                   <RecalculateDraftButton invoiceId={invoice.id} />
                 </div>
               )}
-              {invoice.status === "paid" && (
+              {canWriteOff && (
+                <div className="flex flex-col gap-1">
+                  <span className="text-sm text-charcoal/80">Only {amount} left and not worth chasing?</span>
+                  <button type="button" className="btn-ghost justify-start px-0" data-act="write-off" onClick={() => setConfirm("writeOff")}>
+                    Write off {amount}…
+                  </button>
+                </div>
+              )}
+              {invoice.status === "paid" && invoice.write_off && (
+                <button type="button" className="btn-ghost justify-start px-0 text-status-action" data-act="undo-write-off" onClick={() => setConfirm("undoWriteOff")}>
+                  Undo write-off…
+                </button>
+              )}
+              {invoice.status === "paid" && !invoice.write_off && (
                 <button type="button" className="btn-ghost justify-start px-0 text-status-action" onClick={() => setConfirm("unpay")}>
                   Remove recorded payment…
                 </button>

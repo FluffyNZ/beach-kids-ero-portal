@@ -13,6 +13,8 @@ import type { FamilyCredit, Invoice, InvoiceLineItem, InvoicePayment, InvoiceSta
 /** The scheduler passes its own (service) client; everything else uses the signed-in user's. */
 type InvoicesClient = ReturnType<typeof createClient>;
 
+const nzDate = (ts: string) => new Intl.DateTimeFormat("en-CA", { timeZone: "Pacific/Auckland" }).format(new Date(ts));
+
 export async function getInvoicesList(filters?: { status?: InvoiceStatus; weekStart?: string; ids?: string[]; billPayerId?: string }, client?: InvoicesClient): Promise<Invoice[]> {
   const supabase = client ?? createClient();
 
@@ -40,6 +42,11 @@ export async function getInvoicesList(filters?: { status?: InvoiceStatus; weekSt
   // Families whose invoice emails are switched off (0103) — none before that update.
   const prefsRes: any = await (supabase.from("family_billing_preferences") as any).select("bill_payer_id").in("bill_payer_id", billPayerIds).eq("invoice_emails", "none");
   const emailsOff = new Set<string>(((prefsRes as any)?.error ? [] : ((prefsRes as any)?.data ?? [])).map((r: { bill_payer_id: string }) => r.bill_payer_id));
+  // Small balances written off (0162): none before that update, and a failed read just leaves them unlabelled.
+  const writeOffRes: any = await (supabase.from("invoice_write_offs") as any).select("id, invoice_id, amount, reason, created_at").in("invoice_id", invoiceIds).is("reversed_at", null);
+  const writeOffBy = new Map<string, { id: string; amount: number; reason: string; date: string }>(
+    ((writeOffRes?.error ? [] : writeOffRes?.data ?? []) as any[]).map((w) => [w.invoice_id, { id: w.id, amount: Number(w.amount), reason: w.reason, date: nzDate(w.created_at) }])
+  );
   const paymentsByInvoiceId = new Map<string, InvoicePayment[]>();
   const allocRows = (allocRes as any).error ? [] : (((allocRes as any).data ?? []) as any[]);
   // Which of those were card payments (0102)? None before that update; a failed read just leaves them unlabelled.
@@ -116,6 +123,8 @@ export async function getInvoicesList(filters?: { status?: InvoiceStatus; weekSt
       bill_payer_ap: (billPayer as any)?.pays_by_automatic_payment === true,
       allocations: (paymentsByInvoiceId.get(row.id) ?? []).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)),
       paid_amount: Math.round((paymentsByInvoiceId.get(row.id) ?? []).reduce((n, a) => n + a.amount, 0) * 100) / 100,
+      // Only while the invoice is Paid: if a payment on it is later reversed it's owed again in full.
+      write_off: row.status === "paid" ? writeOffBy.get(row.id) ?? null : null,
       bill_payer_reference: bankReferenceOf(billPayer as any),
       bill_payer_emails_off: emailsOff.has(row.bill_payer_id),
       posted_automatically_at: (row as any).posted_automatically_at ?? null,

@@ -50,6 +50,16 @@ Decisions Ethan has made. Add new ones at the top of the right table with the da
 | 12 Dec 2026 | Fees | Bill from bookings, no charge for closed days, short days charge only open hours. |
 
 
+## Small-balance write-off (p212, 31 Dec 2026)
+
+Status: Built on `main`; migration 0162 not applied.
+
+- **A write-off is its own record, never a payment.** Voiding would cancel the whole charge and "Record payment" would say money arrived that didn't.
+- **Limits (Ethan):** up to $20.00, only the whole of what is left on an issued invoice, admin login only, with a reason. The database enforces all of it.
+- **Nothing else moves.** The invoice, its lines and its payments are untouched; no credit, refund or email. Undo makes it owed again and keeps the record, marked undone.
+- Statements and the family history show it in the payments column, worded "Written off … (not a payment)".
+- FamilyBoost statements report fees charged, so a written-off amount is still in the fees figure. Not changed.
+
 ## Fees workflow (p210, 31 Dec 2026)
 
 Status: Built (holding folder for branch `claude/fees-workflow`). Not committed, not live.

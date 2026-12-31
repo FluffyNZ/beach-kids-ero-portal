@@ -1,6 +1,6 @@
 # Earlydesk handover
 
-**Last updated:** Thursday 31 December 2026, by Claude (p210 Fees workflow: built and tested on fictional data, written to Ethan's computer on `main` at his request, for him to commit and push; no migration).
+**Last updated:** Thursday 31 December 2026 (later), by Claude (p212 small-balance write-off written to `main` with migration 0162, **not applied live**; p211 clickable Unpaid and Overdue figures on Invoices; p210 Fees workflow on `main`).
 
 Update this file at the end of every piece of work. Keep it to the current state; history belongs in git and `EARLYDESK_ROADMAP.md`. No personal staff, child or family details, passwords or confidential records here.
 
@@ -34,6 +34,9 @@ Update this file at the end of every piece of work. Keep it to the current state
 
 ## Work in progress
 
+- **p212 Write off a small balance (31 Dec 2026), written to Ethan's computer on `main`.** Migration **0162 (`supabase/migrations/0162_invoice_write_offs.sql` + rollback) is NOT applied live**; until it is, the button answers that the update is needed and changes nothing. An admin can write off exactly what is left on an issued invoice when it is $20.00 or less, with a reason: the invoice reads Paid, the family's history shows "Written off … not a payment", and it can be undone. Invoice, lines and payments are never changed; nothing is credited, refunded or emailed. Files: `src/lib/actions/invoice-write-off.ts` (new), `src/components/finances/invoice-detail.tsx`, `src/lib/data/invoices.ts`, `src/lib/finance-ledger.ts`, `src/lib/finance-history.ts`, `src/lib/invoices/workflow.ts`, `src/lib/types.ts`.
+- **p211 (31 Dec 2026), on `main`:** the Unpaid invoices and Overdue figures at the top of Invoices are buttons that show the invoices behind each figure (`invoice-list.tsx`, `invoices/page.tsx`).
+
 - **p210 Fees workflow (31 Dec 2026), written to Ethan's computer on `main` (31 Dec, at his request after reviewing the preview), not yet committed when written. Live once he pushes. The branch `claude/fees-workflow` holds the same files and is no longer needed.** On 31 Dec `main` = `origin/main` = `7dbd109` (p209 plus the 0161 files). A copy of the files, with a `README.md` (per-stage file list and test results), is also in `BeachkidsERO\claude-fees-workflow\` beside the repo. No migration. A clickable preview on made-up families is published as a private Claude artifact ("Earlydesk Fees preview").
   - Stage 1 safeguards: overdue reminders are held when a family has credit, when a bank payment that looks like theirs is waiting to be matched, or when either can't be checked (list and send, checked again at send); automatic posting leaves approved, scheduled and flagged drafts alone and the delivery claim honours the schedule; a hand-edited fee never has more WINZ applied than the fee (WINZ on file is kept on the line); an issued invoice with nothing left to pay reads "Nothing to pay"; a fixed fee in a week closed on every booked day is flagged for review and not auto-posted; one draft and recalculation are blocked when closures can't be read (bulk and the weekly job already were); recalculating an approved or scheduled draft returns it to a plain draft.
   - Stage 2 Weekly fees: tabs Weekly fees, Family accounts, Invoices, Payments, More (Statements, FamilyBoost, Fee settings, Starting balances). One row per family (week's fee, invoice stage, one reason, one action), filters All / Needs review / Ready / Issued / No charge, drafts-ready subtotal, week totals, breakdown beside the list (full screen on a phone) with saved against recalculated per child and Update draft.
@@ -61,6 +64,8 @@ Update this file at the end of every piece of work. Keep it to the current state
 ChatGPT: p183–p188 are on `main` and ready for independent review. Please don't change staff profile files (`src/components/staff/*`, the staff profile page) while the redesign is in progress; send findings instead.
 
 ## Database migrations not yet applied live
+
+- **0162 invoice write-offs** (p212): new table `invoice_write_offs` and two admin-only functions. Tested on local Postgres (25 of 25). Changes no existing row. Waiting on Ethan's yes.
 
 **0161 (holiday fees: signed-in access only): NOT applied.** Permissions only, no rows. 0160 left `fee_week_paused(date)` callable by a signed-out caller (it answers only true or false for "are fees paused that week?"), and left the project's default signed-out table grants on `fee_pauses` and `fee_change_log` (row-level security already returns nothing and refuses every write). 0161 removes both and takes the unused write grants off signed-in logins; signed-in logins and the scheduled jobs keep what they need. Tested locally: the 0160 suite passes 103/103 with 0161 added. Rollback: `supabase/rollbacks/0161_holiday_fees_signed_in_only_down.sql`. Apply only with Ethan's yes.
 
