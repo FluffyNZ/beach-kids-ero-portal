@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ClearDraftsButton } from "@/components/finances/clear-drafts";
 import { Drawer } from "@/components/ui/drawer";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -32,6 +32,33 @@ const PAYMENT_OPTIONS: Array<{ value: PaymentFilter; label: string }> = [
   { value: "overdue", label: "Overdue" },
   { value: "paid", label: "Paid" },
 ];
+
+const SHOW_EVENT = "invoices:show-payment";
+
+/** The two headline figures above the list. Each is a button: pressing it shows exactly the invoices that make up the figure, so you can see who they are. */
+export function InvoiceBalanceFigures({ unpaid, unpaidCount, overdue, overdueCount, asOf }: { unpaid: number; unpaidCount: number; overdue: number; overdueCount: number; asOf: string }) {
+  const show = (payment: PaymentFilter) => window.dispatchEvent(new CustomEvent(SHOW_EVENT, { detail: payment }));
+  const card = "flex flex-col gap-1 px-5 py-4 text-left transition-colors hover:bg-lilac-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-charcoal";
+  return (
+    <div className="grid grid-cols-1 divide-y divide-charcoal/10 overflow-hidden rounded-2xl border border-charcoal/10 bg-white sm:grid-cols-2 sm:divide-x sm:divide-y-0" data-invoice-figures>
+      <button type="button" className={card} data-figure-show="unpaid" onClick={() => show("unpaid")}>
+        <span className="text-sm font-medium text-charcoal">Unpaid invoices</span>
+        <span className="text-2xl font-semibold tabular-nums tracking-tight text-charcoal">{formatCurrency(unpaid)}</span>
+        <span className="text-xs text-charcoal/70">Issued and not yet paid, as of {fmtDate(asOf)}. Family credit isn&apos;t taken off here.</span>
+        <span className="text-sm font-medium text-lilac-700">{unpaidCount ? `See the ${unpaidCount === 1 ? "invoice" : `${unpaidCount} invoices`} and who they're for →` : "None unpaid"}</span>
+      </button>
+      <button type="button" className={card} data-figure-show="overdue" onClick={() => show("overdue")}>
+        <span className="flex items-center gap-2 text-sm font-medium text-charcoal">
+          {overdue > 0 && <span aria-hidden="true" className="h-2 w-2 rounded-full bg-status-action" />}
+          Overdue
+        </span>
+        <span className="text-2xl font-semibold tabular-nums tracking-tight text-charcoal">{formatCurrency(overdue)}</span>
+        <span className="text-xs text-charcoal/70">Part of unpaid invoices, past the due date</span>
+        <span className="text-sm font-medium text-lilac-700">{overdueCount ? `See the ${overdueCount === 1 ? "invoice" : `${overdueCount} invoices`} and who they're for →` : "None overdue"}</span>
+      </button>
+    </div>
+  );
+}
 
 function setUrlParam(key: string, value: string | null) {
   const url = new URL(window.location.href);
@@ -138,6 +165,25 @@ export function InvoiceList({
     });
   }, [invoices]);
 
+  // A headline figure was pressed: show the issued invoices behind it, for every week, and bring the list into view.
+  const listRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const show = (e: Event) => {
+      const v = (e as CustomEvent).detail as PaymentFilter;
+      setTab("sent");
+      setPayment(v);
+      setQuery("");
+      setIssued("all");
+      setWeek("all");
+      setTicked(new Set());
+      setUrlParam("status", v);
+      setUrlParam("week", null);
+      listRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+    window.addEventListener(SHOW_EVENT, show);
+    return () => window.removeEventListener(SHOW_EVENT, show);
+  }, []);
+
   const chooseTab = (t: InvoiceTab) => {
     setTab(t);
     setPayment("all");
@@ -175,7 +221,7 @@ export function InvoiceList({
         </div>
       )}
 
-      <section aria-label="Invoices" className="flex flex-col rounded-2xl border border-charcoal/10 bg-white">
+      <section ref={listRef} aria-label="Invoices" className="flex scroll-mt-4 flex-col rounded-2xl border border-charcoal/10 bg-white">
         <div role="tablist" aria-label="Invoice workflow" className="flex gap-1 overflow-x-auto border-b border-charcoal/10 px-3 pt-2 sm:px-4">
           {TAB_ORDER.map((t) => (
             <button

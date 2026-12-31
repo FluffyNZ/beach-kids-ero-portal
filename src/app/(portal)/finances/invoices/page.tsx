@@ -1,13 +1,12 @@
 import Link from "next/link";
 import { getHolidayState } from "@/lib/data/holiday-fees";
 import { FeePauseBanner, HolidayFeesProvider } from "@/components/finances/holiday-fees";
-import { FinancePage, FigureStrip } from "@/components/finances/finance-page";
-import { InvoiceList } from "@/components/finances/invoice-list";
+import { FinancePage } from "@/components/finances/finance-page";
+import { InvoiceBalanceFigures, InvoiceList } from "@/components/finances/invoice-list";
 import { ExportInvoicesButton } from "@/components/finances/export-invoices-button";
 import { getInvoicesList, invoiceWorkflowReady } from "@/lib/data/invoices";
 import { getAuthorisedTestAddresses } from "@/lib/email/test-addresses";
 import { accountBalances } from "@/lib/finance-ledger";
-import { fmtDate, plural } from "@/lib/finance-format";
 import { formatCurrency, nzTodayDateString } from "@/lib/utils";
 
 export const metadata = { title: "Invoices" };
@@ -42,23 +41,7 @@ export default async function InvoicesPage({ searchParams }: { searchParams: { s
       <HolidayFeesProvider state={holiday} week={holiday.thisWeek}>
         <FeePauseBanner where="invoices" />
       </HolidayFeesProvider>
-      <FigureStrip
-        figures={[
-          {
-            label: "Unpaid invoices",
-            value: formatCurrency(balances.outstanding),
-            scope: `Issued and not yet paid, as of ${fmtDate(today)}. Family credit isn't taken off here.`,
-            detail: plural(balances.unpaidCount, "invoice"),
-          },
-          {
-            label: "Overdue",
-            value: formatCurrency(balances.overdue),
-            scope: "Part of unpaid invoices, past the due date",
-            detail: plural(balances.overdueCount, "invoice"),
-            emphasis: balances.overdue > 0 ? "action" : undefined,
-          },
-        ]}
-      />
+      <InvoiceBalanceFigures unpaid={balances.outstanding} unpaidCount={balances.unpaidCount} overdue={balances.overdue} overdueCount={balances.overdueCount} asOf={today} />
 
       <InvoiceList
         invoices={invoices}
