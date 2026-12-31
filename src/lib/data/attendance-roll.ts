@@ -1,3 +1,4 @@
+import { overlayBookingChanges } from "@/lib/data/booking-changes";
 import "server-only";
 import { isBookedSession, sessionProblem } from "@/lib/booking-times";
 import { createClient } from "@/lib/supabase/server";
@@ -8,7 +9,7 @@ import { WEEKDAYS, type Weekday } from "@/lib/constants";
 import { getAwayRanges } from "@/lib/data/time-away";
 import { isAwayOn } from "@/lib/time-away";
 import { hasStarted, startsByWeekEnd } from "@/lib/attending";
-import { addDays, formatShortDate } from "@/lib/utils";
+import { addDays, formatShortDate, mondayOfDateString, nzTodayDateString } from "@/lib/utils";
 import { getDayStatuses } from "@/lib/data/day-status";
 import { isClosedKind, type DayStatusKind } from "@/lib/day-status";
 import { bookingOverlapsOpenHours, timeToMinutes } from "@/lib/expected-roll";
@@ -136,7 +137,9 @@ export async function getAttendanceRoll(roomId?: string, weekStart?: string): Pr
           .in("child_id", childIds)
       : { data: [] as ScheduleRow[] };
 
-  const scheduleByChildId = new Map((scheduleRows ?? []).map((r) => [(r as ScheduleRow).child_id, r as ScheduleRow]));
+  // 0163: a booking change scheduled to start by the end of this week is shown from that week.
+  const shownRows = await overlayBookingChanges(supabase as any, (scheduleRows ?? []) as any[], addDays(weekStart ?? mondayOfDateString(nzTodayDateString()), 4));
+  const scheduleByChildId = new Map(shownRows.map((r) => [(r as ScheduleRow).child_id, r as ScheduleRow]));
 
   const sheets: AttendanceRollRoom[] = rooms
     .filter((r) => HOME_ROOM_NAMES.includes(r.name) && (!roomId || r.id === roomId))

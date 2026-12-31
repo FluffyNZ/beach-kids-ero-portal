@@ -1,3 +1,4 @@
+import { overlayBookingChanges } from "@/lib/data/booking-changes";
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import { getRosterRooms } from "@/lib/data/roster";
@@ -52,7 +53,7 @@ export async function getWeekdayRoomRoll(weekday: Weekday, asOfDate: Date = new 
   const startCol = `${weekday}_start`;
   const endCol = `${weekday}_end`;
 
-  const [{ data: childRows }, { data: scheduleRows }, rooms, awayRanges] = await Promise.all([
+  const [{ data: childRows }, { data: scheduleRowsNow }, rooms, awayRanges] = await Promise.all([
     supabase
       .from("children")
       .select("id, full_name, room_id, age_years, age_months, age_as_of, date_of_birth, start_date")
@@ -62,6 +63,8 @@ export async function getWeekdayRoomRoll(weekday: Weekday, asOfDate: Date = new 
     // Planned time away (0114): on a real date, those children aren't expected.
     date ? getAwayRanges(date, date, supabase).catch(() => []) : Promise.resolve([]),
   ]);
+  // 0163: on a real date, a booking change that has started by then counts.
+  const scheduleRows = date ? await overlayBookingChanges(supabase as any, (scheduleRowsNow ?? []) as any[], date) : scheduleRowsNow;
   const away = date ? awayOn(awayRanges, date) : new Set<string>();
 
   const scheduleByChild = new Map<string, ScheduleRow>();

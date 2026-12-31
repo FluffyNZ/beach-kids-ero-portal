@@ -213,6 +213,7 @@ export function DetailsSection({
             </Field>
             <Field label="Start date" htmlFor="start_date">
               <input id="start_date" type="date" className="input" value={extra.start_date} onChange={(e) => setExtra({ ...extra, start_date: e.target.value })} />
+              <p className="mt-1 text-xs text-charcoal/70" data-start-date-hint>With a future date, they stay off the roll, ratios and fees until that day. Left empty, they count as started today.</p>
             </Field>
             <Field label="Bill payer" htmlFor="bill_payer_name" hint="An existing bill payer's exact name links to them (siblings). Bill payers are separate from contacts.">
               <input id="bill_payer_name" list="bill-payer-options" className="input" value={extra.bill_payer_name} onChange={(e) => setExtra({ ...extra, bill_payer_name: e.target.value })} autoComplete="off" />

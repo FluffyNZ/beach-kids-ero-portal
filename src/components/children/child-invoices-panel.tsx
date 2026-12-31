@@ -1,24 +1,11 @@
-import type { Invoice } from "@/lib/types";
-import { InvoiceCard } from "@/components/finances/invoice-card";
-
-/** The real invoice history for this child, reusing the exact same
- * InvoiceCard (and its send/void/mark-paid actions) used on Finance →
- * Invoices — nothing is recalculated here. An invoice covers the whole bill
- * payer, so a card can include a sibling's line too. */
-export function ChildInvoicesPanel({ invoices }: { invoices: Invoice[] }) {
-  if (invoices.length === 0) {
-    return (
-      <p className="rounded-2xl border border-charcoal/10 bg-white px-5 py-4 text-sm text-charcoal/70">
-        No invoices include this child yet.
-      </p>
-    );
-  }
-
-  return (
-    <div className="flex flex-col gap-4">
-      {invoices.map((invoice) => (
-        <InvoiceCard key={invoice.id} invoice={invoice} />
-      ))}
-    </div>
-  );
-}
+// Retired in p213 (child profile overhaul). Nothing imports this file.
+//
+// The child profile no longer carries its own copies of family-wide tools:
+//   * invoices: a child's Fees tab lists that child's line on each invoice
+//     and opens the invoice itself for any action (components/children/
+//     profile/profile-cards.tsx, ChildInvoiceHistory);
+//   * time away: one absence workflow with the fee decision and a preview
+//     (components/children/profile/absence-drawer.tsx).
+// The file is kept, empty, because files can't be removed from the project
+// folder from here. It is safe to delete.
+export {};

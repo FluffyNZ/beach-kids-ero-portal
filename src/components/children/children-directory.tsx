@@ -12,6 +12,8 @@ import type { EnrolmentStatus } from "@/lib/child-format";
 export type DirectoryChild = {
   id: string;
   fullName: string;
+  /** The name they go by, when recorded: searched as well as the full name. */
+  preferredName?: string | null;
   photoUrl: string | null;
   roomId: string | null;
   roomName: string | null;
@@ -26,6 +28,8 @@ export type DirectoryChild = {
 };
 
 type Room = { id: string; name: string; color: string | null };
+
+const profileHref = (id: string, back: string | null) => (back ? `/children/${id}?back=${encodeURIComponent(back)}` : `/children/${id}`);
 type StatusFilter = "active" | "former";
 type View = "grid" | "list";
 
@@ -91,10 +95,10 @@ function Segmented<T extends string>({
   );
 }
 
-function ChildCard({ child }: { child: DirectoryChild }) {
+function ChildCard({ child, back = null }: { child: DirectoryChild; back?: string | null }) {
   return (
     <Link
-      href={`/children/${child.id}`}
+      href={profileHref(child.id, back)}
       className="group flex items-center gap-4 rounded-2xl border border-charcoal/10 bg-white p-4 transition-colors hover:border-charcoal/25 hover:bg-lilac-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-charcoal"
     >
       <ChildAvatar fullName={child.fullName} roomColor={child.roomColor} photoUrl={child.photoUrl} size="card" decorative />
@@ -113,8 +117,8 @@ function ChildCard({ child }: { child: DirectoryChild }) {
   );
 }
 
-function ChildRow({ child }: { child: DirectoryChild }) {
-  const href = `/children/${child.id}`;
+function ChildRow({ child, back = null }: { child: DirectoryChild; back?: string | null }) {
+  const href = profileHref(child.id, back);
   return (
     <tr className="group relative transition-colors hover:bg-lilac-50">
       <th scope="row" className="py-3 pl-5 pr-3 text-left font-normal">
@@ -143,11 +147,11 @@ function ChildRow({ child }: { child: DirectoryChild }) {
   );
 }
 
-function ChildListItem({ child }: { child: DirectoryChild }) {
+function ChildListItem({ child, back = null }: { child: DirectoryChild; back?: string | null }) {
   return (
     <li>
       <Link
-        href={`/children/${child.id}`}
+        href={profileHref(child.id, back)}
         className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-lilac-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-charcoal"
       >
         <ChildAvatar fullName={child.fullName} roomColor={child.roomColor} photoUrl={child.photoUrl} size="list" decorative />
@@ -202,7 +206,15 @@ export function ChildrenDirectory({
   );
 
   const q = normalise(query);
-  const matchesQuery = (c: DirectoryChild) => !q || normalise(c.fullName).includes(q);
+  // p213: by the child's name, the name they go by, or their family account (who pays). Accents and case don't matter.
+  const matchesQuery = (c: DirectoryChild) => !q || [c.fullName, c.preferredName, c.billPayerName].some((v) => v && normalise(v).includes(q));
+  // Where a profile's "Back to Children" returns to: this same search, room, list and view.
+  const backParams = new URLSearchParams();
+  if (query.trim()) backParams.set("q", query.trim());
+  if (room) backParams.set("room", room);
+  if (status === "former") backParams.set("status", "former");
+  if (view === "list") backParams.set("view", "list");
+  const back = backParams.toString() ? `/children?${backParams.toString()}` : null;
   const matchesRoom = (c: DirectoryChild) => !room || (room === NO_ROOM ? !c.roomId : c.roomId === room);
 
   const visible = inStatus.filter((c) => matchesQuery(c) && matchesRoom(c));
@@ -275,7 +287,7 @@ export function ChildrenDirectory({
               type="search"
               autoComplete="off"
               className="input pl-9"
-              placeholder="Search by name"
+              placeholder="Search by child or family account"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -382,7 +394,7 @@ export function ChildrenDirectory({
                 <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
                   {group.children.map((c) => (
                     <li key={c.id}>
-                      <ChildCard child={c} />
+                      <ChildCard child={c} back={back} />
                     </li>
                   ))}
                 </ul>
@@ -391,7 +403,7 @@ export function ChildrenDirectory({
                   {/* Phones: simple rows */}
                   <ul className="divide-y divide-charcoal/10 md:hidden">
                     {group.children.map((c) => (
-                      <ChildListItem key={c.id} child={c} />
+                      <ChildListItem key={c.id} child={c} back={back} />
                     ))}
                   </ul>
                   {/* Tablet and up: table */}
@@ -417,7 +429,7 @@ export function ChildrenDirectory({
                     </thead>
                     <tbody className="divide-y divide-charcoal/10">
                       {group.children.map((c) => (
-                        <ChildRow key={c.id} child={c} />
+                        <ChildRow key={c.id} child={c} back={back} />
                       ))}
                     </tbody>
                   </table>

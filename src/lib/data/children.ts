@@ -199,6 +199,7 @@ export async function getChildrenList(
     return {
       id: r.id,
       full_name: r.full_name,
+      preferred_name: (r as any).preferred_name ?? null,
       gender: r.gender,
       age_years: displayAge.age_years,
       age_months: displayAge.age_months,

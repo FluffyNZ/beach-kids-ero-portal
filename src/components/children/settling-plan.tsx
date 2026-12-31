@@ -72,7 +72,7 @@ export function SettlingPlanEditor({ plan: initial, context, childName, compact 
       </div>
       <label className="flex items-start gap-2 text-sm text-charcoal">
         <input type="checkbox" className="mt-0.5 h-4 w-4 accent-lilac-600" checked={plan.free} onChange={(e) => set({ free: e.target.checked })} data-settling-free />
-        <span>All settling visits are free of charge <span className="block text-xs text-charcoal/60">Visits never go on an invoice or change fees. Unticked, the welcome email just doesn&apos;t say they&apos;re free.</span></span>
+        <span>Mention in the welcome email that visits are free <span className="block text-xs text-charcoal/60">This only changes the wording of the welcome email. Visits never go on an invoice or change fees, ticked or not.</span></span>
       </label>
       {initial.sent && (sentChanged || editingSent) && (
         <p className="rounded-xl bg-[#fdf0dc] px-3 py-2 text-sm text-charcoal" data-settling-sent="changed">

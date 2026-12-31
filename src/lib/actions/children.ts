@@ -1,5 +1,7 @@
 "use server";
 
+import { getCurrentProfile } from "@/lib/data/profiles";
+import { isManagementRole } from "@/lib/access";
 import { revalidatePath } from "next/cache";
 import { matchFamilyAccount } from "@/lib/children/siblings";
 import { validateBookingFields } from "@/lib/booking-times";
@@ -7,6 +9,7 @@ import { randomUUID } from "crypto";
 import { createClient } from "@/lib/supabase/server";
 import { mondayOfDateString, nzTodayDateString } from "@/lib/utils";
 import type { ChildStatus } from "@/lib/supabase/database.types";
+import { feeEffectOfDob } from "@/lib/children/records";
 import { isEceEligible } from "@/lib/constants";
 
 const PHOTO_BUCKET = process.env.NEXT_PUBLIC_CHILD_PHOTOS_BUCKET || "child-photos";
@@ -187,14 +190,46 @@ export async function updateChildDetails(
     notes?: string | null;
     start_date?: string | null;
     leaving_date?: string | null;
+    /** p213: set only after the fee effect of a birth-date change has been shown and accepted. */
+    confirm_fee_change?: boolean;
   }
-) {
-  const { bill_payer_name, bill_payer_contact_id, ...rest } = fields;
+): Promise<void | { feeChange: { message: string } }> {
+  const { bill_payer_name, bill_payer_contact_id, confirm_fee_change, ...rest } = fields;
   const supabase = createClient();
 
   const updates: Record<string, unknown> = { ...rest };
 
-  if (bill_payer_name !== undefined) {
+  // p213: the same check as the enrolment record. A birth date that moves a
+  // child across their third birthday changes 20 Hours ECE, so it is shown
+  // and confirmed before it is saved, whichever screen it was typed on.
+  if (fields.date_of_birth !== undefined) {
+    const { data: current } = await (supabase.from("children") as any).select("id, date_of_birth, age_years").eq("id", childId).maybeSingle();
+    if (current && (current.date_of_birth ?? null) !== (fields.date_of_birth ?? null)) {
+      const effect = feeEffectOfDob(current, fields.date_of_birth ?? null, nzTodayDateString());
+      if (effect.changes && !confirm_fee_change) {
+        return {
+          feeChange: {
+            message: effect.after
+              ? "With this date of birth the child is 3 or older. Their fee goes on hold until their signed 20 Hours ECE allocation is recorded on the Fees tab (no hours are assumed)."
+              : "With this date of birth the child is under 3, so 20 Hours ECE no longer applies to their fees.",
+          },
+        };
+      }
+      if (effect.changes) updates.twenty_hours_ece = effect.after;
+    }
+  }
+
+  // p213: a child is never moved to another family account, and no account
+  // is ever created, as a side effect of saving their details. Changing the
+  // account is its own reviewed action (lib/actions/family-link.ts). The
+  // name is still accepted here only to link a child who has no account yet.
+  let linkByName = bill_payer_name !== undefined;
+  if (linkByName) {
+    const { data: now } = await (supabase.from("children") as any).select("bill_payer_id").eq("id", childId).maybeSingle();
+    if (now?.bill_payer_id) linkByName = false;
+  }
+
+  if (linkByName && bill_payer_name !== undefined) {
     let contact: { email: string | null; phone: string | null } | null = null;
     if (bill_payer_contact_id) {
       // Only this child's own contact, and only if the name still matches it.
@@ -216,7 +251,7 @@ export async function updateChildDetails(
 
   // 20 Hours ECE eligibility is derived from age, not set manually — keep
   // the stored column in sync whenever age changes so it never drifts.
-  if (fields.age_years !== undefined) {
+  if (fields.age_years !== undefined && updates.twenty_hours_ece === undefined) {
     updates.twenty_hours_ece = isEceEligible(fields.age_years);
   }
 
@@ -300,6 +335,26 @@ export async function setChildMarketingPhotoConsent(
   revalidatePath("/marketing");
 }
 
+export type WinzResult = { ok: true; message: string } | { ok: false; error: string };
+
+async function winzAllowed(): Promise<string | null> {
+  const profile = await getCurrentProfile();
+  if (!profile || !isManagementRole(profile.role) || ("active" in profile && (profile as any).active === false)) return "Only a manager or admin login can change a WINZ subsidy.";
+  return null;
+}
+
+function winzRefresh(childId: string) {
+  revalidatePath(`/children/${childId}`);
+  revalidatePath("/children");
+  revalidatePath("/finances/fees");
+}
+
+/**
+ * Adds or edits a child's WINZ Childcare Subsidy. Success is only reported
+ * once the database has confirmed the write and the saved row reads back
+ * with the amount that was entered. Clearing every field no longer removes
+ * the subsidy: that is its own reviewed action (removeChildWinzSubsidy).
+ */
 export async function updateChildWinzSubsidy(
   childId: string,
   fields: {
@@ -309,31 +364,41 @@ export async function updateChildWinzSubsidy(
     renewal_date?: string | null;
     notes?: string | null;
   }
-) {
+): Promise<WinzResult> {
+  const refused = await winzAllowed();
+  if (refused) return { ok: false, error: refused };
+  const pay = fields.weekly_payment;
+  const hours = fields.weekly_cca_hours;
+  if (pay === null || pay === undefined || !Number.isFinite(pay) || pay <= 0 || pay > 2000) return { ok: false, error: "Enter the weekly WINZ payment, more than $0. To stop a subsidy, use Remove." };
+  if (hours !== null && hours !== undefined && (!Number.isFinite(hours) || hours < 0 || hours > 60)) return { ok: false, error: "Weekly hours must be between 0 and 60." };
+  if (fields.renewal_date && !/^\d{4}-\d{2}-\d{2}$/.test(fields.renewal_date)) return { ok: false, error: "Check the renewal date." };
   const supabase = createClient();
   const userId = await currentUserId();
-
-  const isEmpty =
-    !fields.caregiver_name &&
-    !fields.weekly_cca_hours &&
-    !fields.weekly_payment &&
-    !fields.renewal_date &&
-    !fields.notes;
-
-  if (isEmpty) {
-    // Nothing left to record — remove the row rather than keep an
-    // all-blank subsidy record around.
-    await supabase.from("child_winz_subsidies").delete().eq("child_id", childId);
-  } else {
-    await (supabase
-      .from("child_winz_subsidies") as any)
-      .upsert({ child_id: childId, ...fields, updated_by: userId } as any, { onConflict: "child_id" });
-  }
-
-  revalidatePath(`/children/${childId}`);
-  revalidatePath("/children");
-  revalidatePath("/finances/fees");
+  const { data, error } = await (supabase.from("child_winz_subsidies") as any)
+    .upsert({ child_id: childId, ...fields, weekly_payment: Math.round(pay * 100) / 100, updated_by: userId } as any, { onConflict: "child_id" })
+    .select("child_id, weekly_payment");
+  if (error) return { ok: false, error: "The WINZ subsidy couldn't be saved, so nothing was changed. Refresh and try again." };
+  const saved = ((data ?? []) as any[])[0];
+  if (!saved || Math.round(Number(saved.weekly_payment) * 100) !== Math.round(pay * 100)) return { ok: false, error: "The WINZ subsidy didn't save as entered. Refresh and check what's on file before trying again." };
+  winzRefresh(childId);
+  return { ok: true, message: "WINZ subsidy saved. Draft invoices aren't changed until they're reviewed in Weekly fees." };
 }
+
+/** Removes a child's WINZ subsidy. `expectedWeekly` must match what's on file, so a stale screen can't remove a newer amount. */
+export async function removeChildWinzSubsidy(childId: string, expectedWeekly: number): Promise<WinzResult> {
+  const refused = await winzAllowed();
+  if (refused) return { ok: false, error: refused };
+  const supabase = createClient();
+  const { data: current, error: readError } = await (supabase.from("child_winz_subsidies") as any).select("child_id, weekly_payment").eq("child_id", childId).maybeSingle();
+  if (readError) return { ok: false, error: "The WINZ subsidy couldn't be checked, so nothing was removed." };
+  if (!current) return { ok: false, error: "There's no WINZ subsidy on file for this child." };
+  if (Math.round(Number(current.weekly_payment ?? 0) * 100) !== Math.round(Number(expectedWeekly) * 100)) return { ok: false, error: "The subsidy on file has changed since you opened this. Refresh and check it before removing." };
+  const { data, error } = await (supabase.from("child_winz_subsidies") as any).delete().eq("child_id", childId).select("child_id");
+  if (error || ((data ?? []) as any[]).length !== 1) return { ok: false, error: "The WINZ subsidy couldn't be removed, so it's still on file. Refresh and try again." };
+  winzRefresh(childId);
+  return { ok: true, message: "WINZ subsidy removed. Draft invoices aren't changed until they're reviewed in Weekly fees." };
+}
+
 
 export async function updateChildEnrolledSchedule(
   childId: string,

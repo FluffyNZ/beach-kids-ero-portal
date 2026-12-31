@@ -325,10 +325,27 @@ function AgreementHistory({ history }: { history: FeeAgreement[] }) {
   );
 }
 
-export function FeeWaivers({ childId, canEdit, thisWeek, waivers }: { childId: string; canEdit: boolean; thisWeek: string; waivers: Array<FeeWaiver & { revoked: boolean }> }) {
+export function FeeWaivers({
+  childId,
+  canEdit,
+  thisWeek,
+  waivers,
+  partOnly = false,
+  preview = null,
+}: {
+  childId: string;
+  canEdit: boolean;
+  thisWeek: string;
+  waivers: Array<FeeWaiver & { revoked: boolean }>;
+  /** p213: only part of one week's fee is waived here, for the week on show. A whole week goes through the reviewed "No fees this week" step. */
+  partOnly?: boolean;
+  /** The week's figures, so the effect is shown before it is saved. */
+  preview?: { firstName: string; feeBefore: number | null; winzOnFile: number | null; siblingsTotal: number | null; shareNow: number | null } | null;
+}) {
   const router = useRouter();
   const [week, setWeek] = useState(thisWeek);
-  const [kind, setKind] = useState<"full" | "amount">("full");
+  const [kind, setKind] = useState<"full" | "amount">(partOnly ? "amount" : "full");
+  const [review, setReview] = useState(false);
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -369,18 +386,24 @@ export function FeeWaivers({ childId, canEdit, thisWeek, waivers }: { childId: s
       )}
       {canEdit && (
         <div className="grid grid-cols-1 gap-2 rounded-xl border border-charcoal/10 p-3 text-sm sm:grid-cols-[auto_auto_1fr_auto] sm:items-end">
+          {partOnly ? (
+            <p className="text-charcoal sm:col-span-4" data-waiver-week-fixed>Waive part of the fee for the week of <span className="font-medium">{weekLabel(week)}</span>. The amount comes off before WINZ.</p>
+          ) : (
+            <label className="flex flex-col gap-1">
+              <span className="font-medium">Week starting</span>
+              <input type="date" className="input" value={week} onChange={(e) => setWeek(toMonday(e.target.value))} data-waiver-week />
+            </label>
+          )}
           <label className="flex flex-col gap-1">
-            <span className="font-medium">Week starting</span>
-            <input type="date" className="input" value={week} onChange={(e) => setWeek(toMonday(e.target.value))} data-waiver-week />
-          </label>
-          <label className="flex flex-col gap-1">
-            <span className="font-medium">Waive</span>
+            <span className="font-medium">{partOnly ? "Amount to waive ($)" : "Waive"}</span>
             <div className="flex gap-1">
-              <select className="input w-32" value={kind} onChange={(e) => setKind(e.target.value as any)} data-waiver-kind>
-                <option value="full">The whole fee</option>
-                <option value="amount">An amount</option>
-              </select>
-              {kind === "amount" && <input type="number" min={0} step="0.01" className="input w-24" aria-label="Amount" value={amount} onChange={(e) => setAmount(e.target.value)} data-waiver-amount />}
+              {!partOnly && (
+                <select className="input w-32" value={kind} onChange={(e) => setKind(e.target.value as any)} data-waiver-kind>
+                  <option value="full">The whole fee</option>
+                  <option value="amount">An amount</option>
+                </select>
+              )}
+              {kind === "amount" && <input type="number" min={0} step="0.01" className="input w-24" aria-label="Amount" value={amount} onChange={(e) => { setAmount(e.target.value); setReview(false); }} data-waiver-amount />}
             </div>
           </label>
           <label className="flex flex-col gap-1">
@@ -390,11 +413,17 @@ export function FeeWaivers({ childId, canEdit, thisWeek, waivers }: { childId: s
           <button
             type="button"
             className={cn("btn-secondary h-10")}
-            disabled={pending || !reason.trim()}
+            disabled={pending || !reason.trim() || (partOnly && !(Number(amount) > 0))}
             data-add-waiver
             onClick={() => {
               setError(null);
+              // p213: a part waiver is shown before it is saved.
+              if (partOnly && !review) {
+                if (preview?.feeBefore !== null && preview?.feeBefore !== undefined && Number(amount) >= preview.feeBefore) return setError(`That's the whole fee for the week (${nzd(preview.feeBefore)}). Use "No fees this week" for a whole week.`);
+                return setReview(true);
+              }
               run(async () => {
+                setReview(false);
                 const res = await addFeeWaiver(childId, { week_start: week, kind, amount: kind === "amount" ? Number(amount) : null, reason });
                 if (!res.ok) return setError(res.error);
                 setReason("");
@@ -403,8 +432,20 @@ export function FeeWaivers({ childId, canEdit, thisWeek, waivers }: { childId: s
               });
             }}
           >
-            Add waiver
+            {partOnly ? (review ? "Confirm waiver" : "Review") : "Add waiver"}
           </button>
+          {partOnly && review && preview && preview.feeBefore !== null && (() => {
+            const feeAfter = Math.max(0, Math.round((preview.feeBefore - Number(amount)) * 100) / 100);
+            const winz = Math.min(preview.winzOnFile ?? 0, feeAfter);
+            const share = Math.round((feeAfter - winz) * 100) / 100;
+            return (
+              <div className="rounded-xl bg-lilac-50 px-3 py-2.5 text-charcoal sm:col-span-4" data-waiver-review>
+                <p><span className="font-medium">{preview.firstName} after WINZ:</span> {preview.shareNow === null ? "—" : nzd(preview.shareNow)} → <span className="font-semibold" data-waiver-after>{nzd(share)}</span></p>
+                {preview.siblingsTotal !== null && preview.siblingsTotal > 0 && <p>Siblings stay the same. Family fee for the week: <span className="font-semibold">{nzd(Math.round((share + preview.siblingsTotal) * 100) / 100)}</span></p>}
+                <p className="text-charcoal/70">Bookings and attendance stay as they are. A draft invoice isn&apos;t changed until it&apos;s reviewed in Weekly fees. Nothing is sent.</p>
+              </div>
+            );
+          })()}
         </div>
       )}
       {error && <p role="alert" className="rounded-xl bg-status-actionBg px-3 py-2 text-sm text-charcoal">{error}</p>}

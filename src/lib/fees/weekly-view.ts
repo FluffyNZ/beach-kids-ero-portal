@@ -10,6 +10,7 @@
 //   no_charge    — nothing to bill this week (paused, waived, fully subsidised)
 
 import type { ChildWeeklyFee } from "@/lib/types";
+import { childHref } from "@/lib/children/profile-links";
 
 const DAY_NAME = { mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday" } as const;
 const DAY_ABBR = { mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri" } as const;
@@ -84,17 +85,20 @@ export type WeeklyRowView = {
 };
 
 /** A child's hold, as the one thing to do about it. */
-export function childHold(c: ChildWeeklyFee): { reason: string; action: WeeklyAction } | null {
-  const fee = `/children/${c.child_id}?tab=invoices#fee-settings`;
+export function childHold(c: ChildWeeklyFee, week?: string | null): { reason: string; action: WeeklyAction } | null {
+  // Each link opens the exact editor, for the week being reviewed, and knows its way back to that family.
+  const back = week ? `/finances/fees?week=${week}` : "/finances/fees";
+  const to = (tab: "bookings" | "fees", edit: "days" | "agreement" | "ece", anchor: string) => childHref(c.child_id, { tab, week, edit, anchor, back });
+  const fee = to("fees", "agreement", "fee-settings");
   if (c.fee_status === "needs_checking") {
     const p = (c.fee_problems ?? []).join(" ");
     if (/could not be checked/i.test(p)) return { reason: /absences/i.test(p) ? "Absences couldn't be checked" : "Waivers couldn't be checked", action: { label: "Reload", href: "" } };
-    if (/No booked sessions|No booked hours/i.test(p)) return { reason: "No booking times", action: { label: "Add times", href: `/children/${c.child_id}?tab=bookings` } };
-    if (/to be confirmed/i.test(p)) return { reason: "Booking times to confirm", action: { label: "Confirm times", href: `/children/${c.child_id}?tab=bookings` } };
+    if (/No booked sessions|No booked hours/i.test(p)) return { reason: "No booking times", action: { label: "Add times", href: to("bookings", "days", "bookings") } };
+    if (/to be confirmed/i.test(p)) return { reason: "Booking times to confirm", action: { label: "Confirm times", href: to("bookings", "days", "bookings") } };
     if (/No fee agreement/i.test(p)) return { reason: "No fee agreement", action: { label: "Add agreement", href: fee } };
     return { reason: "Fee agreement to check", action: { label: "Check agreement", href: fee } };
   }
-  if (c.fee_status === "estimate" && !c.no_charge) return { reason: "20 Hours ECE unverified", action: { label: "Check hours", href: fee } };
+  if (c.fee_status === "estimate" && !c.no_charge) return { reason: "20 Hours ECE unverified", action: { label: "Check hours", href: to("fees", "ece", "fee-settings") } };
   if (c.review?.length) return { reason: "Closed all week · fixed fee", action: { label: "Review", panel: true } };
   return null;
 }
@@ -124,10 +128,10 @@ export function childChanges(row: WeeklyInput): WeeklyRowView["changes"] {
   return out;
 }
 
-export function weeklyRow(row: WeeklyInput, today: string): WeeklyRowView {
+export function weeklyRow(row: WeeklyInput, today: string, week?: string | null): WeeklyRowView {
   const kids = row.children;
   const inv = row.week ?? null;
-  const holds = kids.map((c) => ({ c, hold: childHold(c) })).filter((x) => x.hold) as Array<{ c: ChildWeeklyFee; hold: NonNullable<ReturnType<typeof childHold>> }>;
+  const holds = kids.map((c) => ({ c, hold: childHold(c, week) })).filter((x) => x.hold) as Array<{ c: ChildWeeklyFee; hold: NonNullable<ReturnType<typeof childHold>> }>;
   const unknown = kids.some((c) => c.fee_status === "needs_checking");
   const estimate = kids.some((c) => c.fee_status === "estimate" && !c.no_charge);
   const changes = childChanges(row);
@@ -137,7 +141,7 @@ export function weeklyRow(row: WeeklyInput, today: string): WeeklyRowView {
 
   // Children with no family account: kept in view until they're linked.
   if (!row.billPayerId) {
-    return { ...base, group: "needs_review", stage: "none", amount: unknown ? null : row.parentPays, amountNote: "Can't be invoiced", reason: "No family account", tone: "action", action: { label: "Link family", href: kids[0] ? `/children/${kids[0].child_id}` : undefined } };
+    return { ...base, group: "needs_review", stage: "none", amount: unknown ? null : row.parentPays, amountNote: "Can't be invoiced", reason: "No family account", tone: "action", action: { label: "Link family", href: kids[0] ? childHref(kids[0].child_id, { tab: "whanau", week, edit: "family", anchor: "contacts-bill-payer", back: week ? `/finances/fees?week=${week}` : "/finances/fees" }) : undefined } };
   }
 
   // Weekly fees paused for this week.

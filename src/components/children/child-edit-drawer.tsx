@@ -13,6 +13,8 @@ import { checkNsn } from "@/lib/children/nsn";
 import type { RosterRoom } from "@/lib/types";
 
 type DetailFields = {
+  /** Set only after the fee effect of a birth-date change has been shown and accepted. */
+  confirm_fee_change?: boolean;
   full_name?: string;
   gender?: string | null;
   age_years?: number | null;
@@ -135,7 +137,9 @@ export function ChildEditDrawer({
   values: ChildEditValues;
   rooms: RosterRoom[];
   billPayerOptions: Array<{ id: string; full_name: string }>;
-  onSave: (fields: DetailFields) => Promise<void>;
+  onSave: (fields: DetailFields) => Promise<void | { feeChange?: { message: string } }>;
+  /** p213: the same check as the enrolment record when a birth date changes 20 Hours ECE eligibility. */
+  feeCheck?: { turnsThreeOn: string | null; canSeeMoney: boolean };
 }) {
   const router = useRouter();
   const { editOpen, closeEdit } = useProfileEdit();
@@ -145,6 +149,8 @@ export function ChildEditDrawer({
   const [form, setForm] = useState<FormState>(initialForm);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [validation, setValidation] = useState<string | null>(null);
+  // A birth date that changes 20 Hours ECE eligibility is confirmed before it's saved.
+  const [feeConfirm, setFeeConfirm] = useState<string | null>(null);
 
   const dirty = !same(form, baseline);
 
@@ -214,11 +220,8 @@ export function ChildEditDrawer({
       primary_contact_email: form.primaryContactEmail.trim() || null,
       room_id: form.roomId || null,
       room_notes: form.roomNotes.trim() || null,
-      // Same as before: the bill payer name is always sent — a matching
-      // name links to that bill payer, a new one creates one, blank unlinks.
-      bill_payer_name: form.billPayerName,
-      bill_payer_contact_id: form.billPayerContactId || null,
-      bill_payer_unlisted_note: form.billPayerUnlistedNote.trim() || null,
+      // p213: the family account is never sent from here. Correcting a
+      // spelling or saving another field can't move a child between accounts.
       notes: form.notes.trim() || null,
       start_date: form.startDate || null,
       leaving_date: form.leavingDate || null,
@@ -241,14 +244,25 @@ export function ChildEditDrawer({
     }
 
     const nsnChanged = !!nsn && form.nsn.trim() !== baseline.nsn.trim();
+    let needsConfirm: string | null = null;
     const ok = await saveState.run(async () => {
-      await onSave(fields);
+      const res = await onSave(feeConfirm ? { ...fields, confirm_fee_change: true } : fields);
+      if (res && res.feeChange) {
+        needsConfirm = res.feeChange.message;
+        return;
+      }
       if (nsnChanged) {
         const res = await saveChildNsn(childId, form.nsn);
         if (!res.ok) throw new Error(res.error);
       }
     }, "Something went wrong saving these details.");
+    if (needsConfirm) {
+      setFeeConfirm(needsConfirm);
+      saveState.setState("error");
+      return;
+    }
     if (ok) {
+      setFeeConfirm(null);
       setBaseline(form);
       router.refresh();
     }
@@ -338,7 +352,7 @@ export function ChildEditDrawer({
                   className="input"
                   max={nzTodayDateString()}
                   value={form.dateOfBirth}
-                  onChange={(e) => set("dateOfBirth", e.target.value)}
+                  onChange={(e) => { setFeeConfirm(null); set("dateOfBirth", e.target.value); }}
                 />
                 <p className={hint}>
                   {dobAge
@@ -502,68 +516,9 @@ export function ChildEditDrawer({
                 onChange={(e) => set("primaryContactEmail", e.target.value)}
               />
             </div>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="sm:col-span-2">
-                <label className={fieldLabel} htmlFor="edit-bill-payer">
-                  Bill payer
-                </label>
-                {contactOptions.length > 0 && (
-                  <div className="mb-2" role="group" aria-label={`Choose the bill payer from ${childName}'s contacts`} data-bill-payer-contacts>
-                    <p className="mb-1 text-xs text-charcoal/70">From {childName}&apos;s contacts</p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {contactOptions.map((c) => {
-                        const on = form.billPayerContactId === c.id || (!form.billPayerContactId && form.billPayerName.trim() === c.name.trim());
-                        return (
-                          <button
-                            key={c.id}
-                            type="button"
-                            aria-pressed={on}
-                            className={`rounded-full border px-3 py-1 text-xs font-medium ${on ? "border-charcoal bg-charcoal text-white" : "border-charcoal/20 text-charcoal hover:border-charcoal/40"}`}
-                            onClick={() => setForm((f) => ({ ...f, billPayerName: c.name, billPayerContactId: c.id }))}
-                            data-bill-payer-contact={c.name}
-                          >
-                            {c.name}
-                            {c.relationship ? ` (${c.relationship})` : ""}
-                            {c.hasEmail ? "" : " · no email"}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-                <input
-                  id="edit-bill-payer"
-                  className="input"
-                  list="edit-bill-payer-options"
-                  autoComplete="off"
-                  value={form.billPayerName}
-                  onChange={(e) => setForm((f) => ({ ...f, billPayerName: e.target.value, billPayerContactId: "" }))}
-                  placeholder={contactOptions.length ? "Or someone else (e.g. a grandparent)" : undefined}
-                />
-                <datalist id="edit-bill-payer-options">
-                  {billPayerOptions.map((b) => (
-                    <option key={b.id} value={b.full_name} />
-                  ))}
-                </datalist>
-                <p className={hint}>
-                  {contactOptions.length
-                    ? "Choosing a contact copies their email and phone to the family account. Paying fees doesn't let someone collect the child."
-                    : "An existing name links to that bill payer; a new name creates one."}
-                </p>
-              </div>
-              <div>
-                <label className={fieldLabel} htmlFor="edit-bill-payer-note">
-                  Bill payer note
-                </label>
-                <input
-                  id="edit-bill-payer-note"
-                  className="input"
-                  placeholder="e.g. not confirmed yet"
-                  value={form.billPayerUnlistedNote}
-                  onChange={(e) => set("billPayerUnlistedNote", e.target.value)}
-                />
-              </div>
-            </div>
+            <p className="text-sm text-charcoal/70" data-family-account-moved>
+              The family account (who pays) is changed on the Whānau tab, where you choose an existing account or create a new one. Saving here never moves {childName} to a different account.
+            </p>
           </Section>
 
           <Section title="Notes" description="General notes about this child. Contacts and pick-up permissions are kept on the Contacts tab.">
@@ -575,7 +530,14 @@ export function ChildEditDrawer({
             </div>
           </Section>
 
-          <FormError message={validation ?? saveState.error} />
+          {feeConfirm && (
+            <div role="alert" className="rounded-xl bg-status-attentionBg px-3.5 py-3 text-sm text-charcoal" data-dob-fee-confirm>
+              <p className="font-semibold">This birth date changes their fees.</p>
+              <p className="mt-0.5">{feeConfirm}</p>
+              <p className="mt-0.5">Press Save again to confirm, or change the date back.</p>
+            </div>
+          )}
+          <FormError message={feeConfirm ? null : validation ?? saveState.error} />
         </form>
       </div>
     </Drawer>

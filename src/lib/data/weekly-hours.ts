@@ -1,3 +1,4 @@
+import { overlayBookingChanges } from "@/lib/data/booking-changes";
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import { getChildrenList } from "@/lib/data/children";
@@ -45,7 +46,7 @@ export async function getWeeklyHoursExtras(weekStartDate: string): Promise<Weekl
   const children = await getChildrenList({ status: "active" });
   const ids = children.map((c) => c.id);
 
-  const [{ data: schedules }, { data: invoices }, centre, awayRanges] = await Promise.all([
+  const [{ data: schedulesNow }, { data: invoices }, centre, awayRanges] = await Promise.all([
     ids.length > 0
       ? supabase
           .from("child_enrolled_schedule")
@@ -56,6 +57,8 @@ export async function getWeeklyHoursExtras(weekStartDate: string): Promise<Weekl
     getCentreDays(weekStartDate, addDays(weekStartDate, 4)),
     getAwayRanges(weekStartDate, addDays(weekStartDate, 4)).catch(() => []),
   ]);
+  // 0163: a booking change that starts by this week is used for its estimates.
+  const schedules = await overlayBookingChanges(supabase as any, (schedulesNow ?? []) as any[], addDays(weekStartDate, 4));
   const closed = centreWeek(weekStartDate, centre.days);
 
   const scheduleById = new Map<string, ChildEnrolledSchedule & { child_id: string }>(

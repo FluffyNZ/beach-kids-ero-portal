@@ -516,6 +516,8 @@ export type ChildSibling = {
 export type ChildMember = {
   id: string;
   full_name: string;
+  /** The name they go by, when recorded (p213: also searched in the directory). */
+  preferred_name?: string | null;
   gender: string | null;
   // age_years/age_months/age_as_of reflect the child's CURRENT age as of
   // today whenever date_of_birth is on file (age_is_exact: true) — computed

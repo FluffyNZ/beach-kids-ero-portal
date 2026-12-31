@@ -5,14 +5,21 @@
 
 export const CHILD_TAB_TITLES: Record<string, string> = {
   overview: "Child profile",
-  contacts: "Child contacts",
   bookings: "Child bookings",
-  health: "Child health",
-  permissions: "Child permissions",
-  photos: "Child photos",
-  invoices: "Fee settings",
-  notes: "Child notes",
+  fees: "Child fees",
+  whanau: "Child whānau",
+  health: "Child health and permissions",
+  more: "Child notes and more",
+  // Older links still open the right place (see CHILD_TAB_ALIASES).
+  contacts: "Child whānau",
+  permissions: "Child health and permissions",
+  photos: "Child notes and more",
+  invoices: "Child fees",
+  notes: "Child notes and more",
 };
+
+/** Tab names used before the profile was reorganised (p213), and where each one lands now. */
+export const CHILD_TAB_ALIASES: Record<string, string> = { contacts: "whanau", permissions: "health", invoices: "fees", notes: "more", photos: "more" };
 
 export const STAFF_TAB_TITLES: Record<string, string> = {
   overview: "Staff profile",

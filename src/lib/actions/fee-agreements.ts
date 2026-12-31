@@ -219,8 +219,9 @@ export async function confirmEceAllocation(
 
   // From the week shown — or an earlier flagged draft's week for this child,
   // if the same allocation fits that week's bookings and agreement.
+  // p213: only when the person ticked "also the earlier weeks". The week on show is never extended backwards on its own.
   let from = weekStart;
-  if (c.bill_payer_id) {
+  if (c.bill_payer_id && scope === "earlier") {
     const { data: flagged } = await (supabase.from("invoices") as any)
       .select("week_start_date, held_child_ids")
       .eq("bill_payer_id", c.bill_payer_id)
@@ -328,8 +329,8 @@ async function earliestCoverableWeek(o: {
 
 /** For the "20 Hours ECE to confirm" box: how many earlier weeks the same
  * confirmation could also cover (nothing is saved). */
-export async function eceEarlierWeeks(childId: string, weekStart: string, here: Record<string, number>, other: Record<string, number>): Promise<{ earliest: string | null; weeks: number }> {
-  const none = { earliest: null, weeks: 0 };
+export async function eceEarlierWeeks(childId: string, weekStart: string, here: Record<string, number>, other: Record<string, number>): Promise<{ earliest: string | null; weeks: number; held?: string[] }> {
+  const none = { earliest: null, weeks: 0, held: [] as string[] };
   const profile = await getCurrentProfile();
   if (profile?.role !== "admin" || !isMonday(weekStart)) return none;
   const supabase = createClient();
@@ -355,8 +356,21 @@ export async function eceEarlierWeeks(childId: string, weekStart: string, here: 
       agreementFromRow({ fee_type: c.special_weekly_override !== null && c.special_weekly_override !== undefined ? "fixed" : "hourly", fixed_weekly_fee: c.special_weekly_override ?? null, hourly_rate: c.hourly_rate ?? null, ece_status: "not_verified" });
     return { ...current, id: null, effective_from: from, created_at: new Date().toISOString(), ece_status: "confirmed_allocation", ece_reference: "(preview)", here: { ...hours }, other: { ...elsewhere }, funded_from: { mon: null, tue: null, wed: null, thu: null, fri: null }, funded_to: { mon: null, tue: null, wed: null, thu: null, fri: null } };
   };
-  const earliest = await earliestCoverableWeek({ supabase, billPayerId: c.bill_payer_id ?? null, startDate: c.start_date ?? null, weekStart, agreements, bookings, fits: (w) => agreementProblems(build(w), inEffect(bookings, w), settings).length === 0 });
+  const coverable = await earliestCoverableWeek({ supabase, billPayerId: c.bill_payer_id ?? null, startDate: c.start_date ?? null, weekStart, agreements, bookings, fits: (w) => agreementProblems(build(w), inEffect(bookings, w), settings).length === 0 });
+  // p213: earlier draft invoices held for this child's 20 Hours ECE that the same confirmation would settle. They are
+  // listed, and only changed when the person ticks the earlier weeks (the same rule confirmEceAllocation applies).
+  let held: string[] = [];
+  if (c.bill_payer_id) {
+    const { data: flagged } = await (supabase.from("invoices") as any).select("week_start_date, held_child_ids, hold_reason").eq("bill_payer_id", c.bill_payer_id).eq("status", "draft").lt("week_start_date", weekStart);
+    const atShown = inEffect(agreements, weekStart);
+    held = ((flagged ?? []) as any[])
+      .filter((i) => i.hold_reason && (i.held_child_ids ?? []).includes(childId))
+      .map((i) => String(i.week_start_date).slice(0, 10))
+      .filter((w) => inEffect(agreements, w)?.id === atShown?.id && agreementProblems(build(w), inEffect(bookings, w), settings).length === 0)
+      .sort();
+  }
+  const earliest = [coverable, held[0]].filter(Boolean).sort()[0] ?? null;
   if (!earliest) return none;
   const weeks = Math.round((new Date(`${weekStart}T12:00:00Z`).getTime() - new Date(`${earliest}T12:00:00Z`).getTime()) / (7 * 86_400_000));
-  return { earliest, weeks };
+  return { earliest, weeks, held };
 }

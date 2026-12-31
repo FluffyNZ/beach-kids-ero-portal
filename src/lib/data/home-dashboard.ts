@@ -1,3 +1,4 @@
+import { applyDueBookingChanges } from "@/lib/data/booking-changes";
 import "server-only";
 import { STAFF_BIRTHDAY_TEMPLATE_KEY } from "@/lib/email-design/presets";
 import { formatNzDateTime } from "@/lib/nz-time";
@@ -189,6 +190,8 @@ export async function getTodayOverview(date?: string): Promise<TodayOverview> {
   // Today's status from the Calendar, Settings and public holidays (same as the Roster).
   const todayStatusP = weekdayKey ? getDayStatuses(today, today).catch(() => null) : Promise.resolve(null);
   const combosP = weekdayKey ? getRoomCombinations(today, today).catch(() => []) : Promise.resolve([]);
+  // 0163: a booking change whose week has arrived is copied into the current booking first.
+  await applyDueBookingChanges(supabase as any);
   const [todayStatus, allRooms, week, monthGrid, roll, checkStatuses, { data: staffRows }, leaveResult, allergyResult, scheduleResult, rosterCheck] = await Promise.all([
     todayStatusP,
     getRosterRooms(),

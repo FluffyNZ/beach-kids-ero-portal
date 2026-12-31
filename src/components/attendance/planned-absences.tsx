@@ -1,5 +1,7 @@
 "use client";
 
+import { childHref } from "@/lib/children/profile-links";
+import { mondayOfDateString as weekStartOf } from "@/lib/utils";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
@@ -362,14 +364,24 @@ function WeekGrid({ week, initialRoom }: Props) {
               </>
             )}
             {existing && existing.start !== existing.end ? (
-              <p>This day is part of a longer absence. Manage the whole period from{" "}
-                <Link className="font-medium text-lilac-700 underline" href={"/children/" + detail.row.childId + "?tab=bookings#time-away"}>
-                  Bookings → Time away
-                </Link>.
+              <p>This day is part of a longer absence.{" "}
+                <Link className="font-medium text-lilac-700 underline" href={childHref(detail.row.childId, { tab: "bookings", week: weekStartOf(detail.cell.date), edit: "absence", day: detail.cell.date, back: "/children/hours/absences?week=" + weekStartOf(detail.cell.date) })} data-open-absence>
+                  Change this day or its fee
+                </Link>{" "}
+                without re-entering the rest.
               </p>
             ) : existing && detail.cell.canCancel ? (
               <p>Cancelling removes the absence and its fee choice. To change the fee, cancel first, then tick this day again.</p>
-            ) : <p>{detail.cell.blocked ?? "This absence can’t be changed here."}</p>}
+            ) : (
+              <p>
+                {detail.cell.blocked ?? "This absence can’t be changed here."}{" "}
+                {existing && (
+                  <Link className="font-medium text-lilac-700 underline" href={childHref(detail.row.childId, { tab: "bookings", week: weekStartOf(detail.cell.date), edit: "absence", day: detail.cell.date, back: "/children/hours/absences?week=" + weekStartOf(detail.cell.date) })} data-open-absence>
+                    Open it on their profile
+                  </Link>
+                )}
+              </p>
+            )}
           </div>
         )}
         {error && <p role="alert" className="mt-3 rounded-lg bg-status-actionBg p-3">{error}</p>}

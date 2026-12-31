@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { cn } from "@/lib/utils";
 
 // Shared client-side state for a record page (a child's or staff member's
@@ -34,19 +35,44 @@ export function RecordShell({
   initialTab,
   tabKeys,
   tabTitles,
+  aliases,
   children,
 }: {
   initialTab: string;
   tabKeys: string[];
   /** Browser tab title for each tab (without " · Earlydesk"). */
   tabTitles?: Record<string, string>;
+  /** Old tab names that still arrive in saved links, and the tab each one opens now. */
+  aliases?: Record<string, string>;
   children: React.ReactNode;
 }) {
-  const [tab, setTabState] = useState(tabKeys.includes(initialTab) ? initialTab : tabKeys[0]);
+  const resolve = useCallback((key: string | null | undefined) => {
+    const k = key ? aliases?.[key] ?? key : tabKeys[0];
+    return tabKeys.includes(k) ? k : tabKeys[0];
+  }, [aliases, tabKeys]);
+  const [tab, setTabState] = useState(resolve(initialTab));
   const [editOpen, setEditOpen] = useState(false);
 
+  // A link, Back or Forward that changes ?tab= moves the visible tab with it,
+  // so the address, the tab on show and the browser title always agree. (The
+  // old behaviour kept showing the previous tab under a new title.)
+  const urlTab = useSearchParams()?.get("tab") ?? null;
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    const next = resolve(urlTab);
+    setTabState((cur) => (cur === next ? cur : next));
+    if (tabTitles?.[next]) document.title = `${tabTitles[next]} · Earlydesk`;
+    // Only when the address changes: tabKeys and titles are new objects on every server render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [urlTab]);
+
   const setTab = useCallback(
-    (next: string, options?: { scroll?: boolean }) => {
+    (wanted: string, options?: { scroll?: boolean }) => {
+      const next = aliases?.[wanted] ?? wanted;
       if (!tabKeys.includes(next)) return;
       setTabState(next);
       const url = new URL(window.location.href);
@@ -57,7 +83,7 @@ export function RecordShell({
       if (tabTitles?.[next]) document.title = `${tabTitles[next]} · Earlydesk`;
       if (options?.scroll) document.getElementById("profile-tabs")?.scrollIntoView({ behavior: "smooth", block: "start" });
     },
-    [tabKeys, tabTitles]
+    [tabKeys, tabTitles, aliases]
   );
 
   const value = useMemo(
@@ -72,9 +98,22 @@ export type RecordTab = { key: string; label: string; count?: number; content: R
 
 /** Underline tabs that scroll sideways on narrow screens (the active tab is
  * kept in view). Arrow keys move between tabs. */
-export function RecordTabs({ tabs, label = "Sections" }: { tabs: RecordTab[]; label?: string }) {
+export function RecordTabs({
+  tabs,
+  label = "Sections",
+  mobileKeys,
+  moreLabel = "More",
+}: {
+  tabs: RecordTab[];
+  label?: string;
+  /** On a phone or small tablet, only these tabs sit in the strip; the rest are behind one "More" button, so nothing scrolls sideways. */
+  mobileKeys?: string[];
+  moreLabel?: string;
+}) {
   const { tab, setTab } = useProfile();
   const baseId = useId();
+  const [menu, setMenu] = useState(false);
+  const tucked = mobileKeys ? tabs.filter((t) => !mobileKeys.includes(t.key)) : [];
   const listRef = useRef<HTMLDivElement>(null);
   const active = tabs.find((t) => t.key === tab) ?? tabs[0];
 
@@ -103,7 +142,7 @@ export function RecordTabs({ tabs, label = "Sections" }: { tabs: RecordTab[]; la
         role="tablist"
         aria-label={label}
         onKeyDown={onKeyDown}
-        className="-mx-4 flex gap-1 overflow-x-auto border-b border-charcoal/10 px-4 [scrollbar-width:none] sm:mx-0 sm:px-0 [&::-webkit-scrollbar]:hidden"
+        className={cn("-mx-4 flex gap-1 border-b border-charcoal/10 px-4 [scrollbar-width:none] sm:mx-0 sm:px-0 [&::-webkit-scrollbar]:hidden", mobileKeys ? "justify-between lg:justify-start lg:overflow-x-auto" : "overflow-x-auto")}
       >
         {tabs.map((t) => {
           const selected = t.key === active.key;
@@ -117,8 +156,11 @@ export function RecordTabs({ tabs, label = "Sections" }: { tabs: RecordTab[]; la
               aria-controls={`${baseId}-panel-${t.key}`}
               tabIndex={selected ? 0 : -1}
               onClick={() => setTab(t.key)}
+              data-tab={t.key}
               className={cn(
-                "-mb-px flex shrink-0 items-center gap-2 border-b-2 px-3 py-2.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-charcoal",
+                mobileKeys && !mobileKeys.includes(t.key) ? "hidden lg:flex" : "flex",
+                mobileKeys ? "min-h-[44px] px-1.5 lg:px-3" : "px-3",
+                "-mb-px shrink-0 items-center gap-2 border-b-2 py-2.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-charcoal",
                 selected ? "border-charcoal text-charcoal" : "border-transparent text-charcoal/70 hover:text-charcoal"
               )}
             >
@@ -129,7 +171,44 @@ export function RecordTabs({ tabs, label = "Sections" }: { tabs: RecordTab[]; la
             </button>
           );
         })}
+        {tucked.length > 0 && (
+          <button
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded={menu}
+            aria-controls={`${baseId}-more`}
+            onClick={() => setMenu((m) => !m)}
+            data-tab-more
+            className={cn(
+              "-mb-px flex min-h-[44px] shrink-0 items-center gap-1 border-b-2 px-1.5 py-2.5 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-charcoal lg:hidden",
+              tucked.some((t) => t.key === active.key) ? "border-charcoal text-charcoal" : "border-transparent text-charcoal/70"
+            )}
+          >
+            {tucked.find((t) => t.key === active.key)?.label.split(" ")[0] ?? moreLabel}
+            <span aria-hidden="true">▾</span>
+          </button>
+        )}
       </div>
+      {tucked.length > 0 && menu && (
+        <div id={`${baseId}-more`} role="menu" className="-mt-3 flex flex-col divide-y divide-charcoal/10 rounded-2xl border border-charcoal/10 bg-white px-4 lg:hidden" data-tab-menu>
+          {tucked.map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              role="menuitem"
+              className={cn("flex min-h-[52px] items-center justify-between gap-3 text-left text-[15px] text-charcoal", t.key === active.key && "font-semibold")}
+              onClick={() => {
+                setMenu(false);
+                setTab(t.key);
+              }}
+              data-tab-menu-item={t.key}
+            >
+              {t.label}
+              <span aria-hidden="true" className="text-charcoal/50">›</span>
+            </button>
+          ))}
+        </div>
+      )}
       <div role="tabpanel" id={`${baseId}-panel-${active.key}`} aria-labelledby={`${baseId}-tab-${active.key}`}>
         {active.content}
       </div>

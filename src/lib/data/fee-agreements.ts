@@ -1,3 +1,4 @@
+import { applyDueBookingChanges, changeAsVersion, readPendingBookingChanges } from "@/lib/data/booking-changes";
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import { readWeekAbsences } from "@/lib/data/absence-records";
@@ -114,6 +115,9 @@ export async function loadFeeInputs(
   const supabase = client ?? createClient();
   const ids = children.map((c) => c.id);
   const none = ids.length === 0;
+  // 0163: booked days scheduled to change from a later Monday count from that week on.
+  await applyDueBookingChanges(supabase as any);
+  const pendingChanges = await readPendingBookingChanges(supabase as any, ids);
   const [settings, centreRes, weekRes, agreementRes, bookingRes, scheduleRes, waiverRes, winzRes, absences, pauseRead] = await Promise.all([
     getFeeSettingsFrom(supabase),
     getCentreDays(weekStart, addDays(weekStart, 4), client),
@@ -175,6 +179,8 @@ export async function loadFeeInputs(
     const schedule = scheduleBy.get(c.id);
     // No history yet (e.g. before 0089): the current booked times.
     if (bookings.length === 0 && schedule) bookings = [bookingFromRow({ ...schedule, effective_from: null, created_at: new Date(0).toISOString() })];
+    const waiting = pendingChanges.rows.filter((r) => r.child_id === c.id).map(changeAsVersion);
+    if (waiting.length) bookings = [...bookings, ...waiting];
     const age = ageForWeek(c, weekStart);
     byChild.set(c.id, {
       agreements,

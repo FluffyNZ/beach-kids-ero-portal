@@ -429,6 +429,14 @@ export default async function SettingsPage() {
               </Link>
             </p>
           )}
+          {data.me.role === "admin" && (
+            <p className="mt-2 text-sm text-charcoal/80">
+              The wording of each child permission is the same for every child.{" "}
+              <Link href="/settings/permission-wording" className="font-medium text-lilac-700 underline-offset-4 hover:underline" data-permission-wording-link>
+                Settings → Permission wording
+              </Link>
+            </p>
+          )}
         </Section>
 
         <Section id="connections" title="Connections" scope="Services Earlydesk works with. Each is managed in one place.">

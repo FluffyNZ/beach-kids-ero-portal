@@ -9,7 +9,8 @@ import { SunblockPreferenceForm } from "@/components/children/sunblock-preferenc
  * really exist in Earlydesk are shown: marketing photo permission
  * (migration 0064), sunblock preference (0062, also editable on the
  * Sunblock charts page) and this child's Accident & illness records.
- * There's no allergy, medical-condition, medication or consent-form record
+ * (p213) Allergies live in the child record (HealthSection); this panel no longer says otherwise.
+ * There's no medical-condition, medication or consent-form record
  * yet, and this says so rather than showing empty fields for them. */
 export function ChildHealthPanel({
   records,
@@ -68,16 +69,15 @@ export function ChildHealthPanel({
       </Panel>
 
       <p className="rounded-2xl border border-charcoal/10 bg-white px-5 py-4 text-sm text-charcoal lg:col-span-1">
-        Photo and other permissions are on the <span className="font-medium">Permissions</span> tab — each purpose (Facebook, newsletters, notices, planning, study) is recorded separately.
+        Photo and other permissions are further down this tab. Each purpose (Facebook, newsletters, notices, planning, study) is recorded separately.
       </p>
 
       <Panel id="health-sunblock" title="Sunblock" bodyClassName="border-t border-charcoal/10 px-5 py-4">
         <SunblockPreferenceForm childId={childId} initialUsesOwn={usesOwnSunblock} initialInstructions={sunblockInstructions} />
       </Panel>
 
-      <p className="text-sm text-charcoal/70 lg:col-span-2">
-        Allergies, medical conditions, medication and consent forms don&apos;t have a place in Earlydesk yet — keep
-        using the child&apos;s notes and paper records for these.
+      <p className="text-sm text-charcoal/70 lg:col-span-2" data-health-where>
+        Allergies, what to do in a reaction and dietary needs are recorded in the health record at the top of this tab, and shown on the Overview. Accidents and illnesses are listed here.
       </p>
     </div>
   );

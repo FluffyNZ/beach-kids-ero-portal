@@ -6,6 +6,7 @@
 // Every amount comes from the existing fee calculation and saved invoices;
 // this screen changes none of them.
 
+import { childHref } from "@/lib/children/profile-links";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -64,7 +65,7 @@ function ChildBreakdown({ c, saved, weekStart, canWaive }: { c: ChildWeeklyFee; 
     <section className="rounded-xl border border-charcoal/10 bg-white" data-panel-child={c.full_name}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 border-b border-charcoal/10 px-3 py-2">
         <h4 className="text-sm font-semibold text-charcoal">
-          <Link href={`/children/${c.child_id}?tab=invoices#fee-settings`} className="hover:underline">{c.full_name}</Link>
+          <Link href={childHref(c.child_id, { tab: "fees", week: weekStart, back: `/finances/fees?week=${weekStart}` })} className="hover:underline">{c.full_name}</Link>
         </h4>
         <p className="text-sm tabular-nums text-charcoal" data-child-share>
           {saved !== undefined && saved !== null && !unchanged && <span className="mr-2 text-charcoal/60 line-through">{formatCurrency(saved)}</span>}
@@ -418,7 +419,7 @@ export function WeeklyFees({
 }) {
   const pathname = usePathname() ?? "/finances/fees";
   // What needs a person first, then what's ready, then what's done; by name within each.
-  const rows = useMemo<Row[]>(() => input.map((r) => ({ ...r, view: weeklyRow(r, today) })).sort((a, b) => GROUP_ORDER[a.view.group] - GROUP_ORDER[b.view.group] || Number(!a.billPayerId) - Number(!b.billPayerId) || a.familyName.localeCompare(b.familyName)), [input, today]);
+  const rows = useMemo<Row[]>(() => input.map((r) => ({ ...r, view: weeklyRow(r, today, weekStart) })).sort((a, b) => GROUP_ORDER[a.view.group] - GROUP_ORDER[b.view.group] || Number(!a.billPayerId) - Number(!b.billPayerId) || a.familyName.localeCompare(b.familyName)), [input, today, weekStart]);
   const [filter, setFilter] = useState<Filter>(initialFilter);
   const [query, setQuery] = useState("");
   const [openKey, setOpenKey] = useState<string | null>(initialFamily);

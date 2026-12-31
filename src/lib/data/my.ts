@@ -1,3 +1,4 @@
+import { applyDueBookingChanges } from "@/lib/data/booking-changes";
 import "server-only";
 import * as React from "react";
 import { createClient } from "@/lib/supabase/server";
@@ -119,6 +120,8 @@ export async function getMyDay(date: string, myStaffId: string | null): Promise<
   const startCol = `${weekday}_start`;
   const endCol = `${weekday}_end`;
   const weekStart = mondayOfDateString(date);
+  // 0163: a booking change whose week has arrived is copied into the current booking first.
+  await applyDueBookingChanges(supabase as any);
   const [children, schedules, allergies, restrictions, dayStatuses, week, awayRanges, combos, visitsRes] = await Promise.all([
     supabase.from("children_daily").select("id, full_name, preferred_name, room_id, start_date, allergy_status, uses_own_sunblock, dietary_preferences, photo_storage_path"),
     supabase.from("child_enrolled_schedule").select(`child_id, ${startCol}, ${endCol}`),

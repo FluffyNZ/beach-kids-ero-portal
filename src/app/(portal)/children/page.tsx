@@ -32,6 +32,7 @@ export default async function ChildrenPage({
     return {
       id: c.id,
       fullName: c.full_name,
+      preferredName: c.preferred_name ?? null,
       photoUrl: c.photo_url,
       roomId: c.room_id,
       roomName: c.room_name,

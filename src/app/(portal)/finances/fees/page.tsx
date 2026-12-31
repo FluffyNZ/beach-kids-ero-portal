@@ -45,7 +45,7 @@ export default async function FeesPage({ searchParams }: { searchParams: { week?
   const noDrafting = data.feeStateComplete === false || !holiday.ok || !data.closures.complete;
 
   // The one main action for the week, worked out from the same rows the list shows.
-  const views = data.rows.map((r) => ({ ...r, view: weeklyRow(r, data.today) })).sort((a, b) => a.familyName.localeCompare(b.familyName));
+  const views = data.rows.map((r) => ({ ...r, view: weeklyRow(r, data.today, weekStart) })).sort((a, b) => a.familyName.localeCompare(b.familyName));
   const counts = weeklyCounts(views.map((r) => r.view));
   const main = mainAction(counts, historical || noDrafting ? 0 : views.filter((r) => r.view.readyToDraft).length, readyDrafts(views).ids.length, views.filter((r) => r.view.stage === "approved").length);
   const firstReview = views.find((r) => r.view.group === "needs_review")?.key ?? null;

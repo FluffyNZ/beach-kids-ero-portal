@@ -188,7 +188,7 @@ export function newChildChecklistRows(): ChecklistRow[] {
   return PURPOSE_KEYS.map((key) => ({ key, question: questionFor(key), state: "not_recorded" as PermissionState }));
 }
 
-function WordingEditor({ view, onDone }: { view: PermissionView; onDone: (msg: string) => void }) {
+export function WordingEditor({ view, onDone }: { view: Pick<PermissionView, "purpose">; onDone: (msg: string) => void }) {
   const [w, setW] = useState(view.purpose.enrolment_wording);
   const [who, setWho] = useState(view.purpose.who_sees ?? "");
   const [confirmed, setConfirmed] = useState(view.purpose.wording_confirmed);
@@ -227,7 +227,7 @@ function WordingEditor({ view, onDone }: { view: PermissionView; onDone: (msg: s
 }
 
 /** Section 5 — the checklist on a child's profile and enrolment record. */
-export function PermissionsSection({ childId, permissions, contacts, isAdmin, today }: { childId: string; permissions: PermissionView[]; contacts: ContactRow[]; isAdmin: boolean; today: string }) {
+export function PermissionsSection({ childId, permissions, contacts, isAdmin, today, wordingHref }: { childId: string; permissions: PermissionView[]; contacts: ContactRow[]; isAdmin: boolean; today: string; /** p213: the wording applies to every child, so it is changed in Settings, not from one child's profile. */ wordingHref?: string }) {
   const router = useRouter();
   const rows: ChecklistRow[] = useMemo(
     () =>
@@ -324,11 +324,16 @@ export function PermissionsSection({ childId, permissions, contacts, isAdmin, to
 
         <details className="rounded-xl border border-charcoal/10 px-3 py-2 text-sm" data-permission-details>
           <summary className="cursor-pointer font-medium text-lilac-700">Enrolment form wording and history</summary>
+          {isAdmin && wordingHref && (
+            <p className="mt-2 text-charcoal/70" data-wording-settings>
+              The wording is the same for every child. <a href={wordingHref} className="font-medium text-lilac-700 underline underline-offset-4">Change it in Settings</a>.
+            </p>
+          )}
           {unconfirmed > 0 && (
             <div className="mt-2">
               <Notice tone="attention">
                 {unconfirmed === permissions.length ? "The wording is a placeholder" : `${unconfirmed} wordings are placeholders`} — it needs replacing with the exact wording on Beach Kids&apos; enrolment form.
-                {isAdmin ? " Use “Edit wording” on each one." : " An admin can update it."}
+                {isAdmin ? (wordingHref ? " Update it in Settings." : " Use “Edit wording” on each one.") : " An admin can update it."}
               </Notice>
             </div>
           )}
@@ -364,7 +369,7 @@ export function PermissionsSection({ childId, permissions, contacts, isAdmin, to
                     ))}
                   </ol>
                 )}
-                {isAdmin && (
+                {isAdmin && !wordingHref && (
                   <button type="button" className="mt-2 text-xs font-medium text-lilac-700 underline-offset-4 hover:underline" onClick={() => setWording(wording === p.purpose.key ? null : p.purpose.key)}>
                     Edit wording
                   </button>

@@ -40,7 +40,7 @@ export default async function ReviewDraftsPage({ searchParams }: { searchParams:
   for (const data of reviews) {
     const noApproving = data.feeStateComplete === false || !data.closures.complete;
     for (const r of data.rows) {
-      const v = weeklyRow(r, data.today);
+      const v = weeklyRow(r, data.today, data.weekStart);
       const inv = r.week;
       // Ready to approve (a plain, verified draft) or already approved and waiting to be issued.
       const stage = v.readyToApprove ? "draft" : v.group === "ready" && v.stage === "approved" ? "approved" : null;

@@ -1,3 +1,4 @@
+import { applyDueBookingChanges } from "@/lib/data/booking-changes";
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import { getChildrenList } from "@/lib/data/children";
@@ -90,6 +91,8 @@ export async function getSunblockChartRooms(roomId?: string): Promise<SunblockCh
 
   const supabase = createClient();
   const childIds = children.map((c) => c.id);
+  // 0163: a booking change whose week has arrived is copied into the current booking first.
+  await applyDueBookingChanges(supabase as any);
   const { data: scheduleRows } =
     childIds.length > 0
       ? await supabase

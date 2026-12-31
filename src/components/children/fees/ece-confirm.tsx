@@ -29,8 +29,9 @@ export function EceConfirm({ childId, weekStart, calc, canEdit, idPrefix = "ece"
 
   // Earlier weeks this same confirmation could cover (not invoiced yet, same
   // agreement and bookings), so going back week by week isn't needed.
-  const [earlier, setEarlier] = useState<{ earliest: string | null; weeks: number }>({ earliest: null, weeks: 0 });
-  const [useEarlier, setUseEarlier] = useState(true);
+  const [earlier, setEarlier] = useState<{ earliest: string | null; weeks: number; held?: string[] }>({ earliest: null, weeks: 0 });
+  // p213: going back to earlier weeks is a decision, so it starts unticked.
+  const [useEarlier, setUseEarlier] = useState(false);
   useEffect(() => {
     if (!canEdit || !suggestion) return;
     let live = true;
@@ -160,6 +161,11 @@ export function EceConfirm({ childId, weekStart, calc, canEdit, idPrefix = "ece"
           <input type="checkbox" className="mt-0.5 h-4 w-4 accent-charcoal" checked={useEarlier} onChange={(e) => setUseEarlier(e.target.checked)} disabled={pending} />
           <span>
             Also use it for the {earlier.weeks === 1 ? "week" : `${earlier.weeks} weeks`} before this (from the week of {formatShortDate(earlier.earliest)}), which {earlier.weeks === 1 ? "isn't" : "aren't"} invoiced yet. Only if the same signed agreement covered {earlier.weeks === 1 ? "it" : "them"}.
+            {(earlier.held ?? []).length > 0 && (
+              <span className="mt-0.5 block text-charcoal/70" data-ece-held>
+                This also recalculates the draft{(earlier.held ?? []).length === 1 ? "" : "s"} on hold for the week{(earlier.held ?? []).length === 1 ? "" : "s"} of {(earlier.held ?? []).map((w) => formatShortDate(w)).join(", ")}. Left unticked, only the week on show changes and {(earlier.held ?? []).length === 1 ? "that draft stays" : "those drafts stay"} on hold.
+              </span>
+            )}
           </span>
         </label>
       )}
