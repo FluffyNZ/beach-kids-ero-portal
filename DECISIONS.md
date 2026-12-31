@@ -50,6 +50,26 @@ Decisions Ethan has made. Add new ones at the top of the right table with the da
 | 12 Dec 2026 | Fees | Bill from bookings, no charge for closed days, short days charge only open hours. |
 
 
+## Children, profiles, bookings and fees (p213, 31 Dec 2026)
+
+Rulings Claude made while building from Ethan's brief (he can change any of them). Not live until he releases it.
+
+| Ruling | Why |
+|---|---|
+| Built in Claude's workspace and delivered to a holding folder, not to `main`. | Ethan asked for a branch and a preview before anything goes live; Claude can't create a branch, and `main` deploys on push. |
+| Six profile sections: Overview, Bookings, Fees, Whānau, Health & permissions, More. Old tab names in saved links are kept as aliases. | The brief's table. Nothing that existed was removed, only moved (map in the holding folder README). |
+| The week on show stays `feeWeek` in the address. A `back` address is only ever a path inside Earlydesk. No name or money is put in an address or a page title. | Old links keep working; nothing sensitive in history or logs. |
+| Fee treatment of an absence is decided by an admin. A manager records time away with no decision; it is charged as booked until an admin decides, and the profile flags it. Older entries with no decision are never converted. | Preserves the existing permission and the existing meaning of old entries. |
+| A draft is brought up to date from the absence step only when it is an ordinary draft (not held, approved, scheduled or changed by hand), by an admin, by exactly the amounts shown. Anything else is locked with the reason and a link. | "Never bypass a lock." Approved and issued invoices keep their own review routes. |
+| Changing one day inside a longer absence keeps the original entry (cancelled, with who and when) and puts the rest back as it was. | An audit trail without a new table. |
+| A booking change for a later Monday waits in its own table (0163) and is copied into the current booking the week it starts. Fees, the profile and the rolls for later weeks read it ahead. | The rolls and ratios read one current booking per child; this leaves the current week untouched. |
+| "Save for later" for a new enrolment is not built. | It needs a new child status, and every screen that treats "not active" as "left" checked first. Proposed, with a plan. |
+| DM Sans is used on the child profile only, through its own layout file. | The brief asks for it here; the rest of the app stays on Inter (I-11). |
+| 20 Hours ECE: "also the earlier weeks" starts unticked, names any held draft it would change, and the server only goes back when it is ticked. | The brief: backdating is an explicit decision, enforced on the server. |
+| WINZ: clearing the fields no longer removes a subsidy; Remove is separate and confirmed. Success is only shown after the saved row reads back. | The old form could delete by accident and reported success without checking. |
+| Saving a child's details never moves them to another family account or creates one. The account is chosen from a list by ID, or created on purpose. | A spelling change could split a family. |
+| The profile header keeps an "Edit profile" link on wider screens; on a phone it is under More. | Familiar, and one tap less than More on a desk. |
+
 ## Small-balance write-off (p212, 31 Dec 2026)
 
 Status: Built on `main`; migration 0162 not applied.

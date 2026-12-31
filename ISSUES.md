@@ -75,6 +75,18 @@ No personal staff, child or family details here: describe the problem, not the p
 - A full waiver added from the older "Waivers for a week" form on a child's fee settings has no family-facing reason, so families read "Fee waived". Use No fees this week when the reason should be shown.
 - `feeagree`, `ecesuggest` and `timeaway` browser tests depend on the calendar week they run in (public holidays); `timeaway` also has three older expectations that no longer match Attendance and Ratios. Not caused by p209.
 
+## I-18 Children, profiles, bookings and fees (p213)
+
+Found by Claude, 31 Dec 2026. p213 is in a holding folder, not on `main`.
+
+- **Not built: "Save for later" for a new enrolment.** A new child is still created as enrolled. It needs a third child status (the database type has only `active` and `left`), and many screens treat "not active" as "left". Plan: add the status, check each reader, then add Save for later / Confirm start. Until then a future start date keeps a child off the roll and fees.
+- **One live child has no start date** (counted as started, as before). The profile now flags it under Bookings in "Still to do". Not changed.
+- **Add child still links or creates a family account from a typed name** (only at creation). Editing no longer does. Could move to the same pick-by-ID control.
+- **Issued-invoice corrections** still use the existing manual route (open the invoice). The absence step links to it and stops; there is no "corrects invoice" link record yet.
+- **Tab, week and title syncing in the real browser** relies on Next's router; the test harness can only check each address on load, so Back and Forward should be tried once on the Vercel preview.
+- **Older browser suites `timeaway` and `timeaway_dated209`** drove the old Time away panel and are retired; the new absence suites replace them. `titles` has one older failure from p210 ("Payments" title).
+- **0163 not applied.** Until it is, "Change regular days" from a later Monday previews but can't save.
+
 ## I-17 Fees workflow (p210)
 
 - Tested on fictional data in Claude's workspace only (browser harness with a stand-in database and mocked email, Xero and Stripe). Not tested against the live database, real email delivery, or real phones.
