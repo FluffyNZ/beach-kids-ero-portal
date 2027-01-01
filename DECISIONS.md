@@ -50,6 +50,18 @@ Decisions Ethan has made. Add new ones at the top of the right table with the da
 | 12 Dec 2026 | Fees | Bill from bookings, no charge for closed days, short days charge only open hours. |
 
 
+## One-off staff availability (p216, 2 Jan 2027)
+
+- **Separate table, one row per person per date** (`staff_availability_exceptions`), never a change to `staff_availability`. Nothing has to be undone for the regular pattern to resume, and Week 1 / Week 2 can't be reset.
+- **No centre id.** Earlydesk is one centre per database and has no centres table; no other staff table has one. Rows belong to a centre through their staff member.
+- **A change that only repeats the usual hours isn't saved.** It would be a marker that means nothing.
+- **Leave and closures can't be overridden.** Those days are locked in the panel with the reason, and refused by the server. Leave approved later still wins over a change already recorded.
+- **Removing deletes the row; the log keeps it.** The log is append-only, and only the save function writes it.
+- **Notes are private to managers and admins** by row-level security, and are not sent to the roster grid at all.
+- **Only a new conflict flags an approved roster.** A change that settles a conflict doesn't.
+- **Payroll and holiday pay keep reading the regular pattern.**
+- **The page's own typeface is used** (Inter on the roster and staff pages, see I-11), not DM Sans on one panel.
+
 ## Policy reader (p214, 1 Jan 2027)
 
 - **Every policy is shown as its own PDF, drawn on the page.** The brief allows reflowed pages only from verified content tied to the exact file, and the exact PDF otherwise. No verified source exists for the 66 live files and Claude cannot read them, so all of them use the exact PDF. Nothing is extracted, summarised or stored: the file is read in the browser each time, so a new upload can never inherit an older version's words or search results, and no migration or import is needed.

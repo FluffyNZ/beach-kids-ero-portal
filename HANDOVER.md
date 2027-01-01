@@ -1,6 +1,6 @@
 # Earlydesk handover
 
-**Last updated:** Friday 1 January 2027, by Claude (p214 policy reader **written into the project folder on `main` after Ethan said "commit"; he commits and pushes in GitHub Desktop, and it is live once pushed**; no migration. p213 is pushed on `main` (commit "go", 31 Dec) and migrations 0162 and 0163 are applied live).
+**Last updated:** Saturday 2 January 2027, by Claude (p216 one-off staff availability **built and tested in Claude's workspace, in a holding folder, NOT in the project folder, NOT committed, NOT live**; its migration 0164 is written and tested, **not applied**. Every migration up to 0163 is applied live).
 
 Update this file at the end of every piece of work. Keep it to the current state; history belongs in git and `EARLYDESK_ROADMAP.md`. No personal staff, child or family details, passwords or confidential records here.
 
@@ -30,9 +30,17 @@ Update this file at the end of every piece of work. Keep it to the current state
 - On 28 Dec Ethan's local `main` was at `6fca7b10` (commit "Push"), with p208 (Christmas & New Year email) included.
 - p209 Holiday fees (pause weekly fees, No fees this week, Clear drafts, what whānau see, read-only report): committed by Ethan on his local `main` (8e348cbb, 28 Dec, titled "push"). Migration **0160 is applied live** (28 Dec 2026, with Ethan's approval). **Nothing is paused, waived or cleared live**: those are Ethan's own steps in Earlydesk (see Waiting on Ethan).
 - Written to Ethan's computer, not committed: `supabase/migrations/0161_holiday_fees_signed_in_only.sql` and its rollback (a permissions-only follow-up to 0160). **0161 applied live 1 Jan 2027 with Ethan's yes.**
-- Next Claude package number: **p216**. Next migration number: **0164** (p214 needed none).
+- Next Claude package number: **p217**. Next migration number: **0165**.
 
 ## Work in progress
+
+- **p216 One-off staff availability (2 Jan 2027). Built and tested on made-up staff. NOT in the project folder, NOT committed, NOT live.** Files are in the holding folder `BeachkidsERO\claude-one-off-availability\` beside the repo, with a `README.md`. To release: copy its `src` and `supabase` over the project folder (a branch for a PR, or `main`), commit, push, then apply 0164 with Ethan's yes. The code is safe before the migration: everything new stays hidden and the roster is as it was.
+  - **The calculation:** `availabilityOn` in `src/lib/staff-availability.ts` is still the only one. Order: closure or approved leave, then a one-off change for that exact date, then the regular pattern. `oneOffs` is a required input, so nothing new can leave it out. `pattern` is what applies; `regular` is always the usual pattern.
+  - **Screens:** Leave & availability (Change this week, Edit regular availability), the Change availability panel (`components/roster/change-availability-drawer.tsx`), the shift editor ("Available this day only", with "Unavailable on another day instead"), an Availability tab on empty roster cells, a lilac marker on changed dates, and Upcoming availability changes with history on the staff profile.
+  - **Saving:** `src/lib/actions/availability-changes.ts` → database function `staff_availability_save` (all dates or none, out-of-date screens refused, every change logged). The server refuses a change over whole-day approved leave or a closure. A shift that stops fitting is kept; an approved roster gets the existing `needs_review` flag and keeps its approval.
+  - **Arrange cover without leave:** a shift someone can't work because of a one-off change can be handed over (`assignCover` with `leaveId: null`); Remove cover hands it back.
+  - **Deliberately not changed:** payroll week and public-holiday pay (`data/payroll-week.ts`, `public-holiday-leave.ts`) still read the regular pattern only, because "usual day of work" and paid hours must not move with a one-off change.
+  - **Also fixed:** the shift editor was see-through on phones, and could run past its card on a desktop.
 
 - **p215 Fixed desktop menu (2 Jan 2027).** `src/components/sidebar.tsx`: the desktop sidebar stays in place while the page scrolls (`sticky top-0 h-screen`); if the menu is taller than the window its middle list scrolls and the account row stays visible. Phones are unchanged (the sidebar is hidden there). In the project folder on `main`, for Ethan to commit and push. Checked at 1440x900 and 1280x560; `home` 87/87 and `p214_reader` 145/145 after the change.
 - **p214 Policy reader (1 Jan 2027). Built and tested on fictional documents. In the project folder on `main` (6 changed and 9 new source files, and `public/vendor/pdfjs`) after Ethan said "commit"; committed and live only once he commits and pushes in GitHub Desktop.** No pull request was made: Claude cannot run git or reach GitHub from its workspace. The holding folder `BeachkidsERO\claude-policy-reader\` beside the repo is now a spare copy and can be removed. No migration and no database change.
@@ -80,6 +88,8 @@ ChatGPT: p183–p188 are on `main` and ready for independent review. Please don'
 
 ## Database migrations not yet applied live
 
+- **0164 one-off availability** (p216, `supabase/migrations/0164_staff_availability_one_off.sql` + rollback, in the holding folder): two new tables and one function. Changes no existing row. 31 of 31 on local Postgres. Waiting on Ethan's yes.
+
 - **0163 booking changes** (p213, `supabase/migrations/0163_booking_changes.sql` + rollback, both now in the project folder): new table `child_booking_changes` and three functions (schedule, cancel, apply when due). Tested on local Postgres (28 of 28). Changes no existing row. **Applied live 31 Dec 2026 with Ethan's yes** and checked: the three functions match the tested copy, the table is empty with row security on, no anonymous access, and current bookings and booking history are unchanged (62 and 75 rows, same checksums before and after).
 
 **0161 (holiday fees: signed-in access only): applied live 1 Jan 2027 with Ethan's yes, and checked** (signed-out callers can no longer ask whether a week is paused or reach the two tables; signed-in logins and the jobs keep what they had; no row changed). Permissions only, no rows. 0160 left `fee_week_paused(date)` callable by a signed-out caller (it answers only true or false for "are fees paused that week?"), and left the project's default signed-out table grants on `fee_pauses` and `fee_change_log` (row-level security already returns nothing and refuses every write). 0161 removes both and takes the unused write grants off signed-in logins; signed-in logins and the scheduled jobs keep what they need. Tested locally: the 0160 suite passes 103/103 with 0161 added. Rollback: `supabase/rollbacks/0161_holiday_fees_signed_in_only_down.sql`. Apply only with Ethan's yes.
@@ -108,6 +118,8 @@ Everything else is applied. **0156 applied live 22 Dec 2026 with Ethan's approva
 | p177 | Sign-in codes storage and import review; 0145 | Committed, migration applied. **No codes imported yet** |
 
 ## Testing done (on fictional data in Claude's workspace)
+
+- **p216 (2 Jan 2027):** `p216_oneoff` 74 of 74 (the brief's acceptance list with a made-up Marie, clock fixed at 1 Jan 2027, phone 390 and 320, iPad 820); migration 0164 31 of 31 on local Postgres including rollback and two people saving at once. 21 existing suites that touch the roster, leave, staff costs, payroll week, statutory holidays or staff profile rerun with no failures. Not passing, and the same on the code before p216: `combined` (stops waiting for its summary), `kaiako` 143/144 (a service-key message), `titles` 17/18. `timeaway` and `timeaway_dated209` are for a children's panel retired in p213. Type check and lint clean for the files touched; build exit 0.
 
 - **p214 (1 Jan 2027):** `p214_reader` 145 of 145 (opening from the register; approved, approved plus draft, draft only, no document, history, another policy's version, archived; the file route's refusals and headers; nothing written by reading; contents from headings, bookmarks and pages; find; sizes; tabs; approve, review, upload, edit, archive as admin; a view-only manager; failed, signed-out, damaged, Word, picture and scanned files; switching version mid-load; links, print hand-off, text selection; back to the register with search and place; the authorised 3.03 example's page 3 and page 6; desktop 1440 layout; phones at 390 and 320 and a tablet at 820). Test documents are made up (`p214/fixtures/make.js`); the one real document used is the 3.03 PDF that came inside Ethan's design reference, kept in Claude's workspace only. Not tested: a real iPhone or iPad (only Chromium with phone sizes and touch); Safari; the printer dialog itself; any of the 66 live files other than 3.03 (Claude cannot read the live storage).
 

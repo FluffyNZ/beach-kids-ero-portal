@@ -75,6 +75,16 @@ No personal staff, child or family details here: describe the problem, not the p
 - A full waiver added from the older "Waivers for a week" form on a child's fee settings has no family-facing reason, so families read "Fee waived". Use No fees this week when the reason should be shown.
 - `feeagree`, `ecesuggest` and `timeaway` browser tests depend on the calendar week they run in (public holidays); `timeaway` also has three older expectations that no longer match Attendance and Ratios. Not caused by p209.
 
+## I-20 One-off staff availability (p216)
+
+Found by Claude, 2 Jan 2027. p216 is in a holding folder, not on `main`.
+
+- **0164 is not applied.** Until it is, none of the new actions show.
+- **Kaiako don't see it.** One-off changes are for managers and admins; nothing was added to `/my`.
+- **A cover shift outside someone's usual days** opens Arrange cover, not the shift editor, so "Available this day only" isn't there. Use Change this week in Leave & availability.
+- **Weekdays only,** like the rest of the roster.
+- **Not checked on a real iPhone or iPad,** only Chromium at those sizes with touch. Saving has been tested against local Postgres and a mirror of it in the browser tests, not the live database.
+
 ## I-19 Policy reader (p214)
 
 Found by Claude, 1 Jan 2027. p214 is in a holding folder, not on `main`.
