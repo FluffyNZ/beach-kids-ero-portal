@@ -75,6 +75,18 @@ No personal staff, child or family details here: describe the problem, not the p
 - A full waiver added from the older "Waivers for a week" form on a child's fee settings has no family-facing reason, so families read "Fee waived". Use No fees this week when the reason should be shown.
 - `feeagree`, `ecesuggest` and `timeaway` browser tests depend on the calendar week they run in (public holidays); `timeaway` also has three older expectations that no longer match Attendance and Ratios. Not caused by p209.
 
+## I-19 Policy reader (p214)
+
+Found by Claude, 1 Jan 2027. p214 is in a holding folder, not on `main`.
+
+- **Phone text is small.** A PDF page is a fixed A4 sheet: across a 390px phone its body text is about 7 to 8px until the reader enlarges it (Aa, or pinch). The design reference shows re-set 17px text; that needs a checked structured copy of each document, which does not exist yet. Proposed next stage: a "reading view" built from each file's own tags, shown only where an automatic word-for-word check against the PDF passes and Ethan has looked at it, with the exact PDF as the fallback. The 3.03 example is a tagged PDF, which makes this plausible; the other 65 files have not been seen.
+- **Kaiako cannot open Policies.** The brief speaks of a kaiako reading a policy. Today `/policies`, the tables and the bucket are for admin and manager logins only, and no version is approved, so a kaiako would have nothing to read. Giving kaiako the approved copies is a permissions change (a migration and a page under `/my`) that Ethan has to ask for.
+- **All 66 live versions are drafts; none is approved.** Every active policy therefore opens on "Draft awaiting approval". Approving is Ethan's action, one policy at a time.
+- **Only 3.03 was checked against a real file.** The other live PDFs were not available to Claude. Files that are not tagged list their pages instead of headings; a scanned file cannot be searched and says so.
+- **Not checked on real devices:** iPhone or iPad Safari, and the printer dialog. On a phone or tablet Print opens the original in a new tab to print from there, because those browsers cannot print a PDF held inside a page.
+- **A printed label is not read out of the PDF.** "For consultation only" appears on the page itself, not in the sticky bar, which shows Earlydesk's own status.
+- `getSignedUrlForPolicy` and the old unused components (`version-row-actions.tsx`, `policy-table.tsx`, `policy-details-form.tsx`, `add-version-*.tsx`, `version-history.tsx`, `policy-search-bar.tsx`) are left in place, unused by the new page.
+
 ## I-18 Children, profiles, bookings and fees (p213)
 
 Found by Claude, 31 Dec 2026. p213 is in a holding folder, not on `main`.

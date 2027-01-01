@@ -50,6 +50,17 @@ Decisions Ethan has made. Add new ones at the top of the right table with the da
 | 12 Dec 2026 | Fees | Bill from bookings, no charge for closed days, short days charge only open hours. |
 
 
+## Policy reader (p214, 1 Jan 2027)
+
+- **Every policy is shown as its own PDF, drawn on the page.** The brief allows reflowed pages only from verified content tied to the exact file, and the exact PDF otherwise. No verified source exists for the 66 live files and Claude cannot read them, so all of them use the exact PDF. Nothing is extracted, summarised or stored: the file is read in the browser each time, so a new upload can never inherit an older version's words or search results, and no migration or import is needed.
+- **PDF.js is vendored in `public/vendor/pdfjs`, not added to `package.json`.** It keeps the no-new-dependencies rule, avoids Next 14's bundling problems with `pdfjs-dist`, and means only the policy page downloads it. Version 4.10.38 legacy, for older iPads.
+- **Files go through Earlydesk's own route, not signed links.** `/policies/<id>/file/<version>` checks the login, the role and that the version belongs to the policy on every request. The storage path stays on the server. Exception: a file over 4 MB is redirected to a 5 minute signed link after the same checks (a Vercel function cannot return more than about 4.5 MB). All live files are under 200 KB.
+- **Who sees drafts is unchanged.** Policies, versions and the bucket are readable by management logins only (admin and manager), as the database rules already say; both can read a draft, only an admin can approve, upload, review, edit or archive. "Authorised reviewer" in the brief therefore means any login that can open Policies today.
+- **Contents come only from the file:** bookmarks, else tagged headings (the highest heading level that appears at least twice; the next level too when that gives fewer than three), else a list of pages. Nothing is guessed from font sizes.
+- **Earlydesk's "Version n" and a label printed in the document are never merged.** The bar shows Earlydesk's version and status; "Draft 0.1", "For consultation only" and the like stay where the document prints them.
+- **The tab is kept in the address without reloading** (`?tab=review|details`), the version as `?v=`, and the search words nowhere.
+- **On a narrow column (under 560px) the page's empty margins are trimmed to start with** so the words are larger; the whole page is still there by sliding sideways, and Aa changes it.
+
 ## Children, profiles, bookings and fees (p213, 31 Dec 2026)
 
 Rulings Claude made while building from Ethan's brief (he can change any of them). Not live until he releases it.
