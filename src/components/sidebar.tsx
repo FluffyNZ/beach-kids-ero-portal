@@ -214,8 +214,10 @@ export function Sidebar({
   const allItems = [...groups.flatMap((g) => g.items), ...NAV_BOTTOM_ITEMS];
   const currentItem = allItems[activeNavIndex(pathname, allItems)];
 
+  // The menu stays in place while the page scrolls. If it is taller than the
+  // screen, the list in the middle scrolls on its own and the account row stays visible.
   return (
-    <aside className="hidden w-64 shrink-0 flex-col border-r border-charcoal/10 bg-white md:flex print:hidden">
+    <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col self-start border-r border-charcoal/10 bg-white md:flex print:hidden">
       {/* Earlydesk product logo (links Home), with the centre it's running
           for underneath. Beach Kids is the centre's own name, so it stays —
           Earlydesk is the product, Beach Kids is the centre. */}
@@ -236,7 +238,7 @@ export function Sidebar({
         </div>
       </div>
 
-      <nav className="flex flex-1 flex-col gap-3.5 overflow-y-auto px-3 pb-2 pt-1">
+      <nav className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-3 pb-2 pt-1">
         {groups.map((group) => (
           <div key={group.label} className="flex flex-col gap-0.5">
             <p className="px-3 pb-1 pt-0.5 text-[10px] font-medium uppercase tracking-wider text-charcoal/30">
