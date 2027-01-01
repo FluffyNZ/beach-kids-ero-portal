@@ -7,8 +7,9 @@ import type { PolicyReviewCycle } from "@/lib/supabase/database.types";
 export type PolicyVersionView = {
   id: string;
   versionNumber: number;
-  storagePath: string;
   originalFilename: string;
+  /** As recorded at upload. The file itself is only ever reached through /policies/<id>/file/<version>. */
+  mimeType: string | null;
   fileSizeBytes: number | null;
   changeSummary: string | null;
   status: "draft" | "approved";

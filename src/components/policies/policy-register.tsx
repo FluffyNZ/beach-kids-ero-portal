@@ -55,6 +55,34 @@ export function PolicyRegister({
     return () => clearTimeout(t);
   }, [query, router]);
 
+  // Coming back from a policy returns to the same place in the list. The
+  // place is remembered when a policy is opened and used once, only when the
+  // person came back with the policy's own link or the browser's Back.
+  useEffect(() => {
+    try {
+      const saved = sessionStorage.getItem("policies:scroll");
+      const returning = sessionStorage.getItem("policies:returning") === "1";
+      sessionStorage.removeItem("policies:returning");
+      if (!saved || !returning) return;
+      const { query: savedQuery, y } = JSON.parse(saved) as { query: string; y: number };
+      sessionStorage.removeItem("policies:scroll");
+      if (savedQuery !== policyQuery({ q: initial.q, filter: initial.filter, archived: initial.archived }) || !(y > 0)) return;
+      requestAnimationFrame(() => window.scrollTo(0, y));
+    } catch {
+      // nothing remembered
+    }
+    // Only when the register first appears.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function rememberPlace() {
+    try {
+      sessionStorage.setItem("policies:scroll", JSON.stringify({ query, y: window.scrollY }));
+    } catch {
+      // private browsing: the list opens at the top next time
+    }
+  }
+
   const active = useMemo(() => policies.filter((p) => !p.archived), [policies]);
   const archived = useMemo(() => policies.filter((p) => p.archived), [policies]);
   const counts = useMemo(() => {
@@ -162,6 +190,7 @@ export function PolicyRegister({
               <li key={p.id}>
                 <Link
                   href={`/policies/${p.id}${query ? `?back=${encodeURIComponent(query)}` : ""}`}
+                  onClick={rememberPlace}
                   className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-lilac-50/60 focus-visible:bg-lilac-50 focus-visible:outline-none sm:px-5"
                 >
                   <span className="min-w-0 flex-1">

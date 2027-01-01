@@ -131,3 +131,69 @@ body {
     display: none !important;
   }
 }
+
+/* ---- Policy reader (p214): a PDF drawn on the page -------------------------
+   The page's real text is laid invisibly over the drawn page so it can be
+   selected, copied and searched. These are the few rules PDF.js's text layer
+   needs, kept to the reader. */
+[data-policy-reader] .textLayer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  line-height: 1;
+  text-align: initial;
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  z-index: 1;
+}
+[data-policy-reader] .textLayer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+[data-policy-reader] .textLayer span.markedContent {
+  top: 0;
+  height: 0;
+}
+[data-policy-reader] .textLayer ::selection {
+  background: rgba(109, 95, 166, 0.3);
+}
+[data-policy-reader] .textLayer br::selection {
+  background: transparent;
+}
+[data-policy-reader] .textLayer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: 0;
+  cursor: default;
+  user-select: none;
+}
+/* Find in policy: every match, and the one being looked at. */
+[data-policy-reader] .pr-hit {
+  position: static;
+  color: transparent;
+  background: rgba(255, 201, 60, 0.5);
+  border-radius: 2px;
+  margin: -1px;
+  padding: 1px;
+}
+[data-policy-reader] .pr-hit-on {
+  background: rgba(168, 112, 236, 0.42);
+  outline: 2px solid #8f6fd8;
+}
+[data-policy-reader] .pr-link:hover,
+[data-policy-reader] .pr-link:focus-visible {
+  background: rgba(109, 95, 166, 0.14);
+  outline: 2px solid #6d5fa6;
+  border-radius: 2px;
+}
+@media (forced-colors: active) {
+  [data-policy-reader] .pr-hit {
+    outline: 2px solid Highlight;
+  }
+}

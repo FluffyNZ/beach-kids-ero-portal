@@ -153,8 +153,8 @@ function toView(v: VersionRow, profiles: Map<string, { id: string; full_name: st
   return {
     id: v.id,
     versionNumber: v.version_number,
-    storagePath: v.storage_path,
     originalFilename: v.original_filename,
+    mimeType: v.mime_type,
     fileSizeBytes: v.file_size_bytes,
     changeSummary: v.change_summary,
     status: v.status,
@@ -253,4 +253,51 @@ export async function getPolicyDetail(id: string): Promise<{
     reviewsReady: !reviewsRes.error,
     lastReviewedByName: (row as any).last_reviewed_by ? profiles.get((row as any).last_reviewed_by)?.full_name ?? null : null,
   };
+}
+
+// ---------------------------------------------------------------------------
+// A version's file (policy reader, p214)
+// ---------------------------------------------------------------------------
+
+export type PolicyFileRecord = {
+  versionId: string;
+  policyId: string;
+  versionNumber: number;
+  storagePath: string;
+  originalFilename: string;
+  mimeType: string | null;
+  fileSizeBytes: number | null;
+};
+
+/**
+ * One version's file record, only when that version belongs to that policy.
+ * Read with the signed-in person's own access, so the database's rules decide
+ * whether they may see it at all. The storage path never leaves the server.
+ */
+export async function getPolicyFileRecord(policyId: string, versionId: string): Promise<PolicyFileRecord | null> {
+  const supabase = createClient();
+  const { data } = await supabase
+    .from("policy_versions")
+    .select("id, policy_id, version_number, storage_path, original_filename, mime_type, file_size_bytes")
+    .eq("id", versionId)
+    .eq("policy_id", policyId)
+    .maybeSingle();
+  const v = data as any;
+  if (!v || v.policy_id !== policyId || v.id !== versionId || !v.storage_path) return null;
+  return {
+    versionId: v.id,
+    policyId: v.policy_id,
+    versionNumber: v.version_number,
+    storagePath: v.storage_path,
+    originalFilename: v.original_filename,
+    mimeType: v.mime_type ?? null,
+    fileSizeBytes: v.file_size_bytes ?? null,
+  };
+}
+
+export async function downloadPolicyFile(storagePath: string): Promise<Blob | null> {
+  const supabase = createClient();
+  const { data, error } = await supabase.storage.from(BUCKET).download(storagePath);
+  if (error || !data) return null;
+  return data as Blob;
 }

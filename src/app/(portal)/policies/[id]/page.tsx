@@ -3,6 +3,7 @@ import { getPolicyDetail } from "@/lib/data/policies";
 import { isAuthorisedManagement } from "@/lib/data/profiles";
 import { nzTodayDateString } from "@/lib/utils";
 import { isPolicyFilter, policyQuery } from "@/lib/policies/status";
+import { chooseVersion, isReaderTab } from "@/lib/policies/reader";
 import { PolicyView } from "@/components/policies/policy-view";
 
 // Policy names aren't personal, so the tab shows which policy it is.
@@ -14,7 +15,7 @@ export async function generateMetadata({ params }: { params: { id: string } }) {
 
 export const dynamic = "force-dynamic";
 
-export default async function PolicyDetailPage({ params, searchParams }: { params: { id: string }; searchParams?: { back?: string } }) {
+export default async function PolicyDetailPage({ params, searchParams }: { params: { id: string }; searchParams?: { back?: string; v?: string; tab?: string } }) {
   if (!/^[0-9a-f-]{36}$/i.test(params.id)) notFound();
   const [detail, canManage] = await Promise.all([getPolicyDetail(params.id), isAuthorisedManagement()]);
   if (!detail) notFound();
@@ -23,6 +24,12 @@ export default async function PolicyDetailPage({ params, searchParams }: { param
   const back = new URLSearchParams(searchParams?.back ?? "");
   const filter = back.get("filter");
   const backQuery = policyQuery({ q: back.get("q") ?? "", filter: isPolicyFilter(filter) ? filter : "", archived: back.get("archived") === "1" });
+
+  // Which copy to read: the approved one, or the draft awaiting approval when
+  // nothing is approved yet. A version named in the address is used only if
+  // it is one of this policy's own versions.
+  const asked = searchParams?.v && /^[0-9a-f-]{36}$/i.test(searchParams.v) ? searchParams.v : null;
+  const selected = chooseVersion(detail.policy, detail.versions, asked);
 
   return (
     <PolicyView
@@ -36,6 +43,9 @@ export default async function PolicyDetailPage({ params, searchParams }: { param
       todayNz={nzTodayDateString()}
       backHref={backQuery ? `/policies?${backQuery}` : "/policies"}
       hasBackFilter={Boolean(backQuery)}
+      backQuery={backQuery}
+      selected={selected}
+      initialTab={isReaderTab(searchParams?.tab) ? searchParams!.tab as "read" | "review" | "details" : "read"}
     />
   );
 }
