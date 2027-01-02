@@ -17,7 +17,10 @@ export default async function MyRosterPage({ searchParams }: { searchParams?: { 
   const thisWeek = mondayOfDateString(today);
   const asked = searchParams?.week && ISO.test(searchParams.week) && !Number.isNaN(Date.parse(`${searchParams.week}T00:00:00Z`)) ? mondayOfDateString(searchParams.week) : thisWeek;
   const week = await getRosterWeek(asked, me.staff?.id ?? null, today);
-  const mine = week.days.flatMap((d) => d.mine.map((s) => ({ ...s, label: d.label })));
+  const mine = week.days.flatMap((d) => [
+    ...d.mine.map((s) => ({ id: s.id, label: d.label, text: `${s.hours}${s.tag ? ` · ${s.tag}` : ""}` })),
+    ...d.onCall.filter((o) => o.isMe).map((o) => ({ id: o.id, label: d.label, text: `On call ${o.time.replace(/^All/, "all")}` })),
+  ]);
 
   return (
     <div className="flex flex-col gap-5">
@@ -63,16 +66,15 @@ export default async function MyRosterPage({ searchParams }: { searchParams?: { 
                   {mine.map((s) => (
                     <li key={s.id} className="flex justify-between gap-3">
                       <span className="text-charcoal/70">{s.label}</span>
-                      <span className="font-semibold">
-                        {s.hours}
-                        {s.tag ? ` · ${s.tag}` : ""}
-                      </span>
+                      <span className="font-semibold">{s.text}</span>
                     </li>
                   ))}
                 </ul>
               )}
             </section>
           )}
+
+          {week.onCallFailed && <p role="alert" className="card px-4 py-3 text-sm text-charcoal">Who&apos;s on call couldn&apos;t be loaded just now. Refresh the page to try again.</p>}
 
           <div className="flex flex-col gap-4">
             {week.days.map((day) => {
@@ -114,6 +116,11 @@ export default async function MyRosterPage({ searchParams }: { searchParams?: { 
                           </div>
                         ))}
                       </div>
+                    )}
+                    {day.onCall.length > 0 && (
+                      <p className="mt-3 border-t border-charcoal/10 pt-2 text-sm text-charcoal" data-day-on-call={day.date}>
+                        On call: {day.onCall.map((o) => `${o.name}${o.isMe ? " (you)" : ""}, ${o.time.replace(/^All/, "all")}${o.note ? ` (${o.note})` : ""}`).join("; ")}
+                      </p>
                     )}
                     {day.away.length > 0 && <p className="mt-3 border-t border-charcoal/10 pt-2 text-sm text-charcoal/70">Away: {day.away.join(", ")}</p>}
                   </div>

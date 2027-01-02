@@ -11,7 +11,7 @@ import {
   updateStaffQualification,
   saveStaffAvailability,
 } from "@/lib/actions/staff";
-import { availabilityFieldsReady } from "@/lib/data/staff-availability";
+import { availabilityFieldsReady, getOneOffChanges } from "@/lib/data/staff-availability";
 import { Panel } from "@/components/ui/panel";
 import { RecordShell } from "@/components/ui/record-shell";
 import { ProfileHeader } from "@/components/staff/profile/profile-header";
@@ -33,6 +33,7 @@ import { visibleGroups, resolveLeaf, type ProfileLeaf } from "@/lib/staff-profil
 import { getStaffLeaveBetween } from "@/lib/data/staff-profile";
 import { awaitingVerification, currentCertificate, daysBetween } from "@/lib/registration/rules";
 import { StaffEditDrawer } from "@/components/staff/staff-edit-drawer";
+import { UpcomingAvailabilityChanges } from "@/components/staff/upcoming-availability-changes";
 import { StaffAvailabilitySection } from "@/components/staff/staff-availability-section";
 import { StaffQualificationForm } from "@/components/staff/staff-qualification-form";
 import { CertificateAlerts } from "@/components/staff/certificate-renewals";
@@ -94,10 +95,12 @@ export default async function StaffDetailPage({
   const rosterWeekStart = mondayOfDateString(today);
   const historyRange = resolveHistoryRange(searchParams, today);
   const historyRoomId = searchParams.room && rooms.some((r) => r.id === searchParams.room) ? searchParams.room : null;
-  const [induction, rosterWeek, rosterHistory] = await Promise.all([
+  const [induction, rosterWeek, rosterHistory, oneOffs] = await Promise.all([
     getStaffInduction(staff.id),
     getRosterWeekByStartDate(rosterWeekStart),
     getStaffRosterHistory(staff.id, historyRange.from, historyRange.to),
+    // One-off availability from today on (0164); earlier changes are in its history.
+    getOneOffChanges(today, null, { staffId: staff.id, withNotes: true }).catch(() => ({ list: [], state: "error" as const })),
   ]);
 
   const accessLevel = staff.accessLevel;
@@ -557,8 +560,11 @@ export default async function StaffDetailPage({
     roster: (
       <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
         <StaffRosterHistory staffId={staff.id} firstName={firstName} range={historyRange} history={rosterHistory} roomId={historyRoomId} />
-        <div className="scroll-mt-6">
+        <div className="flex scroll-mt-6 flex-col gap-5">
           <StaffAvailabilitySection availability={staff.availability} onSave={saveStaffAvailability.bind(null, staff.id)} fortnightlyReady={fortnightlyReady} today={today} />
+          {oneOffs.state !== "missing" && (
+            <UpcomingAvailabilityChanges person={{ id: staff.id, full_name: staff.full_name, photo_url: staff.photo_url }} availability={staff.availability} changes={oneOffs.list} failed={oneOffs.state === "error"} today={today} />
+          )}
         </div>
       </div>
     ),

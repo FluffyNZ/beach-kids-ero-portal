@@ -9,6 +9,7 @@ import { getWeekRoomRatioSummary } from "@/lib/data/roster-ratios";
 import { getStaffLeaveForRange } from "@/lib/data/calendar";
 import { getAvailabilityContext } from "@/lib/data/staff-availability";
 import { getDayStatuses } from "@/lib/data/day-status";
+import { getOnCall } from "@/lib/data/on-call";
 import { addDays } from "@/lib/utils";
 import { nzThisWeek, weekFromParam } from "@/lib/roster-links";
 import { RosterGrid } from "@/components/roster/roster-grid";
@@ -47,7 +48,7 @@ export default async function RosterPage({
   // Open / reduced / closed for each date — from the Calendar, Settings and
   // NZ public holidays. Expected children follow it (0 on a closed day).
   const dayStatusP = getDayStatuses(weekStartDate, addDays(weekStartDate, 4)).catch(() => null);
-  const [dayStatus, rooms, staff, week, recentWeeks, ratioSummary, leave, availability, combos] = await Promise.all([
+  const [dayStatus, rooms, staff, week, recentWeeks, ratioSummary, leave, availability, combos, onCall] = await Promise.all([
     dayStatusP,
     getRosterRooms(),
     getStaffList({ status: "active" }),
@@ -57,6 +58,7 @@ export default async function RosterPage({
     getStaffLeaveForRange(weekStartDate, addDays(weekStartDate, 5)),
     getAvailabilityContext(weekStartDate, addDays(weekStartDate, 4)).catch(() => null),
     getRoomCombinations(weekStartDate, addDays(weekStartDate, 4)).catch(() => []),
+    getOnCall(weekStartDate, addDays(weekStartDate, 4)).catch(() => ({ list: [], state: "error" as const })),
   ]);
   const toCheck = await getBookingTimesToCheck();
   // Staff costs: only for an admin login, and only when its Show costs
@@ -172,6 +174,7 @@ export default async function RosterPage({
         dayStatuses={dayStatus?.statuses ?? null}
         roomId={roomId}
         availability={availability}
+        onCall={onCall}
       />
     </div>
   );

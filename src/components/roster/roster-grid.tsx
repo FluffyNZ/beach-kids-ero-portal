@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { StaffAvatar } from "@/components/staff/staff-avatar";
 import { addDays, formatShortDate, formatTime } from "@/lib/utils";
 import { getRoomColorClasses, STAFF_LEAVE_TYPES, STAFF_LEAVE_TYPE_LABEL } from "@/lib/constants";
-import { PlusIcon } from "@/components/icons";
+import { CloseIcon, PlusIcon } from "@/components/icons";
 import { RosterShiftPanel } from "@/components/roster/roster-shift-panel";
 import { isAbsenceType, leaveBadgeText, pickDayLeave } from "@/lib/public-holiday-leave";
 import { RosterCoverPanel } from "@/components/roster/roster-cover-panel";
@@ -23,11 +24,15 @@ import {
 } from "@/lib/roster-activity";
 import type { RosterRoom, RosterShift, StaffAvailability, StaffLeave } from "@/lib/types";
 import type { Weekday, RoomWeekRatioRow } from "@/lib/data/roster-ratios";
-import { availabilityOn, checkShift, clockTime, type CentreHours, type DayAvailability } from "@/lib/staff-availability";
+import { availabilityOn, checkShift, clockTime, type CentreHours, type DayAvailability, type OneOffChange } from "@/lib/staff-availability";
 import { dutyDay, MIN_CLOSERS, MIN_OPENERS } from "@/lib/roster-duties";
 import type { CentreDay } from "@/lib/centre-days";
 import { usualHoursFor } from "@/lib/staff-availability";
 import { DAY_STATUS_LABEL, isClosedKind, type DayStatus } from "@/lib/day-status";
+import { ChangeAvailabilityDrawer } from "@/components/roster/change-availability-drawer";
+import { OneOffMarker } from "@/components/roster/one-off-marker";
+import { OnCallForm } from "@/components/roster/on-call-form";
+import { onCallStatus, onCallTime, type OnCall, type OnCallReadState, type OnCallStatus } from "@/lib/on-call";
 import { DayStatusDialog } from "@/components/roster/day-status-dialog";
 import { formatHours, formatMoney, type RosterGridCosts } from "@/lib/staff-costs";
 
@@ -120,6 +125,7 @@ export function RosterGrid({
   roomId = null,
   availability = null,
   costs = null,
+  onCall = null,
 }: {
   weekStartDate: string;
   shifts: RosterShift[];
@@ -133,15 +139,22 @@ export function RosterGrid({
   dayStatuses?: Record<string, DayStatus> | null;
   /** One room's section only (from ?room=), or null for everything. */
   roomId?: string | null;
-  /** Everyone's regular availability, closures and usual hours for this
+  /** Everyone's regular availability, one-off changes, closures and usual hours for this
    * week — used to explain and flag shifts, never to change them. */
-  availability?: { byStaff: Record<string, StaffAvailability>; centreDays: Record<string, CentreDay>; usualHours: CentreHours } | null;
+  availability?: { byStaff: Record<string, StaffAvailability>; centreDays: Record<string, CentreDay>; usualHours: CentreHours; oneOffs: OneOffChange[]; oneOffState: "ready" | "missing" | "error" } | null;
   /** Staff costs (admin login with Show costs on only): whole-centre totals,
    * each person's week and the shift editor's preview. Never printed. */
   costs?: RosterGridCosts | null;
+  /** Who's on call this week (0165). Never counted as a shift. */
+  onCall?: { list: OnCall[]; state: OnCallReadState } | null;
 }) {
+  const router = useRouter();
+  const [, startTransition] = useTransition();
   // Arrange cover for someone's approved leave (or change cover already arranged).
-  const [covering, setCovering] = useState<{ absent: StaffOption; date: string; leave: StaffLeave; existingCover: RosterShift | null } | null>(null);
+  const [covering, setCovering] = useState<{ absent: StaffOption; date: string; leave: StaffLeave | null; existingCover: RosterShift | null; originalShiftId?: string | null } | null>(null);
+  // Change availability for someone, over the roster (0164).
+  const [changing, setChanging] = useState<StaffOption | null>(null);
+  const oneOffReady = availability?.oneOffState === "ready";
   const [editing, setEditing] = useState<{
     staffId: string;
     staffName: string;
@@ -152,7 +165,11 @@ export function RosterGrid({
     otherShifts: { start_time: string; end_time: string; label: string }[];
     /** Leave opened from its badge (0116). */
     leave?: StaffLeave | null;
+    /** Called in from on call: a new shift starting with those times. */
+    calledIn?: OnCall | null;
   } | null>(null);
+  // On call, from its row: someone new for a date, or an entry to change.
+  const [onCallFor, setOnCallFor] = useState<{ date: string; entry: OnCall | null } | null>(null);
   // People brought into a section with "+ Add someone" before their first
   // shift there is saved — display only, keyed by section.
   const [pinned, setPinned] = useState<Set<string>>(new Set());
@@ -232,7 +249,7 @@ export function RosterGrid({
     .filter((sec) => (sec.role === "admin" || sec.role === "event" ? sec.people.length > 0 : true))
     .filter((sec) => !roomId || sec.room?.id === roomId);
 
-  // A person's paid hours and cost show once, in the first section they're listed in.
+  // A person's paid hours and cost (and a one-off marker on a day without a shift) show once, in the first section they're listed in.
   const costRowKey = new Map<string, string>();
   for (const sec of sections) for (const p of sec.people) if (!costRowKey.has(p.id)) costRowKey.set(p.id, sec.key);
 
@@ -259,6 +276,7 @@ export function RosterGrid({
           leave,
           centreDay: availability.centreDays[date],
           usualHours: availability.usualHours,
+          oneOffs: availability.oneOffs,
         })
       : null;
   const firstNameOf = (staffId: string) => (staffById.get(staffId)?.full_name ?? "They").split(" ")[0];
@@ -298,18 +316,64 @@ export function RosterGrid({
   const flaggedShifts = weekShifts
     .filter((sh) => flagged.has(sh.id))
     .sort((a, b) => a.shift_date.localeCompare(b.shift_date) || (staffById.get(a.staff_id)?.full_name ?? "").localeCompare(staffById.get(b.staff_id)?.full_name ?? ""));
-  const openCover = (absent: StaffOption, date: string, l: StaffLeave, existingCover: RosterShift | null) => {
+  const onCallReady = onCall?.state === "ready";
+  const onCallToday = (d: string) => (onCall?.list ?? []).filter((o) => o.on_date === d && staffById.has(o.staff_id)).sort((a, b) => (a.start_time ?? "").localeCompare(b.start_time ?? "") || shortNameOf(a.staff_id).localeCompare(shortNameOf(b.staff_id)));
+  const onCallStatusOf = (o: OnCall) => onCallStatus(o, { shifts: weekShifts, leave, closed: isClosedDay(o.on_date) });
+  const openOnCall = (date: string, entry: OnCall | null) => {
     setEditing(null);
-    setCovering({ absent, date, leave: l, existingCover });
+    setCovering(null);
+    setOnCallFor({ date, entry });
+  };
+  /** They've been called in: add an ordinary shift, starting from the times they're on call. */
+  const callIn = (o: OnCall) => {
+    const person = staffById.get(o.staff_id)!;
+    const room = realRooms.find((r) => r.id === person.room_id) ?? null;
+    setOnCallFor(null);
+    setCovering(null);
+    setEditing({
+      staffId: person.id,
+      staffName: person.full_name,
+      shiftDate: o.on_date,
+      shift: null,
+      defaultKind: room ? "room" : "float",
+      defaultRoomId: room?.id ?? null,
+      otherShifts: (shiftsByStaffAndDate.get(`${o.staff_id}__${o.on_date}`) ?? []).map((s) => ({ start_time: s.start_time, end_time: s.end_time, label: activityLabel(activityOf(s)) })),
+      calledIn: o,
+    });
+  };
+  /** The on call form, for its own panel or the On call tab of someone's cell. */
+  const onCallForm = (date: string, entry: OnCall | null, person: StaffOption | null, onDone: () => void) => (
+    <OnCallForm
+      key={entry?.id ?? `${date}-${person?.id ?? "new"}`}
+      date={date}
+      person={person}
+      staff={staff}
+      existing={entry}
+      onCallIds={onCallToday(date).map((o) => o.staff_id)}
+      shifts={weekShifts}
+      leave={leave}
+      closed={isClosedDay(date)}
+      availabilityOf={(id) => dayAvailability(id, date)}
+      onCallIn={entry && onCallStatusOf(entry) !== "called_in" ? () => callIn(entry) : null}
+      onDone={onDone}
+    />
+  );
+  const openCover = (absent: StaffOption, date: string, l: StaffLeave | null, existingCover: RosterShift | null, originalShiftId: string | null = null) => {
+    setOnCallFor(null);
+    setEditing(null);
+    setCovering({ absent, date, leave: l, existingCover, originalShiftId });
   };
   /** A cover shift opens Arrange cover (so Remove cover never cancels leave). */
   const coverTarget = (shift: RosterShift) => {
     if (!shift.covering_for_staff_id) return null;
     const absent = staffById.get(shift.covering_for_staff_id);
     const l = shift.covering_for_leave_id ? leaveById.get(shift.covering_for_leave_id) : undefined;
+    // Cover for a one-off availability change has no leave behind it.
+    if (absent && !shift.covering_for_leave_id) return { absent, leave: null };
     return absent && l ? { absent, leave: l } : null;
   };
   const openCell = (person: StaffOption, date: string, shift: RosterShift | null, section: Section, dayShifts: RosterShift[]) => {
+    setOnCallFor(null);
     const target = shift ? coverTarget(shift) : null;
     if (shift && target) return openCover(target.absent, date, target.leave, shift);
     setCovering(null);
@@ -334,6 +398,7 @@ export function RosterGrid({
     if (target) return openCover(target.absent, shift.shift_date, target.leave, shift);
     const dayShifts = shiftsByStaffAndDate.get(`${shift.staff_id}__${shift.shift_date}`) ?? [];
     setCovering(null);
+    setOnCallFor(null);
     setEditing({
       staffId: person.id,
       staffName: person.full_name,
@@ -367,11 +432,34 @@ export function RosterGrid({
                       </span>
                       <span className={`text-xs ${f.level === "conflict" ? "text-status-action" : "text-status-attention"}`}>{f.message}</span>
                     </button>
+                    {(() => {
+                      // Only where a one-off change is the reason: the ways to settle it, beside the shift.
+                      const person = staffById.get(sh.staff_id);
+                      if (!oneOffReady || !person || f.level !== "conflict" || !dayAvailability(sh.staff_id, sh.shift_date)?.oneOff) return null;
+                      const action = "min-h-[36px] rounded text-sm font-medium text-lilac-700 underline-offset-4 hover:underline";
+                      return (
+                        <div className="-mt-1 flex flex-wrap gap-x-4 pb-1.5" data-review-actions>
+                          <button type="button" className={action} onClick={() => openShift(sh)}>Edit shift</button>
+                          {!sh.covering_for_staff_id && <button type="button" className={action} onClick={() => openCover(person, sh.shift_date, null, null, sh.id)}>Arrange cover</button>}
+                          <button type="button" className={action} onClick={() => setChanging(person)}>Change availability</button>
+                        </div>
+                      );
+                    })()}
                   </li>
                 );
               })}
             </ul>
           </section>
+        )}
+        {availability?.oneOffState === "error" && (
+          <p role="alert" className="card border-status-attention/40 px-4 py-3 text-sm text-charcoal print:hidden">
+            One-off availability changes couldn&apos;t be read just now, so only regular availability is shown. Refresh the page to try again.
+          </p>
+        )}
+        {onCall?.state === "error" && (
+          <p role="alert" className="card border-status-attention/40 px-4 py-3 text-sm text-charcoal print:hidden">
+            Who&apos;s on call couldn&apos;t be read just now. Refresh the page to try again.
+          </p>
         )}
         {dayNotice && (
           <p role="status" className="rounded-xl border border-status-ready/30 bg-status-readyBg px-4 py-3 text-sm text-charcoal print:hidden" data-day-notice>
@@ -460,6 +548,35 @@ export function RosterGrid({
                       </td>
                     ))
                   )}
+                </tr>
+              )}
+              {onCallReady && (
+                <tr className={`border-b border-charcoal/10 bg-white ${days.some((d) => onCallToday(d).length) ? "" : "print:hidden"}`} data-on-call-row>
+                  <th scope="row" className="sticky left-0 z-10 bg-white px-2.5 py-2 text-left align-top text-xs font-semibold text-charcoal sm:px-4">
+                    On call
+                    <span className="block font-normal text-charcoal/50">Not counted in hours or rooms</span>
+                  </th>
+                  {days.map((d, i) => (
+                    <td key={d} className={`px-1.5 py-1.5 align-top ${shade(d)}`} data-on-call-day={d}>
+                      <div className="flex min-w-[110px] flex-col gap-1">
+                        {onCallToday(d).map((o) => (
+                          <OnCallPill key={o.id} entry={o} name={shortNameOf(o.staff_id)} status={onCallStatusOf(o)} onClick={() => openOnCall(d, o)} />
+                        ))}
+                        {!isClosedDay(d) && (
+                          <button
+                            type="button"
+                            onClick={() => openOnCall(d, null)}
+                            className="flex min-h-[28px] w-full items-center justify-center rounded-lg border border-dashed border-charcoal/15 text-charcoal/50 hover:border-charcoal/30 hover:text-charcoal print:hidden [@media(pointer:coarse)]:min-h-[40px]"
+                            title={`Put someone on call ${WEEKDAY_LABELS[i]}`}
+                            data-add-on-call={d}
+                          >
+                            <PlusIcon className="h-3.5 w-3.5" />
+                            <span className="sr-only">Put someone on call {WEEKDAY_LABELS[i]}</span>
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  ))}
                 </tr>
               )}
               {centreTotals && (
@@ -576,20 +693,29 @@ export function RosterGrid({
                             const approvedLeave = dayLeave?.status === "approved" && isAbsenceType(dayLeave.leave_type) ? dayLeave : null;
                             const elsewhereLabel = elsewhereShifts.map((s) => activityLabel(activityOf(s))).join(", ");
                             // Cover arranged for this person's leave today (shifts on other people's rows).
-                            const coversForLeave = approvedLeave
+                            // Cover for a one-off availability change has no leave; it shows here too.
+                            const coversForLeave = isUsualRow
                               ? weekShifts
-                                  .filter((s) => s.covering_for_staff_id === person.id && s.shift_date === d)
+                                  .filter((s) => s.covering_for_staff_id === person.id && s.shift_date === d && (approvedLeave !== null || !s.covering_for_leave_id))
                                   .sort((a, b) => a.start_time.localeCompare(b.start_time))
                               : [];
+                            // Once per person per date: with their shift, or in the first row they're listed in.
+                            const oneOffDay = oneOffReady && (hereShifts.length > 0 || (dayShifts.length === 0 && costRowKey.get(person.id) === key)) ? dayAvailability(person.id, d) : null;
                             const addClass = "flex w-full items-center justify-center rounded-lg border border-dashed print:hidden";
                             return (
                               <td key={d} className={`px-1.5 py-1.5 align-top ${shade(d)}`} data-date={d}>
                                 <div className="flex min-w-[110px] flex-col gap-1">
+                                  {oneOffDay?.oneOff && <OneOffMarker day={oneOffDay} name={person.full_name} onChange={() => setChanging(person)} />}
+                                  {costRowKey.get(person.id) === key &&
+                                    onCallToday(d)
+                                      .filter((o) => o.staff_id === person.id)
+                                      .map((o) => <OnCallPill key={o.id} entry={o} name={null} status={onCallStatusOf(o)} onClick={() => openOnCall(d, o)} />)}
                                   {dayLeave && (
                                     <button
                                       type="button"
                                       onClick={() => {
                                         setCovering(null);
+                                        setOnCallFor(null);
                                         setEditing({ staffId: person.id, staffName: person.full_name, shiftDate: d, shift: null, defaultKind: section.role ?? "room", defaultRoomId: section.room?.id ?? null, otherShifts: [], leave: dayLeave });
                                       }}
                                       className={`rounded-lg px-2.5 py-1.5 text-left text-xs font-medium hover:opacity-80 ${LEAVE_TONE[dayLeave.leave_type] ?? LEAVE_TONE.other} ${
@@ -603,8 +729,7 @@ export function RosterGrid({
                                       {dayLeave.status === "requested" ? " (requested)" : ""}
                                     </button>
                                   )}
-                                  {approvedLeave &&
-                                    coversForLeave.map((c) => (
+                                  {coversForLeave.map((c) => (
                                       <button
                                         key={c.id}
                                         type="button"
@@ -850,30 +975,53 @@ export function RosterGrid({
       {covering && (
         <>
           <div className="fixed inset-0 z-40 bg-charcoal/20 md:hidden" onClick={() => setCovering(null)} aria-hidden="true" />
-          <div className="fixed inset-0 z-50 bg-white md:sticky md:top-20 md:inset-auto md:z-auto md:max-h-[calc(100vh-6rem)] md:w-[26rem] md:shrink-0 md:rounded-xl md:border md:border-charcoal/10 md:shadow-cardHover print:hidden">
+          <div className="fixed inset-0 z-50 bg-white md:sticky md:top-20 md:inset-auto md:z-auto md:flex md:flex-col md:overflow-hidden md:max-h-[calc(100vh-6rem)] md:w-[26rem] md:shrink-0 md:rounded-xl md:border md:border-charcoal/10 md:shadow-cardHover print:hidden">
             <RosterCoverPanel
-              key={`${covering.absent.id}-${covering.date}-${covering.existingCover?.id ?? "new"}`}
+              key={`${covering.absent.id}-${covering.date}-${covering.existingCover?.id ?? covering.originalShiftId ?? "new"}`}
               onClose={() => setCovering(null)}
               weekStartDate={weekStartDate}
               date={covering.date}
               absent={{ id: covering.absent.id, full_name: covering.absent.full_name, room_id: covering.absent.room_id, reliever: Boolean(covering.absent.reliever) }}
               leave={covering.leave}
+              originalShiftId={covering.originalShiftId ?? null}
               staff={staff.map((p) => ({ id: p.id, full_name: p.full_name, room_id: p.room_id, reliever: Boolean(p.reliever ?? p.is_relief) }))}
               rooms={rooms}
               dayShifts={weekShifts.filter((s) => s.shift_date === covering.date)}
               weekLeave={leave}
               existingCover={covering.existingCover}
+              onCall={onCallToday(covering.date).filter((o) => onCallStatusOf(o) === "on_call")}
               availabilityOf={availability ? (id) => dayAvailability(id, covering.date) : undefined}
             />
+          </div>
+        </>
+      )}
+      {onCallFor && (
+        <>
+          <div className="fixed inset-0 z-40 bg-charcoal/20 md:hidden" onClick={() => setOnCallFor(null)} aria-hidden="true" />
+          <div className="fixed inset-0 z-50 flex flex-col bg-white md:sticky md:top-20 md:inset-auto md:z-auto md:max-h-[calc(100vh-6rem)] md:w-[26rem] md:shrink-0 md:overflow-hidden md:rounded-xl md:border md:border-charcoal/10 md:shadow-cardHover print:hidden" data-on-call-panel>
+            <div className="flex items-start justify-between gap-3 border-b border-charcoal/10 px-5 py-4">
+              <div>
+                <h2 className="text-sm font-semibold text-charcoal">{onCallFor.entry ? `${staffById.get(onCallFor.entry.staff_id)?.full_name} on call` : "Put someone on call"}</h2>
+                <p className="text-xs text-charcoal/60">
+                  {WEEKDAY_LABELS[days.indexOf(onCallFor.date)]} {formatShortDate(onCallFor.date)}
+                </p>
+              </div>
+              <button type="button" onClick={() => setOnCallFor(null)} className="shrink-0 rounded-lg p-1.5 text-charcoal/40 hover:bg-cream hover:text-charcoal" aria-label="Close">
+                <CloseIcon className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex flex-1 flex-col overflow-y-auto px-5 py-4">
+              {onCallForm(onCallFor.date, onCallFor.entry, onCallFor.entry ? staffById.get(onCallFor.entry.staff_id) ?? null : null, () => setOnCallFor(null))}
+            </div>
           </div>
         </>
       )}
       {editing && (
         <>
           <div className="fixed inset-0 z-40 bg-charcoal/20 md:hidden" onClick={() => setEditing(null)} aria-hidden="true" />
-          <div className="fixed inset-0 z-50 md:sticky md:top-20 md:inset-auto md:z-auto md:max-h-[calc(100vh-6rem)] md:w-[26rem] md:shrink-0 md:rounded-xl md:border md:border-charcoal/10 md:bg-white md:shadow-cardHover print:hidden">
+          <div className="fixed inset-0 z-50 bg-white md:sticky md:top-20 md:inset-auto md:z-auto md:flex md:max-h-[calc(100vh-6rem)] md:flex-col md:overflow-hidden md:w-[26rem] md:shrink-0 md:rounded-xl md:border md:border-charcoal/10 md:bg-white md:shadow-cardHover print:hidden">
             <RosterShiftPanel
-              key={`${editing.staffId}-${editing.shiftDate}-${editing.shift?.id ?? editing.leave?.id ?? "new"}`}
+              key={`${editing.staffId}-${editing.shiftDate}-${editing.shift?.id ?? editing.leave?.id ?? editing.calledIn?.id ?? "new"}`}
               onClose={() => setEditing(null)}
               weekStartDate={weekStartDate}
               staffId={editing.staffId}
@@ -886,12 +1034,63 @@ export function RosterGrid({
               otherShiftsThatDay={editing.otherShifts}
               availability={dayAvailability(editing.staffId, editing.shiftDate)}
               existingLeave={editing.leave ?? null}
+              defaultTimes={editing.calledIn?.start_time && editing.calledIn.end_time ? { start: editing.calledIn.start_time.slice(0, 5), end: editing.calledIn.end_time.slice(0, 5) } : null}
+              onCallForm={
+                onCallReady && !editing.calledIn
+                  ? onCallForm(editing.shiftDate, onCallToday(editing.shiftDate).find((o) => o.staff_id === editing.staffId) ?? null, staffById.get(editing.staffId)!, () => setEditing(null))
+                  : null
+              }
               costPreview={costs?.preview ?? null}
+              oneOffReady={oneOffReady}
+              onWholeWeek={() => {
+                const person = staffById.get(editing.staffId);
+                if (person) setChanging(person);
+              }}
+              onArrangeCover={
+                oneOffReady && editing.shift && !editing.shift.covering_for_staff_id && dayAvailability(editing.staffId, editing.shiftDate)?.oneOff
+                  ? () => openCover(staffById.get(editing.staffId)!, editing.shiftDate, null, null, editing.shift!.id)
+                  : null
+              }
             />
           </div>
         </>
       )}
+      {changing && (
+        <ChangeAvailabilityDrawer
+          key={changing.id}
+          person={changing}
+          weekStartDate={weekStartDate}
+          onClose={() => setChanging(null)}
+          onSaved={(message) => {
+            setChanging(null);
+            setDayNotice(message);
+            startTransition(() => router.refresh());
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+const ON_CALL_TEXT: Record<OnCallStatus, string | null> = { on_call: null, called_in: "Called in", away: "On leave, so not available", closed: "Centre closed" };
+
+/** Outlined rather than filled, so it never reads as a shift. */
+function OnCallPill({ entry, name, status, onClick }: { entry: OnCall; name: string | null; status: OnCallStatus; onClick: () => void }) {
+  const note = ON_CALL_TEXT[status];
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`flex w-full flex-col items-start rounded-lg border px-2.5 py-1.5 text-left text-xs hover:bg-sky-50 ${status === "on_call" ? "border-sky-700/50 bg-white text-sky-900" : "border-charcoal/20 bg-white text-charcoal/60"}`}
+      title={entry.notes ?? undefined}
+      data-on-call={entry.staff_id}
+      data-on-call-status={status}
+    >
+      <span className="font-semibold">{name ?? "On call"}</span>
+      <span>{onCallTime(entry)}</span>
+      {note && <span className={status === "away" || status === "closed" ? "font-medium text-status-attention" : "font-medium"}>{note}</span>}
+      {entry.notes && <span className="line-clamp-2 text-[11px] opacity-80">{entry.notes}</span>}
+    </button>
   );
 }
 

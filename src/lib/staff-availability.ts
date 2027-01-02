@@ -6,10 +6,13 @@
 // shifts. It's what the manager sees, and what flags a shift for review.
 //
 // Order of priority on any date:
-//   1. Approved leave (any type, including Unavailable and Day off) — a
-//      date-specific exception always wins over the regular pattern.
-//   2. The centre being closed that day (Calendar closures, Christmas
-//      closure, public holidays — see lib/centre-days.ts).
+//   1. The centre being closed that day (Calendar closures, Christmas
+//      closure, public holidays — see lib/centre-days.ts) and approved leave
+//      (any type, including Unavailable, Day off and statutory holidays).
+//      Either one means not working. When both apply, the leave is the one
+//      named, because it's the person's own record.
+//   2. A one-off change recorded for that exact date (0164). It never
+//      overrides the above, and never touches the regular pattern.
 //   3. The regular pattern: the same every week, or "Repeats every 2 weeks"
 //      counted in whole weeks from a fixed Week 1 Monday, so closures and
 //      the new year never reset it.
@@ -124,6 +127,30 @@ export function centreHoursOn(day: CentreDay | undefined, usualAll: CentreHours,
   return { opens, closes, closed: null };
 }
 
+/** A one-off change for one calendar date (staff_availability_exceptions, 0164). */
+export type OneOffStatus = "available" | "open_close" | "unavailable";
+export type OneOffChange = {
+  id: string;
+  staff_id: string;
+  on_date: string;
+  status: OneOffStatus;
+  start_time: string | null;
+  end_time: string | null;
+  /** Shared by the two dates of a day swap. */
+  group_id: string | null;
+  /** Sent back when saving, so an out-of-date screen can't overwrite a newer change. */
+  updated_at: string;
+  /** Private management note: only read where it's shown (never for the roster grid). */
+  note?: string | null;
+};
+
+export function oneOffPattern(c: Pick<OneOffChange, "status" | "start_time" | "end_time">): DayPattern {
+  if (c.status === "open_close") return { mode: "open_close" };
+  const start = hhmm(c.start_time);
+  const end = hhmm(c.end_time);
+  return c.status === "available" && start && end ? { mode: "times", start, end } : { mode: "unavailable" };
+}
+
 export type LeaveLike = Pick<StaffLeave, "id" | "staff_id" | "leave_type" | "status" | "start_date" | "end_date" | "start_time" | "end_time">;
 
 export type DayAvailability = {
@@ -131,7 +158,12 @@ export type DayAvailability = {
   weekday: Weekday | null;
   /** 1 or 2 for a fortnightly pattern, null when it's the same every week. */
   week: WeekNo | null;
+  /** What applies this date before leave and closures: the one-off change if there is one, else the regular pattern. */
   pattern: DayPattern;
+  /** The regular pattern for this date, whatever has been changed. */
+  regular: DayPattern;
+  /** The one-off change recorded for this exact date, if any. */
+  oneOff: OneOffChange | null;
   opens: string | null;
   closes: string | null;
   /** Why the centre is closed this date, if it is. */
@@ -149,6 +181,7 @@ export function availabilityOn({
   leave,
   centreDay,
   usualHours,
+  oneOffs,
 }: {
   availability: StaffAvailability | null | undefined;
   staffId: string;
@@ -156,10 +189,14 @@ export function availabilityOn({
   leave: LeaveLike[];
   centreDay?: CentreDay;
   usualHours: CentreHours;
+  /** One-off changes (anyone's, any date). Required, so nothing that works out availability can forget them. */
+  oneOffs: OneOffChange[];
 }): DayAvailability {
   const weekday = weekdayKey(date);
   const week = patternWeekFor(availability, date);
-  const pattern = weekday ? patternDay(availability, week ?? 1, weekday) : ({ mode: "not_recorded" } as DayPattern);
+  const regular = weekday ? patternDay(availability, week ?? 1, weekday) : ({ mode: "not_recorded" } as DayPattern);
+  const oneOff = oneOffs.find((c) => c.staff_id === staffId && c.on_date === date) ?? null;
+  const pattern = oneOff ? oneOffPattern(oneOff) : regular;
   const hours = centreHoursOn(centreDay, usualHours, date);
   // Public Holiday Worked (0116) is time at work, not leave.
   const mine = leave.filter((l) => l.staff_id === staffId && date >= l.start_date && date <= l.end_date && l.leave_type !== "ph_worked");
@@ -170,6 +207,8 @@ export function availabilityOn({
     weekday,
     week,
     pattern,
+    regular,
+    oneOff,
     opens: hours.opens,
     closes: hours.closes,
     closed: hours.closed,
@@ -200,6 +239,15 @@ function leavePhrase(type: StaffLeave["leave_type"]): string {
 }
 
 const dayName = (d: DayAvailability) => (d.weekday ? DAY_LABEL[d.weekday] : "day");
+/** "usually not available", "usually 8:30am–3:00pm" — what the regular pattern says for the date. */
+export function usuallyLabel(d: Pick<DayAvailability, "regular">): string {
+  const p = d.regular;
+  if (p.mode === "times") return `usually ${patternLabel(p)}`;
+  if (p.mode === "open_close") return "usually can open or close";
+  if (p.mode === "unavailable") return "usually unavailable";
+  return "usual availability not recorded";
+}
+const oneOffSuffix = (d: DayAvailability) => (d.oneOff ? ` (one-off change; ${usuallyLabel(d)})` : "");
 const weekSuffix = (d: DayAvailability) => (d.week ? ` in week ${d.week}` : "");
 
 /** One plain sentence about this person on this date. */
@@ -209,12 +257,13 @@ export function describeAvailability(d: DayAvailability, name: string): string {
   if (d.closed) return `The centre is closed this ${day} (${d.closed}).`;
   let text: string;
   const p = d.pattern;
-  if (p.mode === "times") text = `${name} is available ${clockTime(p.start)}–${clockTime(p.end)} this ${day}.`;
+  if (p.mode === "times") text = `${name} is available ${clockTime(p.start)}–${clockTime(p.end)} this ${day}${oneOffSuffix(d)}.`;
   else if (p.mode === "open_close")
     text =
       d.opens && d.closes
-        ? `${name} can open (from ${clockTime(d.opens)}) or close (until ${clockTime(d.closes)}) this ${day}.`
-        : `${name} can open or close this ${day}.`;
+        ? `${name} can open (from ${clockTime(d.opens)}) or close (until ${clockTime(d.closes)}) this ${day}${oneOffSuffix(d)}.`
+        : `${name} can open or close this ${day}${oneOffSuffix(d)}.`;
+  else if (d.oneOff && p.mode === "unavailable") text = `${name} isn't available this ${day}${oneOffSuffix(d)}.`;
   else if (p.mode === "unavailable") text = `${name} isn't available on ${day}s${weekSuffix(d)}.`;
   else text = `${name}'s availability for ${day}s isn't recorded.`;
   if (d.leave) text += ` ${name} ${leavePhrase(d.leave.type)} ${clockTime(d.leave.start)}–${clockTime(d.leave.end)}.`;
@@ -373,4 +422,91 @@ export function dayShortLabel(d: DayAvailability): { text: string; tone: "ready"
     return { text: `Open or close${d.opens && d.closes ? ` (${clockTime(d.opens)} / ${clockTime(d.closes)})` : ""}${partial}`, tone: "lilac" };
   if (p.mode === "unavailable") return { text: "Not available", tone: "neutral" };
   return { text: "Not recorded", tone: "muted" };
+}
+
+// ---------------------------------------------------------------------------
+// One-off changes: editing one or more dates (Change availability, the shift
+// editor and the staff profile all use these).
+// ---------------------------------------------------------------------------
+
+export type DayChoice = "regular" | OneOffStatus;
+export type DayDraft = { choice: DayChoice; start: string; end: string };
+
+export const DAY_CHOICES: { value: DayChoice; label: string }[] = [
+  { value: "regular", label: "Use regular availability" },
+  { value: "available", label: "Available" },
+  { value: "unavailable", label: "Not available" },
+  { value: "open_close", label: "Can open or close" },
+];
+
+/** What's saved for a date now, as the editor shows it. */
+export function draftOfDay(d: DayAvailability): DayDraft {
+  if (!d.oneOff) return { choice: "regular", start: "", end: "" };
+  return { choice: d.oneOff.status, start: hhmm(d.oneOff.start_time) ?? "", end: hhmm(d.oneOff.end_time) ?? "" };
+}
+
+const patternOfDraft = (x: DayDraft): DayPattern | null =>
+  x.choice === "regular" ? null : x.choice === "available" ? { mode: "times", start: x.start, end: x.end } : { mode: x.choice };
+
+const samePattern = (a: DayPattern, b: DayPattern) => a.mode === b.mode && (a.mode !== "times" || b.mode !== "times" || (a.start === b.start && a.end === b.end));
+
+/** A choice that says exactly what the regular pattern says isn't a change at all. */
+export function normaliseDraft(d: DayAvailability, x: DayDraft): DayDraft {
+  const saved = draftOfDay(d);
+  if (x.choice === saved.choice && (x.choice !== "available" || (x.start === saved.start && x.end === saved.end))) return saved; // as saved: leave it alone
+  const p = patternOfDraft(x);
+  if (!p || samePattern(p, d.regular)) return { choice: "regular", start: "", end: "" };
+  return x.choice === "available" ? x : { choice: x.choice, start: "", end: "" };
+}
+
+export function draftChanged(d: DayAvailability, x: DayDraft): boolean {
+  const a = normaliseDraft(d, x);
+  const b = draftOfDay(d);
+  return a.choice !== b.choice || a.start !== b.start || a.end !== b.end;
+}
+
+/** The first thing to fix in a date's entry, or null. */
+export function draftProblem(d: DayAvailability, x: DayDraft): string | null {
+  const day = d.weekday ? DAY_LABEL[d.weekday] : "This day";
+  if (x.choice !== "available") return null;
+  if (!x.start || !x.end) return `Add both times for ${day}, or choose another option.`;
+  if (x.end <= x.start) return `${day}: the finish time must be after the start time.`;
+  return null;
+}
+
+/** The date's availability as it would be with this entry saved. */
+export function withDraft(d: DayAvailability, x: DayDraft): DayAvailability {
+  const n = normaliseDraft(d, x);
+  const p = patternOfDraft(n);
+  if (!p) return { ...d, oneOff: null, pattern: d.regular };
+  const oneOff: OneOffChange = { id: d.oneOff?.id ?? "draft", staff_id: d.oneOff?.staff_id ?? "", on_date: d.date, status: n.choice as OneOffStatus, start_time: n.start || null, end_time: n.end || null, group_id: d.oneOff?.group_id ?? null, updated_at: d.oneOff?.updated_at ?? "" };
+  return { ...d, oneOff, pattern: p };
+}
+
+/** Why a one-off change can't be made for this date: a closure or whole-day
+ * approved leave already decides it. Null when it can. */
+export function protectedReason(d: DayAvailability, name: string): string | null {
+  const day = dayName(d);
+  if (d.leave && !(d.leave.start && d.leave.end)) return `${name} ${leavePhrase(d.leave.type)} this ${day}. The leave applies, so change that first if it's wrong.`;
+  if (d.closed) return `The centre is closed this ${day} (${d.closed}).`;
+  return null;
+}
+
+/** One date in a save. `note` is left out to keep whatever note is there. */
+export type OneOffSave = { date: string; status: DayChoice; start: string | null; end: string | null; seen: string | null; note?: string | null };
+
+export function saveOf(d: DayAvailability, x: DayDraft, note?: string | null): OneOffSave {
+  const n = normaliseDraft(d, x);
+  return { date: d.date, status: n.choice, start: n.start || null, end: n.end || null, seen: d.oneOff?.updated_at ?? null, ...(note !== undefined ? { note: note?.trim() || null } : {}) };
+}
+
+/** "Tuesday 5 January" (year added when asked). */
+export function longDay(date: string, withYear = false): string {
+  const [y, m, d] = date.split("-").map(Number);
+  return new Intl.DateTimeFormat("en-NZ", { weekday: "long", day: "numeric", month: "long", ...(withYear ? { year: "numeric" } : {}), timeZone: "UTC" }).format(new Date(Date.UTC(y, m - 1, d))).replace(",", "");
+}
+/** "Tue 5 Jan" */
+export function shortDay(date: string): string {
+  const [y, m, d] = date.split("-").map(Number);
+  return new Intl.DateTimeFormat("en-NZ", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(Date.UTC(y, m - 1, d))).replace(",", "");
 }

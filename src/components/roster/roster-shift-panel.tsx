@@ -1,12 +1,13 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState, useTransition, type ReactNode } from "react";
 import { saveRosterShift, deleteRosterShift } from "@/lib/actions/roster";
 import { formatShortDate, formatTime } from "@/lib/utils";
 import { CloseIcon } from "@/components/icons";
 import type { RosterRoom, RosterShift } from "@/lib/types";
 import { floatRoomIdOf, shiftActivity, shiftRooms, type ShiftRole } from "@/lib/roster-activity";
 import { checkShift, clockTime, describeAvailability, type DayAvailability } from "@/lib/staff-availability";
+import { OneDayAvailability } from "@/components/roster/one-day-availability";
 import { RosterLeaveForm } from "@/components/roster/roster-leave-form";
 import type { StaffLeave } from "@/lib/types";
 import { formatHours, formatMoney, formatRate, previewShift, weekdayName, type CostPreviewContext } from "@/lib/staff-costs";
@@ -36,6 +37,11 @@ export function RosterShiftPanel({
   availability = null,
   existingLeave = null,
   costPreview = null,
+  oneOffReady = false,
+  onWholeWeek,
+  onArrangeCover = null,
+  defaultTimes = null,
+  onCallForm = null,
 }: {
   onClose: () => void;
   weekStartDate: string;
@@ -56,9 +62,21 @@ export function RosterShiftPanel({
   existingLeave?: StaffLeave | null;
   /** Staff costs preview (admin login with Show costs on only). */
   costPreview?: CostPreviewContext | null;
+  /** One-off availability can be recorded (migration 0164 is in place). */
+  oneOffReady?: boolean;
+  /** Opens Change availability for this person and week. */
+  onWholeWeek?: () => void;
+  /** Hand this shift to someone else, when a one-off change means they can't work it. */
+  onArrangeCover?: (() => void) | null;
+  /** Times for a new shift, when someone on call has been called in. */
+  defaultTimes?: { start: string; end: string } | null;
+  /** The On call tab, when on call can be recorded (0165). */
+  onCallForm?: ReactNode;
 }) {
   // A new cell: a shift or leave. A saved shift or leave opens as itself.
-  const [mode, setMode] = useState<"shift" | "leave">(existingLeave ? "leave" : "shift");
+  const [mode, setMode] = useState<"shift" | "leave" | "on_call" | "availability">(existingLeave ? "leave" : "shift");
+  const [oneDay, setOneDay] = useState(false);
+  const [availabilitySaved, setAvailabilitySaved] = useState<string | null>(null);
   const floatRoomId = floatRoomIdOf(rooms);
   const roomChoices = shiftRooms(rooms);
   const existingActivity = existingShift ? shiftActivity(existingShift, floatRoomId) : null;
@@ -72,8 +90,8 @@ export function RosterShiftPanel({
   const [coverEnd, setCoverEnd] = useState(existingShift?.cover_end?.slice(0, 5) ?? "");
   // A second shift starts where the last one that day ended.
   const lastEnd = otherShiftsThatDay.length ? otherShiftsThatDay.map((s) => s.end_time.slice(0, 5)).reduce((a, b) => (b > a ? b : a)) : null;
-  const [startTime, setStartTime] = useState(existingShift?.start_time.slice(0, 5) ?? lastEnd ?? "08:30");
-  const [endTime, setEndTime] = useState(existingShift?.end_time.slice(0, 5) ?? (lastEnd && lastEnd >= "15:00" ? "17:00" : "15:00"));
+  const [startTime, setStartTime] = useState(existingShift?.start_time.slice(0, 5) ?? defaultTimes?.start ?? lastEnd ?? "08:30");
+  const [endTime, setEndTime] = useState(existingShift?.end_time.slice(0, 5) ?? defaultTimes?.end ?? (lastEnd && lastEnd >= "15:00" ? "17:00" : "15:00"));
   const [notes, setNotes] = useState(existingShift?.notes ?? "");
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
@@ -139,7 +157,7 @@ export function RosterShiftPanel({
   }
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-start justify-between gap-3 border-b border-charcoal/10 px-5 py-4">
         <div>
           <h2 className="text-sm font-semibold text-charcoal">{staffName}</h2>
@@ -159,8 +177,8 @@ export function RosterShiftPanel({
       </div>
 
       {!existingShift && !existingLeave && (
-        <div className="flex gap-1 border-b border-charcoal/10 px-5 py-2" role="tablist" aria-label="Add a shift or leave">
-          {(["shift", "leave"] as const).map((m) => (
+        <div className="flex gap-1 border-b border-charcoal/10 px-5 py-2" role="tablist" aria-label="What to add">
+          {(["shift", "leave", "on_call", "availability"] as const).filter((m) => (m === "on_call" ? Boolean(onCallForm) : m === "availability" ? oneOffReady : true)).map((m) => (
             <button
               key={m}
               type="button"
@@ -170,7 +188,7 @@ export function RosterShiftPanel({
               className={mode === m ? "btn-primary px-3 py-1 text-xs" : "btn-ghost px-3 py-1 text-xs"}
               data-cell-mode={m}
             >
-              {m === "shift" ? "Shift" : "Leave"}
+              {m === "shift" ? "Shift" : m === "leave" ? "Leave" : m === "on_call" ? "On call" : "Availability"}
             </button>
           ))}
         </div>
@@ -180,11 +198,50 @@ export function RosterShiftPanel({
         <div className="flex flex-1 flex-col overflow-y-auto px-5 py-4">
           <RosterLeaveForm staffId={staffId} date={shiftDate} existing={existingLeave} onDone={onClose} />
         </div>
+      ) : mode === "on_call" ? (
+        <div className="flex flex-1 flex-col overflow-y-auto px-5 py-4">{onCallForm}</div>
+      ) : mode === "availability" ? (
+        <div className="flex flex-1 flex-col overflow-y-auto px-5 py-4">
+          <OneDayAvailability
+            staffId={staffId}
+            staffName={staffName}
+            weekStartDate={weekStartDate}
+            date={shiftDate}
+            onCancel={() => setMode("shift")}
+            onWholeWeek={() => onWholeWeek?.()}
+            onDone={(message) => {
+              setAvailabilitySaved(message);
+              setMode("shift");
+            }}
+          />
+        </div>
       ) : (
       <form onSubmit={handleSave} className="flex flex-1 flex-col gap-4 overflow-y-auto px-5 py-4">
-        {availability && availability.pattern.mode !== "not_recorded" || availability?.leave || availability?.closed ? (
-          <AvailabilityNote availability={availability!} firstName={staffName.split(" ")[0]} start={startTime} end={endTime} onTimes={(s, e) => { if (s) setStartTime(s); if (e) setEndTime(e); }} />
+        {(availability && availability.pattern.mode !== "not_recorded") || availability?.leave || availability?.closed ? (
+          <AvailabilityNote availability={availability!} firstName={staffName.split(" ")[0]} start={startTime} end={endTime} onTimes={(s, e) => { if (s) setStartTime(s); if (e) setEndTime(e); }}
+            onThisDayOnly={oneOffReady && !oneDay ? () => { setAvailabilitySaved(null); setOneDay(true); } : null}
+            onArrangeCover={onArrangeCover} />
         ) : null}
+        {availabilitySaved && (
+          <p role="status" className="rounded-lg bg-lilac-50 px-3 py-2 text-xs text-charcoal" data-availability-saved>
+            {availabilitySaved}
+          </p>
+        )}
+        {oneDay && (
+          <OneDayAvailability
+            staffId={staffId}
+            staffName={staffName}
+            weekStartDate={weekStartDate}
+            date={shiftDate}
+            shiftTimes={{ start: startTime, end: endTime }}
+            onCancel={() => setOneDay(false)}
+            onWholeWeek={() => onWholeWeek?.()}
+            onDone={(message) => {
+              setAvailabilitySaved(message);
+              setOneDay(false);
+            }}
+          />
+        )}
         {otherShiftsThatDay.length > 0 && (
           <div className="rounded-lg bg-sand-50 px-3 py-2 text-xs text-charcoal/70" data-other-shifts>
             Also rostered that day:{" "}
@@ -362,16 +419,24 @@ function AvailabilityNote({
   start,
   end,
   onTimes,
+  onThisDayOnly = null,
+  onArrangeCover = null,
 }: {
   availability: DayAvailability;
   firstName: string;
   start: string;
   end: string;
   onTimes: (start: string | null, end: string | null) => void;
+  /** "Available this day only", when a one-off change could settle it. */
+  onThisDayOnly?: (() => void) | null;
+  onArrangeCover?: (() => void) | null;
 }) {
   const valid = Boolean(start && end && end > start);
   const check = valid ? checkShift(availability, start, end, firstName) : null;
   const tone = !check || check.level === "ok" ? "bg-sand-50 text-charcoal/80" : check.level === "check" ? "bg-status-attentionBg text-charcoal" : "bg-status-actionBg text-charcoal";
+  // Leave and closures can't be settled by availability, so the action isn't offered for those.
+  const settled = availability.closed || (availability.leave && !(availability.leave.start && availability.leave.end));
+  const outside = valid && !settled ? checkShift({ ...availability, leave: null, requested: null }, start, end, firstName).level === "conflict" : false;
   const openClose = availability.pattern.mode === "open_close" && !availability.leave && !availability.closed && availability.opens && availability.closes;
   return (
     <div className={`rounded-lg px-3 py-2 text-xs ${tone}`} data-availability-note data-level={check?.level ?? "none"}>
@@ -394,6 +459,20 @@ function AvailabilityNote({
           <button type="button" className="rounded-md border border-charcoal/15 bg-white px-2 py-1 font-medium text-charcoal hover:bg-lilac-50" onClick={() => onTimes(null, availability.closes)}>
             Closing: finish {clockTime(availability.closes)}
           </button>
+        </div>
+      )}
+      {outside && (onThisDayOnly || onArrangeCover) && (
+        <div className="mt-2 flex flex-wrap gap-2">
+          {onThisDayOnly && (
+            <button type="button" className="min-h-[40px] rounded-lg border border-lilac-400 bg-white px-3 py-1.5 text-sm font-medium text-lilac-700 hover:bg-lilac-50" onClick={onThisDayOnly} data-this-day-only>
+              Available this day only
+            </button>
+          )}
+          {onArrangeCover && (
+            <button type="button" className="min-h-[40px] rounded-lg border border-charcoal/15 bg-white px-3 py-1.5 text-sm font-medium text-charcoal hover:bg-charcoal/5" onClick={onArrangeCover} data-cover-this-shift>
+              Arrange cover
+            </button>
+          )}
         </div>
       )}
       {check && check.level !== "ok" && <p className="mt-1 text-charcoal/70">You can still save it. Existing shifts are never changed automatically.</p>}

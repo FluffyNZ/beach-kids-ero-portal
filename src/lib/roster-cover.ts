@@ -4,6 +4,7 @@
 
 import { STAFF_LEAVE_TYPE_LABEL } from "@/lib/constants";
 import { formatTime } from "@/lib/utils";
+import { onCallCovers, onCallTime, type OnCall } from "@/lib/on-call";
 import { checkShift, describeAvailability, type DayAvailability } from "@/lib/staff-availability";
 
 type ShiftLike = { id: string; staff_id: string; shift_date: string; start_time: string; end_time: string };
@@ -25,6 +26,8 @@ export type CoverCandidate = {
   state: "available" | "check" | "blocked";
   reason: string | null;
   kind: "free" | "rostered" | "leave" | "unavailable" | "requested" | "no_times" | "availability";
+  /** "On call 7.30am–12pm" when they're on call that day (0165). */
+  onCall: string | null;
 };
 
 const mins = (t: string) => {
@@ -46,6 +49,7 @@ export function coverCandidates({
   ignoreShiftId = null,
   labelOf,
   availabilityOf,
+  onCall = [],
 }: {
   staff: { id: string; full_name: string; reliever: boolean }[];
   absentStaffId: string;
@@ -59,17 +63,26 @@ export function coverCandidates({
   ignoreShiftId?: string | null;
   /** "Pukewa", "Float", … for a shift. */
   labelOf: (shiftId: string) => string;
-  /** Each person's regular availability on this date (lib/staff-availability),
+  /** Each person's availability on this date, one-off changes included (lib/staff-availability),
    * when known. Outside it is flagged to check, never blocked. */
   availabilityOf?: (staffId: string) => DayAvailability | null;
+  /** People on call on this date and not already called in. Anyone on call for these hours is listed first. */
+  onCall?: OnCall[];
 }): CoverCandidate[] {
   const haveTimes = Boolean(start && end && mins(end) > mins(start));
   const rank = { available: 0, check: 1, blocked: 2 } as const;
 
+  const onCallBy = new Map(onCall.map((o) => [o.staff_id, o]));
+  const onCallFirst = (c: CoverCandidate) => {
+    const o = c.state === "blocked" ? undefined : onCallBy.get(c.staffId);
+    return o && (!haveTimes || onCallCovers(o, start, end)) ? 0 : 1;
+  };
+
   return staff
     .filter((p) => p.id !== absentStaffId)
     .map((p): CoverCandidate => {
-      const base = { staffId: p.id, name: p.full_name, reliever: p.reliever };
+      const o = onCallBy.get(p.id);
+      const base = { staffId: p.id, name: p.full_name, reliever: p.reliever, onCall: o ? `On call ${onCallTime(o).replace(/^All/, "all")}` : null };
       const theirLeave = leave.filter(
         (l) => l.staff_id === p.id && date >= l.start_date && date <= l.end_date && l.status !== "declined" && l.status !== "cancelled"
       );
@@ -114,7 +127,7 @@ export function coverCandidates({
       }
       return { ...base, state: "available", kind: "free", reason: other };
     })
-    .sort((a, b) => rank[a.state] - rank[b.state] || a.name.localeCompare(b.name));
+    .sort((a, b) => onCallFirst(a) - onCallFirst(b) || rank[a.state] - rank[b.state] || a.name.localeCompare(b.name));
 }
 
 /** Why nobody can cover, e.g. "6 are already rostered then, 2 are on leave and 1 is marked unavailable." */

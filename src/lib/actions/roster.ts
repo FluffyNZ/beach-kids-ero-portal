@@ -305,7 +305,8 @@ export type AssignCoverInput = {
   weekStartDate: string;
   shiftDate: string;
   absentStaffId: string;
-  leaveId: string;
+  /** Null to hand over a shift because of a one-off availability change (0164), with no leave involved. */
+  leaveId: string | null;
   replacementStaffId: string;
   /** The absent person's own shift being covered, if there is one. */
   originalShiftId?: string | null;
@@ -335,20 +336,30 @@ export async function assignCover(input: AssignCoverInput): Promise<CoverResult>
   const supabase = createClient();
   const fail = (error: string): CoverResult => ({ ok: false, error });
   if (!input.replacementStaffId) return fail("Choose who's covering.");
-  if (input.replacementStaffId === input.absentStaffId) return fail("Choose someone other than the person on leave.");
+  if (input.replacementStaffId === input.absentStaffId) return fail("Choose someone other than the person being covered.");
   if (!input.startTime || !input.endTime) return fail("Enter the start and end times.");
   if (minutesOf(input.endTime) <= minutesOf(input.startTime)) return fail("End time must be after the start time.");
   if (!input.role && !input.roomId) return fail("Choose a room, or Float, Admin or Event.");
 
   const [{ data: leave, error: leaveError }, { data: person, error: personError }] = await Promise.all([
-    supabase.from("staff_leave").select("id, staff_id, status, start_date, end_date, start_time, end_time").eq("id", input.leaveId).maybeSingle(),
+    input.leaveId
+      ? supabase.from("staff_leave").select("id, staff_id, status, start_date, end_date, start_time, end_time").eq("id", input.leaveId).maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
     supabase.from("staff").select("id, full_name, status").eq("id", input.replacementStaffId).maybeSingle(),
   ]);
   if (leaveError || personError) return fail(`Could not check the leave and staff records: ${(leaveError ?? personError)!.message}`);
-  if (!leave || leave.staff_id !== input.absentStaffId || input.shiftDate < leave.start_date || input.shiftDate > leave.end_date) {
-    return fail("That leave record no longer covers this day, so cover wasn't saved. Refresh the roster.");
+  if (input.leaveId) {
+    if (!leave || leave.staff_id !== input.absentStaffId || input.shiftDate < leave.start_date || input.shiftDate > leave.end_date) {
+      return fail("That leave record no longer covers this day, so cover wasn't saved. Refresh the roster.");
+    }
+    if (leave.status !== "approved") return fail("Cover can only be arranged for approved leave.");
+  } else if (!input.coverShiftId) {
+    // No leave: only a shift they already have, on a day with a one-off availability change.
+    if (!input.originalShiftId) return fail("Choose the shift that needs cover.");
+    const { data: change, error: changeError } = await (supabase.from("staff_availability_exceptions") as any).select("id").eq("staff_id", input.absentStaffId).eq("on_date", input.shiftDate).maybeSingle();
+    if (changeError) return fail("Could not check their availability. Nothing was saved. Try again.");
+    if (!change) return fail("That one-off availability change is no longer there, so cover wasn't saved. Refresh the roster.");
   }
-  if (leave.status !== "approved") return fail("Cover can only be arranged for approved leave.");
   if (!person || person.status !== "active") return fail("Choose an active staff member.");
 
   // The replacement mustn't be on leave or already rostered at those times.
@@ -400,7 +411,7 @@ export async function assignCover(input: AssignCoverInput): Promise<CoverResult>
     if (!original || original.staff_id !== input.absentStaffId || original.shift_date !== input.shiftDate) {
       return fail("Their original shift has changed since you opened this. Refresh the roster and try again.");
     }
-    if (!leaveOverlaps(leave, input.shiftDate, original.start_time, original.end_time) || (leave.start_time && leave.end_time && (minutesOf(leave.start_time) > minutesOf(original.start_time) || minutesOf(leave.end_time) < minutesOf(original.end_time)))) {
+    if (leave && (!leaveOverlaps(leave, input.shiftDate, original.start_time, original.end_time) || (leave.start_time && leave.end_time && (minutesOf(leave.start_time) > minutesOf(original.start_time) || minutesOf(leave.end_time) < minutesOf(original.end_time))))) {
       return fail("Their leave doesn't cover the whole of that shift, so add the cover for the leave hours only.");
     }
     weekId = original.week_id;

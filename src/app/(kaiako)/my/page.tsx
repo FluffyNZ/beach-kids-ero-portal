@@ -72,7 +72,7 @@ export default async function MyDayPage({ searchParams }: { searchParams?: { roo
           ) : !data.rosterPublished ? (
             <p className="mt-1 text-sm text-charcoal/70">This week&apos;s roster hasn&apos;t been published yet.</p>
           ) : data.myShifts.length === 0 ? (
-            <p className="mt-1 text-sm text-charcoal/70">You&apos;re not rostered on today.</p>
+            !data.myOnCall && <p className="mt-1 text-sm text-charcoal/70">You&apos;re not rostered on today.</p>
           ) : (
             <ul className="mt-1 flex flex-col gap-1">
               {data.myShifts.map((s) => (
@@ -83,6 +83,12 @@ export default async function MyDayPage({ searchParams }: { searchParams?: { roo
                 </li>
               ))}
             </ul>
+          )}
+          {data.myOnCall && (
+            <p className="mt-1 text-base font-semibold text-charcoal" data-my-on-call>
+              On call {data.myOnCall.time.replace(/^All/, "all")}
+              {data.myOnCall.note && <span className="block text-sm font-normal text-charcoal/70">{data.myOnCall.note}</span>}
+            </p>
           )}
           <Link href="/my/roster" className="mt-2 inline-block text-sm font-medium text-lilac-700 underline-offset-4 hover:underline">
             See the whole week

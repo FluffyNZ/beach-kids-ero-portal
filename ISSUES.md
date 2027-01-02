@@ -77,14 +77,14 @@ No personal staff, child or family details here: describe the problem, not the p
 
 ## I-21 On call (p217)
 
-Found by Claude, 2 Jan 2027. p217 is in a holding folder, not on `main`.
+Found by Claude, 2 Jan 2027. p217 is in the project folder on `main`.
 
 - 0165 was applied live on 2 Jan 2027. On call shows once the p217 code is pushed.
 - Any pay or allowance for being on call isn't recorded in Earlydesk.
 
 ## I-20 One-off staff availability (p216)
 
-Found by Claude, 2 Jan 2027. p216 is in a holding folder, not on `main`.
+Found by Claude, 2 Jan 2027. p216 is in the project folder on `main`.
 
 - 0164 was applied live on 2 Jan 2027. The new actions show once the p216 code is pushed.
 - **Kaiako don't see it.** One-off changes are for managers and admins; nothing was added to `/my`.

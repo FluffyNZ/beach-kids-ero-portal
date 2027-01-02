@@ -6,6 +6,7 @@ import { hasStarted } from "@/lib/attending";
 import { bookingOverlapsOpenHours, timeToMinutes } from "@/lib/expected-roll";
 import { informationAnswer, limitsCollection, restrictionActive, type AllergyStatus, type RestrictionRow } from "@/lib/children/records";
 import type { CentreDay } from "@/lib/centre-days";
+import { onCallStatus, onCallTime, type OnCall } from "@/lib/on-call";
 import { addDays, formatShortDate, formatTime } from "@/lib/utils";
 
 // ---------------------------------------------------------------------------
@@ -186,6 +187,8 @@ export type RosterDay = {
   /** "Sam Example", "Kiri Example (until 12pm)" */
   away: string[];
   mine: RosterEntry[];
+  /** Who's on call (0165), leaving out anyone away or already called in (they're listed with their shift). */
+  onCall: Array<{ id: string; name: string; time: string; note: string | null; isMe: boolean }>;
   count: number;
 };
 
@@ -204,6 +207,9 @@ export function buildRosterWeek(input: {
   rooms: DayRoomRow[];
   absences: AbsenceRow[];
   myStaffId: string | null;
+  onCall?: OnCall[];
+  /** Dates the centre is closed. */
+  closed?: string[];
 }): RosterDay[] {
   const nameOf = new Map(input.staff.map((s): [string, string] => [s.id, s.full_name]));
   const roomOf = new Map(input.rooms.map((r): [string, DayRoomRow] => [r.id, r]));
@@ -255,6 +261,10 @@ export function buildRosterWeek(input: {
       groups,
       away,
       mine: sortEntries(entries.map((e) => e.entry).filter((e) => e.isMe)),
+      onCall: (input.onCall ?? [])
+        .filter((o) => o.on_date === date && onCallStatus(o, { shifts: dayShifts, leave: input.absences, closed: Boolean(input.closed?.includes(date)) }) === "on_call")
+        .map((o) => ({ id: o.id, name: nameOf.get(o.staff_id) ?? "Staff member", time: onCallTime(o), note: o.notes, isMe: Boolean(input.myStaffId) && o.staff_id === input.myStaffId }))
+        .sort((a, b) => a.name.localeCompare(b.name, "en-NZ", { sensitivity: "base" })),
       count: entries.length,
     };
   });

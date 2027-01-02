@@ -82,13 +82,15 @@ export default async function RosterLeavePage({
 
       <RosterAvailabilityPanel
         weekStartDate={weekStartDate}
-        staff={staff.map((s) => ({ id: s.id, full_name: s.full_name }))}
+        staff={staff.map((s) => ({ id: s.id, full_name: s.full_name, photo_url: s.photo_url }))}
         byStaff={availability.byStaff}
         leave={leave}
         centreDays={availability.centreDays}
         usualHours={availability.usualHours}
         fortnightlyReady={availability.fortnightlyReady}
         today={nzTodayDateString()}
+        oneOffs={availability.oneOffs}
+        oneOffState={availability.oneOffState}
       />
     </div>
   );

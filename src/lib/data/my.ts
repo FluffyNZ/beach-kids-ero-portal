@@ -22,7 +22,8 @@ import {
   type RosterDay,
   type RosterShiftRow,
 } from "@/lib/my/day";
-import type { DayStatus } from "@/lib/day-status";
+import { isClosedKind, type DayStatus } from "@/lib/day-status";
+import { getOnCall } from "@/lib/data/on-call";
 import type { ChildContactEntry } from "@/lib/staffroom/types";
 import { addDays, mondayOfDateString, nzTodayDateString, weekdayKeyOfDateString } from "@/lib/utils";
 
@@ -99,6 +100,8 @@ export type MyDayData = {
   photos: Record<string, string>;
   /** This person's shifts today, from the published roster. */
   myShifts: RosterDay["mine"];
+  /** Set when they're on call today (0165). */
+  myOnCall?: RosterDay["onCall"][number] | null;
   /** True when today's roster hasn't been published. */
   rosterPublished: boolean;
   rooms: DayRoomRow[];
@@ -193,7 +196,7 @@ export async function getMyDay(date: string, myStaffId: string | null): Promise<
   }));
 
   const today = week.days.find((d) => d.date === date);
-  return { date, status: dayStatuses.statuses[date] ?? null, isWeekend: false, day, photos, myShifts: today?.mine ?? [], rosterPublished: week.published, rooms, awayToday, visits };
+  return { date, status: dayStatuses.statuses[date] ?? null, isWeekend: false, day, photos, myShifts: today?.mine ?? [], myOnCall: today?.onCall.find((o) => o.isMe) ?? null, rosterPublished: week.published, rooms, awayToday, visits };
 }
 
 // ---------------------------------------------------------------------------
@@ -206,6 +209,8 @@ export type MyRosterWeek = {
   published: boolean;
   days: RosterDay[];
   statuses: Record<string, DayStatus>;
+  /** True when who's on call couldn't be read, so the page can say so. */
+  onCallFailed?: boolean;
 };
 
 export async function getRosterWeek(weekStart: string, myStaffId: string | null, today: string = nzTodayDateString()): Promise<MyRosterWeek> {
@@ -222,17 +227,19 @@ export async function getRosterWeek(weekStart: string, myStaffId: string | null,
   if (!published) {
     return { weekStart, published: false, days: buildRosterWeek({ weekStart, today, shifts: [], staff: [], rooms, absences: [], myStaffId }), statuses: dayStatuses.statuses };
   }
-  const [{ data: shifts }, { data: staff }, { data: absences }] = await Promise.all([
+  const [{ data: shifts }, { data: staff }, { data: absences }, onCall] = await Promise.all([
     supabase
       .from("roster_shifts")
       .select("id, staff_id, room_id, shift_date, start_time, end_time, role, cover_room_id, cover_start, cover_end, covering_for_staff_id")
       .eq("week_id", (week as { id: string }).id),
     supabase.from("staff_directory").select("id, full_name"),
     supabase.from("roster_absences").select("id, staff_id, start_date, end_date, start_time, end_time").lte("start_date", friday).gte("end_date", weekStart),
+    getOnCall(weekStart, friday).catch(() => ({ list: [], state: "error" as const })),
   ]);
   return {
     weekStart,
     published: true,
+    onCallFailed: onCall.state === "error",
     days: buildRosterWeek({
       weekStart,
       today,
@@ -241,6 +248,8 @@ export async function getRosterWeek(weekStart: string, myStaffId: string | null,
       rooms,
       absences: (absences ?? []) as AbsenceRow[],
       myStaffId,
+      onCall: onCall.list,
+      closed: Object.values(dayStatuses.statuses).filter((s) => isClosedKind(s.kind)).map((s) => s.date),
     }),
     statuses: dayStatuses.statuses,
   };

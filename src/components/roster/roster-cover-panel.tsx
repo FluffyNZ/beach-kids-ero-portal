@@ -8,6 +8,7 @@ import { formatTime } from "@/lib/utils";
 import { coverCandidates, nobodyAvailableReason } from "@/lib/roster-cover";
 import { ROLE_SECTION_LABEL, floatRoomIdOf, shiftActivity, shiftRooms, type ShiftRole } from "@/lib/roster-activity";
 import type { RosterRoom, RosterShift, StaffLeave } from "@/lib/types";
+import type { OnCall } from "@/lib/on-call";
 import type { DayAvailability } from "@/lib/staff-availability";
 
 type Person = { id: string; full_name: string; room_id: string | null; reliever: boolean };
@@ -19,7 +20,7 @@ const longDate = (date: string) => {
   );
 };
 
-/** Arrange cover for someone's approved leave: choose who's covering, then
+/** Arrange cover for someone's approved leave (or a shift a one-off availability change means they can't work): choose who's covering, then
  * the times and room or role. The leave itself is never changed. Opens from
  * "Arrange cover" or "Covered by …" on the leave, or from the cover shift on
  * the replacement's row. */
@@ -34,13 +35,16 @@ export function RosterCoverPanel({
   dayShifts,
   weekLeave,
   existingCover,
+  originalShiftId = null,
   availabilityOf,
+  onCall = [],
 }: {
   onClose: () => void;
   weekStartDate: string;
   date: string;
   absent: Person;
-  leave: StaffLeave;
+  /** Null when it's a one-off availability change, not leave, that means they can't work the shift. */
+  leave: StaffLeave | null;
   staff: Person[];
   rooms: RosterRoom[];
   /** Every saved shift on this date (all staff). */
@@ -49,8 +53,12 @@ export function RosterCoverPanel({
   weekLeave: StaffLeave[];
   /** Set when changing cover that's already arranged. */
   existingCover: RosterShift | null;
-  /** Each person's regular availability on this date, when known. */
+  /** The shift to hand over, when opened from it. */
+  originalShiftId?: string | null;
+  /** Each person's availability on this date (one-off changes included), when known. */
   availabilityOf?: (staffId: string) => DayAvailability | null;
+  /** Who's on call that day and hasn't been called in. */
+  onCall?: OnCall[];
 }) {
   const ids = useId();
   const floatRoomId = floatRoomIdOf(rooms);
@@ -63,11 +71,11 @@ export function RosterCoverPanel({
   const shiftById = new Map(dayShifts.map((s) => [s.id, s]));
 
   // The absent person's own shift(s) that day which their leave fully covers.
-  const timedLeave = leave.start_time && leave.end_time ? { start: leave.start_time.slice(0, 5), end: leave.end_time.slice(0, 5) } : null;
+  const timedLeave = leave?.start_time && leave.end_time ? { start: leave.start_time.slice(0, 5), end: leave.end_time.slice(0, 5) } : null;
   const originals = existingCover
     ? []
     : dayShifts
-        .filter((s) => s.staff_id === absent.id && !s.covering_for_staff_id)
+        .filter((s) => s.staff_id === absent.id && !s.covering_for_staff_id && (leave !== null || s.id === originalShiftId))
         .filter((s) => !timedLeave || (timedLeave.start <= s.start_time.slice(0, 5) && timedLeave.end >= s.end_time.slice(0, 5)));
   const [originalId, setOriginalId] = useState<string>(originals[0]?.id ?? "");
   const original = originals.find((s) => s.id === originalId) ?? null;
@@ -114,9 +122,10 @@ export function RosterCoverPanel({
           return s ? labelOfShift(s) : "";
         },
         availabilityOf,
+        onCall,
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [staff, absent.id, date, startTime, endTime, dayShifts, weekLeave, existingCover, originalId]
+    [staff, absent.id, date, startTime, endTime, dayShifts, weekLeave, existingCover, originalId, availabilityOf, onCall]
   );
   const shown = candidates.filter((c) => !search.trim() || c.name.toLowerCase().includes(search.trim().toLowerCase()));
   const chosen = candidates.find((c) => c.staffId === who) ?? null;
@@ -136,7 +145,7 @@ export function RosterCoverPanel({
         weekStartDate,
         shiftDate: date,
         absentStaffId: absent.id,
-        leaveId: leave.id,
+        leaveId: leave?.id ?? null,
         replacementStaffId: who,
         originalShiftId: existingCover ? null : original?.id ?? null,
         roomId: kind === "room" ? roomId : null,
@@ -161,10 +170,10 @@ export function RosterCoverPanel({
   }
 
   const usualRoom = absent.room_id && absent.room_id !== floatRoomId ? roomChoices.find((r) => r.id === absent.room_id) ?? null : null;
-  const leaveLabel = STAFF_LEAVE_TYPE_LABEL[leave.leave_type] ?? "Leave";
+  const leaveLabel = leave ? STAFF_LEAVE_TYPE_LABEL[leave.leave_type] ?? "Leave" : null;
 
   return (
-    <div className="flex h-full flex-col" data-cover-panel>
+    <div className="flex h-full min-h-0 flex-col" data-cover-panel>
       <div className="flex items-start justify-between gap-3 border-b border-charcoal/10 px-5 py-4">
         <div>
           <h2 className="text-sm font-semibold text-charcoal">
@@ -172,7 +181,13 @@ export function RosterCoverPanel({
           </h2>
           <p className="text-xs text-charcoal/60">{longDate(date)}</p>
           <p className="mt-0.5 text-xs text-charcoal/60">
-            {leaveLabel} leave · {timedLeave ? `${formatTime(timedLeave.start)}–${formatTime(timedLeave.end)}` : "all day"} — stays as recorded
+            {leave ? (
+              <>
+                {leaveLabel} leave · {timedLeave ? `${formatTime(timedLeave.start)}–${formatTime(timedLeave.end)}` : "all day"} — stays as recorded
+              </>
+            ) : (
+              "One-off availability change. No leave is recorded."
+            )}
           </p>
         </div>
         <button type="button" onClick={onClose} className="shrink-0 rounded-lg p-1.5 text-charcoal/40 hover:bg-cream hover:text-charcoal" aria-label="Close">
@@ -234,6 +249,7 @@ export function RosterCoverPanel({
                       <span className={c.state === "blocked" ? "text-charcoal/50" : "font-medium text-charcoal"}>
                         {c.name}
                         {c.reliever && <span className="ml-1.5 rounded bg-sand-100 px-1 text-[10px] font-medium text-charcoal/60">Reliever</span>}
+                        {c.onCall && <span className="ml-1.5 rounded border border-sky-700/50 px-1 text-[10px] font-semibold text-sky-900">{c.onCall}</span>}
                       </span>
                       <span
                         className={`text-xs ${c.state === "blocked" ? "text-status-action" : c.state === "check" ? "text-status-attention" : "text-charcoal/60"}`}
