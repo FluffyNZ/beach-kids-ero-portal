@@ -1,6 +1,6 @@
 # Earlydesk handover
 
-**Last updated:** Saturday 2 January 2027, by Claude (p223 Monthly staff update **merged, pushed (51d57b2) and live; migration 0167 applied live**. Every migration up to **0167 is applied live**).
+**Last updated:** Saturday 2 January 2027, by Claude (p224 FamilyBoost redesign **built and tested, not committed, migration 0168 not applied**. Everything up to p223 is live; every migration up to **0167 is applied live**).
 
 Update this file at the end of every piece of work. Keep it to the current state; history belongs in git and `EARLYDESK_ROADMAP.md`. No personal staff, child or family details, passwords or confidential records here.
 
@@ -31,9 +31,19 @@ Update this file at the end of every piece of work. Keep it to the current state
 - p209 Holiday fees (pause weekly fees, No fees this week, Clear drafts, what whānau see, read-only report): committed by Ethan on his local `main` (8e348cbb, 28 Dec, titled "push"). Migration **0160 is applied live** (28 Dec 2026, with Ethan's approval). **Nothing is paused, waived or cleared live**: those are Ethan's own steps in Earlydesk (see Waiting on Ethan).
 - Written to Ethan's computer, not committed: `supabase/migrations/0161_holiday_fees_signed_in_only.sql` and its rollback (a permissions-only follow-up to 0160). **0161 applied live 1 Jan 2027 with Ethan's yes.**
 - p216 One-off staff availability and p217 On call: committed and pushed on `main` by Ethan (0cd642f, 2 Jan 2027). Migrations 0164 and 0165 are applied live.
-- Next Claude package number: **p224**. Next migration number: **0168** (0167 is taken by p223).
+- Next Claude package number: **p225**. Next migration number: **0169** (0168 is taken by p224).
 
 ## Work in progress
+
+- **p224 FamilyBoost redesign (2 Jan 2027). Owner: Claude. Built and tested on made-up families with captured mail. In the project folder, NOT committed. Migration 0168 NOT applied. No real statement has been approved, scheduled or sent.** Suggested branch: `claude/familyboost-redesign`.
+  - **The page** (`components/finances/familyboost-statements.tsx`, `familyboost-panels.tsx`, `familyboost-preview.tsx`): one summary line, one next step, blockers with links, one list in four groups that add up. Review never approves; approving never sends. `familyboost-steps.tsx` is no longer used and can be deleted.
+  - **Rules in one place:** `lib/familyboost/groups.ts` decides each account's group and everything that stops an email. Send now, Schedule, retries and the scheduler all go through `checkToSend` in `deliver.ts`, which reads today's records again. `desk.ts` is what the page shows.
+  - **Holds an approved, unsent statement for:** changed fees, caregiver, children, email or centre details, a new draft, an opt-out, a missing or broken address, or anything that couldn't be read. A new email address is confirmed (needs 0168), not corrected. Sent statements only come back for changed figures or names.
+  - **No double sends:** each attempt has a key. A send nobody heard back about keeps its key for 23 hours; after that someone has to say the family didn't get it.
+  - **Figures:** a week crossing two quarters is now split by the days each child was charged for (`lineShare`), and both halves always add up to the invoice. A fixed or 20 Hours ECE fee across both sides is flagged and needs a tick. Weeks inside a quarter are worked out exactly as before.
+  - **PDF:** full names never cut, last sub-total with the total and notes, GST number only if registered, the dash in the document title fixed (`infoString` in `lib/invoices/pdf.ts`).
+  - **Tests:** `tests/familyboost.test.cjs` 24/24; browser: 36-account walkthrough 45/45, exceptions 45/45, phone 13/13; database 34/34 for 0108 and 0168. Production build passes.
+  - **Before release:** management to check the service address. Earlydesk has "4 Elliot Street"; Education Counts lists "4 Elliott Street" for service 47270. Not changed here, and it prints on every statement.
 
 - **p223 Monthly staff update (2 Jan 2027). Owner: Claude. Built and tested on made-up staff with captured mail. Merged and pushed on `main` (51d57b2), live. Migration 0167 applied live 2 Jan 2027 with Ethan's yes. No update has been sent yet.** Email → Staff Update prepares one draft a month; a person approves it; each staff member gets a private email and, from their own link with no login, reads, replies and signs policies. Signatures print on a sign-off sheet behind the policy. Private replies reach named leads only. Everything else, including how to switch it off and the steps to go live, is in `STAFF_UPDATE_HANDOVER.md`.
 
@@ -112,6 +122,8 @@ Update this file at the end of every piece of work. Keep it to the current state
 ChatGPT: p183–p188 are on `main` and ready for independent review. Please don't change staff profile files (`src/components/staff/*`, the staff profile page) while the redesign is in progress; send findings instead.
 
 ## Database migrations not yet applied live
+
+- **0168** (`0168_familyboost_recipient.sql`, p224): three empty columns on `familyboost_statements` for a confirmed new email address. Run after the p224 code or before, either order is safe. Without it everything works except confirming a changed address.
 
 - **0164 one-off availability** (p216, `supabase/migrations/0164_staff_availability_one_off.sql` + rollback, in the holding folder): two new tables and one function. Changes no existing row. 31 of 31 on local Postgres. **Applied live 2 Jan 2027 with Ethan's yes** and checked: the function matches the tested copy, both tables are empty with row security on, no signed-out access, and availability, shifts, roster weeks and leave have the same checksums before and after.
 

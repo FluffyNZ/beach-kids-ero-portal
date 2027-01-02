@@ -70,6 +70,13 @@ export function encodeText(s: string): number[] {
   return out;
 }
 
+/** A document property (title, author). These use PDF's own character set, not the page font's, so anything past plain letters goes in as Unicode. */
+function infoString(s: string): string {
+  const n = s.normalize("NFC");
+  if (/^[\x20-\x7e]*$/.test(n)) return pdfString(encodeText(n));
+  return `<FEFF${Array.from({ length: n.length }, (_, i) => n.charCodeAt(i).toString(16).padStart(4, "0")).join("").toUpperCase()}>`;
+}
+
 function pdfString(codes: number[]): string {
   let s = "(";
   for (const c of codes) {
@@ -551,7 +558,7 @@ export function assemblePdf(contents: string[], title: string, author: string, e
   fonts.forEach(([font, tag], i) =>
     add(`<< /Type /FontDescriptor /FontName /${tag}+${font.name} /Flags 32 /FontBBox [${font.bbox.join(" ")}] /ItalicAngle 0 /Ascent ${font.ascent} /Descent ${font.descent} /CapHeight ${font.capHeight} /StemV ${i ? 140 : 80} /FontFile2 ${fileIds[i]} 0 R >>`)
   );
-  add(`<< /Title ${pdfString(encodeText(title))} /Author ${pdfString(encodeText(author))} /Producer (Earlydesk) >>`);
+  add(`<< /Title ${infoString(title)} /Author ${infoString(author)} /Producer (Earlydesk) >>`);
   contents.forEach((c, i) => {
     add(
       `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /XObject << /ImLogo ${imageIds[0]} 0 R /ImArt ${imageIds[1]} 0 R /ImApp ${imageIds[2]} 0 R${extraRes} >> >> /Contents ${pageIds[i] + 1} 0 R >>`

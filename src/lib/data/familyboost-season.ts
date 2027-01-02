@@ -42,10 +42,14 @@ export async function getSeasonCounts(quarter: Quarter, client?: Client): Promis
 
   const storedReady = !storedRes.error;
   const stored = (storedReady ? storedRes.data ?? [] : []) as Array<{ bill_payer_id: string; status: string }>;
+  const waiting = stored.filter((s) => s.status === "approved");
+  const payers = waiting.length ? await supabase.from("bill_payers").select("id, email").in("id", waiting.map((s) => s.bill_payer_id)) : { data: [], error: null };
+  const noEmail = new Set<string>(payers.error ? [] : ((payers.data ?? []) as any[]).filter((p) => !p.email?.trim()).map((p) => p.id));
   return {
     draftInvoices: invoices.filter((i) => i.status === "draft").length,
     families: charged.size,
-    approved: stored.filter((s) => s.status === "approved").length,
+    approved: waiting.length,
+    byHand: waiting.filter((s) => noEmail.has(s.bill_payer_id) || optedOut.has(s.bill_payer_id)).length,
     sent: stored.filter((s) => s.status === "sent").length,
     historical,
     storedReady,

@@ -20,6 +20,15 @@ Decisions Ethan has made. Add new ones at the top of the right table with the da
 | Never show placeholders, sample details or unresolved tokens to families. Don't show fee figures when fee information is incomplete. |
 | No new npm dependencies without approval. |
 
+## FamilyBoost (p224, 2 Jan 2027)
+
+- Reviewing, approving and sending are three separate steps. Nothing approves, schedules or sends itself.
+- Every account is in exactly one group: To approve, Needs review, Delivery or No statement. Anything unresolved is Needs review, even at $0.
+- If something can't be read (fees, preferences, centre details), the email waits. It is never assumed to be fine.
+- Draft invoices are opened and shown, never issued, voided, waived or changed from FamilyBoost. A $0 draft still needs someone to look.
+- The fee amount stays in the PDF. Earlydesk never says a family is eligible or what they'll get back; Inland Revenue decides.
+- Downloading a PDF doesn't count as giving it to the family.
+
 ## Monthly staff update (p223, 2 Jan 2027)
 
 From Ethan's brief:

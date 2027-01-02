@@ -4,7 +4,7 @@ import type { CentreDetails, FamilyStatement } from "@/lib/familyboost/statement
 
 export const FAMILYBOOST_TEMPLATE_KEY = "familyboost_statement";
 
-export type StatementSnapshot = { v: 1; statement: FamilyStatement; centre: CentreDetails; replacesNumber: string | null };
+export type StatementSnapshot = { v: 1; statement: FamilyStatement; centre: CentreDetails; replacesNumber: string | null; /** What the person approving it looked at and said was right. */ checked?: string[] };
 
 export type StoredStatement = {
   id: string;
@@ -26,6 +26,11 @@ export type StoredStatement = {
   sentAt: string | null;
   sentToEmail: string | null;
   supersededAt: string | null;
+  claimedAt: string | null;
+  lastAttemptAt: string | null;
+  scheduledBy: string | null;
+  /** The address someone confirmed after it changed (0168); otherwise it's the one approved with the statement. */
+  recipient: string | null;
 };
 
 export function storedFromRow(r: any): StoredStatement {
@@ -49,6 +54,10 @@ export function storedFromRow(r: any): StoredStatement {
     sentAt: r.sent_at ?? null,
     sentToEmail: r.sent_to_email ?? null,
     supersededAt: r.superseded_at ?? null,
+    claimedAt: r.send_claimed_at ?? null,
+    lastAttemptAt: r.last_send_attempt_at ?? null,
+    scheduledBy: r.scheduled_by ?? null,
+    recipient: r.recipient_email ?? r.snapshot?.statement?.caregiver?.email ?? null,
   };
 }
 
@@ -78,4 +87,30 @@ export function changedSince(stored: StoredStatement, current: FamilyStatement |
   if (cents(a.net) !== cents(current.net) || cents(a.fees) !== cents(current.fees) || cents(a.subsidies) !== cents(current.subsidies)) return true;
   const kids = (s: FamilyStatement) => s.children.map((c) => `${c.childName}|${cents(c.fees)}|${cents(c.subsidies)}|${cents(c.net)}`).sort().join(";");
   return kids(a) !== kids(current) || a.caregiver.name !== current.caregiver.name;
+}
+
+export type StatementChange = { kind: "figures" | "caregiver" | "email" | "centre"; text: string };
+
+const same = (a: string | null | undefined, b: string | null | undefined) => (a ?? "").trim() === (b ?? "").trim();
+const sameEmail = (a: string | null | undefined, b: string | null | undefined) => (a ?? "").trim().toLowerCase() === (b ?? "").trim().toLowerCase();
+const dollars = (n: number) => `$${n.toFixed(2)}`;
+
+/**
+ * What's different now from what was approved. One not sent yet is held for
+ * anything that would be wrong on arrival: the fees, the caregiver, their
+ * email or the centre's details. One already sent is only worth correcting
+ * if its figures or names have moved.
+ */
+export function changesSince(st: StoredStatement, current: FamilyStatement | null, now: { email: string | null; centre: CentreDetails }): StatementChange[] {
+  const was = st.snapshot.statement;
+  const out: StatementChange[] = [];
+  if (current && was.caregiver.name !== current.caregiver.name) out.push({ kind: "caregiver", text: `The caregiver's name was ${was.caregiver.name} and is now ${current.caregiver.name}.` });
+  if (changedSince(st, current && { ...current, caregiver: was.caregiver })) out.push({ kind: "figures", text: current ? (cents(was.net) === cents(current.net) ? `The fees behind ${st.number} have changed, though the net total hasn't.` : `Net fees were ${dollars(was.net)} on ${st.number} and are now ${dollars(current.net)}.`) : `There are no charges this quarter any more (${st.number} says ${dollars(was.net)}).` });
+  if (st.status === "sent") return out;
+  if (!sameEmail(st.recipient, now.email)) out.push({ kind: "email", text: now.email ? `The email address has changed to ${now.email}${st.recipient ? ` (it was ${st.recipient})` : ""}.` : `The email address ${st.recipient} has been removed.` });
+  const c = st.snapshot.centre;
+  const labels: Array<[keyof CentreDetails, string]> = [["name", "name"], ["address", "service address"], ["licenceNumber", "licence number"], ["gstNumber", "GST number"], ["email", "email"], ["phone", "phone number"]];
+  const moved = labels.filter(([k]) => !same(c[k] as string | null, now.centre[k] as string | null)).map(([, l]) => l);
+  if (moved.length) out.push({ kind: "centre", text: `The centre's ${moved.join(" and ")} ${moved.length === 1 ? "has" : "have"} changed since ${st.number} was approved.` });
+  return out;
 }

@@ -8,7 +8,6 @@ No personal staff, child or family details here: describe the problem, not the p
 
 | # | Found | Severity | Issue | Owner |
 |---|---|---|---|---|
-| I-1 | Claude, 20 Dec 2026 | Medium | Browser test `stage5d` (FamilyBoost quarter-end reminder on Home) fails 1 of 15 in Claude's test harness. Not yet confirmed whether it was already failing before 19 Dec. | Claude |
 | I-2 | Claude, 20 Dec 2026 | Low | Type check shows four "implicitly any" warnings in `src/lib/actions/email-compose.ts` and `src/lib/actions/fees.ts` (files not changed recently). The production build is the gate; to be confirmed and tidied. | Unassigned |
 | I-3 | Claude, 20 Dec 2026 | Low | Most tests (browser, database, unit) live in Claude's workspace, not the repo. Only four small unit tests are in `tests/`. ChatGPT can't rerun the others. | Proposed: move a portable subset into the repo |
 | I-4 | Claude, 20 Dec 2026 | Low | `README.md` is out of date (describes the first ERO-portal build and says it was never built). | Unassigned |
@@ -28,6 +27,13 @@ No personal staff, child or family details here: describe the problem, not the p
 |---|---|---|
 | 18 Dec 2026 | Staff list counted a protected Police vet result as missing | p175 |
 
+
+## I-25 FamilyBoost (p224)
+
+- Not tried in real Gmail, Outlook or Apple Mail, on a real phone, or with a real send. Use Send a test first.
+- There is no "Given to the family" record for PDF-only statements. They stay in Delivery as "Approved · PDF to give"; Home no longer asks for them to be sent.
+- If a new version is approved before the first was ever emailed, the PDF and email still say which number it replaces.
+- I-1 (`stage5d`) was the test reading hidden text, not a fault in Home. Fixed in the test.
 
 ## I-12 Email redesign gaps (p200)
 

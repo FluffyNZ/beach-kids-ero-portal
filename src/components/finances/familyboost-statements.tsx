@@ -1,377 +1,305 @@
 "use client";
 
-// The quarter's FamilyBoost statements: one row per family. Preview or
-// download any statement, send yourself a test, and — once the quarter has
-// ended — approve (which numbers it), schedule or send. Nothing goes to a
-// family without you confirming the list first.
+// Fees → FamilyBoost: what to do next, one list of family accounts, and the
+// detail behind it. Opening a review never approves, and approving never
+// sends. Every count comes from the rows themselves (lib/familyboost/desk.ts).
 
-import { Fragment, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { FilterChips, FinancePage } from "@/components/finances/finance-page";
+import { FamilyBoostEmailPreview } from "@/components/finances/familyboost-preview";
+import { ApprovePanel, Issue, NoteBox, OnePanel, SendPanel, StatusTag, zipHref, type Centre, type Note, type PanelProps } from "@/components/finances/familyboost-panels";
+import { Avatar } from "@/components/ui/avatar";
+import { AlertIcon, ArrowLeftIcon, ArrowRightIcon, CalendarIcon, CheckCircleIcon, ChevronDownIcon, ChevronRightIcon, DocumentIcon, MailIcon, SearchIcon } from "@/components/icons";
+import type { Blocker, DeskRow, DeskSummary } from "@/lib/familyboost/desk";
 import { cn, formatCurrency } from "@/lib/utils";
-import { SearchField, FilterChips } from "@/components/finances/finance-page";
-import { approveFamilyBoostStatements, scheduleFamilyBoostStatements, sendFamilyBoostStatements, sendFamilyBoostTest } from "@/lib/actions/familyboost";
-import { listFamilyTestAddresses } from "@/lib/actions/family-comms";
 
-export type StatementRow = {
-  billPayerId: string;
-  family: string;
-  email: string | null;
-  children: Array<{ name: string; fees: number; subsidies: number; net: number; weeks: number }>;
-  fees: number;
-  subsidies: number;
-  net: number;
-  /** Today's figures: ready, something to sort out, or nothing to claim. */
-  status: "ready" | "review" | "no_fees";
-  issues: Array<{ level: "block" | "warn"; text: string }>;
-  /** The approved statement, if any. */
-  stored: { number: string; status: "approved" | "sent"; issued: string; scheduledFor: string | null; sentAt: string | null; sentTo: string | null; lastError: string | null; replaces: string | null; net: number } | null;
-  changed: boolean;
-  history: Array<{ id: string; number: string; sentAt: string | null }>;
+type Filter = "all" | "approve" | "review" | "delivery" | "none";
+const FILTERS: Array<[Filter, string]> = [["all", "All"], ["approve", "To approve"], ["review", "Needs review"], ["delivery", "Delivery"], ["none", "No statement"]];
+const PAGE = 10;
+const AVATARS = ["bg-lilac-100", "bg-status-readyBg", "bg-status-attentionBg", "bg-sand-100"];
+const fold = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const setParam = (changes: Record<string, string | null>) => {
+  const url = new URL(window.location.href);
+  for (const [k, v] of Object.entries(changes)) if (v) url.searchParams.set(k, v); else url.searchParams.delete(k);
+  window.history.replaceState(window.history.state, "", url.toString());
 };
+const childNames = (r: DeskRow) => r.children.map((c) => c.name).join(", ") || "No charges";
+const Method = ({ row }: { row: DeskRow }) => <span className="inline-flex items-center gap-2 text-sm text-charcoal">{row.method.kind === "email" ? <MailIcon className="h-4 w-4 shrink-0 text-charcoal/60" /> : <DocumentIcon className="h-4 w-4 shrink-0 text-charcoal/60" />}{row.method.label}</span>;
 
-type Filter = "all" | "ready" | "review" | "approved" | "sent" | "no_fees";
-const nzWhen = (iso: string) => new Intl.DateTimeFormat("en-NZ", { timeZone: "Pacific/Auckland", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).format(new Date(iso));
-const nzDay = (iso: string) => new Intl.DateTimeFormat("en-NZ", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" }).format(new Date(`${iso.slice(0, 10)}T12:00:00Z`));
+export type HistoryNote = { range: string; text: string; done: boolean };
 
-function shown(r: StatementRow): { key: string; label: string; tone: "ready" | "attention" | "muted" | "action" | "done"; note?: string } {
-  if (r.stored?.status === "sent") return { key: "sent", label: r.changed ? "Sent · changed since" : "Sent", tone: r.changed ? "attention" : "done", note: `${r.stored.number}${r.stored.sentAt ? ` · ${nzWhen(r.stored.sentAt)}` : ""}${r.stored.sentTo ? ` · ${r.stored.sentTo}` : ""}` };
-  if (r.stored?.status === "approved") {
-    if (r.stored.lastError) return { key: "failed", label: "Failed", tone: "action", note: `${r.stored.number} · ${r.stored.lastError}` };
-    if (r.changed) return { key: "changed", label: "Changed since approved", tone: "attention", note: r.stored.number };
-    if (r.stored.scheduledFor) return { key: "scheduled", label: "Scheduled", tone: "ready", note: `${r.stored.number} · ${nzWhen(r.stored.scheduledFor)}` };
-    return { key: "approved", label: "Approved", tone: "ready", note: r.stored.number };
-  }
-  if (r.status === "ready") return { key: "ready", label: "Ready", tone: "ready" };
-  if (r.status === "review") return { key: "review", label: "Needs review", tone: "attention" };
-  return { key: "no_fees", label: "No fees", tone: "muted" };
-}
-const TONE = { ready: "bg-status-readyBg text-status-ready", done: "bg-lilac-100 text-charcoal", attention: "bg-status-attentionBg text-charcoal", action: "bg-status-actionBg text-status-action", muted: "bg-charcoal/5 text-charcoal/70" };
-
-export function FamilyBoostStatements({ quarterKey, quarters, rows, ended, endLabel, storedReady }: { quarterKey: string; quarters: Array<{ key: string; label: string }>; rows: StatementRow[]; ended: boolean; endLabel: string; storedReady: boolean }) {
+export function FamilyBoostDesk({ quarterKey, quarterTitle, quarters, rows, summary, blockers, notYet, warning, canEdit, centre, show, search, history, historyNote, calculation }: {
+  quarterKey: string;
+  quarterTitle: string;
+  quarters: Array<{ key: string; label: string }>;
+  rows: DeskRow[];
+  summary: DeskSummary;
+  blockers: Blocker[];
+  notYet: string | null;
+  warning: string | null;
+  canEdit: boolean;
+  centre: Centre;
+  show?: string;
+  search?: string;
+  /** Fees before Earlydesk (October–December 2026 only). */
+  history: React.ReactNode;
+  historyNote: HistoryNote | null;
+  calculation: React.ReactNode;
+}) {
   const router = useRouter();
-  const busy = useRef(false);
-  const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<Filter>("all");
-  const [ticked, setTicked] = useState<Set<string>>(new Set());
-  const [open, setOpen] = useState<string | null>(null);
-  const [addresses, setAddresses] = useState<string[]>([]);
-  const [testTo, setTestTo] = useState("");
-  const [when, setWhen] = useState("");
-  const [confirm, setConfirm] = useState<null | "send" | "schedule">(null);
-  const [notice, setNotice] = useState<{ ok: boolean; text: string; list?: string[] } | null>(null);
+  const first: Filter = summary.approve ? "approve" : summary.review ? "review" : summary.delivery ? "delivery" : "all";
+  const asked = FILTERS.find(([k]) => k === show)?.[0];
+  const [filter, setFilterState] = useState<Filter>(asked ?? first);
+  const [query, setQueryState] = useState(search ?? "");
+  const [page, setPage] = useState(0);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [panel, setPanel] = useState<null | { kind: "approve" } | { kind: "send"; only?: string } | { kind: "one"; id: string }>(null);
+  const [preview, setPreview] = useState<null | { family?: string }>(null);
+  const [note, setNote] = useState<Note>(null);
   const [working, setWorking] = useState<string | null>(null);
+  // On a phone the page opens on what needs doing; the list is one tap in.
+  const [listOnPhone, setListOnPhone] = useState(Boolean(asked || search));
+  const busy = useRef(false);
+  const searchBox = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    if (!ticked.size || addresses.length) return;
-    listFamilyTestAddresses().then((a) => {
-      setAddresses(a);
-      setTestTo(a[0] ?? "");
-    });
-  }, [ticked.size, addresses.length]);
+  const q = fold(query.trim());
+  const inFilter = rows.filter((r) => filter === "all" || r.group === filter);
+  const visible = inFilter.filter((r) => !q || fold(`${r.family} ${childNames(r)}`).includes(q));
+  const pages = Math.max(1, Math.ceil(visible.length / PAGE)), at = Math.min(page, pages - 1);
+  const onPage = visible.slice(at * PAGE, at * PAGE + PAGE);
+  const chosen = rows.filter((r) => picked.has(r.id));
+  const elsewhere = chosen.filter((r) => !onPage.some((x) => x.id === r.id)).length;
+  const allPicked = visible.length > 0 && visible.every((r) => picked.has(r.id));
+  // A batch is only ones with nothing to look at: anything else is approved from its own review.
+  const batch = (chosen.some((r) => r.group === "approve") ? chosen : rows).filter((r) => r.group === "approve");
+  const delivery = (only?: string) => (only ? rows.filter((r) => r.id === only) : chosen.some((r) => r.group === "delivery") ? chosen : rows).filter((r) => r.stored?.status === "approved" && r.group === "delivery");
 
-  const q = query.trim().toLowerCase();
-  const matchesFilter = (r: StatementRow) => {
-    const s = shown(r).key;
-    if (filter === "all") return true;
-    if (filter === "approved") return s === "approved" || s === "scheduled" || s === "failed" || s === "changed";
-    return s === filter;
-  };
-  const visible = rows.filter((r) => matchesFilter(r) && (!q || r.family.toLowerCase().includes(q) || r.children.some((c) => c.name.toLowerCase().includes(q))));
-  const allTicked = visible.length > 0 && visible.every((r) => ticked.has(r.billPayerId));
-  const tickedRows = rows.filter((r) => ticked.has(r.billPayerId));
-  const canApprove = tickedRows.filter((r) => r.status === "ready" && (!r.stored || r.changed));
-  const approvedTicked = tickedRows.filter((r) => r.stored?.status === "approved" && !r.changed);
-  const sendable = approvedTicked.filter((r) => r.email);
-  const pdf = (id: string, download = false) => `/finances/familyboost/statement?quarter=${encodeURIComponent(quarterKey)}&family=${encodeURIComponent(id)}${download ? "&download=1" : ""}`;
-  const zipHref = `/finances/familyboost/zip?quarter=${encodeURIComponent(quarterKey)}&families=${tickedRows.map((r) => r.billPayerId).join(",")}`;
-  const count = (f: Filter) => rows.filter((r) => { const s = shown(r).key; return f === "all" || (f === "approved" ? ["approved", "scheduled", "failed", "changed"].includes(s) : s === f); }).length;
-  const options: Array<{ value: Filter; label: string; count: number }> = [
-    { value: "all", label: "All", count: count("all") },
-    { value: "ready", label: "Ready", count: count("ready") },
-    { value: "review", label: "Needs review", count: count("review") },
-    { value: "approved", label: "Approved", count: count("approved") },
-    { value: "sent", label: "Sent", count: count("sent") },
-    { value: "no_fees", label: "No fees", count: count("no_fees") },
-  ];
+  const setFilter = (f: Filter) => { setFilterState(f); setPicked(new Set()); setPage(0); setNote(null); setParam({ show: f }); };
+  const setQuery = (v: string) => { setQueryState(v); setPage(0); setParam({ q: v.trim() || null }); };
+  const openList = (f: Filter, focus = false) => { setFilter(f); setListOnPhone(true); if (focus) setTimeout(() => searchBox.current?.focus(), 50); else window.scrollTo({ top: 0 }); };
+  const toggle = (ids: string[], on: boolean) => setPicked((was) => { const n = new Set(was); ids.forEach((i) => (on ? n.add(i) : n.delete(i))); return n; });
+  const open = (p: NonNullable<typeof panel>) => { setNote(null); setPanel(p); };
+  const close = () => setPanel(null);
 
-  async function run(label: string, fn: () => Promise<{ ok: boolean; message: string; skipped?: Array<{ family: string; reason: string }> }>) {
-    if (busy.current) return;
+  const run: PanelProps["run"] = async (label, fn) => {
+    if (busy.current) return null;
     busy.current = true;
     setWorking(label);
-    setNotice(null);
-    const res = await fn();
+    setNote(null);
+    const r = await fn().catch(() => null);
     busy.current = false;
     setWorking(null);
-    setConfirm(null);
-    setNotice({ ok: res.ok, text: res.message, list: (res.skipped ?? []).map((s) => (s.family ? `${s.family}: ${s.reason}` : s.reason)) });
+    setNote(r ? { ok: r.ok, text: r.message, list: r.skipped.map((s) => (s.family ? `${s.family}: ${s.reason}` : s.reason)) } : { ok: false, text: "Earlydesk didn't hear back. Refresh the page to see what happened before trying again.", list: [] });
+    setPicked(new Set());
     router.refresh();
-  }
+    return r;
+  };
+  const shared: PanelProps = { quarterKey, quarterTitle, centre, canEdit, notYet, query: query.trim(), working, note, run, onPreview: (family) => setPreview({ family }), onClose: close };
 
-  async function sendTests() {
-    const ids = tickedRows.map((r) => r.billPayerId).slice(0, 10);
-    await run("test", async () => {
-      const errors: string[] = [];
-      for (const id of ids) {
-        const res = await sendFamilyBoostTest(quarterKey, id, testTo);
-        if (!res.success) errors.push(res.error);
-      }
-      return errors.length ? { ok: false, message: errors.join(" ") } : { ok: true, message: `${ids.length} test${ids.length === 1 ? "" : "s"} sent to ${testTo}, marked [Test]. Nothing was sent to any family.` };
-    });
-  }
+  const main = summary.approve
+    ? { label: `Review ${plural(batch.length, "statement")}`, go: () => open({ kind: "approve" }) }
+    : summary.toSend || summary.toGive
+      ? { label: "Review delivery", go: () => open({ kind: "send" }) }
+      : summary.review
+        ? { label: `Check ${plural(summary.review, "statement")}`, go: () => openList("review") }
+        : null;
+  const sentence = [
+    summary.approve ? `${summary.approve} to approve` : summary.toSend ? `${summary.toSend} approved, not sent` : summary.toGive ? `${plural(summary.toGive, "PDF")} to give separately` : summary.all ? "Nothing to approve" : "No family was charged this quarter",
+    summary.approve ? [summary.withEmail && `${summary.withEmail} with email`, summary.pdfOnly && `${summary.pdfOnly} PDF only`].filter(Boolean).join(", ") : "",
+    summary.all ? `${summary.sent} sent` : "",
+  ].filter(Boolean);
+  const actions = (wide: boolean) => (
+    <>
+      <button type="button" className={cn("btn-secondary min-h-[44px]", !wide && "order-2 min-h-[48px] w-full text-base")} onClick={() => setPreview({})} data-fb-preview-email={wide ? "" : "phone"}>Preview email</button>
+      {main && <button type="button" className={cn("btn-primary min-h-[44px]", !wide && "order-1 min-h-[48px] w-full text-base")} onClick={main.go} data-fb-main={wide ? "" : "phone"}>{main.label}</button>}
+    </>
+  );
+  const one = panel?.kind === "one" ? rows.find((r) => r.id === panel.id) : undefined;
+  const going = panel?.kind === "send" ? delivery(panel.only) : [];
 
   return (
-    <section aria-label="FamilyBoost statements" className="flex flex-col rounded-2xl border border-charcoal/10 bg-white" data-familyboost-statements>
-      <div className="flex flex-col gap-3 border-b border-charcoal/10 px-4 py-3 sm:px-5">
-        <div className="flex flex-wrap items-end gap-3">
-          <label className="flex flex-col gap-1 text-sm text-charcoal">
-            Quarter
-            <select className="input" value={quarterKey} onChange={(e) => router.push(`/finances/familyboost?quarter=${e.target.value}`)} data-fb-quarter>
-              {quarters.map((qq) => (
-                <option key={qq.key} value={qq.key}>
-                  {qq.label}
-                </option>
-              ))}
+    <FinancePage title="FamilyBoost" actions={<div className="hidden flex-wrap gap-2 md:flex">{actions(true)}</div>}>
+      <div className={cn("-mt-3 flex flex-col gap-5", listOnPhone && "max-md:hidden")} data-fb-top>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+          <label className="relative w-full md:w-auto">
+            <span className="sr-only">Quarter</span>
+            <CalendarIcon className="pointer-events-none absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-lilac-700" />
+            <select className="input min-h-[46px] appearance-none pl-11 pr-10 text-base font-semibold md:w-auto" value={quarterKey} onChange={(e) => router.push(`/finances/familyboost?quarter=${e.target.value}`)} data-fb-quarter>
+              {quarters.map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}
             </select>
+            <ChevronDownIcon className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-charcoal/60" />
           </label>
-          <SearchField id="fb-search" label="Search" value={query} onChange={setQuery} placeholder="Family or child" />
+          <p className="text-sm text-charcoal/80" data-fb-summary>{sentence.map((t, i) => <span key={t}>{i > 0 && <span className="px-2 text-charcoal/50" aria-hidden="true">·</span>}{t}</span>)}</p>
         </div>
-        <FilterChips label="Show" options={options} value={filter} onChange={setFilter} />
+        <div className="flex flex-col gap-2 md:hidden">{actions(false)}</div>
+        {warning && <p role="alert" className="rounded-2xl border border-status-action/40 bg-status-actionBg px-5 py-4 text-sm text-charcoal" data-fb-warning>{warning}</p>}
+        {notYet && summary.all > 0 && !warning && <p className="text-sm text-charcoal/80" data-fb-not-yet>{notYet}</p>}
+        {!panel && <NoteBox note={note} />}
+        {blockers.map((b) => (
+          <section key={b.key} className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-status-attention/40 bg-status-attentionBg px-5 py-4" data-fb-blocker={b.key}>
+            <AlertIcon className="h-5 w-5 shrink-0 text-charcoal/80 max-md:hidden" />
+            <div className="min-w-[14rem] flex-1"><h2 className="font-semibold text-charcoal">{b.title}</h2><p className="text-sm text-charcoal/80">{b.detail}</p></div>
+            {b.key === "history" ? <a href="#before-earlydesk" className="btn-secondary min-h-[44px]">See those weeks</a>
+              : b.key === "centre" ? <Link href="/settings#fees" className="btn-secondary min-h-[44px]">Open Settings</Link>
+              : <button type="button" className="btn-secondary min-h-[44px] gap-2" onClick={() => openList("review")} data-fb-blocker-go={b.key}>{b.key === "drafts" ? `Review ${plural(rows.filter((r) => r.group === "review").reduce((n, r) => n + r.issues.filter((i) => i.kind === "not_issued").length, 0), "invoice")}` : "See them"} <ArrowRightIcon className="h-4 w-4" /></button>}
+          </section>
+        ))}
+        {summary.all > 0 && (
+          <nav aria-label="Statements" className="divide-y divide-charcoal/10 border-b border-charcoal/10 md:hidden" data-fb-phone-nav>
+            {([["Find a family or child", null, () => openList("all", true)], ["To approve", summary.approve, () => openList("approve")], ["Needs review", summary.review, () => openList("review")], ["Delivery", summary.delivery, () => openList("delivery")], ["No statement", summary.none, () => openList("none")]] as Array<[string, number | null, () => void]>).map(([label, n, go]) => (
+              <button key={label} type="button" onClick={go} className={cn("flex min-h-[52px] w-full items-center justify-between text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-charcoal", n === null ? "font-semibold text-lilac-700" : "text-charcoal")}>
+                <span>{label}{n !== null && <span className="pl-3 tabular-nums text-charcoal/80">{n}</span>}</span><ChevronRightIcon className="h-4 w-4 text-charcoal/60" />
+              </button>
+            ))}
+          </nav>
+        )}
+      </div>
 
-        {ticked.size > 0 && (
-          <div className="flex flex-col gap-2 rounded-xl bg-lilac-50/70 px-3 py-3 text-sm" data-fb-bulk>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-medium text-charcoal">{ticked.size} ticked</span>
-              <button
-                type="button"
-                className="btn-primary"
-                disabled={!ended || !storedReady || !canApprove.length || Boolean(working)}
-                title={!ended ? `Statements can be approved after ${endLabel}` : !storedReady ? "Needs the 0108 update" : undefined}
-                onClick={() => run("approve", () => approveFamilyBoostStatements(quarterKey, canApprove.map((r) => r.billPayerId)))}
-                data-fb-approve
-              >
-                {working === "approve" ? "Approving…" : `Approve ${canApprove.length || ""}`.trim()}
-              </button>
-              <button type="button" className="btn-secondary" disabled={!sendable.length || Boolean(working)} onClick={() => setConfirm("send")} data-fb-send>
-                Send {sendable.length || ""}…
-              </button>
-              <button type="button" className="btn-secondary" disabled={!approvedTicked.length || Boolean(working)} onClick={() => setConfirm("schedule")} data-fb-schedule>
-                Schedule…
-              </button>
-              <a href={zipHref} className="btn-secondary" data-fb-zip>
-                Download ZIP
-              </a>
-              <button type="button" className="text-sm font-medium text-lilac-700 hover:underline" onClick={() => { setTicked(new Set()); setConfirm(null); }}>
-                Clear
-              </button>
+      {summary.all > 0 && (
+        <section aria-label="Family accounts" className={cn("flex flex-col gap-4", !listOnPhone && "max-md:hidden")} data-familyboost-statements>
+          <button type="button" className="inline-flex min-h-[44px] items-center gap-2 self-start font-semibold text-lilac-700 md:hidden" onClick={() => setListOnPhone(false)} data-fb-phone-back><ArrowLeftIcon className="h-4 w-4" /> FamilyBoost</button>
+          {listOnPhone && !panel && <div className="md:hidden"><NoteBox note={note} /></div>}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <FilterChips label="Show" options={FILTERS.map(([value, label]) => ({ value, label, count: summary[value] }))} value={filter} onChange={setFilter} />
+            <div className="relative w-full md:w-64">
+              <label htmlFor="fb-search" className="sr-only">Find a family or child</label>
+              <SearchIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-charcoal/60" />
+              <input ref={searchBox} id="fb-search" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find a family or child" className="input min-h-[44px] pl-9 md:min-h-[40px]" />
             </div>
-            {!ended && <p className="text-xs text-charcoal/70">Approving and sending open after {endLabel}, when the quarter has ended. Until then you can preview, download and test.</p>}
-            <div className="flex flex-wrap items-end gap-2">
-              <label className="flex flex-col gap-1 text-xs text-charcoal/80">
-                Send a test to
-                <select className="input" value={testTo} onChange={(e) => setTestTo(e.target.value)} data-fb-test-to>
-                  {addresses.map((a) => (
-                    <option key={a} value={a}>
-                      {a}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button type="button" className="btn-secondary" disabled={Boolean(working) || !testTo} onClick={sendTests} data-fb-test>
-                {working === "test" ? "Sending…" : "Send test email to myself"}
-              </button>
+          </div>
+          {chosen.length > 0 && (
+            <div className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-2xl border border-lilac-400 bg-lilac-50 px-4 py-2.5 text-sm" data-fb-bulk>
+              <span className="mr-1 font-semibold text-charcoal" aria-live="polite">{chosen.length} selected{elsewhere ? ` (${elsewhere} not on this page)` : ""}</span>
+              {chosen.some((r) => r.group === "approve") && <button type="button" className="btn-primary min-h-[44px]" onClick={() => open({ kind: "approve" })} data-fb-review-chosen>Review {plural(batch.length, "statement")}</button>}
+              {chosen.some((r) => r.canSend && r.group === "delivery") && <button type="button" className="btn-primary min-h-[44px]" onClick={() => open({ kind: "send" })} data-fb-send-chosen>Review delivery</button>}
+              <a href={zipHref(quarterKey, chosen.map((r) => r.id))} className="btn-secondary min-h-[44px]" data-fb-zip>Download ZIP</a>
+              <button type="button" className="min-h-[44px] px-2 font-semibold text-lilac-700 hover:underline" onClick={() => setPicked(new Set())} data-fb-clear>Clear</button>
+              {elsewhere > 0 && <details className="w-full"><summary className="cursor-pointer text-charcoal/80">See everyone selected</summary><p className="pt-1 text-charcoal" data-fb-chosen-names>{chosen.map((r) => r.family).join(", ")}</p></details>}
             </div>
-            {confirm === "send" && (
-              <div className="flex flex-col gap-2 rounded-xl border border-charcoal/10 bg-white p-3" data-fb-confirm-send>
-                <p className="font-medium text-charcoal">
-                  Email {sendable.length} FamilyBoost statement{sendable.length === 1 ? "" : "s"} to {sendable.length === 1 ? "this family" : "these families"} now?
-                </p>
-                <ul className="text-sm text-charcoal/80">
-                  {sendable.map((r) => (
-                    <li key={r.billPayerId}>
-                      {r.family} · {r.email} · {r.stored!.number} · {formatCurrency(r.stored!.net)}
+          )}
+          <div className="rounded-2xl border border-charcoal/10 bg-white">
+            {visible.length === 0 ? (
+              <p className="px-5 py-8 text-sm text-charcoal/80" data-fb-empty>{q ? <>No one here matches &ldquo;{query.trim()}&rdquo;. {filter !== "all" && <button type="button" className="font-semibold text-lilac-700 hover:underline" onClick={() => setFilter("all")}>Search everyone</button>}</> : filter === "approve" ? "Nothing waiting to be approved." : filter === "review" ? "Nothing needs a look." : filter === "delivery" ? "Nothing approved yet." : "No one here."}</p>
+            ) : (
+              <>
+                <table className="w-full text-sm max-md:hidden">
+                  <thead>
+                    <tr className="border-b border-charcoal/10 text-left text-[13px] font-semibold text-charcoal/80">
+                      <th scope="col" className="w-12 py-3 pl-5"><input type="checkbox" className="h-4 w-4 accent-lilac-600" checked={allPicked} aria-label={`Select all ${visible.length}`} onChange={() => toggle(visible.map((r) => r.id), !allPicked)} data-fb-tick-all /></th>
+                      <th scope="col" className="px-3 py-3">Family account</th>
+                      <th scope="col" className="px-3 py-3 text-right">Net fees</th>
+                      <th scope="col" className="px-3 py-3 lg:pl-10">Delivery method</th>
+                      <th scope="col" className="px-3 py-3">Status</th>
+                      <th scope="col" className="px-3 py-3 pr-5"><span className="sr-only">Review</span></th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-charcoal/10">
+                    {onPage.map((r) => (
+                      <tr key={r.id} className={picked.has(r.id) ? "bg-lilac-50/70" : "hover:bg-lilac-50/50"} data-fb-row={r.family}>
+                        <td className="py-3 pl-5"><input type="checkbox" className="h-4 w-4 accent-lilac-600" checked={picked.has(r.id)} aria-label={`Select ${r.family}`} onChange={(e) => toggle([r.id], e.target.checked)} data-fb-tick={r.family} /></td>
+                        <td className="px-3 py-3">
+                          <span className="flex items-center gap-3"><Avatar name={r.family} className={cn("h-9 w-9", AVATARS[r.family.length % AVATARS.length])} /><span className="min-w-0"><span className="block font-semibold text-charcoal">{r.family}</span><span className="block text-charcoal/70">{childNames(r)}</span></span></span>
+                          <Reason row={r} quarterKey={quarterKey} query={query.trim()} />
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-3 text-right font-semibold tabular-nums text-charcoal" data-fb-net>{formatCurrency(r.net)}{r.provisional && <span className="block text-xs font-normal text-charcoal/70">Provisional</span>}</td>
+                        <td className="px-3 py-3 lg:pl-10"><Method row={r} /></td>
+                        <td className="px-3 py-3"><StatusTag row={r} />{r.status.note && <span className="mt-1 block max-w-[17rem] break-words text-xs text-charcoal/70" data-fb-note>{r.status.note}</span>}</td>
+                        <td className="px-3 py-3 pr-5 text-right"><button type="button" className="inline-flex min-h-[40px] items-center gap-2 rounded-lg px-1 font-semibold text-lilac-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-charcoal" onClick={() => open({ kind: "one", id: r.id })} aria-label={`Review ${r.family}`} data-fb-review={r.family}>Review <ChevronRightIcon /></button></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <ul className="divide-y divide-charcoal/10 md:hidden" data-fb-cards>
+                  {onPage.map((r) => (
+                    <li key={r.id} className={cn("flex gap-1 p-3", picked.has(r.id) && "bg-lilac-50/70")} data-fb-card={r.family}>
+                      <label className="flex h-11 w-9 shrink-0 items-center"><input type="checkbox" className="h-5 w-5 accent-lilac-600" checked={picked.has(r.id)} aria-label={`Select ${r.family}`} onChange={(e) => toggle([r.id], e.target.checked)} /></label>
+                      <div className="min-w-0 flex-1">
+                        <p className="font-semibold text-charcoal">{r.family}</p><p className="text-sm text-charcoal/70">{childNames(r)}</p>
+                        <dl className="mt-2 grid grid-cols-[6.5rem_1fr] items-start gap-y-1.5 text-sm">
+                          <dt className="text-charcoal/70">Net fees</dt><dd className="font-semibold tabular-nums">{formatCurrency(r.net)}{r.provisional && <span className="font-normal text-charcoal/70"> provisional</span>}</dd>
+                          <dt className="text-charcoal/70">Delivery</dt><dd><Method row={r} /></dd>
+                          <dt className="text-charcoal/70">Status</dt><dd><StatusTag row={r} />{r.status.note && <span className="mt-1 block break-words text-xs text-charcoal/70">{r.status.note}</span>}</dd>
+                        </dl>
+                        <Reason row={r} quarterKey={quarterKey} query={query.trim()} />
+                        <button type="button" className="mt-1 flex min-h-[44px] w-full items-center justify-between font-semibold text-lilac-700" onClick={() => open({ kind: "one", id: r.id })} aria-label={`Review ${r.family}`}>Review <ChevronRightIcon /></button>
+                      </div>
                     </li>
                   ))}
                 </ul>
-                {approvedTicked.length > sendable.length && <p className="text-xs text-charcoal/70">{approvedTicked.length - sendable.length} without an email address won&apos;t be sent — download theirs instead.</p>}
-                <div className="flex gap-2">
-                  <button type="button" className="btn-primary" disabled={Boolean(working)} onClick={() => run("send", () => sendFamilyBoostStatements(quarterKey, sendable.map((r) => r.billPayerId)))} data-fb-confirm-send-go>
-                    {working === "send" ? "Sending…" : `Send ${sendable.length}`}
-                  </button>
-                  <button type="button" className="btn-secondary" onClick={() => setConfirm(null)}>
-                    Cancel
-                  </button>
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-charcoal/10 px-5 py-2.5 text-sm">
+                  <span className="text-charcoal/70" data-fb-range>{at * PAGE + 1}–{at * PAGE + onPage.length} of {plural(visible.length, filter === "none" || filter === "all" ? "account" : "statement")}</span>
+                  {pages > 1 && (
+                    <span className="flex gap-5">
+                      {at > 0 && <button type="button" className="inline-flex min-h-[44px] items-center gap-2 font-semibold text-lilac-700 hover:underline" onClick={() => setPage(at - 1)} data-fb-prev><ArrowLeftIcon className="h-4 w-4" /> Back</button>}
+                      {at < pages - 1 && <button type="button" className="inline-flex min-h-[44px] items-center gap-2 font-semibold text-lilac-700 hover:underline" onClick={() => setPage(at + 1)} data-fb-next>Next <ArrowRightIcon className="h-4 w-4" /></button>}
+                    </span>
+                  )}
                 </div>
-              </div>
-            )}
-            {confirm === "schedule" && (
-              <div className="flex flex-col gap-2 rounded-xl border border-charcoal/10 bg-white p-3" data-fb-confirm-schedule>
-                <p className="font-medium text-charcoal">Schedule {approvedTicked.length} approved statement{approvedTicked.length === 1 ? "" : "s"} to be emailed</p>
-                <div className="flex flex-wrap items-end gap-2">
-                  <label className="flex flex-col gap-1 text-xs text-charcoal/80">
-                    Send at (NZ time)
-                    <input type="datetime-local" className="input" value={when} onChange={(e) => setWhen(e.target.value)} data-fb-when />
-                  </label>
-                  <button type="button" className="btn-primary" disabled={!when || Boolean(working)} onClick={() => run("schedule", () => scheduleFamilyBoostStatements(quarterKey, approvedTicked.map((r) => r.billPayerId), new Date(when).toISOString()))} data-fb-confirm-schedule-go>
-                    Schedule
-                  </button>
-                  <button type="button" className="btn-secondary" disabled={Boolean(working)} onClick={() => run("unschedule", () => scheduleFamilyBoostStatements(quarterKey, approvedTicked.map((r) => r.billPayerId), null))} data-fb-unschedule>
-                    Unschedule
-                  </button>
-                  <button type="button" className="btn-secondary" onClick={() => setConfirm(null)}>
-                    Cancel
-                  </button>
-                </div>
-              </div>
+              </>
             )}
           </div>
-        )}
-        {notice && (
-          <div role={notice.ok ? "status" : "alert"} className={notice.ok ? "rounded-xl bg-status-readyBg px-3 py-2 text-sm text-charcoal" : "rounded-xl border border-status-action/40 bg-status-actionBg px-3 py-2 text-sm text-charcoal"} data-fb-notice>
-            {notice.text}
-            {notice.list && notice.list.length > 0 && (
-              <ul className="mt-1 list-disc pl-5 text-xs">
-                {notice.list.map((t, i) => (
-                  <li key={i}>{t}</li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
-      </div>
-      {rows.length === 0 ? (
-        <p className="px-5 py-6 text-sm text-charcoal/70">No family has been charged anything in this quarter yet.</p>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[860px] text-sm">
-            <thead>
-              <tr className="border-b border-charcoal/10 text-left text-xs font-medium text-charcoal/70">
-                <th scope="col" className="w-10 py-2.5 pl-5 pr-1">
-                  <input
-                    type="checkbox"
-                    className="h-4 w-4 rounded border-charcoal/30 accent-lilac-600"
-                    checked={allTicked}
-                    aria-label={`Tick all ${visible.length} shown`}
-                    onChange={() =>
-                      setTicked((t) => {
-                        const n = new Set(t);
-                        if (allTicked) visible.forEach((r) => n.delete(r.billPayerId));
-                        else visible.forEach((r) => n.add(r.billPayerId));
-                        return n;
-                      })
-                    }
-                    data-fb-tick-all
-                  />
-                </th>
-                <th scope="col" className="px-3 py-2.5">Family account</th>
-                <th scope="col" className="px-3 py-2.5">Children</th>
-                <th scope="col" className="px-3 py-2.5 text-right">Total fees</th>
-                <th scope="col" className="px-3 py-2.5 text-right">Subsidies and discounts</th>
-                <th scope="col" className="px-3 py-2.5 text-right">Net fees</th>
-                <th scope="col" className="px-3 py-2.5">Status</th>
-                <th scope="col" className="px-3 py-2.5 pr-5 text-right">Statement</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-charcoal/10">
-              {visible.map((r) => {
-                const blocks = r.issues.filter((i) => i.level === "block");
-                const warns = r.issues.filter((i) => i.level === "warn");
-                const isOpen = open === r.billPayerId;
-                const st = shown(r);
-                return (
-                  <Fragment key={r.billPayerId}>
-                    <tr className={ticked.has(r.billPayerId) ? "bg-lilac-50/60" : "hover:bg-lilac-50"} data-fb-row={r.family}>
-                      <td className="w-10 py-2.5 pl-5 pr-1 align-top">
-                        <input
-                          type="checkbox"
-                          className="h-4 w-4 rounded border-charcoal/30 accent-lilac-600"
-                          checked={ticked.has(r.billPayerId)}
-                          aria-label={`Tick ${r.family}`}
-                          onChange={() =>
-                            setTicked((t) => {
-                              const n = new Set(t);
-                              if (n.has(r.billPayerId)) n.delete(r.billPayerId);
-                              else n.add(r.billPayerId);
-                              return n;
-                            })
-                          }
-                          data-fb-tick={r.family}
-                        />
-                      </td>
-                      <td className="px-3 py-2.5 align-top">
-                        <span className="font-medium text-charcoal">{r.family}</span>
-                        {!r.email && <span className="block text-xs text-charcoal/70">No email address</span>}
-                      </td>
-                      <td className="px-3 py-2.5 align-top text-charcoal">{r.children.map((c) => c.name).join(", ") || "—"}</td>
-                      <td className="whitespace-nowrap px-3 py-2.5 text-right align-top tabular-nums">{formatCurrency(r.fees)}</td>
-                      <td className="whitespace-nowrap px-3 py-2.5 text-right align-top tabular-nums">{r.subsidies ? `−${formatCurrency(r.subsidies)}` : "—"}</td>
-                      <td className="whitespace-nowrap px-3 py-2.5 text-right align-top font-semibold tabular-nums">{formatCurrency(r.net)}</td>
-                      <td className="px-3 py-2.5 align-top">
-                        <span className={cn("inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold", TONE[st.tone])} data-fb-status={st.key}>
-                          {st.label}
-                        </span>
-                        {st.note && <span className="mt-0.5 block text-xs text-charcoal/70" data-fb-note>{st.note}</span>}
-                        {(r.issues.length > 0 || r.history.length > 0) && (
-                          <button type="button" className="text-xs font-medium text-lilac-700 hover:underline" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : r.billPayerId)} data-fb-issues-toggle={r.family}>
-                            {blocks.length ? `${blocks.length} to sort out` : warns.length ? `${warns.length} to check` : "Earlier versions"}
-                          </button>
-                        )}
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2.5 pr-5 text-right align-top">
-                        <a href={pdf(r.billPayerId)} target="_blank" rel="noreferrer" className="font-medium text-lilac-700 hover:underline" data-fb-preview={r.family}>
-                          Preview PDF
-                        </a>
-                        <span className="text-charcoal/30"> · </span>
-                        <a href={pdf(r.billPayerId, true)} className="font-medium text-lilac-700 hover:underline" data-fb-download={r.family}>
-                          Download
-                        </a>
-                      </td>
-                    </tr>
-                    {isOpen && (
-                      <tr>
-                        <td />
-                        <td colSpan={7} className="px-3 pb-3 pr-5">
-                          <ul className="flex flex-col gap-1 text-sm" data-fb-issues={r.family}>
-                            {[...blocks, ...warns].map((i, n) => (
-                              <li key={n} className={i.level === "block" ? "text-status-action" : "text-charcoal/80"}>
-                                {i.level === "block" ? "To sort out: " : "Check: "}
-                                {i.text}
-                              </li>
-                            ))}
-                          </ul>
-                          {r.changed && r.stored && (
-                            <p className="mt-1 text-sm text-charcoal" data-fb-changed>
-                              The figures have changed since {r.stored.number} was {r.stored.status === "sent" ? "sent" : "approved"} ({formatCurrency(r.stored.net)} then, {formatCurrency(r.net)} now). Approving again issues a corrected statement that replaces it{r.stored.status === "sent" ? "; send it so the family has the right one" : ""}.
-                            </p>
-                          )}
-                          {r.history.length > 0 && (
-                            <p className="mt-1 text-xs text-charcoal/70" data-fb-history>
-                              Earlier versions:{" "}
-                              {r.history.map((h, i) => (
-                                <Fragment key={h.id}>
-                                  {i ? ", " : ""}
-                                  <a className="text-lilac-700 hover:underline" target="_blank" rel="noreferrer" href={`/finances/familyboost/statement?quarter=${encodeURIComponent(quarterKey)}&family=${encodeURIComponent(r.billPayerId)}&statement=${h.id}`}>
-                                    {h.number}
-                                  </a>
-                                  {h.sentAt ? ` (sent ${nzDay(h.sentAt)})` : " (not sent)"}
-                                </Fragment>
-                              ))}
-                            </p>
-                          )}
-                          {r.children.length > 0 && (
-                            <p className="mt-2 text-xs text-charcoal/70">
-                              {r.children.map((c) => `${c.name}: ${formatCurrency(c.fees)} fees − ${formatCurrency(c.subsidies)} = ${formatCurrency(c.net)} (${c.weeks} weeks)`).join(" · ")}
-                            </p>
-                          )}
-                        </td>
-                      </tr>
-                    )}
-                  </Fragment>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        </section>
       )}
+
+      <div className={cn("flex flex-col gap-4", listOnPhone && "max-md:hidden")}>
+        {historyNote && <BeforeEarlydesk note={historyNote}>{history}</BeforeEarlydesk>}
+        <details className="group text-sm" data-fb-how>
+          <summary className="inline-flex min-h-[44px] cursor-pointer list-none items-center gap-2 font-semibold text-lilac-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-charcoal [&::-webkit-details-marker]:hidden">How fees are calculated <ChevronDownIcon className="h-4 w-4 transition-transform group-open:rotate-180" /></summary>
+          <div className="flex max-w-3xl flex-col gap-2 pb-2 text-charcoal/80">{calculation}</div>
+        </details>
+      </div>
+
+      {panel?.kind === "approve" && <ApprovePanel {...shared} rows={batch} onEdit={() => { const ids = batch.map((r) => r.id); close(); setFilterState("approve"); setListOnPhone(true); setPicked(new Set(ids)); }} onDelivery={() => { setFilter("delivery"); setListOnPhone(true); open({ kind: "send" }); }} />}
+      {panel?.kind === "send" && <SendPanel {...shared} rows={going.filter((r) => r.canSend && !r.unsafeRepeat && (panel.only || !r.stored?.scheduledFor))} paper={going.filter((r) => r.method.kind === "pdf")} blocked={going.filter((r) => r.method.kind === "email" && (!r.canSend || r.unsafeRepeat))} />}
+      {one && <OnePanel key={one.id} {...shared} row={one} onSend={() => open({ kind: "send", only: one.id })} />}
+      {preview && <FamilyBoostEmailPreview quarterKey={quarterKey} initialFamily={preview.family} families={rows.filter((r) => r.group !== "none").map((r) => ({ id: r.id, label: r.family }))} onClose={() => setPreview(null)} />}
+    </FinancePage>
+  );
+}
+
+/** In the list: the first thing in the way, with its link. The rest is in Review. */
+function Reason({ row: r, quarterKey, query }: { row: DeskRow; quarterKey: string; query: string }) {
+  if (r.group !== "review") return null;
+  const drafts = r.issues.filter((i) => i.kind === "not_issued");
+  if (drafts.length) {
+    return (
+      <ul className="mt-2 flex flex-col gap-1 text-sm md:pl-12" data-fb-reasons={r.family}>
+        {drafts.map((d) => (
+          <li key={d.invoice!.id} className="text-charcoal/80">
+            Draft {d.invoice!.number} · {formatCurrency(d.invoice!.amount)} ·{" "}
+            <Link href={`/finances/invoices?invoice=${encodeURIComponent(d.invoice!.id)}&fb=${quarterKey}${query ? `&fbq=${encodeURIComponent(query)}` : ""}`} className="inline-flex min-h-[32px] items-center font-semibold text-lilac-700 hover:underline max-md:min-h-[44px]" data-fb-row-draft={d.invoice!.number}>Open draft</Link>
+          </li>
+        ))}
+      </ul>
+    );
+  }
+  const issue = r.issues.find((i) => i.level !== "warn");
+  return <div className="mt-2 max-w-[26rem] text-charcoal/80 md:pl-12" data-fb-reasons={r.family}>{r.changes.length ? <p className="text-sm">{r.changes[0]}</p> : issue && <Issue issue={issue} quarterKey={quarterKey} query={query} />}</div>;
+}
+
+/** One dated row once it's all confirmed; open, with what's left, until then. */
+function BeforeEarlydesk({ note, children }: { note: HistoryNote; children: React.ReactNode }) {
+  const [open, setOpen] = useState(!note.done);
+  useEffect(() => {
+    const look = () => { if (window.location.hash === "#before-earlydesk") setOpen(true); };
+    look();
+    window.addEventListener("hashchange", look);
+    return () => window.removeEventListener("hashchange", look);
+  }, []);
+  return (
+    <section id="before-earlydesk" className="scroll-mt-4" data-fb-before>
+      <h2>
+        <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="flex min-h-[60px] w-full flex-wrap items-center gap-x-4 gap-y-1 rounded-2xl border border-charcoal/10 bg-white px-5 py-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-charcoal" data-fb-before-toggle>
+          {note.done ? <CheckCircleIcon className="h-5 w-5 shrink-0 text-status-ready" /> : <AlertIcon className="h-5 w-5 shrink-0 text-charcoal/80" />}
+          <span className="font-semibold text-charcoal max-md:flex-1">Fees before Earlydesk</span>
+          <span className="text-sm font-normal text-charcoal/80 max-md:order-3 max-md:w-full md:flex-1">{note.range} · {note.text}</span>
+          <span className="inline-flex items-center gap-2 text-sm font-semibold text-lilac-700">{open ? "Hide" : "View"}<span className="max-md:sr-only"> details</span> <ChevronDownIcon className={cn("h-4 w-4 transition-transform", open && "rotate-180")} /></span>
+        </button>
+      </h2>
+      {open && <div className="mt-3 flex flex-col gap-4">{children}</div>}
     </section>
   );
 }

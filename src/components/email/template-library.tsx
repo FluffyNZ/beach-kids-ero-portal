@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Drawer } from "@/components/ui/drawer";
+import { FamilyBoostEmailPreview } from "@/components/finances/familyboost-preview";
 import { createEmailTemplate, removeEmailTemplate, updateEmailTemplate } from "@/lib/actions/email";
 import { setReminderDefault } from "@/lib/actions/email-design";
 import { TEMPLATE_GROUPS, TOKEN_INFO, splitTokens, tokenLabel, tokensIn } from "@/lib/email-format";
@@ -246,12 +247,12 @@ function Art({ art }: { art: CatalogueEntry["art"] }) {
 }
 
 /** One template: artwork, name, one line, and its one way in. Other permitted actions in ⋯. */
-function TemplateRow({ entry, onPreview, onEditText }: { entry: CatalogueEntry; onPreview: (key: string) => void; onEditText: (key: string) => void }) {
+function TemplateRow({ entry, onPreview, onEditText, onFamilyBoost }: { entry: CatalogueEntry; onPreview: (key: string) => void; onEditText: (key: string) => void; onFamilyBoost: () => void }) {
   const menu: MenuLink[] = entry.menu.map((m) => ({
     key: m.key,
     label: m.label,
     href: m.href ?? m.edit,
-    onSelect: m.preview ? () => onPreview(m.preview!) : m.editText ? () => onEditText(m.editText!) : undefined,
+    onSelect: m.familyboost ? onFamilyBoost : m.preview ? () => onPreview(m.preview!) : m.editText ? () => onEditText(m.editText!) : undefined,
   }));
   return (
     <li className="flex flex-wrap items-center gap-3 rounded-2xl border border-charcoal/10 bg-white p-4 transition-colors hover:border-lilac-400 sm:flex-nowrap" data-template-row={entry.id}>
@@ -296,6 +297,7 @@ export function TemplateLibrary({ entries, templates }: { entries: CatalogueEntr
   const [creating, setCreating] = useState(false);
   const [removing, setRemoving] = useState<{ busy: boolean; error: string | null } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [familyBoost, setFamilyBoost] = useState(false);
   const q = fold(query.trim());
   const visible = useMemo(() => (q ? entries.filter((e) => fold([e.title, e.blurb, ...e.aliases].join(" ")).includes(q)) : entries), [entries, q]);
   const open = templates.find((t) => t.key === openKey) ?? null;
@@ -318,6 +320,7 @@ export function TemplateLibrary({ entries, templates }: { entries: CatalogueEntr
 
   return (
     <div className="flex flex-col gap-4" data-template-library>
+      {familyBoost && <FamilyBoostEmailPreview onClose={() => setFamilyBoost(false)} />}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="w-full sm:max-w-sm">
           <label htmlFor="template-search" className="sr-only">
@@ -357,6 +360,7 @@ export function TemplateLibrary({ entries, templates }: { entries: CatalogueEntr
             <TemplateRow
               key={e.id}
               entry={e}
+              onFamilyBoost={() => setFamilyBoost(true)}
               onPreview={(key) => {
                 setNotice(null);
                 setEditing(false);

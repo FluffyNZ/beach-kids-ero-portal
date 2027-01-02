@@ -65,6 +65,8 @@ export type SeasonCounts = {
   families: number;
   /** Current statements approved but not sent yet. */
   approved: number;
+  /** Of those, the ones with no email to send to: they're given by hand, so they aren't waiting to be sent. */
+  byHand?: number;
   /** Current statements sent. */
   sent: number;
   /** October–December 2026 only: weeks before Earlydesk still at Estimate,
@@ -132,11 +134,12 @@ export function seasonSteps(quarter: Quarter, c: SeasonCounts, ended: boolean): 
     actionLabel: "Open FamilyBoost",
     href: fb,
   });
+  const byHand = c.byHand ?? 0, toSend = c.approved - byHand;
   steps.push({
     key: "send",
     title: "Send them",
-    detail: !ended || !c.storedReady ? "After approving." : c.approved ? `${plural(c.approved, "approved statement isn't", "approved statements aren't")} sent yet.` : c.sent ? `${c.sent} of ${c.families} sent.` : "Nothing approved yet.",
-    done: ended && c.storedReady && c.approved === 0 && c.sent >= c.families,
+    detail: !ended || !c.storedReady ? "After approving." : toSend ? `${plural(toSend, "approved statement isn't", "approved statements aren't")} sent yet.` : c.sent ? `${c.sent} of ${c.families} sent.` : "Nothing approved yet.",
+    done: ended && c.storedReady && toSend === 0 && c.sent + byHand >= c.families,
     actionLabel: "Open FamilyBoost",
     href: fb,
   });

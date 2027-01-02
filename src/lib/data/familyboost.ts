@@ -8,10 +8,11 @@ import { getBillingSettings } from "@/lib/invoices/billing-settings";
 import { bankReferenceOf } from "@/lib/billing/bank-reference";
 import { loadHistoricalRows } from "@/lib/data/familyboost-historical";
 import { quarterByKey, quarterOf, type Quarter } from "@/lib/familyboost/quarters";
-import { buildFamilyStatement, type CentreDetails, type FamilyStatement, type StatementChild } from "@/lib/familyboost/statement";
+import { buildFamilyStatement, touches, type CentreDetails, type FamilyStatement, type StatementChild } from "@/lib/familyboost/statement";
 import { nzTodayDateString, addDays } from "@/lib/utils";
+import { groupOf, holdsOn, type FamilyBoostGroup, type Hold, type Loaded } from "@/lib/familyboost/groups";
 import type { HistoricalRow } from "@/lib/familyboost/historical";
-import { changedSince, storedFromRow, type StoredStatement } from "@/lib/familyboost/stored";
+import { changesSince, storedFromRow, type StatementChange, type StoredStatement } from "@/lib/familyboost/stored";
 
 type Client = ReturnType<typeof createClient>;
 
@@ -44,7 +45,8 @@ export type FamilyBoostQuarter = {
   historicalReady: boolean;
   /** 0108 not run yet: statements can be previewed but not approved or sent. */
   storedReady: boolean;
-  totals: { eligible: number; net: number; ready: number; review: number; sent: number; optedOut: number };
+  /** What could be read. Anything false holds approving or sending rather than guessing. */
+  loaded: Loaded;
 };
 
 export type FamilyBoostRow = {
@@ -55,8 +57,14 @@ export type FamilyBoostRow = {
   stored: StoredStatement | null;
   /** Earlier versions (replaced by a correction). */
   history: StoredStatement[];
-  /** The figures have moved on since it was approved. */
-  changed: boolean;
+  /** What's different now from what was approved. */
+  changes: StatementChange[];
+  /** The family account's email address today. */
+  email: string | null;
+  optedOut: boolean;
+  group: FamilyBoostGroup;
+  /** Why an approved statement can't be emailed right now (empty: it can). */
+  holds: Hold[];
 };
 
 /** Approved statements for a quarter (null before 0108). */
@@ -94,19 +102,20 @@ export async function getFamilyBoostQuarter(quarterKey: string, opts: { billPaye
   const touching = invoices.filter((i) => addDays(i.week_start_date, 4) >= quarter.start && i.week_start_date <= quarter.end);
   const crossing = Array.from(new Set(touching.map((i) => i.week_start_date).filter((w) => w < quarter.start || addDays(w, 4) > quarter.end)));
   const openDaysByWeek = new Map<string, string[]>();
+  let calendar = true;
   for (const w of crossing) {
-    const { days } = await getCentreDays(w, addDays(w, 4), supabase as any);
+    const { days, complete } = await getCentreDays(w, addDays(w, 4), supabase as any);
+    calendar = calendar && complete;
     openDaysByWeek.set(w, [0, 1, 2, 3, 4].map((i) => addDays(w, i)).filter((d) => days[d]?.state !== "closed"));
   }
 
   const byPayerInv = new Map<string, typeof invoices>();
-  for (const i of touching.filter((x) => x.status !== "void")) byPayerInv.set(i.bill_payer_id, [...(byPayerInv.get(i.bill_payer_id) ?? []), i]);
+  for (const i of touching.filter((x) => x.status !== "void" && touches(x, quarter, openDaysByWeek.get(x.week_start_date)))) byPayerInv.set(i.bill_payer_id, [...(byPayerInv.get(i.bill_payer_id) ?? []), i]);
   const byPayerHist = new Map<string, HistoricalRow[]>();
   for (const h of historical ?? []) if (h.periodEnd >= quarter.start && h.periodStart <= quarter.end) byPayerHist.set(h.billPayerId, [...(byPayerHist.get(h.billPayerId) ?? []), h]);
 
   const withCharges = ((payers ?? []) as any[]).filter((p) => byPayerInv.has(p.id) || byPayerHist.has(p.id));
   const families = withCharges
-    .filter((p) => !optedOut.has(p.id))
     .map((p) =>
       buildFamilyStatement({
         quarter,
@@ -122,34 +131,20 @@ export async function getFamilyBoostQuarter(quarterKey: string, opts: { billPaye
 
   // Merge with approved statements: one row per family.
   const ids = Array.from(new Set([...families.map((f) => f.billPayerId), ...(stored ?? []).map((st) => st.billPayerId)]));
+  const loaded: Loaded = { preferences: !(prefRes as any)?.error, centre: settings.ready, history: historical !== null || quarter.key !== FIRST_QUARTER, calendar };
+  const emailOf = new Map<string, string | null>(((payers ?? []) as any[]).map((p) => [p.id, p.email?.trim() || null]));
   const rows: FamilyBoostRow[] = ids.map((id) => {
     const current = families.find((f) => f.billPayerId === id) ?? null;
     const mine = (stored ?? []).filter((st) => st.billPayerId === id);
     const live = mine.find((st) => st.status !== "superseded") ?? null;
-    return { billPayerId: id, current, stored: live, history: mine.filter((st) => st.status === "superseded"), changed: live ? changedSince(live, current) : false };
+    const email = emailOf.get(id) ?? null;
+    const base = { current, stored: live, changes: live ? changesSince(live, current, { email, centre }) : [], optedOut: optedOut.has(id) };
+    return { billPayerId: id, ...base, history: mine.filter((st) => st.status === "superseded"), email, group: groupOf(base), holds: holdsOn({ ...base, email, loaded }) };
   });
   const nameOf = (r: FamilyBoostRow) => r.current?.caregiver.name ?? r.stored?.snapshot.statement.caregiver.name ?? "";
   rows.sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
 
-  const eligible = rows.filter((r) => (r.stored ? r.stored.net : r.current?.net ?? 0) > 0);
-  return {
-    quarter,
-    today,
-    ended: today > quarter.end,
-    centre,
-    families,
-    rows,
-    historicalReady: historical !== null,
-    storedReady: stored !== null,
-    totals: {
-      eligible: eligible.length,
-      net: Math.round(eligible.reduce((n, r) => n + (r.stored ? r.stored.net : r.current?.net ?? 0), 0) * 100) / 100,
-      ready: rows.filter((r) => (r.stored ? r.stored.status === "approved" : r.current?.status === "ready")).length,
-      review: rows.filter((r) => !r.stored && r.current?.status === "review").length + rows.filter((r) => r.stored && r.changed).length,
-      sent: rows.filter((r) => r.stored?.status === "sent").length,
-      optedOut: withCharges.filter((p) => optedOut.has(p.id)).length,
-    },
-  };
+  return { quarter, today, ended: today > quarter.end, centre, families, rows, historicalReady: historical !== null, storedReady: stored !== null, loaded };
 }
 
 export async function getFamilyStatement(quarterKey: string, billPayerId: string, client?: Client): Promise<{ statement: FamilyStatement; data: FamilyBoostQuarter; row: FamilyBoostRow } | null> {

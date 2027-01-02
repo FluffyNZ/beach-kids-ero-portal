@@ -41,17 +41,20 @@ function draw(s: FamilyStatement, centre: CentreDetails, meta: StatementMeta): s
   const half = (RIGHT - LEFT) / 2 - 12;
   p.text(LEFT, y, "Caregiver", 11, { color: MUTED });
   p.text(RIGHT, y, "Early childhood service", 11, { color: MUTED, align: "right" });
-  p.text(LEFT, y + 20, fit(s.caregiver.name, 14.3, half, "bold"), 14.3, { font: "bold", spacing: -0.2 });
-  p.text(RIGHT, y + 20, fit(centre.name, 14.3, half, "bold"), 14.3, { font: "bold", align: "right", spacing: -0.2 });
+  // Inland Revenue needs full names, so a long one takes another line and is never cut short.
+  const who = wrapText(s.caregiver.name.trim() || "Caregiver", 14.3, half, "bold"), where = wrapText(centre.name, 14.3, half, "bold");
+  who.forEach((t, i) => p.text(LEFT, y + 20 + i * 18, t, 14.3, { font: "bold", spacing: -0.2 }));
+  where.forEach((t, i) => p.text(RIGHT, y + 20 + i * 18, t, 14.3, { font: "bold", align: "right", spacing: -0.2 }));
   const leftLines = s.caregiver.address ? wrapText(s.caregiver.address, 11, half).slice(0, 2) : [];
+  const gst = centre.gstRegistered !== false && centre.gstNumber;
   const rightLines = [
-    ...(centre.address ? wrapText(centre.address, 11, half).slice(0, 2) : []),
+    ...(centre.address ? wrapText(centre.address, 11, half) : []),
     centre.licenceNumber ? `Licence number ${centre.licenceNumber}` : "",
-    centre.gstNumber ? `GST number ${centre.gstNumber}` : "",
+    gst ? `GST number ${centre.gstNumber}` : "",
   ].filter(Boolean);
-  leftLines.forEach((t, i) => p.text(LEFT, y + 37 + i * 14.5, t, 11, { color: MUTED }));
-  rightLines.forEach((t, i) => p.text(RIGHT, y + 37 + i * 14.5, t, 11, { color: MUTED, align: "right" }));
-  y += 37 + Math.max(leftLines.length, rightLines.length) * 14.5 + 10;
+  leftLines.forEach((t, i) => p.text(LEFT, y + 37 + (who.length - 1) * 18 + i * 14.5, t, 11, { color: MUTED }));
+  rightLines.forEach((t, i) => p.text(RIGHT, y + 37 + (where.length - 1) * 18 + i * 14.5, t, 11, { color: MUTED, align: "right" }));
+  y += 37 + Math.max((who.length - 1) * 18 + leftLines.length * 14.5, (where.length - 1) * 18 + rightLines.length * 14.5) + 10;
 
   // Statement details
   const facts: Array<[string, string]> = [
@@ -68,19 +71,28 @@ function draw(s: FamilyStatement, centre: CentreDetails, meta: StatementMeta): s
     y += 24;
     p.line(LEFT, y, RIGHT);
   }
-  y += 16;
+  const note = `Childcare fees are charged after 20 Hours ECE, which is free. Subsidies are the Work and Income Childcare Subsidy (WINZ). Not included: earlier balances, payments, card payment fees and donations.${gst ? " Amounts include GST." : ""}`;
+  const noteLines = wrapText(note, 9.4, RIGHT - LEFT);
+  // The total band, the notes and the contact line at the foot.
+  const blockH = (c: FamilyStatement["children"][number]) => 24 + (wrapText(c.childName, 13.4, RIGHT - LEFT, "bold").length - 1) * 17 + 26 * 3 + 2 + (cents(c.winz) > 0 && cents(c.discounts) > 0 ? 13 : 0);
+  const foot = PAGE_H - 54, tail = noteLines.length * 13 + 10;
+  // Two siblings only just spill over at the usual spacing, so it closes up a little to keep them on one page.
+  const oneMore = y + 16 + 96 + 28 + 12 + s.children.reduce((h, c) => h + blockH(c), 0) + 18 + 48 + 16 + tail - foot;
+  const tight = oneMore > 0 && oneMore <= 36;
+  const gap = tight ? 12 : 18, under = tight ? 12 : 16, endH = gap + 48 + under + tail;
+  y += tight ? 12 : 16;
 
   // The lilac panel: total net fees
-  const panelH = 96;
+  const panelH = tight ? 76 : 96;
   p.roundRect(LEFT, y, RIGHT - LEFT, panelH, 12, LILAC_SOFT);
   const artW = (panelH * ART.width) / ART.height;
   p.image("ImArt", RIGHT - artW, y, artW, panelH, { x: LEFT, y, w: RIGHT - LEFT, h: panelH, r: 12 });
-  p.text(63, y + 25, "Total net fees for the quarter", 13.4, { font: "bold", color: LILAC_INK, spacing: -0.15 });
+  p.text(63, y + (tight ? 20 : 25), "Total net fees for the quarter", 13.4, { font: "bold", color: LILAC_INK, spacing: -0.15 });
   const figure = money(s.net);
-  p.text(61.4, y + 63, figure, 34, { font: "bold", spacing: -1.1 });
-  p.text(61.4 + textWidth(figure, 34, "bold") - 1.1 * (figure.length - 1) + 8, y + 61, "NZD", 10.9, { font: "bold", color: LILAC_INK });
-  p.text(63, y + 82, fit("After childcare subsidies and discounts", 11.7, RIGHT - artW - 40), 11.7);
-  y += panelH + 28;
+  p.text(61.4, y + (tight ? 51 : 63), figure, 34, { font: "bold", spacing: -1.1 });
+  p.text(61.4 + textWidth(figure, 34, "bold") - 1.1 * (figure.length - 1) + 8, y + (tight ? 49 : 61), "NZD", 10.9, { font: "bold", color: LILAC_INK });
+  p.text(63, y + (tight ? 66 : 82), fit("After childcare subsidies and discounts", 11.7, RIGHT - artW - 40), 11.7);
+  y += panelH + (tight ? 26 : 28);
 
   const continued = () => {
     p = new Page();
@@ -94,12 +106,14 @@ function draw(s: FamilyStatement, centre: CentreDetails, meta: StatementMeta): s
   p.text(LEFT, y, "Fees by child", 17.7, { font: "bold", spacing: -0.35 });
   p.text(RIGHT, y, "All amounts in NZD", 11.7, { color: MUTED, align: "right" });
   y += 12;
-  for (const c of s.children) {
+  s.children.forEach((c, n) => {
     const split = cents(c.winz) > 0 && cents(c.discounts) > 0;
-    const blockH = 24 + 26 * 3 + (split ? 13 : 0);
-    if (y + blockH > PAGE_H - 40) continued();
+    const names = wrapText(c.childName, 13.4, RIGHT - LEFT, "bold");
+    // The last child's sub-total, the total and the notes stay on one page.
+    if (n === s.children.length - 1 ? y + blockH(c) + endH > foot : y + blockH(c) > PAGE_H - 40) continued();
     y += 24;
-    p.text(LEFT, y, fit(c.childName, 13.4, RIGHT - LEFT, "bold"), 13.4, { font: "bold" });
+    names.forEach((t, i) => p.text(LEFT, y + i * 17, t, 13.4, { font: "bold" }));
+    y += (names.length - 1) * 17;
     y += 2;
     const row = (label: string, amount: string, bold = false, sub?: string) => {
       y += 19;
@@ -120,7 +134,7 @@ function draw(s: FamilyStatement, centre: CentreDetails, meta: StatementMeta): s
       split ? `WINZ Childcare Subsidy -${money(c.winz)}  ·  Discounts -${money(c.discounts)}` : undefined
     );
     row("Sub-total", money(c.net), true);
-  }
+  });
   if (!s.children.length) {
     y += 28;
     p.text(LEFT, y, "No childcare fees were charged in this period.", 12.1, { color: MUTED });
@@ -128,16 +142,15 @@ function draw(s: FamilyStatement, centre: CentreDetails, meta: StatementMeta): s
   }
 
   // Total
-  if (y + 18 + 48 + 16 + 28 > PAGE_H - 44) continued();
-  y += 18;
+  if (y + endH > foot) continued();
+  y += gap;
   const bandH = 48;
   p.roundRect(LEFT, y, RIGHT - LEFT, bandH, 10, LILAC_SOFT);
   p.text(LEFT + 14, y + 20, "Total net fee payable for period", 12.6, { font: "bold", color: LILAC_INK });
   p.text(LEFT + 14, y + 36, `${numericDate(s.quarter.start)} to ${numericDate(s.quarter.end)}`, 11, { color: LILAC_INK });
   p.text(RIGHT - 14, y + 31, money(s.net), 18.5, { font: "bold", align: "right", spacing: -0.3 });
-  y += bandH + 16;
-  const note = `Childcare fees are charged after 20 Hours ECE, which is free. Subsidies are the Work and Income Childcare Subsidy (WINZ). Not included: earlier balances, payments, card payment fees and donations.${centre.gstNumber ? " Amounts include GST." : ""}`;
-  wrapText(note, 9.4, RIGHT - LEFT).forEach((t, i) => p.text(LEFT, y + i * 13, t, 9.4, { color: MUTED }));
+  y += bandH + under;
+  noteLines.forEach((t, i) => p.text(LEFT, y + i * 13, t, 9.4, { color: MUTED }));
 
   // Contact line at the foot of the last page, with the Earlydesk mark.
   const f = PAGE_H - 40;

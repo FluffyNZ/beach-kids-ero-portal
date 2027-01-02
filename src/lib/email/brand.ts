@@ -65,10 +65,10 @@ export const divider = (padTop = 0) => row("&nbsp;", `font-size:1px;line-height:
 // Sections
 // ---------------------------------------------------------------------------
 
-/** "Kia ora Jamie," and a line under it. */
-export function greeting(name: string, lineHtml: string): string {
+/** "Kia ora Jamie," and a line under it. With no name it's "Kia ora there,", or just "Kia ora," where `generic` is set. */
+export function greeting(name: string, lineHtml: string, o: { generic?: boolean } = {}): string {
   return row(
-    `<p class="greet" style="margin:0 0 5px;${F}overflow-wrap:anywhere;font-size:19px;line-height:26px;letter-spacing:-.4px;font-weight:bold;color:${BRAND.charcoal};">Kia ora ${esc(name.trim() || "there")},</p>${para(lineHtml)}`,
+    `<p class="greet" style="margin:0 0 5px;${F}overflow-wrap:anywhere;font-size:19px;line-height:26px;letter-spacing:-.4px;font-weight:bold;color:${BRAND.charcoal};">Kia ora${name.trim() || !o.generic ? ` ${esc(name.trim() || "there")}` : ""},</p>${para(lineHtml)}`,
     "padding:23px 0 20px;",
     "intro"
   );
@@ -209,6 +209,8 @@ export type EmailDocument = {
   assetBase?: string | null;
   /** The logo's alt text. */
   centreName?: string;
+  /** Extra rules for this email only. */
+  css?: string;
 };
 
 const MEDIA = `
@@ -231,7 +233,7 @@ export function renderEmailDocument(d: EmailDocument): string {
 <!--[if mso]><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml><style>p,h1,h2,td,a,span{font-family:Arial,sans-serif!important}</style><![endif]-->
 <!--[if !mso]><!--><style>@font-face{font-family:'DM Sans';font-style:normal;font-weight:400;src:url(${base}/dm-sans-400.woff) format('woff')}@font-face{font-family:'DM Sans';font-style:normal;font-weight:700;src:url(${base}/dm-sans-700.woff) format('woff')}</style><!--<![endif]-->
 <style>
-body,table,td,a{-ms-text-size-adjust:100%;-webkit-text-size-adjust:100%}table,td{mso-table-lspace:0;mso-table-rspace:0}img{border:0;outline:none;display:block;height:auto}a[x-apple-data-detectors]{color:inherit!important;text-decoration:none!important}${MEDIA}
+body,table,td,a{-ms-text-size-adjust:100%;-webkit-text-size-adjust:100%}table,td{mso-table-lspace:0;mso-table-rspace:0}img{border:0;outline:none;display:block;height:auto}a[x-apple-data-detectors]{color:inherit!important;text-decoration:none!important}${MEDIA}${d.css ?? ""}
 </style></head>
 <body style="margin:0;padding:0;background:${BRAND.canvas};${F}color:${BRAND.charcoal};">
 <div style="display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all;">${esc(d.preheader)}${"&#847;&zwnj;&nbsp;".repeat(40)}</div>

@@ -27,7 +27,7 @@ import { tokenLabel } from "@/lib/email-format";
 import { isEditedStarter, isUneditedStarter, WORKFLOW_TEMPLATE_KEYS } from "@/lib/email/stock-templates";
 import type { EmailTemplate } from "@/lib/types";
 
-export type CatalogueMenuItem = { key: string; label: string; href?: string; preview?: string; edit?: string; editText?: string };
+export type CatalogueMenuItem = { key: string; label: string; href?: string; preview?: string; edit?: string; editText?: string; /** Opens the FamilyBoost email preview. */ familyboost?: boolean };
 export type CatalogueEntry = {
   id: string;
   title: string;
@@ -209,7 +209,7 @@ export async function getTemplateCatalogue(): Promise<TemplateCatalogue> {
     blurb: "The quarterly childcare costs statement a family claims FamilyBoost with.",
     art: null,
     action: { label: "Choose a family", href: "/finances/familyboost" },
-    menu: [],
+    menu: [{ key: "preview", label: "Preview email", familyboost: true }],
     aliases: ["familyboost", "family boost", "ird", "quarterly", "tax", "rebate"],
   });
   add({

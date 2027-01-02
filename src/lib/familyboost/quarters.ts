@@ -43,3 +43,10 @@ export function weeksTouching(from: string, to: string): string[] {
   }
   return out;
 }
+
+/** The last quarter that has finished, e.g. 2 January 2027 → 1 October – 31 December 2026. */
+export function lastCompleted(today: string): Quarter {
+  const d = new Date(`${quarterOf(today).start}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - 1);
+  return quarterOf(d.toISOString().slice(0, 10));
+}
