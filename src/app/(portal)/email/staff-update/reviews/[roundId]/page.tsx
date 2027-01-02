@@ -1,16 +1,21 @@
 import { EmailShell } from "@/components/email/shell/email-shell";
 import { NotReady } from "@/components/staff-update/parts";
 import { RoundPage } from "@/components/staff-update/round-page";
+import { SignOffPrint } from "@/components/staff-update/signoff-print";
 import { RoundPrint } from "@/components/staff-update/round-print";
 import type { Filter } from "@/components/staff-update/round-people";
 import { createClient } from "@/lib/supabase/server";
-import { getPolicyChoices, getRound, getStaffUpdateHome } from "@/lib/staff-update/data";
+import { getPolicyChoices, getRound, getSignOff, getStaffUpdateHome } from "@/lib/staff-update/data";
 
 export const metadata = { title: "Policy review" };
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 export default async function ReviewPage({ params, searchParams }: { params: { roundId: string }; searchParams: { show?: string; print?: string } }) {
+  if (searchParams.print === "signatures") {
+    const s = await getSignOff(params.roundId);
+    return s.kind === "ok" ? <div className="mx-auto w-full max-w-4xl"><SignOffPrint s={s.data} roundId={params.roundId} /></div> : <EmailShell tab="staff-update"><NotReady kind={s.kind} /></EmailShell>;
+  }
   const r = await getRound(params.roundId);
   if (r.kind !== "ok") return <EmailShell tab="staff-update"><NotReady kind={r.kind} /></EmailShell>;
   if (searchParams.print === "1") return <div className="mx-auto w-full max-w-4xl"><RoundPrint v={r.data} /></div>;

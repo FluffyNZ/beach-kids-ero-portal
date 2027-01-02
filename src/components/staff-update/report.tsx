@@ -3,7 +3,7 @@
 import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { retryDelivery, startCorrection } from "@/lib/actions/staff-update";
+import { changeLink, retryDelivery, startCorrection } from "@/lib/actions/staff-update";
 import { dayMonth, stamp } from "@/lib/staff-update/words";
 import type { Delivery, ReportData } from "@/lib/staff-update/types";
 import { Back, Kpi, KpiBand, Note, Pill, suCard, suLink, suPrimary, suSoft, type Tone } from "./parts";
@@ -17,7 +17,7 @@ export function Report({ d }: { d: ReportData }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null), [busy, startT] = useTransition();
   const e = d.row, c = e.counts, live = d.rounds.filter((r) => r.status === "open" && !r.stale);
-  const updates = d.deliveries.filter((x) => x.kind === "update"), trouble = updates.filter((x) => ["failed", "held", "unsure", "not_emailed"].includes(x.status)), reminders = d.deliveries.filter((x) => x.kind === "reminder" && x.status !== "skipped");
+  const updates = d.deliveries.filter((x) => x.kind === "update"), trouble = updates.filter((x) => ["failed", "held", "unsure", "not_emailed"].includes(x.status)), reminders = d.deliveries.filter((x) => x.kind !== "update" && x.status !== "skipped");
   const one = live.length === 1 ? live[0] : d.rounds.length === 1 ? d.rounds[0] : null;
   const to = (q: string) => (one ? `/email/staff-update/reviews/${one.id}?show=${q}` : "#reviews");
   useEffect(() => { if (e.delivery.waiting) { const t = setTimeout(() => router.refresh(), 8000); return () => clearTimeout(t); } }, [e.delivery.waiting, router]);
@@ -42,9 +42,9 @@ export function Report({ d }: { d: ReportData }) {
       {(d.says.length > 0 || d.saysHidden > 0) && <FeedbackList title="Replies to the update" items={d.says} hidden={d.saysHidden} managers={d.managers} me={d.me} today={d.today} onChanged={() => router.refresh()} />}
 
       <section id="emails" aria-labelledby="su-em" className={cn(suCard, "scroll-mt-4")} data-su-emails>
-        <div className="p-5 pb-3"><h3 id="su-em" className="text-lg font-semibold text-charcoal">Emails</h3><p className="text-[15px] text-charcoal/75">{e.delivery.sent} of {e.delivery.total} accepted by the sending service{e.delivery.waiting ? `, ${e.delivery.waiting} still going` : ""}. Earlydesk can&apos;t tell whether an email was opened.{reminders.length ? ` ${reminders.length} ${reminders.length === 1 ? "reminder" : "reminders"} sent.` : ""}</p></div>
+        <div className="p-5 pb-3"><h3 id="su-em" className="text-lg font-semibold text-charcoal">Emails</h3><p className="text-[15px] text-charcoal/75">{e.delivery.sent} of {e.delivery.total} accepted by the sending service{e.delivery.waiting ? `, ${e.delivery.waiting} still going` : ""}. Earlydesk can&apos;t tell whether an email was opened.{reminders.length ? ` ${reminders.length} ${reminders.length === 1 ? "reminder or private note" : "reminders and private notes"} sent.` : ""}</p></div>
         {trouble.length > 0 && <ul className="divide-y divide-charcoal/10 border-t border-charcoal/10">{trouble.map((x) => <Copy key={x.id} x={x} can={d.canApprove} onDone={() => router.refresh()} />)}</ul>}
-        <details className="border-t border-charcoal/10"><summary className={cn(suLink, "flex min-h-[48px] cursor-pointer items-center px-5 text-sm")}>Everyone&apos;s copy</summary><ul className="divide-y divide-charcoal/10 border-t border-charcoal/10">{updates.map((x) => <li key={x.id} className="flex flex-wrap items-center justify-between gap-2 px-5 py-2.5 text-sm"><span className="min-w-0 break-words text-charcoal">{x.name}{!x.hasLogin && <span className="text-charcoal/70"> · no login</span>}</span><Pill tone={DELIVERY[x.status].tone}>{DELIVERY[x.status].label}</Pill></li>)}</ul></details>
+        <details className="border-t border-charcoal/10"><summary className={cn(suLink, "flex min-h-[48px] cursor-pointer items-center px-5 text-sm")}>Everyone&apos;s copy and private link</summary><ul className="divide-y divide-charcoal/10 border-t border-charcoal/10">{updates.map((x) => <LinkRow key={x.id} x={x} can={d.canApprove} onDone={() => router.refresh()} />)}</ul></details>
       </section>
     </div>
   );
@@ -55,9 +55,22 @@ function Copy({ x, can, onDone }: { x: Delivery; can: boolean; onDone: () => voi
   const go = (again: boolean) => startT(async () => { const r = await retryDelivery(x.id, x.nowEmail, again).catch(() => ({ ok: false as const, error: "That didn't work. Try again." })); if (!r.ok) return setError(r.error); onDone(); });
   return (
     <li className="flex flex-wrap items-center justify-between gap-3 px-5 py-3" data-su-copy={x.status}>
-      <div className="min-w-0 flex-1 basis-60"><p className="font-medium text-charcoal">{x.name}</p><p className="text-sm text-charcoal/75">{x.reason} {x.hasLogin ? "The update is in their My day." : "They don't have a login, so plan a paper copy or a conversation."}</p>{error && <p role="alert" className="text-sm font-medium text-status-action">{error}</p>}</div>
+      <div className="min-w-0 flex-1 basis-60"><p className="font-medium text-charcoal">{x.name}</p><p className="text-sm text-charcoal/75">{x.reason} {x.status === "unsure" ? "" : "Until it goes, plan a paper copy or a conversation."}</p>{error && <p role="alert" className="text-sm font-medium text-status-action">{error}</p>}</div>
       <Pill tone={DELIVERY[x.status].tone}>{DELIVERY[x.status].label}</Pill>
       {can && <span className="flex flex-wrap gap-2">{x.status === "unsure" && <button type="button" className={suSoft} disabled={busy} onClick={() => go(false)}>They got it</button>}{x.nowEmail ? <button type="button" className={suSoft} disabled={busy} onClick={() => go(true)} data-su-retry>{busy ? "Sending…" : x.status === "unsure" ? "Send again" : `Send to ${x.nowEmail}`}</button> : x.staffId && <Link href={`/staff/${x.staffId}`} className={suSoft}>Add an email address</Link>}</span>}
+    </li>
+  );
+}
+
+/** One person's copy. Their link is never shown here: opening it would be opening their page. */
+function LinkRow({ x, can, onDone }: { x: Delivery; can: boolean; onDone: () => void }) {
+  const [busy, startT] = useTransition(), [sure, setSure] = useState(false), [error, setError] = useState<string | null>(null);
+  const go = (send: boolean) => startT(async () => { const r = await changeLink(x.id, send).catch(() => ({ ok: false as const, error: "That didn't work. Try again." })); if (!r.ok) return setError(r.error); setError(null); setSure(false); onDone(); });
+  return (
+    <li className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-5 py-2.5 text-sm" data-su-link={x.name}>
+      <span className="min-w-0 flex-1 basis-40 break-words text-charcoal">{x.name}{x.linkEnded && <span className="text-charcoal/75"> · link ended</span>}{error && <span role="alert" className="block font-medium text-status-action">{error}</span>}</span>
+      <Pill tone={DELIVERY[x.status].tone}>{DELIVERY[x.status].label}</Pill>
+      {can && x.status === "sent" && (sure ? <span className="flex flex-wrap gap-2"><button type="button" className={suSoft} disabled={busy} onClick={() => go(true)} data-su-link-new>{busy ? "Working…" : "Send a new link"}</button>{!x.linkEnded && <button type="button" className={suSoft} disabled={busy} onClick={() => go(false)} data-su-link-end>Just cancel it</button>}</span> : <button type="button" className={cn(suLink, "min-h-[44px]")} onClick={() => setSure(true)} data-su-link-open>{x.linkEnded ? "New link" : "Cancel or replace link"}</button>)}
     </li>
   );
 }

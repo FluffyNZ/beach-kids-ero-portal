@@ -95,7 +95,7 @@ export function ReviewForm({ editionId, month, today, choices, managers, me, sta
         {text("heading", "Headline", "A friendly title, such as “Who's picking up today?”", 1, 120)}
         {text("scenario", "A real moment from the day", "A few sentences staff will recognise. Shown in the email.", 3, 800)}
         {text("question", "The question to ask", "Such as “What would help on a busy day?”", 1, 300)}
-        {text("about", "Why you're asking", "Shown above the document in My day.", 2, 600)}
+        {text("about", "Why you're asking", "Shown above the document.", 2, 600)}
         {text("changeSummary", "What changed", after ? "Say what's different from the version they read." : "Leave it empty if nothing has changed.", 2, 1500)}
         {version?.status === "draft" && approved && !open && (
           <label className="flex min-h-[44px] items-center gap-3 text-[15px] text-charcoal"><input type="checkbox" className="h-5 w-5 accent-[#4C3A91]" checked={f.compare} onChange={(e) => set({ compare: e.target.checked })} />Let staff compare it with approved version {approved.number}</label>

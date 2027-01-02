@@ -27,7 +27,8 @@ From Ethan's brief:
 - **Nothing goes without an approval.** The 25th prepares a draft only. Changes after approval hold it.
 - **Three separate things:** reading a draft, acknowledging an approved policy, and the centre's own review or approval. A signature means "I've read it", not "I agree".
 - **Three separate permissions:** approving the email, deciding on a policy, and reading private replies.
-- **Only the person can sign.** Never a colleague, a link, an email address or a shared PIN. Paper and in-person records are labelled as such.
+- **Staff sign from a private link in their email, with no login and no emailed code** (Ethan, 2 Jan 2027, because logins will wait for the app). This replaces "never a link alone" in the original brief. The signature is drawn or typed, tied to the exact version, and the record says how it was made. Paper and in-person records are still labelled as such.
+- **Signatures go with the policy** as a sign-off sheet behind it. The policy file itself is never changed.
 - **No leaderboard.** Reminders are private and only go to people who still need to sign.
 - **Whānau are asked separately**, with nothing copied from staff.
 

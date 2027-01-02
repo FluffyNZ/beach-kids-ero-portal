@@ -78,7 +78,7 @@ export function MonthHome({ data, month: start }: { data: HomeData; month: strin
                 <Kpi n={e.counts.questions} label="Questions" hint="Need a reply" href={`${report}?show=questions`} />
               </KpiBand>
             ) : <Note>This update had no policy review.</Note>}
-            {(e.delivery.trouble > 0 || e.delivery.notEmailed > 0) && <p className="mt-3 text-sm text-charcoal"><Link href={`${report}#emails`} className={suLink}>{e.delivery.trouble + e.delivery.notEmailed === 1 ? "1 person didn't" : `${e.delivery.trouble + e.delivery.notEmailed} people didn't`} get the email</Link>. It&apos;s in My day for anyone with a login.</p>}
+            {(e.delivery.trouble > 0 || e.delivery.notEmailed > 0) && <p className="mt-3 text-sm text-charcoal"><Link href={`${report}#emails`} className={suLink}>{e.delivery.trouble + e.delivery.notEmailed === 1 ? "1 person didn't" : `${e.delivery.trouble + e.delivery.notEmailed} people didn't`} get the email</Link>. Plan a paper copy, or fix the address and send it.</p>}
           </div>
         )}
         {error && <div className="mt-4"><Note tone="bad">{error}</Note></div>}

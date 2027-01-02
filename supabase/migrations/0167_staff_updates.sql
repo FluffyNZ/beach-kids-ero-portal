@@ -19,8 +19,9 @@
 --   * Reading a reply or a private kōrero request: only the review leads it
 --     was sent to. Being an admin isn't enough.
 --   * Recording the decision on a policy: admins only, as in Policies today.
---   * Staff: only their own copy, reviews, replies and receipts, through their
---     own linked login.
+--   * Staff: only their own copy, reviews and receipts, through the private
+--     link in their own email, or their linked login if they have one.
+--     A private link can sign. The signature says it was made that way.
 --
 -- Every table has row-level security on and no direct access for signed-in
 -- people or visitors. Everything goes through the functions below, which check
@@ -271,10 +272,15 @@ create table if not exists public.su_signatures (
   round_no integer not null,
   staff_id uuid not null,
   staff_name text not null,
-  profile_id uuid not null,
+  -- Signed in: whose login. From a private link: which link.
+  profile_id uuid,
+  link_id uuid,
   wording text not null,
+  -- What they drew (lines on a 600 x 200 box) or the name they typed.
+  mark jsonb not null,
   signed_at timestamptz not null default now(),
-  unique (staff_id, version_id, purpose, round_no)
+  unique (staff_id, version_id, purpose, round_no),
+  check ((profile_id is null) <> (link_id is null))
 );
 
 create table if not exists public.su_feedback (
@@ -355,7 +361,7 @@ create table if not exists public.su_deliveries (
   id uuid primary key default gen_random_uuid(),
   edition_id uuid references public.su_editions (id),
   revision_id uuid references public.su_revisions (id),
-  kind text not null default 'update' check (kind in ('update', 'reminder')),
+  kind text not null default 'update' check (kind in ('update', 'reminder', 'review', 'reply')),
   reminder_key text,
   staff_id uuid references public.staff (id) on delete set null,
   staff_name text not null,
@@ -372,8 +378,28 @@ create table if not exists public.su_deliveries (
 );
 -- One copy of an update for each person, ever; one reminder for each reason.
 create unique index if not exists su_deliveries_one_copy on public.su_deliveries (edition_id, staff_id) where kind = 'update';
-create unique index if not exists su_deliveries_one_reminder on public.su_deliveries (reminder_key, staff_id) where kind = 'reminder';
+create unique index if not exists su_deliveries_one_reminder on public.su_deliveries (reminder_key, staff_id) where kind <> 'update';
 create index if not exists su_deliveries_queue on public.su_deliveries (status) where status in ('queued', 'sending');
+
+-- The private link in one person's email. Whoever holds it can read that
+-- person's update and sign as them, so it ends by itself, can be cancelled, and
+-- is never shown to anyone in management. A link for a private reply opens
+-- that one conversation and nothing else; other links never show what was said.
+create table if not exists public.su_links (
+  id uuid primary key default gen_random_uuid(),
+  delivery_id uuid not null references public.su_deliveries (id),
+  attempt text not null default '',
+  staff_id uuid not null references public.staff (id) on delete cascade,
+  edition_id uuid references public.su_editions (id),
+  feedback_id uuid references public.su_feedback (id),
+  token text not null unique default (replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '')) check (token ~ '^[0-9a-f]{64}$'),
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  ended_at timestamptz,
+  ended_reason text,
+  unique (delivery_id, attempt)
+);
+create index if not exists su_links_staff on public.su_links (staff_id);
 
 -- What happened, when and by whom. Never holds what someone wrote.
 create table if not exists public.su_events (
@@ -391,7 +417,7 @@ create index if not exists su_events_edition on public.su_events (edition_id, at
 create index if not exists su_events_round on public.su_events (round_id, at);
 
 do $$ declare t text; begin
-  foreach t in array array['su_settings','su_access','su_editions','su_revisions','su_items','su_occasions','su_rounds','su_round_leads','su_edition_rounds','su_assignments','su_signatures','su_feedback','su_messages','su_offline','su_decisions','su_deliveries','su_events'] loop
+  foreach t in array array['su_settings','su_access','su_editions','su_revisions','su_items','su_occasions','su_rounds','su_round_leads','su_edition_rounds','su_assignments','su_signatures','su_feedback','su_messages','su_offline','su_decisions','su_deliveries','su_events', 'su_links'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke all on public.%I from public, anon, authenticated', t);
     execute format('grant select, insert, update, delete on public.%I to service_role', t);
@@ -462,9 +488,14 @@ create or replace function public.su_need_approver() returns void language plpgs
 begin if not su_can_approve() then raise exception 'You can prepare the staff update, but approving, scheduling and reminding needs an admin, or a manager an admin has given that permission to.' using errcode = '42501'; end if; end $$;
 create or replace function public.su_name(p uuid) returns text language sql stable security definer set search_path = public as $$
   select coalesce((select full_name from profiles where id = p), 'Earlydesk') $$;
+/* The staff member asking: their own login, or the private link su_by_link has just checked. Only the server can reach su_by_link. */
+create or replace function public.su_link_id() returns uuid language sql stable set search_path = public as $$
+  select case when auth.uid() is null then nullif(current_setting('su.link', true), '')::uuid end $$;
+create or replace function public.su_me() returns uuid language sql stable security definer set search_path = public as $$
+  select case when auth.uid() is not null then (case when is_staff_login() then my_staff_id() end) else (select l.staff_id from su_links l join staff s on s.id = l.staff_id and s.status::text = 'active' where l.id = su_link_id() and l.ended_at is null and l.expires_at > su_now()) end $$;
 create or replace function public.su_log(p_action text, p_edition uuid, p_round uuid default null, p_subject uuid default null, p_detail text default null) returns void
 language sql security definer set search_path = public as $$
-  insert into su_events (at, actor, actor_name, action, edition_id, round_id, subject_id, detail) values (su_now(), auth.uid(), case when auth.uid() is null then 'Earlydesk' else su_name(auth.uid()) end, p_action, p_edition, p_round, p_subject, left(p_detail, 300)) $$;
+  insert into su_events (at, actor, actor_name, action, edition_id, round_id, subject_id, detail) values (su_now(), auth.uid(), case when auth.uid() is not null then su_name(auth.uid()) else coalesce((select full_name from staff where id = su_me()), 'Earlydesk') end, p_action, p_edition, p_round, p_subject, left(p_detail, 300)) $$;
 
 /* The last day of the leave someone is on (joined-up leave counts as one), or null. */
 create or replace function public.su_leave_until(p_staff uuid, p_on date) returns date language plpgsql stable security definer set search_path = public as $$
@@ -841,7 +872,7 @@ end $$;
 
 /* Asks the same people to read a newer version straight away: a replaced draft, or the approved copy after a decision. A fresh review each time: no signature is ever carried over. */
 create or replace function public.su_next_round(p_old uuid, p jsonb) returns jsonb language plpgsql security definer set search_path = public as $$
-declare o su_rounds; n jsonb; v_new uuid; v_ed uuid; begin
+declare o su_rounds; n jsonb; v_new uuid; v_ed uuid; w su_assignments; begin
   perform su_need_approver();
   select * into o from su_rounds where id = p_old for update;
   if o.id is null or o.status = 'planned' then perform su_fail('That review hasn''t been shared yet, so change it in its update.'); end if;
@@ -855,6 +886,9 @@ declare o su_rounds; n jsonb; v_new uuid; v_ed uuid; begin
   insert into su_assignments (round_id, staff_id, staff_name, edition_id, published_at, created_at)
     select v_new, a.staff_id, s.full_name, v_ed, su_now(), su_now() from su_assignments a join staff s on s.id = a.staff_id and s.status::text = 'active' where a.round_id = p_old and a.state <> 'removed' and a.published_at is not null on conflict (round_id, staff_id) do nothing;
   if v_ed is not null then insert into su_edition_rounds (edition_id, round_id, position) values (v_ed, v_new, (select count(*) from su_edition_rounds where edition_id = v_ed)) on conflict do nothing; end if;
+  for w in select x.* from su_assignments x where x.round_id = v_new loop
+    perform su_notify('review', w.staff_id, v_ed, 'review:' || v_new, jsonb_build_object('reviews', jsonb_build_array((select jsonb_build_object('assignmentId', w.id, 'policyTitle', r.policy_title, 'version', r.version_number, 'purpose', r.purpose, 'opensOn', r.opens_on, 'dueOn', r.due_on, 'minutes', r.reading_minutes) from su_rounds r where r.id = v_new))));
+  end loop;
   perform su_log('new version shared', v_ed, v_new);
   return n;
 end $$;
@@ -1001,7 +1035,7 @@ end $$;
 
 /* Takes one waiting email to send, after checking that person again. */
 create or replace function public.su_claim(p_id uuid) returns jsonb language plpgsql security definer set search_path = public as $$
-declare d su_deliveries; s staff; v_why text; v_to text := 'held'; v_by uuid; v_msg uuid; v_copy jsonb; v_state text; begin
+declare d su_deliveries; s staff; v_why text; v_to text := 'held'; v_by uuid; v_msg uuid; v_copy jsonb; v_state text; v_token text; begin
   select * into d from su_deliveries where id = p_id for update skip locked;
   if d.id is null or not (d.status = 'queued' or (d.status = 'sending' and d.claimed_at < su_now() - interval '10 minutes')) then return null; end if;
   if d.status = 'sending' and (d.attempts >= 3 or d.claimed_at < su_now() - interval '20 hours') then
@@ -1013,9 +1047,9 @@ declare d su_deliveries; s staff; v_why text; v_to text := 'held'; v_by uuid; v_
   if s.id is null or s.status::text <> 'active' then v_why := 'They''ve left the team.'; v_to := 'skipped';
   elsif lower(btrim(coalesce(s.email, ''))) <> lower(coalesce(d.email, '')) then v_why := 'Their email address changed after this was approved.';
   elsif exists (select 1 from staff o where o.id <> s.id and o.status::text = 'active' and lower(btrim(o.email)) = lower(d.email)) then v_why := 'Another staff member now has the same email address.'; end if;
-  if v_why is null and d.kind = 'reminder' then
+  if v_why is null and d.kind in ('reminder', 'review') then
     select string_agg(distinct su_state((x ->> 'assignmentId')::uuid), ',') into v_state from jsonb_array_elements(d.content -> 'reviews') x;
-    if coalesce(v_state, '') !~ '(awaiting|overdue)' then v_why := 'No longer needed.'; v_to := 'skipped'; end if;
+    if coalesce(v_state, '') !~ (case d.kind when 'review' then '(awaiting|overdue|upcoming|away)' else '(awaiting|overdue)' end) then v_why := 'No longer needed.'; v_to := 'skipped'; end if;
   end if;
   if v_why is not null then
     update su_deliveries set status = v_to, reason = v_why where id = d.id;
@@ -1023,6 +1057,12 @@ declare d su_deliveries; s staff; v_why text; v_to text := 'held'; v_by uuid; v_
     return null;
   end if;
   select coalesce((select approved_by from su_revisions where id = d.revision_id), (d.content ->> 'by')::uuid) into v_by;
+  -- The same link on every retry of the same copy, so a repeat is the same email. Sending again ends the old one.
+  update su_links set ended_at = su_now(), ended_reason = 'A newer link was sent.' where delivery_id = d.id and ended_at is null and attempt <> coalesce(d.content ->> 'again', '');
+  insert into su_links (delivery_id, attempt, staff_id, edition_id, feedback_id, created_at, expires_at)
+    values (d.id, coalesce(d.content ->> 'again', ''), d.staff_id, d.edition_id, (d.content ->> 'feedbackId')::uuid, su_now(), su_now() + case when d.kind = 'reply' then interval '30 days' else interval '90 days' end) on conflict (delivery_id, attempt) do nothing;
+  select token into v_token from su_links where delivery_id = d.id and attempt = coalesce(d.content ->> 'again', '') and ended_at is null;
+  if v_token is null then update su_deliveries set status = 'skipped', reason = 'Their link was cancelled.' where id = d.id; return null; end if;
   v_msg := d.email_message_id;
   if v_msg is null then
     insert into email_messages (template_key, staff_id, recipient_name, recipient_email, subject, body, status, created_by, last_send_attempt_at) values ('staff_update', s.id, s.full_name, d.email, 'Staff update', '', 'sending', v_by, now()) returning id into v_msg;
@@ -1031,7 +1071,7 @@ declare d su_deliveries; s staff; v_why text; v_to text := 'held'; v_by uuid; v_
   end if;
   update su_deliveries set status = 'sending', claimed_at = su_now(), attempts = attempts + 1, email_message_id = v_msg, reason = null where id = d.id;
   if d.kind = 'update' then select su_copy_for(content, d.staff_id) into v_copy from su_revisions where id = d.revision_id; else v_copy := d.content || jsonb_build_object('person', jsonb_build_object('name', s.full_name)); end if;
-  return jsonb_build_object('id', d.id, 'kind', d.kind, 'to', d.email, 'key', 'staff-update-' || d.id || coalesce('-' || (d.content ->> 'again'), ''), 'copy', v_copy);
+  return jsonb_build_object('id', d.id, 'kind', d.kind, 'to', d.email, 'token', v_token, 'key', 'staff-update-' || d.id || coalesce('-' || (d.content ->> 'again'), ''), 'copy', v_copy);
 end $$;
 
 create or replace function public.su_sent(p_id uuid, p_outcome text, p_provider text, p_reason text, p_subject text, p_body text) returns void language plpgsql security definer set search_path = public as $$
@@ -1048,6 +1088,16 @@ declare d su_deliveries; begin
     update su_deliveries set reason = left(p_reason, 300) where id = p_id;
     update email_messages set subject = left(p_subject, 300), body = coalesce(p_body, '') where id = d.email_message_id;
   end if;
+end $$;
+
+/* A short private email that says there's something to open. Never what it says. */
+create or replace function public.su_notify(p_kind text, p_staff uuid, p_edition uuid, p_key text, p_content jsonb) returns boolean language plpgsql security definer set search_path = public as $$
+declare s staff; begin
+  select * into s from staff where id = p_staff and status::text = 'active';
+  if s.id is null or su_people_issue(s.id) is not null then return false; end if;
+  insert into su_deliveries (edition_id, kind, reminder_key, staff_id, staff_name, email, content, created_at)
+    values (p_edition, p_kind, p_key, s.id, s.full_name, btrim(s.email), p_content || jsonb_build_object('by', auth.uid()), su_now()) on conflict do nothing;
+  return found;
 end $$;
 
 create or replace function public.su_queue_reminder(p_assignment uuid, p_key text, p_by uuid) returns boolean language plpgsql security definer set search_path = public as $$
@@ -1101,12 +1151,14 @@ create or replace function public.su_work_due() returns boolean language sql sta
     or exists (select 1 from su_due_reminders()) $$;
 
 /* A document for its reader: only their own open review, and only the two copies they may compare. */
-create or replace function public.su_file(p_profile uuid, p_assignment uuid, p_which text) returns jsonb language sql stable security definer set search_path = public as $$
+create or replace function public.su_file_for(p_staff uuid, p_assignment uuid, p_which text) returns jsonb language sql stable security definer set search_path = public as $$
   select jsonb_build_object('path', v.storage_path, 'name', v.original_filename, 'mime', v.mime_type, 'size', v.file_size_bytes, 'version', v.version_number)
-  from su_assignments a join su_rounds r on r.id = a.round_id join profiles p on p.id = p_profile and p.active and p.staff_id = a.staff_id join staff s on s.id = a.staff_id and s.status::text = 'active'
+  from su_assignments a join su_rounds r on r.id = a.round_id join staff s on s.id = a.staff_id and s.id = p_staff and s.status::text = 'active'
   join policy_versions v on v.policy_id = r.policy_id and v.id = case p_which when 'assigned' then r.version_id when 'compare' then r.compare_version_id end
   where a.id = p_assignment and a.published_at is not null and a.state <> 'removed' and su_today() >= r.opens_on
     and (r.status in ('open', 'closed', 'decided') or (r.status = 'replaced' and exists (select 1 from su_signatures g where g.assignment_id = a.id))) $$;
+create or replace function public.su_file(p_profile uuid, p_assignment uuid, p_which text) returns jsonb language sql stable security definer set search_path = public as $$
+  select su_file_for(p.staff_id, p_assignment, p_which) from profiles p where p.id = p_profile and p.active and p.staff_id is not null $$;
 
 -- ---------------------------------------------------------------------------
 -- 10. Staff: my update, my reviews, my replies
@@ -1119,7 +1171,7 @@ create or replace function public.su_my_review_json(a su_assignments, r su_round
     'leads', su_leads_json(r.id), 'compareVersion', (select version_number from policy_versions where id = r.compare_version_id),
     'file', (select jsonb_build_object('name', original_filename, 'mime', mime_type) from policy_versions where id = r.version_id), 'compareFile', (select jsonb_build_object('name', original_filename, 'mime', mime_type) from policy_versions where id = r.compare_version_id),
     'canFeedback', r.status = 'open' and su_stale(r.id) is null and a.state <> 'removed' and su_today() between r.opens_on and coalesce(a.feedback_until, r.feedback_until),
-    'receipt', (select jsonb_build_object('no', s.receipt_no, 'at', s.signed_at, 'wording', s.wording, 'name', s.staff_name) from su_signatures s where s.assignment_id = a.id),
+    'receipt', (select jsonb_build_object('no', s.receipt_no, 'at', s.signed_at, 'wording', s.wording, 'name', s.staff_name, 'mark', s.mark, 'link', s.link_id is not null) from su_signatures s where s.assignment_id = a.id),
     'decision', (select jsonb_build_object('decision', d.decision, 'summary', d.staff_summary, 'on', d.decided_at) from su_decisions d where d.round_id = r.id and d.summary_ok_at is not null order by d.decided_at desc limit 1)) $$;
 
 create or replace function public.su_my_threads(p_staff uuid) returns jsonb language sql stable security definer set search_path = public as $$
@@ -1130,8 +1182,8 @@ create or replace function public.su_my_threads(p_staff uuid) returns jsonb lang
   from su_feedback f left join su_rounds r on r.id = f.round_id left join su_editions e on e.id = f.edition_id where f.staff_id = p_staff $$;
 
 create or replace function public.su_my() returns jsonb language plpgsql stable security definer set search_path = public as $$
-declare v uuid := my_staff_id(); begin
-  if v is null or not is_staff_login() then return jsonb_build_object('linked', false); end if;
+declare v uuid := su_me(); begin
+  if v is null then return jsonb_build_object('linked', false); end if;
   return jsonb_build_object('linked', true, 'today', su_today(), 'name', (select full_name from staff where id = v),
     'reviews', coalesce((select jsonb_agg(su_my_review_json(a, r) order by coalesce(a.due_on, r.due_on), r.policy_title) from su_assignments a join su_rounds r on r.id = a.round_id where a.staff_id = v and a.published_at is not null and a.state <> 'removed'), '[]'),
     'editions', coalesce((select jsonb_agg(jsonb_build_object('id', e.id, 'title', e.title, 'month', e.month, 'kind', e.kind, 'at', e.published_at) order by e.published_at desc) from su_editions e join su_revisions x on x.id = e.revision_id
@@ -1140,7 +1192,7 @@ declare v uuid := my_staff_id(); begin
 end $$;
 
 create or replace function public.su_my_edition(p_id uuid) returns jsonb language plpgsql stable security definer set search_path = public as $$
-declare v uuid := my_staff_id(); c jsonb; begin
+declare v uuid := su_me(); c jsonb; begin
   select su_copy_for(x.content, v) into c from su_editions e join su_revisions x on x.id = e.revision_id where e.id = p_id and e.status = 'published';
   if v is null or c is null then return null; end if;
   -- The email stays as it was sent; here each calendar item also says what's true now.
@@ -1149,7 +1201,7 @@ declare v uuid := my_staff_id(); c jsonb; begin
 end $$;
 
 create or replace function public.su_my_review(p_id uuid) returns jsonb language plpgsql stable security definer set search_path = public as $$
-declare v uuid := my_staff_id(); a su_assignments; r su_rounds; begin
+declare v uuid := su_me(); a su_assignments; r su_rounds; begin
   if v is null then return jsonb_build_object('found', false, 'linked', false); end if;
   select * into a from su_assignments where id = p_id and staff_id = v and published_at is not null and state <> 'removed';
   -- The same answer whether it's someone else's or doesn't exist.
@@ -1175,32 +1227,50 @@ declare v_kind text := p ->> 'kind'; v_body text := su_txt(p, 'body', 4000); v_i
 end $$;
 
 create or replace function public.su_my_send(p_assignment uuid, p jsonb) returns jsonb language plpgsql security definer set search_path = public as $$
-declare v uuid := my_staff_id(); a su_assignments; r su_rounds; begin
+declare v uuid := su_me(); a su_assignments; r su_rounds; begin
   select * into a from su_assignments where id = p_assignment and staff_id = v and published_at is not null and state <> 'removed';
-  if v is null or a.id is null then perform su_fail('This review isn''t assigned to this login.', '42501'); end if;
+  if v is null or a.id is null then perform su_fail('This review isn''t yours.', '42501'); end if;
   select * into r from su_rounds where id = a.round_id for share;
   return jsonb_build_object('id', su_add_feedback(a, r, p));
 end $$;
 
-/* Signing. Checked again here, whatever the screen showed: this login's own staff record, this assignment, this exact version, today. */
-create or replace function public.su_sign(p_assignment uuid, p_version uuid, p_confirm boolean, p_feedback jsonb) returns jsonb language plpgsql security definer set search_path = public as $$
-declare v uuid := my_staff_id(); a su_assignments; r su_rounds; g su_signatures; v_state text; v_name text; begin
-  if v is null or not is_staff_login() then perform su_fail('This login isn''t linked to a current staff member.', '42501'); end if;
+/* Signing. Checked again here, whatever the screen showed: this person's own record, this assignment, this exact version, today. */
+/* A drawn signature is lines on a 600 x 200 box; a typed one is a name. Nothing else is ever kept, and neither can carry markup. */
+create or replace function public.su_mark(p jsonb) returns jsonb language plpgsql immutable set search_path = public as $$
+declare v text; n integer; begin
+  if p ->> 'kind' = 'typed' then
+    v := left(btrim(regexp_replace(coalesce(p ->> 'name', ''), '\s+', ' ', 'g')), 120);
+    if v !~ '[[:alpha:]].*[[:alpha:]]' then perform su_fail('Type your full name to sign.'); end if;
+    return jsonb_build_object('kind', 'typed', 'name', v);
+  end if;
+  if p ->> 'kind' is distinct from 'drawn' or jsonb_typeof(p -> 'lines') is distinct from 'array' then perform su_fail('Add your signature first.'); end if;
+  if length(p::text) > 40000 then perform su_fail('That signature is too detailed to save. Clear it and sign again.'); end if;
+  if exists (select 1 from jsonb_array_elements(p -> 'lines') l where jsonb_typeof(l) <> 'array' or jsonb_array_length(l) % 2 <> 0)
+    or exists (select 1 from jsonb_array_elements(p -> 'lines') l cross join lateral jsonb_array_elements(l) x where jsonb_typeof(x) <> 'number' or x::text !~ '^(600|[1-5]?\d?\d)$') then perform su_fail('That signature couldn''t be read. Clear it and sign again.'); end if;
+  select count(*) into n from jsonb_array_elements(p -> 'lines') l cross join lateral jsonb_array_elements(l) x;
+  if n < 12 then perform su_fail('Add your signature first.'); end if;
+  return jsonb_build_object('kind', 'drawn', 'lines', p -> 'lines');
+end $$;
+
+create or replace function public.su_sign(p_assignment uuid, p_version uuid, p_confirm boolean, p_mark jsonb, p_feedback jsonb) returns jsonb language plpgsql security definer set search_path = public as $$
+declare v uuid := su_me(); a su_assignments; r su_rounds; g su_signatures; v_state text; v_name text; v_mark jsonb; begin
+  if v is null then perform su_fail('This isn''t linked to a current staff member.', '42501'); end if;
   select * into a from su_assignments where id = p_assignment and staff_id = v and published_at is not null for update;
-  if a.id is null then perform su_fail('This review isn''t assigned to this login.', '42501'); end if;
+  if a.id is null then perform su_fail('This review isn''t yours.', '42501'); end if;
   select * into r from su_rounds where id = a.round_id for share;
   select * into g from su_signatures where staff_id = v and version_id = r.version_id and purpose = r.purpose and round_no = r.round_no;
   if g.id is not null then return jsonb_build_object('no', g.receipt_no, 'at', g.signed_at, 'already', true); end if;
   if p_version is distinct from r.version_id then perform su_fail('The document changed while this page was open. Refresh and read the current one.', '40001'); end if;
   if p_confirm is not true then perform su_fail('Tick that you''ve read it first.'); end if;
+  v_mark := su_mark(p_mark);
   v_state := su_state(a.id);
   if v_state = 'superseded' or v_state = 'withdrawn' then perform su_fail(coalesce(r.status_note, su_stale(r.id), 'This review has been withdrawn.')); end if;
   if v_state = 'upcoming' then perform su_fail('This review isn''t open yet.'); end if;
   if v_state not in ('awaiting', 'overdue', 'away', 'deferred') then perform su_fail('This review has closed.'); end if;
   if jsonb_typeof(p_feedback) = 'object' then perform su_add_feedback(a, r, p_feedback); end if;
   select full_name into v_name from staff where id = v;
-  insert into su_signatures (assignment_id, round_id, policy_id, version_id, version_number, purpose, round_no, staff_id, staff_name, profile_id, wording, signed_at)
-    values (a.id, r.id, r.policy_id, r.version_id, r.version_number, r.purpose, r.round_no, v, v_name, auth.uid(),
+  insert into su_signatures (assignment_id, round_id, policy_id, version_id, version_number, purpose, round_no, staff_id, staff_name, profile_id, link_id, mark, wording, signed_at)
+    values (a.id, r.id, r.policy_id, r.version_id, r.version_number, r.purpose, r.round_no, v, v_name, auth.uid(), su_link_id(), v_mark,
       case when r.purpose = 'draft_review' then 'I''ve read this draft, version ' || r.version_number || '. My signature confirms I''ve read it. It doesn''t mean I agree with it.' else 'I''ve read the approved policy, version ' || r.version_number || '. My signature confirms I''ve read it.' end, su_now())
     on conflict (staff_id, version_id, purpose, round_no) do nothing returning * into g;
   if g.id is null then select * into g from su_signatures where staff_id = v and version_id = r.version_id and purpose = r.purpose and round_no = r.round_no; end if;
@@ -1210,19 +1280,19 @@ declare v uuid := my_staff_id(); a su_assignments; r su_rounds; g su_signatures;
 end $$;
 
 create or replace function public.su_my_answer(p_feedback uuid, p_body text) returns void language plpgsql security definer set search_path = public as $$
-declare f su_feedback; v uuid := my_staff_id(); begin
+declare f su_feedback; v uuid := su_me(); begin
   select * into f from su_feedback where id = p_feedback and staff_id = v for update;
   if v is null or f.id is null then perform su_fail('This conversation isn''t yours.', '42501'); end if;
   if btrim(coalesce(p_body, '')) = '' then perform su_fail('Write your reply first.'); end if;
-  insert into su_messages (feedback_id, from_lead, author, author_name, body, created_at) values (f.id, false, auth.uid(), f.staff_name, left(btrim(p_body), 4000), su_now());
+  insert into su_messages (feedback_id, from_lead, author, author_name, body, created_at) values (f.id, false, coalesce(auth.uid(), f.staff_id), f.staff_name, left(btrim(p_body), 4000), su_now());
   update su_feedback set status = 'open', updated_at = su_now() where id = f.id;
 end $$;
 create or replace function public.su_my_seen(p_feedback uuid) returns void language sql security definer set search_path = public as $$
-  update su_messages m set read_at = su_now() from su_feedback f where f.id = p_feedback and m.feedback_id = f.id and f.staff_id = my_staff_id() and m.from_lead and m.read_at is null $$;
+  update su_messages m set read_at = su_now() from su_feedback f where f.id = p_feedback and m.feedback_id = f.id and f.staff_id = su_me() and m.from_lead and m.read_at is null $$;
 
 /* A private reply to an update's lead ("Have your say"). */
 create or replace function public.su_my_say(p_edition uuid, p_body text, p_key uuid) returns jsonb language plpgsql security definer set search_path = public as $$
-declare v uuid := my_staff_id(); v_lead uuid; v_id uuid; begin
+declare v uuid := su_me(); v_lead uuid; v_id uuid; begin
   if v is null or su_my_edition(p_edition) is null then perform su_fail('This update isn''t yours.', '42501'); end if;
   if btrim(coalesce(p_body, '')) = '' then perform su_fail('Write your reply first.'); end if;
   select e.reply_lead into v_lead from su_editions e join profiles p on p.id = e.reply_lead and p.active where e.id = p_edition;
@@ -1230,6 +1300,60 @@ declare v uuid := my_staff_id(); v_lead uuid; v_id uuid; begin
   insert into su_feedback (edition_id, staff_id, staff_name, kind, body, visible_to, client_key, created_at) values (p_edition, v, (select full_name from staff where id = v), 'say', left(btrim(p_body), 4000), array[v_lead], p_key, su_now()) on conflict (client_key) do nothing returning id into v_id;
   if v_id is not null then perform su_log('reply received', p_edition, null, v_id); end if;
   return jsonb_build_object('ok', true);
+end $$;
+
+/* Everything a private link can do. The link is looked up first, every time, and then the same functions a login uses do the work. Server only. */
+create or replace function public.su_by_link(p_token text, p_do text, p jsonb) returns jsonb language plpgsql security definer set search_path = public as $$
+declare l su_links; x jsonb; v_id uuid := nullif(p ->> 'id', '')::uuid; begin
+  select * into l from su_links where token = p_token;
+  if auth.uid() is not null or l.id is null then return jsonb_build_object('state', 'unknown'); end if;
+  if l.ended_at is not null or l.expires_at <= su_now() or not exists (select 1 from staff where id = l.staff_id and status::text = 'active') then
+    return jsonb_build_object('state', case when l.ended_at is not null and l.ended_reason = 'A newer link was sent.' then 'newer' else 'ended' end);
+  end if;
+  perform set_config('su.link', l.id::text, true);
+  x := jsonb_build_object('state', 'ok', 'name', (select full_name from staff where id = l.staff_id), 'today', su_today(), 'scope', case when l.feedback_id is null then 'update' else 'reply' end);
+  if l.feedback_id is not null then
+    if p_do = 'open' then return x || jsonb_build_object('threads', (select coalesce(jsonb_agg(t), '[]') from jsonb_array_elements(su_my_threads(l.staff_id)) t where t ->> 'id' = l.feedback_id::text));
+    elsif p_do = 'answer' then perform su_my_answer(l.feedback_id, p ->> 'body'); return x;
+    elsif p_do = 'seen' then perform su_my_seen(l.feedback_id); return x; end if;
+    perform su_fail('This link only opens your private reply. Use the link in your update email for everything else.', '42501');
+  end if;
+  if p_do = 'open' then
+    return x || jsonb_build_object('edition', su_my_edition(l.edition_id), 'reviews', su_my() -> 'reviews',
+      'sent', (select coalesce(jsonb_agg(t - 'body' - 'messages' - 'unread'), '[]') from jsonb_array_elements(su_my_threads(l.staff_id)) t));
+  elsif p_do = 'review' then
+    return x || (su_my_review(v_id) - 'threads' - 'linked') || jsonb_build_object('sent', (select coalesce(jsonb_agg(t - 'body' - 'messages' - 'unread'), '[]') from jsonb_array_elements(su_my_threads(l.staff_id)) t where t ->> 'assignmentId' = v_id::text));
+  elsif p_do = 'file' then return x || jsonb_build_object('file', su_file_for(l.staff_id, v_id, p ->> 'which'));
+  elsif p_do = 'sign' then return x || su_sign(v_id, (p ->> 'versionId')::uuid, (p ->> 'confirmed')::boolean, p -> 'mark', p -> 'feedback');
+  elsif p_do = 'send' then return x || su_my_send(v_id, p -> 'feedback');
+  elsif p_do = 'say' then return x || su_my_say(l.edition_id, p ->> 'body', (p ->> 'key')::uuid); end if;
+  perform su_fail('Choose what to do.'); return null;
+end $$;
+
+/* Management: end someone's links (a forwarded email, a shared inbox), or send a fresh one. What they've signed stays. */
+create or replace function public.su_link_act(p_delivery uuid, p_send boolean) returns void language plpgsql security definer set search_path = public as $$
+declare d su_deliveries; v text; begin
+  perform su_need_approver();
+  select * into d from su_deliveries where id = p_delivery and kind = 'update' for update;
+  if d.id is null or d.status <> 'sent' then perform su_fail('This copy hasn''t gone yet.'); end if;
+  update su_links set ended_at = su_now(), ended_reason = case when p_send then 'A newer link was sent.' else 'Cancelled by ' || su_name(auth.uid()) end where staff_id = d.staff_id and feedback_id is null and edition_id is not distinct from d.edition_id and ended_at is null;
+  if p_send then
+    select btrim(email) into v from staff where id = d.staff_id and status::text = 'active';
+    if v is null or su_people_issue(d.staff_id) is not null then perform su_fail('Their email address needs fixing on their staff record first.'); end if;
+    update su_deliveries set status = 'queued', reason = null, email = v, attempts = 0, claimed_at = null, content = coalesce(content, '{}') || jsonb_build_object('again', coalesce((content ->> 'again')::integer, 0) + 1) where id = d.id;
+  end if;
+  perform su_log(case when p_send then 'new link sent' else 'link cancelled' end, d.edition_id, null, d.id);
+end $$;
+
+/* The sign-off sheet: who signed this exact version, when and how. Management only. */
+create or replace function public.su_signoff(p_round uuid) returns jsonb language plpgsql stable security definer set search_path = public as $$
+begin
+  perform su_need_management();
+  return (select jsonb_build_object('policyId', r.policy_id, 'versionId', r.version_id, 'policyTitle', r.policy_title, 'version', r.version_number, 'purpose', r.purpose, 'centre', 'Beach Kids Waihī', 'today', su_today(),
+    'file', (select jsonb_build_object('name', original_filename, 'mime', mime_type) from policy_versions where id = r.version_id),
+    'signed', coalesce((select jsonb_agg(jsonb_build_object('name', g.staff_name, 'at', g.signed_at, 'no', g.receipt_no, 'mark', g.mark, 'link', g.link_id is not null) order by g.staff_name) from su_signatures g where g.round_id = r.id), '[]'),
+    'waiting', coalesce((select jsonb_agg(a.staff_name order by a.staff_name) from su_assignments a where a.round_id = r.id and a.published_at is not null and a.state <> 'removed' and not exists (select 1 from su_signatures g where g.assignment_id = a.id)), '[]'))
+    from su_rounds r where r.id = p_round);
 end $$;
 
 -- ---------------------------------------------------------------------------
@@ -1250,7 +1374,8 @@ declare f su_feedback; v uuid; begin
   if f.id is null or not su_sees(f) then perform su_fail('Only the review leads this was sent to can open it.', '42501'); end if;
   if p_action = 'reply' then
     if su_txt(p, 'body', 4000) = '' then perform su_fail('Write your reply first.'); end if;
-    insert into su_messages (feedback_id, from_lead, author, author_name, body, created_at) values (f.id, true, auth.uid(), su_name(auth.uid()), su_txt(p, 'body', 4000), su_now());
+    insert into su_messages (feedback_id, from_lead, author, author_name, body, created_at) values (f.id, true, auth.uid(), su_name(auth.uid()), su_txt(p, 'body', 4000), su_now()) returning id into v;
+    perform su_notify('reply', f.staff_id, f.edition_id, 'reply:' || v, jsonb_build_object('feedbackId', f.id));
     update su_feedback set status = 'answered', owner = coalesce(owner, auth.uid()), updated_at = su_now() where id = p_id;
   elsif p_action = 'own' then
     v := nullif(p ->> 'to', '')::uuid;
@@ -1261,7 +1386,8 @@ declare f su_feedback; v uuid; begin
     if not exists (select 1 from profiles where id = v and active and role::text in ('admin', 'manager')) then perform su_fail('Choose someone with a manager or admin login.'); end if;
     update su_feedback set visible_to = (select array_agg(distinct x) from unnest(visible_to || v) x), updated_at = su_now() where id = p_id;
     -- The person who wrote it can always see who can read it.
-    insert into su_messages (feedback_id, from_lead, author, author_name, body, created_at) values (f.id, true, auth.uid(), su_name(auth.uid()), 'I''ve shared this with ' || su_name(v) || ' so they can help.', su_now());
+    insert into su_messages (feedback_id, from_lead, author, author_name, body, created_at) values (f.id, true, auth.uid(), su_name(auth.uid()), 'I''ve shared this with ' || su_name(v) || ' so they can help.', su_now()) returning id into v;
+    perform su_notify('reply', f.staff_id, f.edition_id, 'reply:' || v, jsonb_build_object('feedbackId', f.id));
   elsif p_action in ('resolved', 'deferred', 'open') then
     if p_action = 'deferred' and su_date(p, 'followUpOn') is null then perform su_fail('Choose when to come back to it.'); end if;
     update su_feedback set status = p_action, follow_up_on = case when p_action = 'deferred' then su_date(p, 'followUpOn') else follow_up_on end, owner = coalesce(owner, auth.uid()), updated_at = su_now() where id = p_id;
@@ -1483,7 +1609,7 @@ declare e su_editions; begin
   if e.id is null or e.status <> 'published' then return null; end if;
   return jsonb_build_object('today', su_today(), 'canApprove', su_can_approve(), 'me', auth.uid(), 'row', su_edition_row(e), 'remindDays', e.remind_days,
     'rounds', coalesce((select jsonb_agg(su_round_row(r) order by er.position) from su_edition_rounds er join su_rounds r on r.id = er.round_id where er.edition_id = p_id), '[]'),
-    'deliveries', coalesce((select jsonb_agg(jsonb_build_object('id', d.id, 'kind', d.kind, 'name', d.staff_name, 'staffId', d.staff_id, 'email', d.email, 'nowEmail', (select btrim(email) from staff where id = d.staff_id), 'status', d.status, 'reason', d.reason, 'at', coalesce(d.sent_at, d.created_at), 'hasLogin', exists (select 1 from profiles p where p.staff_id = d.staff_id and p.active)) order by d.kind desc, d.staff_name) from su_deliveries d where d.edition_id = p_id), '[]'),
+    'deliveries', coalesce((select jsonb_agg(jsonb_build_object('id', d.id, 'kind', d.kind, 'name', d.staff_name, 'staffId', d.staff_id, 'email', d.email, 'nowEmail', (select btrim(email) from staff where id = d.staff_id), 'status', d.status, 'reason', d.reason, 'at', coalesce(d.sent_at, d.created_at), 'linkEnded', d.status = 'sent' and not exists (select 1 from su_links k where k.delivery_id = d.id and k.ended_at is null and k.expires_at > su_now()), 'hasLogin', exists (select 1 from profiles p where p.staff_id = d.staff_id and p.active)) order by d.kind desc, d.staff_name) from su_deliveries d where d.edition_id = p_id), '[]'),
     'says', coalesce((select jsonb_agg(su_feedback_json(f) order by f.created_at) from su_feedback f where f.edition_id = p_id and f.kind = 'say' and su_sees(f)), '[]'), 'saysHidden', (select count(*) from su_feedback f where f.edition_id = p_id and f.kind = 'say' and not su_sees(f)),
     'managers', (select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'name', p.full_name) order by p.full_name), '[]') from profiles p where p.active and p.role::text in ('admin', 'manager')));
 end $$;
@@ -1503,7 +1629,7 @@ do $$ declare f record; begin
   for f in select p.oid::regprocedure sig, p.proname from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'su\_%' loop
     execute format('revoke all on function %s from public, anon, authenticated', f.sig);
     execute format('grant execute on function %s to service_role', f.sig);
-    if f.proname = any (array['su_home','su_edition','su_report','su_round_view','su_policy','su_occasion_list','su_sources','su_prepare','su_correction','su_save','su_suggest','su_save_round','su_attach_round','su_end_round','su_next_round','su_approve','su_cancel','su_feedback_act','su_remind','su_set_due','su_add_offline','su_decide','su_decision_follow','su_retry','su_save_settings','su_set_access','su_save_occasion',
+    if f.proname = any (array['su_home','su_edition','su_report','su_round_view','su_policy','su_occasion_list','su_sources','su_prepare','su_correction','su_save','su_suggest','su_save_round','su_attach_round','su_end_round','su_next_round','su_approve','su_cancel','su_feedback_act','su_remind','su_set_due','su_add_offline','su_decide','su_decision_follow','su_retry','su_link_act','su_signoff','su_save_settings','su_set_access','su_save_occasion',
       'su_my','su_my_edition','su_my_review','su_my_send','su_sign','su_my_answer','su_my_seen','su_my_say']) then
       execute format('grant execute on function %s to authenticated', f.sig);
     end if;
@@ -1536,7 +1662,7 @@ end $$;
 --   select cron.unschedule('earlydesk-staff-update');
 --   drop trigger if exists trg_email_messages_staff_update_guard on public.email_messages;
 --   drop function if exists public.email_messages_staff_update_guard();
---   drop table if exists public.su_events, public.su_deliveries, public.su_decisions, public.su_offline, public.su_messages, public.su_feedback, public.su_signatures,
+--   drop table if exists public.su_events, public.su_signatures, public.su_links, public.su_deliveries, public.su_decisions, public.su_offline, public.su_messages, public.su_feedback,
 --     public.su_assignments, public.su_edition_rounds, public.su_round_leads, public.su_rounds, public.su_occasions, public.su_items, public.su_revisions, public.su_editions, public.su_access, public.su_settings cascade;
 --   do $r$ declare f record; begin for f in select oid::regprocedure s from pg_proc where pronamespace = 'public'::regnamespace and proname like 'su\_%' loop execute 'drop function if exists ' || f.s || ' cascade'; end loop; end $r$;
 --   alter table public.centre_events drop constraint if exists centre_events_staff_update_ok, drop column if exists staff_update, drop column if exists staff_update_title, drop column if exists staff_update_note;

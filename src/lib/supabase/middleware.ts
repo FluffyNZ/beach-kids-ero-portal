@@ -60,6 +60,16 @@ export function isFirstAidCalendarPath(pathname: string): boolean {
   return pathname.startsWith(FIRST_AID_CALENDAR_PATH) && pathname.length > FIRST_AID_CALENDAR_PATH.length && !pathname.slice(FIRST_AID_CALENDAR_PATH.length).includes("/");
 }
 
+// "/update/<link>" is a staff member's own page from the private link in
+// their monthly update email (0167): read, reply and sign, signed out. Like
+// the calendar link, the link itself is the key, checked by the database on
+// every read and action, and no cookie is read or set. "/vendor/pdfjs/" is
+// the open-source PDF viewer those pages use to show a policy; it holds
+// nothing about the centre.
+export function isStaffLinkPath(pathname: string): boolean {
+  return (pathname.startsWith("/update/") && pathname.length > "/update/".length) || pathname.startsWith("/vendor/pdfjs/");
+}
+
 // "/" (exactly — not every path, which a prefix match on "/" would be) is
 // the public homepage. Signed-out visitors see it; signed-in staff are sent
 // straight on to /dashboard, as before.
@@ -76,7 +86,7 @@ export function hasAuthCookie(request: NextRequest) {
 export async function updateSession(request: NextRequest) {
   // The handbook is the same for everyone and needs no session at all, so
   // it is answered without reading, refreshing or setting any cookie.
-  if (isHandbookPath(request.nextUrl.pathname) || isFirstAidCalendarPath(request.nextUrl.pathname)) {
+  if (isHandbookPath(request.nextUrl.pathname) || isFirstAidCalendarPath(request.nextUrl.pathname) || isStaffLinkPath(request.nextUrl.pathname)) {
     return NextResponse.next({ request });
   }
 

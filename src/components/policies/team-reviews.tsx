@@ -15,7 +15,7 @@ export function TeamReviews({ items }: { items: PolicyTeamReview[] }) {
             <p className="font-medium">{r.purpose === "draft_review" ? "Draft" : "Approved"} version {r.version} · {range(r.opensOn, r.dueOn)} {r.dueOn.slice(0, 4)}</p>
             <p className="text-charcoal/75">{r.counts.signed} of {r.counts.assigned} signed that they&apos;d read it · {feedbackCount ? `${feedbackCount} ${feedbackCount === 1 ? "reply" : "replies"}` : "no feedback received"}{whanau ? ` · ${whanau} whānau ${whanau === 1 ? "record" : "records"}` : ""}</p>
             {decisions.map((d) => <p key={d.id} className="mt-1"><span className="font-medium">{DECISION_LABEL[d.decision]}</span>, {stampDay(d.at)} by {d.by}: {d.reason}{d.practiceCheckedOn ? ` Checked in practice ${dayMonth(d.practiceCheckedOn)}.` : d.practiceCheckOn ? ` Practice check ${dayMonth(d.practiceCheckOn)}.` : ""}</p>)}
-            <Link href={`/email/staff-update/reviews/${r.id}`} className="mt-1 inline-flex min-h-[40px] items-center font-medium text-lilac-700 underline-offset-4 hover:underline">Open this review</Link>
+            <Link href={`/email/staff-update/reviews/${r.id}`} className="mt-1 inline-flex min-h-[40px] items-center font-medium text-lilac-700 underline-offset-4 hover:underline">Open this review</Link>{r.counts.signed > 0 && <Link href={`/email/staff-update/reviews/${r.id}?print=signatures`} className="ml-4 inline-flex min-h-[40px] items-center font-medium text-lilac-700 underline-offset-4 hover:underline" data-team-signoff>Policy and sign-off sheet</Link>}
           </li>
         ))}
       </ol>

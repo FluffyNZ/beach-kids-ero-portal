@@ -42,7 +42,7 @@ export function PreviewPanel({ snap, compact = false }: { snap: Snapshot; compac
           <span className="mb-1 block text-xs font-medium text-charcoal/70">See it as</span>
           <select className="input min-h-[44px] sm:min-h-0" value={person || snap.people[0]?.staffId || ""} onChange={(e) => setPerson(e.target.value)} data-su-preview-person>
             {snap.people.length === 0 && <option value="">A kaiako</option>}
-            {snap.people.map((p) => <option key={p.staffId} value={p.staffId}>{p.name}{snap.rounds.length && !Object.keys(p.assigned).length ? " (no review)" : ""}{p.hasLogin ? "" : " (no login)"}</option>)}
+            {snap.people.map((p) => <option key={p.staffId} value={p.staffId}>{p.name}{snap.rounds.length && !Object.keys(p.assigned).length ? " (no review)" : ""}</option>)}
           </select>
         </label>
         <div role="group" aria-label="Preview size" className="flex rounded-xl bg-charcoal/[0.06] p-1">

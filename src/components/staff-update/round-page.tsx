@@ -42,6 +42,7 @@ export function RoundPage({ v, show, choices, managers, staff, backHref }: { v: 
           <button type="button" className={suSoft} onClick={() => setDialog("offline")} data-su-offline>Record a conversation or paper copy</button>
           <button type="button" className={suSoft} onClick={() => setDialog("whanau")} data-su-whanau>Ask whānau</button>
           <Link href={`/email/staff-update/reviews/${r.id}?print=1`} className={suSoft} data-su-print>Print a summary</Link>
+          {r.status !== "planned" && <Link href={`/email/staff-update/reviews/${r.id}?print=signatures`} className={suSoft} data-su-signoff>Policy and sign-off sheet</Link>}
           {open && <button type="button" className={suSoft} onClick={() => setDialog("dates")}>Change dates or leads</button>}
           {v.canApprove && (open || r.status === "closed") && <button type="button" className={suSoft} onClick={() => setDialog("end")} data-su-end>{r.status === "closed" ? "Reopen" : "Close or withdraw"}</button>}
         </div>

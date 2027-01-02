@@ -16,7 +16,8 @@ import { sendWaiting } from "@/lib/staff-update/deliver";
 import { prepareMonth, refreshSuggestions, type RefreshResult } from "@/lib/staff-update/prepare";
 import { renderStaffUpdate } from "@/lib/staff-update/render";
 import { sendDayIssue } from "@/lib/staff-update/suggest";
-import type { EditionData, Snapshot } from "@/lib/staff-update/types";
+import { canOpenFile, CANT_OPEN } from "@/lib/staff-update/link";
+import type { EditionData, Mark, Snapshot } from "@/lib/staff-update/types";
 
 export type Done<T = unknown> = ({ ok: true } & T) | { ok: false; error: string; conflict?: boolean };
 
@@ -153,8 +154,19 @@ export async function retryDelivery(id: string, email: string | null, again: boo
   if (r.ok && again) await sendNow();
   return r;
 }
+/** Ends the private links in someone's email, or ends them and sends a fresh one. */
+export async function changeLink(deliveryId: string, send: boolean): Promise<Done> {
+  const r = await plain("su_link_act", { p_delivery: deliveryId, p_send: send });
+  if (r.ok && send) await sendNow();
+  return r;
+}
 export const setDue = async (assignmentId: string, p: Record<string, unknown>) => plain("su_set_due", { p_assignment: assignmentId, p });
-export const actOnFeedback = async (id: string, action: string, p: Record<string, unknown> = {}) => plain("su_feedback_act", { p_id: id, p_action: action, p });
+export async function actOnFeedback(id: string, action: string, p: Record<string, unknown> = {}): Promise<Done> {
+  const r = await plain("su_feedback_act", { p_id: id, p_action: action, p });
+  // A reply (or telling someone it's been shared) emails them a private link, never the words.
+  if (r.ok && (action === "reply" || action === "share")) await sendNow();
+  return r;
+}
 export const addOffline = async (p: Record<string, unknown>) => plain("su_add_offline", { p });
 export const recordDecision = async (p: Record<string, unknown>) => plain("su_decide", { p }, ["/email", "/my", "/policies"]);
 export const followDecision = async (id: string, p: Record<string, unknown>) => plain("su_decision_follow", { p_id: id, p }, ["/email", "/my", "/policies"]);
@@ -164,18 +176,15 @@ export const saveOccasion = async (p: Record<string, unknown>) => plain("su_save
 
 // --- Staff, for themselves ----------------------------------------------------
 
-export async function signReview(assignmentId: string, versionId: string, confirmed: boolean, feedback: { kind: string; body: string; key: string } | null): Promise<Done<{ no: number; at: string; already: boolean }>> {
+export async function signReview(assignmentId: string, versionId: string, confirmed: boolean, mark: Mark | null, feedback: { kind: string; body: string; key: string } | null): Promise<Done<{ no: number; at: string; already: boolean }>> {
   // A document nobody can open can't be signed for. The database then checks the person, version and dates itself.
   const me = (await getCurrentProfile()) as { id: string } | null;
   if (me && confirmed) {
     const admin = createAdminClient() as any;
     const f = await admin.rpc("su_file", { p_profile: me.id, p_assignment: assignmentId, p_which: "assigned" });
-    if (f.data?.path) {
-      const { data, error } = await admin.storage.from(process.env.NEXT_PUBLIC_POLICIES_BUCKET || "policies").createSignedUrl(f.data.path, 60);
-      if (error || !data?.signedUrl) return { ok: false, error: "The document can't be opened right now, so it can't be signed yet. What you wrote is still here. Try again soon, or ask for a paper copy." };
-    }
+    if (f.data?.path && !(await canOpenFile(f.data.path))) return { ok: false, error: CANT_OPEN };
   }
-  const r = await call<{ no: number; at: string; already: boolean }>("su_sign", { p_assignment: assignmentId, p_version: versionId, p_confirm: confirmed, p_feedback: feedback });
+  const r = await call<{ no: number; at: string; already: boolean }>("su_sign", { p_assignment: assignmentId, p_version: versionId, p_confirm: confirmed, p_mark: mark, p_feedback: feedback });
   return r.ok ? { ok: true, ...r.data } : r;
 }
 export const sendMyFeedback = async (assignmentId: string, p: { kind: string; body: string; key: string }) => plain("su_my_send", { p_assignment: assignmentId, p });

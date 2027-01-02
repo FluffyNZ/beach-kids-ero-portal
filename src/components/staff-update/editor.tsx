@@ -163,7 +163,6 @@ export function EditionEditor({ data: first, choices, managers, me, canApprove, 
   const row = (key: string) => ({ open: openRow === key, onToggle: () => setOpenRow(openRow === key ? null : key) });
   const problem = (k: (key: string) => boolean) => data.problems.find((p) => k(p.key))?.text ?? null;
   const blocked = snap.people.filter((p) => p.issue);
-  const noLogin = snap.people.filter((p) => !p.hasLogin);
 
   return (
     <div className="flex flex-col gap-4" data-su-editor>
@@ -187,7 +186,7 @@ export function EditionEditor({ data: first, choices, managers, me, canApprove, 
               <Text label="Greeting" value={doc.greeting} max={120} onChange={(v) => change({ greeting: v })} k="greeting" />
               <Text label="A few personal lines" rows={4} value={doc.intro} max={2000} onChange={(v) => change({ intro: v })} k="intro" />
               <div className="grid gap-4 sm:grid-cols-2"><Text label="Closing line" value={doc.signoff} max={300} onChange={(v) => change({ signoff: v })} k="signoff" /><Text label="From" hint="Such as Ethan & Amy" value={doc.signoffNames} max={120} onChange={(v) => change({ signoffNames: v })} k="signoffNames" /></div>
-              <label className="block"><span className={suLabel}>Private replies go to</span><select className={suField} value={doc.replyLead ?? ""} onChange={(e) => change({ replyLead: e.target.value || null })} data-su-f="replyLead"><option value="">Nobody: leave replies out</option>{managers.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select><span className="mt-1 block text-sm text-charcoal/70">Staff reply from My day. Only this person sees it.</span></label>
+              <label className="block"><span className={suLabel}>Private replies go to</span><select className={suField} value={doc.replyLead ?? ""} onChange={(e) => change({ replyLead: e.target.value || null })} data-su-f="replyLead"><option value="">Nobody: leave replies out</option>{managers.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select><span className="mt-1 block text-sm text-charcoal/70">Staff reply from their own page. Only this person sees it.</span></label>
             </Row>
 
             <Row {...row("reviews")} id="reviews" label="Policy review" on={data.rounds.length > 0} summary={data.rounds.length ? data.rounds.map((r) => `${r.policyTitle} · ${range(r.opensOn, r.dueOn, true)}`).join("; ") : "None this month. That's fine."} warn={problem((k) => k.startsWith("round:"))}>
@@ -224,7 +223,7 @@ export function EditionEditor({ data: first, choices, managers, me, canApprove, 
               );
             })}
 
-            <Row {...row("people")} id="people" label="Who it's for" on={snap.people.some((p) => !p.issue)} summary={`${snap.people.length} ${snap.people.length === 1 ? "person" : "people"}${blocked.length ? ` · ${blocked.length} can't be emailed yet` : ""}${noLogin.length ? ` · ${noLogin.length} without a login` : ""}`} warn={problem((k) => k === "people")}>
+            <Row {...row("people")} id="people" label="Who it's for" on={snap.people.some((p) => !p.issue)} summary={`${snap.people.length} ${snap.people.length === 1 ? "person" : "people"}${blocked.length ? ` · ${blocked.length} can't be emailed yet` : ""}`} warn={problem((k) => k === "people")}>
               <AudienceEditor a={doc.audience} data={data} onChange={(audience) => change({ audience })} />
             </Row>
 
@@ -383,7 +382,7 @@ function AudienceEditor({ a, data, onChange }: { a: Audience; data: EditionData;
         <ul className="max-h-72 divide-y divide-charcoal/10 overflow-auto" data-su-people>
           {people.map((p) => (
             <li key={p.staffId} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-sm" data-su-person={p.name}>
-              <span className="min-w-0"><span className="font-medium text-charcoal">{p.name}</span>{p.issue ? <span className="block text-status-action">{p.issue}. <Link href={`/staff/${p.staffId}`} target="_blank" className={suLink}>Fix it</Link></span> : <span className="block break-all text-charcoal/70">{p.email}</span>}{!p.hasLogin && <span className="block text-charcoal/70">No Earlydesk login: plan a paper copy or a conversation</span>}</span>
+              <span className="min-w-0"><span className="font-medium text-charcoal">{p.name}</span>{p.issue ? <span className="block text-status-action">{p.issue}. <Link href={`/staff/${p.staffId}`} target="_blank" className={suLink}>Fix it</Link></span> : <span className="block break-all text-charcoal/70">{p.email}</span>}</span>
               <span className="flex items-center gap-3">{data.rounds.length > 0 && <span className="text-charcoal/70">{Object.keys(p.assigned).length ? `${Object.keys(p.assigned).length} to sign` : "No review"}</span>}<button type="button" className={cn(suLink, "min-h-[40px]")} onClick={() => flip("exclude", p.staffId, true)} aria-label={`Leave out ${p.name}`}>Leave out</button></span>
             </li>
           ))}
@@ -411,7 +410,7 @@ function TestDialog({ id, addresses, onClose }: { id: string; addresses: string[
 /** Everything that will be sent, to whom and when: read from what's saved, not from the screen. */
 function ApproveDialog({ data, canApprove, managers, onClose, onDone, onStale }: { data: EditionData; canApprove: boolean; managers: Manager[]; onClose: () => void; onDone: () => void; onStale: () => void }) {
   const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null), [problems, setProblems] = useState<string[]>([]);
-  const s = data.snapshot, going = s.people.filter((p) => !p.issue), not = s.people.filter((p) => p.issue), noLogin = s.people.filter((p) => !p.hasLogin), when = data.row.sendDate ? `${weekdayLong(data.row.sendDate)} at ${clock(data.row.sendTime)}` : "";
+  const s = data.snapshot, going = s.people.filter((p) => !p.issue), not = s.people.filter((p) => p.issue), when = data.row.sendDate ? `${weekdayLong(data.row.sendDate)} at ${clock(data.row.sendTime)}` : "";
   const todo = problems.length ? problems : data.problems.map((p) => p.text);
   const approvers = managers.filter((m) => m.canApprove).map((m) => m.name);
   const line = (t: string, v: React.ReactNode) => <div className="grid gap-x-4 gap-y-0.5 py-3 sm:grid-cols-[130px_minmax(0,1fr)]"><dt className="text-sm font-semibold text-charcoal">{t}</dt><dd className="min-w-0 break-words text-[15px] text-charcoal/85">{v}</dd></div>;
@@ -423,8 +422,7 @@ function ApproveDialog({ data, canApprove, managers, onClose, onDone, onStale }:
           {line("Update", <><strong>{s.edition.subject || "No subject"}</strong><br />From {s.edition.signoffNames || "nobody yet"}</>)}
           {line("Sends", <span data-su-approve-when>{when ? `${when}, New Zealand time` : "No date chosen"}</span>)}
           {line("Goes to", <span data-su-approve-people>{going.length} {going.length === 1 ? "person" : "people"}, one private email each: {going.map((p) => p.name).join(", ") || "nobody"}</span>)}
-          {not.length > 0 && line("Not emailed", <span data-su-approve-not>{not.map((p) => `${p.name} (${p.issue!.charAt(0).toLowerCase()}${p.issue!.slice(1)})`).join("; ")}. {not.some((p) => p.hasLogin) ? "It's still in My day for those with a login." : ""}</span>)}
-          {noLogin.length > 0 && line("No login", `${noLogin.map((p) => p.name).join(", ")}. Plan a paper copy or a conversation: they can't sign online.`)}
+          {not.length > 0 && line("Not emailed", <span data-su-approve-not>{not.map((p) => `${p.name} (${p.issue!.charAt(0).toLowerCase()}${p.issue!.slice(1)})`).join("; ")}. Plan a paper copy or a conversation for them.</span>)}
           {data.audience.exclude.length > 0 && line("Left out", data.audience.exclude.map((x) => data.staff.find((p) => p.id === x)?.name).filter(Boolean).join(", "))}
           {line("To sign", s.rounds.length ? <ul className="flex flex-col gap-1" data-su-approve-rounds>{s.rounds.map((r) => <li key={r.id}><strong>{r.policyTitle}</strong>, {r.purpose === "draft_review" ? "draft" : "approved"} version {r.version}. Opens {dayMonth(r.opensOn)}, sign by {dayMonth(r.dueOn)}, feedback until {dayMonth(r.feedbackUntil)}. {s.people.filter((p) => p.assigned[r.id]).length} asked. Replies go to {r.leads.map((l) => l.name).join(" and ")}.</li>)}</ul> : "No policy review this time")}
           {line("Also in it", s.items.length ? s.items.map((i) => i.title || i.body.slice(0, 50)).join(", ") : "Nothing else")}

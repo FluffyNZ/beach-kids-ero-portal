@@ -2,7 +2,7 @@ import "server-only";
 // Reading the staff update (0167). Each read is one function in the database
 // that returns only what this login may see.
 import { createClient } from "@/lib/supabase/server";
-import type { EditionData, HomeData, MyData, MyEdition, MyReviewPage, Occasion, PolicyTeamReview, ReportData, RoundView } from "./types";
+import type { EditionData, HomeData, MyData, MyEdition, MyReviewPage, Occasion, PolicyTeamReview, ReportData, RoundView, SignOff } from "./types";
 
 export type Read<T> = { kind: "ok"; data: T } | { kind: "setup" } | { kind: "failed" } | { kind: "missing" };
 
@@ -25,6 +25,7 @@ export const getStaffUpdateHome = () => read<HomeData>("su_home");
 export const getEdition = (id: string) => byId<EditionData>("su_edition", "p_id", id);
 export const getReport = (id: string) => byId<ReportData>("su_report", "p_id", id);
 export const getRound = (id: string) => byId<RoundView>("su_round_view", "p_id", id);
+export const getSignOff = (id: string) => byId<SignOff>("su_signoff", "p_round", id);
 export const getOccasions = () => read<Occasion[]>("su_occasion_list");
 export const getPolicyTeamReviews = async (policyId: string): Promise<PolicyTeamReview[]> => {
   const r = await byId<PolicyTeamReview[]>("su_policy", "p_policy", policyId);

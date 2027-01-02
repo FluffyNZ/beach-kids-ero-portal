@@ -24,7 +24,7 @@ export function UpdateSettings({ d, occasions }: { d: HomeData; occasions: Occas
   return (
     <div className="flex flex-col gap-6" data-su-settings>
       <Back href="/email/staff-update">Staff Update</Back>
-      {d.noLogin > 0 && <Note tone="warn" data-su-nologin="">{d.noLogin === 1 ? "1 active staff member doesn't" : `${d.noLogin} active staff don't`} have a linked Earlydesk login, so they can&apos;t read or sign online. <Link href="/settings" className={suLink}>Set up logins in Settings</Link>, or plan a paper copy.</Note>}
+      <Note data-su-nologin="">Nobody needs a login. Each person&apos;s email has a private link where they read, reply and sign. Anyone holding that link could sign as them, so staff are asked not to forward it, and you can cancel a link from Responses.</Note>
       <section aria-labelledby="su-auto" className={cn(suCard, "flex flex-col gap-4 p-5 sm:p-7")}>
         <div><h2 id="su-auto" className="text-xl font-bold tracking-tight text-charcoal">Each month</h2><p className="text-[15px] text-charcoal/75">These are starting points. You can change any of them in a month&apos;s draft.</p></div>
         <fieldset disabled={!d.canApprove} className="flex flex-col gap-4">

@@ -8,6 +8,7 @@ const S = require("../src/lib/staff-update/suggest.ts"), R = require("../src/lib
 
 const week = (from, kinds) => Object.fromEntries(kinds.map((kind, i) => { const k = new Date(Date.parse(from) + i * 864e5).toISOString().slice(0, 10); return [k, { date: k, kind }]; }));
 const copy = (o = {}) => ({ edition: { month: "2027-01-01", kind: "monthly", subject: "January at Beach Kids", preheader: "", greeting: "Kia ora team,", intro: "Hello <b>all</b>", signoff: "Thanks.", signoffNames: "E & A", replyLead: null, remindDays: null, ...o.edition }, person: { name: "Casey Rivers", hasLogin: true, ...o.person }, rounds: o.rounds ?? [], items: o.items ?? [] });
+const TOKEN = "ab".repeat(32);
 const round = { id: "r1", assignmentId: "11111111-1111-4111-8111-111111111111", policyId: "p", versionId: "v", policyTitle: "Supervision", version: 3, purpose: "draft_review", heading: "Who's picking up?", scenario: "A call at 2.40 pm.", question: "", about: "", changeSummary: "", opensOn: "2027-01-11", dueOn: "2027-01-25", feedbackUntil: "2027-01-25", minutes: null, leads: [{ id: "l", name: "Amy" }] };
 
 test("February's public holidays come with the date they fall on and the day they're observed", () => {
@@ -17,24 +18,25 @@ test("February's public holidays come with the date they fall on and the day the
   assert.equal(by["Waitangi Day"].observedOn, "2027-02-08");
 });
 test("The link opens one person's own review and nothing that expires", () => {
-  const m = R.renderStaffUpdate(copy({ rounds: [round] }));
-  assert.match(m.html, /https:\/\/www\.earlydesk\.nz\/my\/reviews\/11111111/);
-  assert.doesNotMatch(m.html, /token=|supabase|\.pdf/);
-  assert.match(m.text, /\/my\/reviews\/11111111/);
+  const m = R.renderStaffUpdate(copy({ rounds: [round] }), { token: TOKEN });
+  assert.match(m.html, new RegExp(`/update/${TOKEN}/review/11111111`));
+  assert.doesNotMatch(m.html, /supabase|\.pdf|\/my\//);
+  assert.match(m.text, new RegExp(`/update/${TOKEN}/review/11111111`));
 });
 test("Words are escaped, and empty sections are left out", () => {
   const m = R.renderStaffUpdate(copy());
   assert.match(m.html, /Hello &lt;b&gt;all/);
   assert.doesNotMatch(m.html, /Need to know|You said|undefined|null/);
 });
-test("Someone without a login isn't sent to a page they can't open", () => {
-  const m = R.renderStaffUpdate(copy({ rounds: [round], person: { hasLogin: false } }));
-  assert.doesNotMatch(m.html, /\/my\/reviews\//);
+test("Previews and tests never carry a real link", () => {
+  for (const o of [{}, { preview: true }, { test: true }]) { const m = R.renderStaffUpdate(copy({ rounds: [round], person: { hasLogin: false } }), o); assert.match(m.html, /\/update\/sample"/); assert.doesNotMatch(m.html, /11111111/); }
 });
-test("A reminder names only the reader's own review", () => {
-  const m = R.renderReminder({ person: { name: "Casey Rivers" }, reviews: [{ assignmentId: round.assignmentId, policyTitle: "Supervision", version: 3, purpose: "draft_review", dueOn: "2027-01-25", minutes: 8, hasLogin: true }] });
-  assert.match(m.text, /25 January/);
-  assert.doesNotMatch(m.text, /of 12|signed by|others/i);
+test("A short private email names only the reader's own review, and a reply's words stay out", () => {
+  const person = { name: "Casey Rivers" }, r = [{ assignmentId: round.assignmentId, policyTitle: "Supervision", version: 3, purpose: "draft_review", dueOn: "2027-01-25", minutes: 8 }];
+  const m = R.renderNotice("reminder", { person, reviews: r }, TOKEN);
+  assert.match(m.text, /25 January/); assert.doesNotMatch(m.text, /of 12|signed by|others/i);
+  const y = R.renderNotice("reply", { person, feedbackId: "f", body: "SECRET" }, TOKEN);
+  assert.doesNotMatch(y.html + y.subject, /SECRET|Supervision/); assert.match(y.text, new RegExp(`/update/${TOKEN}\\n`));
 });
 test("The plan for 2027 has eleven reviews and a December for follow-up, always on working days", () => {
   assert.equal(I.PLAN_2027.length, 12);

@@ -65,16 +65,25 @@ export type RoundView = {
   policy: { currentVersionId: string | null; nextReviewDate: string | null; reviewCycle: string | null; newest: { id: string; number: number; status: string; changeSummary: string | null } | null };
   editions: Array<{ id: string; title: string; at: string }>; history: Array<{ at: string; who: string; what: string }>;
 };
-export type Delivery = { id: string; kind: "update" | "reminder"; name: string; staffId: string | null; email: string | null; nowEmail: string | null; status: "queued" | "sending" | "sent" | "failed" | "held" | "unsure" | "not_emailed" | "skipped"; reason: string | null; at: string; hasLogin: boolean };
+export type Delivery = { id: string; kind: "update" | "reminder" | "review" | "reply"; linkEnded: boolean; name: string; staffId: string | null; email: string | null; nowEmail: string | null; status: "queued" | "sending" | "sent" | "failed" | "held" | "unsure" | "not_emailed" | "skipped"; reason: string | null; at: string; hasLogin: boolean };
 export type ReportData = { today: string; canApprove: boolean; me: string; row: EditionRow; remindDays: number | null; rounds: RoundRow[]; deliveries: Delivery[]; says: Feedback[]; saysHidden: number; managers: Named[] };
 export type PolicyTeamReview = { round: RoundRow; decisions: Decision[]; whanau: number; feedbackCount: number };
 export type Occasion = { id: string; title: string; startsOn: string; endsOn: string | null; observedOn: string | null; sourceName: string; sourceUrl: string | null; confirmed: boolean; whyHere: string | null; guidance: string | null; resourceUrl: string | null; invitation: string | null; roomLead: string | null; prepareBy: string | null; relevant: boolean };
 
 export type MyReview = {
   id: string; policyTitle: string; heading: string; scenario: string; question: string; about: string; changeSummary: string; purpose: "draft_review" | "approved_read"; version: number; versionId: string; opensOn: string; dueOn: string; feedbackUntil: string; minutes: number | null;
-  state: PersonState; note: string | null; leads: Named[]; compareVersion: number | null; file: { name: string; mime: string | null } | null; compareFile: { name: string; mime: string | null } | null; canFeedback: boolean; receipt: { no: number; at: string; wording: string; name: string } | null; decision: { decision: string; summary: string; on: string } | null;
+  state: PersonState; note: string | null; leads: Named[]; compareVersion: number | null; file: { name: string; mime: string | null } | null; compareFile: { name: string; mime: string | null } | null; canFeedback: boolean; receipt: { no: number; at: string; wording: string; name: string; mark: Mark; link: boolean } | null; decision: { decision: string; summary: string; on: string } | null;
 };
 export type MyThread = { id: string; assignmentId: string | null; about: string; kind: FeedbackKind; body: string; at: string; status: string; seenBy: string[]; unread: number; messages: Message[] };
 export type MyData = { linked: boolean; today: string; name: string; reviews: MyReview[]; editions: Array<{ id: string; title: string; month: string; kind: string; at: string }>; threads: MyThread[] };
 export type MyReviewPage = { found: boolean; linked: boolean; name?: string; today?: string; review?: MyReview; next?: string | null; threads?: MyThread[] };
 export type MyEdition = StaffCopy & { today: string; replyTo: string | null; current: Record<string, { gone?: boolean; title?: string; note?: string; start?: string; end?: string; from?: string | null; to?: string | null }> };
+
+/** A signature: lines drawn on a 600 x 200 box (x, y, x, y …), or a typed name. */
+export type Mark = { kind: "drawn"; lines: number[][] } | { kind: "typed"; name: string };
+/** What someone has sent, without the words: a link can be forwarded. */
+export type SentItem = Omit<MyThread, "body" | "messages" | "unread">;
+export type LinkEnd = { state: "unknown" | "ended" | "newer" };
+export type LinkHome = { state: "ok"; name: string; today: string; scope: "update" | "reply"; edition?: MyEdition | null; reviews?: MyReview[]; sent?: SentItem[]; threads?: MyThread[] };
+export type LinkReview = { state: "ok"; name: string; today: string; scope: "update"; found: boolean; review?: MyReview; next?: string | null; sent: SentItem[] };
+export type SignOff = { policyId: string; versionId: string; policyTitle: string; version: number; purpose: "draft_review" | "approved_read"; centre: string; today: string; file: { name: string; mime: string | null } | null; signed: Array<{ name: string; at: string; no: number; mark: Mark; link: boolean }>; waiting: string[] };

@@ -13,7 +13,7 @@ import { getDayStatuses } from "@/lib/data/day-status";
 import { getContactFromAddress, getResendClient } from "@/lib/email/resend-client";
 import { nzParts } from "@/lib/nz-time";
 import { prepareMonth } from "./prepare";
-import { renderReminder, renderStaffUpdate } from "./render";
+import { renderNotice, renderStaffUpdate } from "./render";
 import { sendDayIssue } from "./suggest";
 
 export type StaffUpdateRun = { prepared: string | null; released: number; held: number; reminders: number; sent: number; failed: number; waiting: number };
@@ -66,8 +66,10 @@ export async function sendWaiting(db: any, gapMs = 600): Promise<{ sent: number;
     const c = must(await db.rpc("su_claim", { p_id: d.id }));
     if (!c) continue;
     if (i) await pause(gapMs);
-    const m = c.kind === "reminder" ? renderReminder(c.copy) : renderStaffUpdate(c.copy);
-    const done = (outcome: string, provider: string | null, reason: string | null) => db.rpc("su_sent", { p_id: c.id, p_outcome: outcome, p_provider: provider, p_reason: reason, p_subject: m.subject, p_body: m.text });
+    const m = c.kind === "update" ? renderStaffUpdate(c.copy, { token: c.token }) : renderNotice(c.kind, c.copy, c.token);
+    // The history management can read never holds the link: it would open the page as that person.
+    const kept = m.text.replace(/https?:\/\/\S*\/update\/\S+/g, "[their private link]");
+    const done = (outcome: string, provider: string | null, reason: string | null) => db.rpc("su_sent", { p_id: c.id, p_outcome: outcome, p_provider: provider, p_reason: reason, p_subject: m.subject, p_body: kept });
     let mail: ReturnType<typeof getResendClient>;
     try {
       mail = getResendClient();

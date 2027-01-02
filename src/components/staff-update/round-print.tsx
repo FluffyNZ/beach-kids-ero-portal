@@ -15,7 +15,7 @@ export function RoundPrint({ v }: { v: RoundView }) {
       <article className="ie-print rounded-2xl border border-charcoal/10 bg-white p-6 text-[15px] text-charcoal print:border-0 print:p-0 sm:p-10" data-su-summary-sheet>
         <p className="text-sm">Beach Kids Waihī · Policy review summary</p><h2 className="mt-1 text-2xl font-bold">{r.policyTitle}</h2><p>{r.purpose === "draft_review" ? "Draft" : "Approved"} version {r.version}</p>
         <table className="mt-5 w-full border-t border-charcoal/15"><tbody>
-          {row("Shared with staff", v.editions.length ? v.editions.map((e) => `${e.title}, ${stampDay(e.at)}`).join("; ") : "In My day")}
+          {row("Shared with staff", v.editions.length ? v.editions.map((e) => `${e.title}, ${stampDay(e.at)}`).join("; ") : "Privately, to each person")}
           {row("Open for feedback", `${range(r.opensOn, r.feedbackUntil)} ${r.feedbackUntil.slice(0, 4)}`)}
           {row("Asked", r.question)}{row("What changed", r.changeSummary)}
           {row("Staff", `${c.assigned} asked. ${c.signed} signed that they'd read version ${r.version}.${c.away ? ` ${c.away} away.` : ""}${st.length ? ` ${st.length} ${st.length === 1 ? "record" : "records"} of reading or talking it through ${how(st)}.` : ""}`)}
