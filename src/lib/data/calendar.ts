@@ -12,7 +12,7 @@ import { getNzPublicHolidaysInRange } from "@/lib/nz-public-holidays";
 import { leaveInWords, STAFF_DOCUMENT_CATEGORY_LABEL, STAFF_LEAVE_TYPE_LABEL } from "@/lib/constants";
 import { PUBLIC_SUGGESTION_CATEGORIES, categoryOfCentreEvent } from "@/lib/calendar/categories";
 import type { CalendarItem, CentreEvent, CentreNote } from "@/lib/calendar/types";
-import { shortDate } from "@/lib/calendar/dates";
+import { anniversariesIn, shortDate } from "@/lib/calendar/dates";
 import { certificateRecords, CERTIFICATE_DOC_SELECT, CERTIFICATE_QUAL_SELECT } from "@/lib/certificates/records";
 import { mergeCertificates, NO_RECORDS } from "@/lib/certificates/current";
 import { loadRegisterRecords } from "@/lib/certificates/load";
@@ -383,20 +383,6 @@ function yearsBetween(dob: string, onDate: string): number {
   let age = Number(onDate.slice(0, 4)) - Number(dob.slice(0, 4));
   if (onDate.slice(5) < dob.slice(5)) age -= 1;
   return age;
-}
-
-/** Each yearly occurrence of a month/day within [start, endExclusive).
- * Same rule as the existing calendar: the month and day must match, so a
- * 29 February birthday shows only in leap years. */
-function anniversariesIn(date: string, start: string, endExclusive: string): string[] {
-  const out: string[] = [];
-  const md = date.slice(5, 10);
-  for (let y = Number(start.slice(0, 4)); y <= Number(endExclusive.slice(0, 4)); y++) {
-    const d = `${y}-${md}`;
-    const valid = new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) === d;
-    if (valid && d >= start && d < endExclusive) out.push(d);
-  }
-  return out;
 }
 
 export async function getCalendarItems(start: string, endExclusive: string, todayNz: string): Promise<CalendarItem[]> {
