@@ -188,6 +188,9 @@ function useCardEditor<T extends object>(section: Section, initial: () => T) {
 }
 
 export type RoleValues = {
+  /** Undefined before migration 0166, and then it isn't shown. */
+  rosterName?: string | null;
+  firstName: string;
   role: string | null;
   roomId: string | null;
   roomName: string | null;
@@ -214,6 +217,7 @@ export function RoleHoursCard({
   agreement: { onFile: boolean } | null;
 }) {
   const initial = (): RoleForm => ({
+    rosterName: values.rosterName ?? "",
     role: values.role ?? "",
     roomId: values.roomId ?? "",
     isRelief: values.isRelief,
@@ -242,6 +246,7 @@ export function RoleHoursCard({
                 min_hours: f.minHours !== "" ? Number(f.minHours) : null,
                 start_date: f.startDate || null,
                 end_date: f.endDate || null,
+                ...(values.rosterName !== undefined ? { roster_name: f.rosterName.trim() || null } : {}),
               })
             );
           }}
@@ -284,6 +289,13 @@ export function RoleHoursCard({
               <input id="role-end" type="date" className="input" value={f.endDate} onChange={(e) => ed.set("endDate", e.target.value)} />
             </div>
           </div>
+          {values.rosterName !== undefined && (
+            <div>
+              <label className={label} htmlFor="role-roster-name">Roster name (optional)</label>
+              <input id="role-roster-name" className="input" maxLength={40} placeholder={values.firstName} value={f.rosterName} onChange={(e) => ed.set("rosterName", e.target.value)} aria-describedby="role-roster-name-help" />
+              <p id="role-roster-name-help" className="mt-1 text-xs text-charcoal/70">The name they go by, used when you share the roster. Leave it empty to use their first name.</p>
+            </div>
+          )}
           <label className="flex items-start gap-2.5 text-sm text-charcoal">
             <input type="checkbox" className="mt-0.5 h-4 w-4 rounded border-charcoal/40 accent-charcoal" checked={f.isRelief} onChange={(e) => ed.set("isRelief", e.target.checked)} />
             <span>
@@ -305,6 +317,7 @@ export function RoleHoursCard({
                 muted: !values.contractType,
               },
               { label: "Contracted minimum", value: values.minHours !== null ? `${Math.round(values.minHours * 10) / 10} h a week` : "Not recorded", muted: values.minHours === null },
+              ...(values.rosterName !== undefined ? [{ label: "Roster name", value: values.rosterName ?? `${values.firstName} (first name)`, muted: !values.rosterName }] : []),
               { label: "Started", value: longDate(values.startDate) ?? "Not recorded", muted: !values.startDate },
               ...(values.endDate ? [{ label: "End date", value: longDate(values.endDate) }] : []),
             ]}

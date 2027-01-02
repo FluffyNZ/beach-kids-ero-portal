@@ -44,7 +44,7 @@ export function tenureText(start: string | null, today: string, end: string | nu
   return `${text} at ${centre}`;
 }
 
-export type RoleForm = { role: string; roomId: string; isRelief: boolean; contractType: string; minHours: string; startDate: string; endDate: string };
+export type RoleForm = { role: string; roomId: string; isRelief: boolean; contractType: string; minHours: string; startDate: string; endDate: string; rosterName: string };
 
 /** The same checks the Edit profile drawer makes for these fields. */
 export function checkRoleForm(f: RoleForm): string | null {

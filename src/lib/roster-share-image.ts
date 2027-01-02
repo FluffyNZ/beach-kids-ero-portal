@@ -18,6 +18,7 @@ const TONE: Record<ShareTone, { bg: string; text: string; dot: string }> = {
   peach: { bg: "#FFE6D6", text: "#8A4318", dot: "#E08A52" },
   sand: { bg: "#F0EDE6", text: "#5A5346", dot: "#A79F8E" },
 };
+const ON_CALL = "#0C4A6E", ON_CALL_LINE = "#7FA9C2";
 const AL = { bg: "#ECE3FA", text: "#62458A" }, STAT = { bg: "#F0EDF5", text: "#5D5272" };
 
 type Weight = 400 | 700;
@@ -81,7 +82,7 @@ type Block = { h: number; draw: (x: number, y: number, h: number) => Op[] };
 function entryBlock(e: ShareEntry, minH: number, measure: Measure): Block {
   const inner = CELL_W - 9;
   const lines: { text: string; size: number; weight: Weight; color: string; gap: number; spacing?: number }[] = [];
-  let bg = "#FFFFFF";
+  let bg = "#FFFFFF", stroke: string | undefined;
   if (e.kind === "shift") {
     const c = TONE[e.tone];
     bg = c.bg;
@@ -93,6 +94,12 @@ function entryBlock(e: ShareEntry, minH: number, measure: Measure): Block {
       room.lines.forEach((text, i) => lines.push({ text, size: room.size, weight: 700, color: c.text, gap: i ? room.size + 4 : room.size + 8 }));
       lines.push({ text: when, size: shrink(when, inner, 16.5, 400, measure), weight: 400, color: INK, gap: 20.5 });
     }
+  } else if (e.kind === "on_call") {
+    // Outlined, as on the roster, so it never reads as a shift.
+    stroke = ON_CALL_LINE;
+    if (e.start && e.end) lines.push(...timeLines(shareTimes(e.start, e.end), inner, measure));
+    else lines.push({ text: "All day", size: 19.7, weight: 700, color: INK, gap: 26.5 });
+    lines.push({ text: "On call", size: 19.7, weight: 700, color: ON_CALL, gap: 24.7 });
   } else if (e.kind === "elsewhere") {
     lines.push({ text: "Other room", size: 17, weight: 400, color: MUTED, gap: 20 });
   } else {
@@ -107,7 +114,7 @@ function entryBlock(e: ShareEntry, minH: number, measure: Measure): Block {
   return {
     h: Math.max(minH, height + 10),
     draw: (x, y, h) => {
-      const ops: Op[] = [{ t: "rect", x, y, w: CELL_W, h, r: 10, fill: bg }];
+      const ops: Op[] = [stroke ? { t: "rect", x: x + 0.75, y: y + 0.75, w: CELL_W - 1.5, h: h - 1.5, r: 9.5, fill: bg, stroke } : { t: "rect", x, y, w: CELL_W, h, r: 10, fill: bg }];
       let top = y + (h - height) / 2;
       for (const l of lines) {
         ops.push({ t: "text", x: x + CELL_W / 2, y: base(top + l.gap / 2, l.size), text: l.text, size: l.size, weight: l.weight, color: l.color, align: "center", spacing: l.spacing });
@@ -282,7 +289,7 @@ function paint(ctx: CanvasRenderingContext2D, ops: Op[], images: Record<ImageKey
       box(o.x, o.y, o.w, o.h, o.r);
       ctx.fillStyle = o.fill;
       ctx.fill();
-      if (o.stroke) { ctx.strokeStyle = o.stroke; ctx.lineWidth = 1; ctx.stroke(); }
+      if (o.stroke) { ctx.strokeStyle = o.stroke; ctx.lineWidth = o.stroke === LINE ? 1 : 1.5; ctx.stroke(); }
     } else if (o.t === "line") {
       ctx.fillStyle = o.color;
       ctx.fillRect(o.x1, o.y - 0.5, o.x2 - o.x1, o.color === LINE ? 1 : 1.5);

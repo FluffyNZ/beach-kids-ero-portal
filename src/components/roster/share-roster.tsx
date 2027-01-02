@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { CloseIcon, DownloadIcon, ExpandIcon, LockIcon, ShareIcon } from "@/components/icons";
-import { getShareRoster } from "@/lib/actions/roster-share";
+import { getShareRoster, saveRosterNames } from "@/lib/actions/roster-share";
 import { entryText, rosterSheet, shareFileName, shareNames, weekRange, type RosterSheet, type ShareRoster } from "@/lib/roster-share";
 import { drawRosterJpeg, RosterTooLargeError } from "@/lib/roster-share-image";
 import { cn } from "@/lib/utils";
@@ -94,7 +94,7 @@ const saveNumbers = (week: string, on: boolean) => {
     /* Private browsing: the switch still works, it just isn't remembered. */
   }
 };
-/** Names typed here last until Earlydesk is closed or reloaded. Never saved to anyone's record. */
+/** Names typed here but not saved last until Earlydesk is closed or reloaded. Empty means "use their first name". */
 let typedNames: Record<string, string> = {};
 
 type Picture = { file: File; url: string; sheet: RosterSheet; width: number; height: number };
@@ -115,6 +115,8 @@ function SharePanel({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
   const [note, setNote] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
   const sheetOpen = useRef(false);
+  const [savingNames, setSavingNames] = useState(false);
+  const [namesNote, setNamesNote] = useState<string | null>(null);
 
   // --- Latest saved records. Only the newest request counts. ---
   const turn = useRef(0);
@@ -161,7 +163,7 @@ function SharePanel({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
     let url: string | null = null;
     const wait = setTimeout(async () => {
       try {
-        const sheet = rosterSheet(roster, { showCounts: numbers, corrections: names });
+        const sheet = rosterSheet({ ...roster, people: named(roster.people, names) }, { showCounts: numbers, corrections: names });
         const { blob, width, height } = await drawRosterJpeg(sheet);
         if (!live) return;
         url = URL.createObjectURL(blob);
@@ -234,13 +236,25 @@ function SharePanel({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
 
   const problem = loadError ?? drawError;
   const busy = !problem && !empty && !countsMissing && !picture;
-  const fallbackNames = roster ? shareNames(roster.people) : {};
+  const fallbackNames = roster ? shareNames(roster.people.map((p) => ({ ...p, rosterName: null }))) : {};
+  const unsaved = roster ? roster.people.filter((p) => p.key in names) : [];
   const setName = (key: string, v: string) =>
     setNames((old) => {
       const next = { ...old, [key]: v };
-      if (!v.trim()) delete next[key];
+      if (v.trim() === (roster?.people.find((p) => p.key === key)?.rosterName ?? "")) delete next[key];
       return (typedNames = next);
     });
+  const saveNames = async () => {
+    setSavingNames(true);
+    setNamesNote(null);
+    const r = await saveRosterNames(unsaved.map((p) => ({ staffId: p.key, name: names[p.key] }))).catch(() => ({ ok: false as const, error: "The names couldn't be saved. Check your connection and try again." }));
+    if (r.ok) {
+      await load(true);
+      setNames((typedNames = {}));
+    }
+    setNamesNote(r.ok ? "Names saved." : r.error);
+    setSavingNames(false);
+  };
   const retry = () => (drawError && !loadError ? setAttempt((n) => n + 1) : load(false));
   const centre = roster?.centreName;
 
@@ -288,7 +302,7 @@ function SharePanel({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
             {empty && !problem && (
               <p className="max-w-sm" data-share-empty>
                 <span className="block text-base font-semibold text-charcoal">Nothing to share yet</span>
-                {room ? `Nobody has a shift, annual leave or a statutory holiday in ${room.name} this week.` : "Nobody has a shift, annual leave or a statutory holiday this week. Add shifts to the roster first."}
+                {room ? `Nobody has a shift, annual leave or a statutory holiday in ${room.name} this week.` : "Nobody has a shift, annual leave, a statutory holiday or a day on call this week. Add shifts to the roster first."}
               </p>
             )}
             {countsMissing && !empty && !problem && (
@@ -355,17 +369,27 @@ function SharePanel({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
         {roster && roster.people.length > 0 && (
           <details className="text-sm" data-share-names>
             <summary className="flex min-h-[40px] cursor-pointer items-center font-medium text-lilac-700">Change a name</summary>
-            <p className="mb-2 text-charcoal/70">For this image only. Staff records don&apos;t change. Names you type last until you close or reload Earlydesk.</p>
+            <p className="mb-2 text-charcoal/70">
+              {roster.savesNames
+                ? "Type the name they go by, such as Zac for Zachary. Save it to use it every week. Their full name stays the same everywhere else."
+                : "For this image only. Staff records don't change. Names you type last until you close or reload Earlydesk."}
+            </p>
             <ul className="flex max-h-72 flex-col gap-2 overflow-y-auto p-0.5">
               {roster.people.map((p) => (
                 <li key={p.key}>
                   <label className="flex flex-col gap-1 text-charcoal/70">
                     {p.fullName ?? "Name not found"}
-                    <NameInput value={names[p.key] ?? ""} placeholder={fallbackNames[p.key]} onChange={(v) => setName(p.key, v)} />
+                    <NameInput value={names[p.key] ?? p.rosterName ?? ""} placeholder={fallbackNames[p.key]} onChange={(v) => setName(p.key, v)} />
                   </label>
                 </li>
               ))}
             </ul>
+            {roster.savesNames && unsaved.length > 0 && (
+              <button type="button" className="btn-secondary mt-3 min-h-[44px] w-full" onClick={saveNames} disabled={savingNames} data-save-names>
+                {savingNames ? "Saving…" : unsaved.length === 1 ? "Save this name" : `Save these ${unsaved.length} names`}
+              </button>
+            )}
+            <p role="status" className={cn("mt-2 text-charcoal", !namesNote && "sr-only")} data-names-note>{namesNote}</p>
           </details>
         )}
 
@@ -422,6 +446,9 @@ function CloseButton({ onClick }: { onClick: () => void }) {
   );
 }
 
+/** Clearing a saved name goes back to their first name straight away. */
+const named = <T extends { key: string; rosterName: string | null }>(people: T[], typed: Record<string, string>): T[] => people.map((p) => (typed[p.key]?.trim() === "" ? { ...p, rosterName: null } : p));
+
 /** Redraws once they stop typing, not on every letter. */
 function NameInput({ value, placeholder, onChange }: { value: string; placeholder: string; onChange: (v: string) => void }) {
   const [text, setText] = useState(value);
@@ -432,7 +459,7 @@ function NameInput({ value, placeholder, onChange }: { value: string; placeholde
     const t = setTimeout(() => save.current(text), 500);
     return () => clearTimeout(t);
   }, [text, value]);
-  return <input className="input min-h-[40px]" maxLength={40} value={text} placeholder={placeholder} onChange={(e) => setText(e.target.value)} />;
+  return <input className="input min-h-[40px]" maxLength={40} value={text} placeholder={placeholder} onChange={(e) => setText(e.target.value)} onBlur={() => text !== value && save.current(text)} />;
 }
 
 /** The image in words, for screen readers. */

@@ -132,6 +132,7 @@ export type UpdateStaffDetailsFields = {
   room_id?: string | null;
   is_relief?: boolean;
   tax_code?: string | null;
+  roster_name?: string | null;
   email?: string | null;
   mobile_phone?: string | null;
   emergency_contact_name?: string | null;

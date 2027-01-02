@@ -275,6 +275,8 @@ export default async function StaffDetailPage({
         <div className="order-2 flex flex-col gap-5 lg:order-1">
           <RoleHoursCard
             values={{
+              rosterName: staff.roster_name,
+              firstName,
               role: staff.role,
               roomId: staff.room_id,
               roomName: staff.room_name,

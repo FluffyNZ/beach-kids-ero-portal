@@ -77,10 +77,9 @@ No personal staff, child or family details here: describe the problem, not the p
 
 ## I-22 Share roster (p218)
 
-Found by Claude, 2 Jan 2027. p218 is in the project folder on `main`.
+Found by Claude, 2 Jan 2027. p218 is committed and pushed.
 
-- There is no saved roster name for staff, so familiar names are first names unless typed in the preview, and typed names last only until Earlydesk is reloaded. Proposed: one optional `roster_name` field on the staff profile.
-- On call days (p217) are not in the image. Ethan to decide.
+- Saved roster names are built (p220); migration 0166 was applied live on 2 Jan 2027.
 
 ## I-21 On call (p217)
 

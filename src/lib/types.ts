@@ -376,6 +376,8 @@ export type StaffGrowthCycle = {
 export type StaffWithDetails = StaffMember & {
   /** Shown in "Meet your teachers" in family welcome emails (0141); undefined before 0141. */
   show_in_family_emails?: boolean;
+  /** The name they go by on the shared roster (0166). Undefined until that migration is in place. */
+  roster_name?: string | null;
   documents: StaffDocument[];
   availability: StaffAvailability | null;
   // Empty + accessLevel "restricted" on the StaffMember itself means "not

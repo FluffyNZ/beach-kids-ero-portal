@@ -2,11 +2,12 @@
 // says. Pure and client-safe, with no database access, so the rules can be
 // tested alone.
 //
-// This is an allowlist. Only a shift's times and room or role, annual leave
-// (AL) and statutory holidays taken (STAT) ever leave here. Every other kind
+// This is an allowlist. Only a shift's times and room or role, on call times,
+// annual leave (AL) and statutory holidays taken (STAT) ever leave here. Every other kind
 // of absence is a plain dash, and pay, notes and paid hours are never read.
 
 import { coverPeriod, floatRoomIdOf, ROLE_LABEL, shiftActivity, shiftRooms, type ShiftActivity, type ShiftRole } from "@/lib/roster-activity";
+import { onCallStatus, type OnCall } from "@/lib/on-call";
 import { pickDayLeave } from "@/lib/public-holiday-leave";
 import { addDays } from "@/lib/utils";
 
@@ -17,6 +18,8 @@ export type ShareEntry =
   /** Part-day annual leave has times; a whole day has none. */
   | { kind: "AL"; start: string | null; end: string | null }
   | { kind: "STAT" }
+  /** On call (0165): no times means all day. Its note stays in Earlydesk. */
+  | { kind: "on_call"; start: string | null; end: string | null }
   /** One room's image only: they're working, but in another room. */
   | { kind: "elsewhere" };
 
@@ -25,6 +28,8 @@ export type SharePerson = {
   key: string;
   /** Null when their record couldn't be read. */
   fullName: string | null;
+  /** The name saved on their profile for the roster (0166), if there is one. */
+  rosterName: string | null;
   /** Monday to Friday. An empty day is a dash. */
   days: ShareEntry[][];
 };
@@ -43,6 +48,8 @@ export type ShareRoster = {
   /** Null when they couldn't be read. Never shown as zero. */
   counts: ShareCounts | null;
   people: SharePerson[];
+  /** False before migration 0166, when there's nowhere to save a roster name. */
+  savesNames: boolean;
   /** For the manager only, never in the image. */
   checks: string[];
 };
@@ -69,8 +76,9 @@ export type ShareInput = {
   week: { status: string; needs_review: boolean } | null;
   shifts: ShareShift[];
   leave: ShareLeave[];
+  onCall?: OnCall[];
   /** Everyone, former staff included, so an old week keeps its names. */
-  staff: { id: string; full_name: string; room_id: string | null }[];
+  staff: { id: string; full_name: string; room_id: string | null; roster_name?: string | null }[];
   rooms: { id: string; name: string; color: string | null }[];
   days: Record<string, ShareDay>;
   /** The roster's own booked counts, in Monday to Friday order. */
@@ -145,7 +153,7 @@ function leaveOn(leave: ShareLeave[], staffId: string, date: string): ShareEntry
   return annual.map((l) => ({ kind: "AL", start: l.start_time!.slice(0, 5), end: l.end_time!.slice(0, 5) }));
 }
 
-/** Everyone with a shift, annual leave or a statutory holiday that week, one
+/** Everyone with a shift, annual leave, a statutory holiday or a day on call that week, one
  * row each, in the roster's order. Starts from the records, not from who
  * worked, so a week of leave still appears. */
 export function buildShareRoster(input: ShareInput): ShareRoster {
@@ -178,6 +186,13 @@ export function buildShareRoster(input: ShareInput): ShareRoster {
     if (dates.some((d) => leaveOn(input.leave, id, d).length > 0)) ids.add(id);
   }
 
+  // Left out once they've been called in (their shift is there instead), or if they're away or the centre is closed.
+  const onCall = (input.onCall ?? []).filter(
+    (o) => dates.includes(o.on_date) && onCallStatus(o, { shifts: input.shifts, leave: input.leave, closed: ["holiday", "closed"].includes(input.days[o.on_date]?.kind ?? "open") }) === "on_call"
+  );
+  // On call is for the whole centre, so it adds nobody to one room's image.
+  if (!room) onCall.forEach((o) => ids.add(o.staff_id));
+
   const checks: string[] = [];
   const people = Array.from(ids).map((id) => {
     const mine = shifts.filter((s) => s.staff_id === id);
@@ -202,6 +217,7 @@ export function buildShareRoster(input: ShareInput): ShareRoster {
       if (today.length && coded.some((c) => c.kind === "STAT" || (c.kind === "AL" && !c.start)))
         checks.push(`${fullName ?? "Someone"} has a shift and ${coded[0].kind === "STAT" ? "a statutory holiday" : "annual leave"} on ${dayLong(date)}. Both are shown.`);
       entries.push(...coded);
+      onCall.filter((o) => o.staff_id === id && o.on_date === date).forEach((o) => entries.push({ kind: "on_call", start: o.start_time?.slice(0, 5) ?? null, end: o.end_time?.slice(0, 5) ?? null }));
       if (today.some((s) => !inScope(s))) entries.push({ kind: "elsewhere" });
       const at = (e: ShareEntry) => (e.kind === "elsewhere" ? "99" : e.kind === "STAT" ? "" : e.start ?? "");
       return entries.sort((a, b) => at(a).localeCompare(at(b)));
@@ -210,7 +226,7 @@ export function buildShareRoster(input: ShareInput): ShareRoster {
     const usual = usualRoom(id);
     const listedIn = mine.map((s) => sectionOf(s.activity));
     if (days.some((d) => d.some((e) => e.kind === "AL" || e.kind === "STAT"))) listedIn.push(usual ? sections.indexOf(`room:${usual}`) : sections.indexOf("float"));
-    return { key: id, fullName, days, rank: Math.min(...listedIn) };
+    return { key: id, fullName, days, rank: Math.min(...listedIn, sections.length + 1) }; // only on call: after everyone else
   });
   people.sort((a, b) => a.rank - b.rank || Number(!a.fullName) - Number(!b.fullName) || (a.fullName ?? "").localeCompare(b.fullName ?? "", "en-NZ") || a.key.localeCompare(b.key));
   if (people.some((p) => !p.fullName)) checks.push("A name couldn't be found for someone on this roster. They're shown as “Staff member”. You can type their name below.");
@@ -230,7 +246,8 @@ export function buildShareRoster(input: ShareInput): ShareRoster {
     needsReview: input.week?.status === "approved" && Boolean(input.week.needs_review),
     notices: noticesFor(dates, input.days),
     counts,
-    people: people.map(({ key, fullName, days }) => ({ key, fullName, days })),
+    people: people.map(({ key, fullName, days }) => ({ key, fullName, rosterName: staffById.get(key)?.roster_name?.trim() || null, days })),
+    savesNames: input.staff.some((s) => "roster_name" in s),
     checks,
   };
 }
@@ -239,19 +256,21 @@ export function buildShareRoster(input: ShareInput): ShareRoster {
 // Names
 // ---------------------------------------------------------------------------
 
-/** The name on each row: the manager's correction, otherwise a first name.
+/** The name on each row: what the manager typed, then the roster name saved
+ * on their profile, otherwise a first name.
  * Two people who'd look the same become "J. Lake" and "J. Park", then full
  * names, then numbered, so every row can be told apart. */
-export function shareNames(people: Pick<SharePerson, "key" | "fullName">[], corrections: Record<string, string> = {}): Record<string, string> {
+type Named = Pick<SharePerson, "key" | "fullName"> & { rosterName?: string | null };
+export function shareNames(people: Named[], corrections: Record<string, string> = {}): Record<string, string> {
   const words = (p: { fullName: string | null }) => (p.fullName ?? "").trim().split(/\s+/).filter(Boolean);
   const fixed = (p: { key: string }) => corrections[p.key]?.trim() || null;
   const forms = [
-    (p: Pick<SharePerson, "fullName">) => words(p)[0] ?? "Staff member",
-    (p: Pick<SharePerson, "fullName">) => { const w = words(p); return w.length > 1 ? `${w[0][0].toUpperCase()}. ${w[w.length - 1]}` : w[0] ?? "Staff member"; },
-    (p: Pick<SharePerson, "fullName">) => words(p).join(" ") || "Staff member",
+    (p: Named) => p.rosterName?.trim() || words(p)[0] || "Staff member",
+    (p: Named) => { const w = words(p); return w.length > 1 ? `${w[0][0].toUpperCase()}. ${w[w.length - 1]}` : w[0] ?? "Staff member"; },
+    (p: Named) => words(p).join(" ") || "Staff member",
   ];
   const step = new Map(people.map((p) => [p.key, 0]));
-  const name = (p: Pick<SharePerson, "key" | "fullName">) => fixed(p) ?? forms[step.get(p.key)!](p);
+  const name = (p: Named) => fixed(p) ?? forms[step.get(p.key)!](p);
   const same = (x: string) => x.toLocaleLowerCase("en-NZ");
   for (let i = 1; i < forms.length; i++) {
     const seen = new Map<string, number>();
@@ -305,6 +324,7 @@ export function rosterSheet(r: ShareRoster, o: { showCounts: boolean; correction
 export function entryText(e: ShareEntry): string {
   if (e.kind === "STAT") return "Statutory holiday";
   if (e.kind === "elsewhere") return "In another room";
+  if (e.kind === "on_call") return `On call, ${e.start && e.end ? shareTimes(e.start, e.end) : "all day"}`;
   if (e.kind === "AL") return e.start && e.end ? `Annual leave ${shareTimes(e.start, e.end)}` : "Annual leave";
   return `${shareTimes(e.start, e.end)} ${e.label}${e.cover ? `, covering ${e.cover.label} ${shareTimes(e.cover.start, e.cover.end)}` : ""}`;
 }

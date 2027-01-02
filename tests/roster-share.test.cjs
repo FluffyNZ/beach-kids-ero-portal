@@ -136,6 +136,27 @@ test("one row each: changed rooms, split shifts, Float cover, Admin and part-day
   assert.match(both.checks[0], /has a shift and annual leave on Mon 4 Jan/);
 });
 
+test("on call: shown with its times, outlined apart from shifts, and never with its note", () => {
+  const on = (staff_id, i, start_time = null, end_time = null) => ({ id: `o${staff_id}${i}`, staff_id, on_date: day(i), start_time, end_time, notes: "PRIVATE" });
+  const r = build({ staff: [["a", "Ari", "T"], ["b", "Bea", "T"]].map(([id, n, room_id]) => ({ id, full_name: `${n} Test`, room_id })), onCall: [on("a", 0), on("a", 1, "07:30:00", "12:00:00"), on("b", 2, "13:00:00", "17:00:00"), on("b", 3)], shifts: [shift("b", 2, "T", "08:00", "12:00")] });
+  assert.equal(row(r, "a"), "on_call | on_call | — | — | —"); // only on call, and still listed
+  assert.equal(row(r, "b"), "— | — | 8:00–12:00 Tainui+on_call | on_call | —");
+  assert.deepEqual(r.people.map((p) => p.key), ["b", "a"]);
+  assert.deepEqual(r.people[1].days.slice(0, 2).map((d) => S.entryText(d[0])), ["On call, all day", "On call, 7:30–12:00"]);
+  assert.ok(!/PRIVATE/.test(JSON.stringify(r)));
+  // Called in, away for any reason, or closed: not on call, and no reason given.
+  assert.equal(row(build({ onCall: [on("a", 0)], shifts: [shift("a", 0, "P")] }), "a"), "8:30–2:30 Pukewa | — | — | — | —");
+  assert.equal(row(build({ onCall: [on("a", 0)], leave: [leave("a", "annual", day(0))] }), "a"), "AL | — | — | — | —");
+  const sick = build({ onCall: [on("a", 0), on("a", 1)], leave: [leave("a", "sick", day(0))] });
+  assert.equal(row(sick, "a"), "— | on_call | — | — | —");
+  assert.ok(!/sick/.test(JSON.stringify(sick)));
+  assert.equal(build({ onCall: [on("a", 0)], days: { [MON]: { ...open, kind: "holiday" } } }).people.length, 0);
+  // One room: nobody is added for it, but it isn't hidden for the people there.
+  const tainui = build({ roomId: "T", onCall: [on("a", 0), on("b", 1)], shifts: [shift("b", 0, "T")] });
+  assert.deepEqual(tainui.people.map((p) => p.key), ["b"]);
+  assert.equal(row(tainui, "b"), "8:30–2:30 Tainui | on_call | — | — | —");
+});
+
 test("the roster's order: by the first room they're listed in, then name", () => {
   const staff = [["z", "Zoe Test", "T"], ["a", "Ari Test", "O"], ["m", "Mia Test", null], ["b", "Bea Test", "P"]].map(([id, full_name, room_id]) => ({ id, full_name, room_id }));
   const r = build({ staff, shifts: [shift("z", 0, "T"), shift("a", 0, "O"), shift("m", 0, "float"), shift("m", 1, "P")], leave: [leave("b", "annual", day(0), day(4))] });
@@ -152,6 +173,12 @@ test("names: first names, clashes told apart, corrections by person, unknown peo
   assert.deepEqual(n(P("Vivian West", "Jules Lake", "Jules Park"), { 0: "Viv", 1: "Jules" }), ["Viv", "Jules", "J. Park"]);
   assert.deepEqual(n(P("Zachary Hill", "Zac Moe"), { 0: "Zac" }), ["Zac", "Z. Moe"]);
   assert.deepEqual(n(P("Māia Ōtene", "Cher", null, null)), ["Māia", "Cher", "Staff member 1", "Staff member 2"]);
+  // Saved roster names: used first, told apart when they clash, and a typed correction still wins.
+  const saved = [["0", "Zachary Hill", "Zac"], ["1", "Jules Lake", null], ["2", "Juliet Park", "Jules"]].map(([key, fullName, rosterName]) => ({ key, fullName, rosterName }));
+  assert.deepEqual(n(saved), ["Zac", "J. Lake", "J. Park"]);
+  assert.deepEqual(n(saved, { 0: "Zee" })[0], "Zee");
+  const named = build({ staff: [{ id: "a", full_name: "Zachary Hill", room_id: "T", roster_name: " Zac " }], shifts: [shift("a", 0, "T")] });
+  assert.deepEqual([S.rosterSheet(named, { showCounts: false }).rows[0].name, named.savesNames, build().savesNames], ["Zac", true, false]);
   const r = build({ shifts: [shift("gone", 0, "T")] });
   assert.equal(row(r, "gone"), "8:30–2:30 Tainui | — | — | — | —");
   assert.match(r.checks[0], /name couldn't be found/);
@@ -233,8 +260,24 @@ test("another centre never gets the Beach Kids logo", () => {
   assert.ok(images("Beach Kids Waihī").includes("centre"));
 });
 
+test("roster names: managers and admins only, and only that one field is written", async () => {
+  const attempt = async (role, names, error = null, rows = [{ id: "a" }]) => {
+    const writes = [];
+    const db = { from: (table) => ({ update(v) { writes.push([table, v]); return this; }, eq() { return this; }, select: async () => ({ data: rows, error }) }) };
+    const result = await load("@/lib/actions/roster-share", { "next/cache": { revalidatePath() {} }, "@/lib/supabase/server": { createClient: () => db }, "@/lib/data/profiles": { getCurrentProfile: async () => (role ? { role } : null) }, "@/lib/data/roster-share": {} }).saveRosterNames(names);
+    return { result, writes };
+  };
+  const one = [{ staffId: "a", name: "  Zac " }];
+  for (const role of [null, "kaiako"]) { const r = await attempt(role, one); assert.equal(r.result.ok, false); assert.deepEqual(r.writes, []); }
+  assert.deepEqual(await attempt("manager", [...one, { staffId: "b", name: " " }]), { result: { ok: true }, writes: [["staff", { roster_name: "Zac" }], ["staff", { roster_name: null }]] });
+  assert.equal((await attempt("admin", [{ staffId: "a", name: "x".repeat(41) }])).writes.length, 0);
+  assert.match((await attempt("admin", one, { message: "column staff.roster_name does not exist" })).result.error, /0166/);
+  assert.equal((await attempt("admin", one, null, [])).result.ok, false);
+});
+
 test("only managers and admins can read it, and an incomplete read is refused", async () => {
   const attempt = async (role, loader) => load("@/lib/actions/roster-share", {
+    "next/cache": { revalidatePath() {} }, "@/lib/supabase/server": {},
     "@/lib/data/profiles": { getCurrentProfile: async () => (role === "throws" ? Promise.reject(new Error()) : role ? { role } : null) },
     "@/lib/data/roster-share": { loadShareRoster: loader },
   }).getShareRoster("2027-01-06", null);

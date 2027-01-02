@@ -196,6 +196,8 @@ type StaffRow = {
   end_date: string | null;
   status: StaffStatus;
   contract_type: StaffContractType | null;
+  /** Added by migration 0166_staff_roster_name.sql. */
+  roster_name?: string | null;
   pay_rate: number | null;
   min_hours: number | null;
   date_of_birth: string | null;

@@ -1,6 +1,6 @@
 # Earlydesk handover
 
-**Last updated:** Saturday 2 January 2027, by Claude (p218 Share roster as a JPEG **built, in the project folder on `main`, for Ethan to commit and push**; p216 and p217 are committed and pushed; its migration migrations **0164 and 0165 are applied live** with Ethan's yes. Every migration is applied).
+**Last updated:** Saturday 2 January 2027, by Claude (p219 On call in the shared roster image and p220 Roster names **both built, in the project folder on `main`, to commit and push; migration 0166 is applied live**; p218 Share roster is committed and pushed (1a73b3c); p216 and p217 are committed and pushed; its migration migrations **0164 and 0165 are applied live** with Ethan's yes. Every migration is applied).
 
 Update this file at the end of every piece of work. Keep it to the current state; history belongs in git and `EARLYDESK_ROADMAP.md`. No personal staff, child or family details, passwords or confidential records here.
 
@@ -31,11 +31,15 @@ Update this file at the end of every piece of work. Keep it to the current state
 - p209 Holiday fees (pause weekly fees, No fees this week, Clear drafts, what whānau see, read-only report): committed by Ethan on his local `main` (8e348cbb, 28 Dec, titled "push"). Migration **0160 is applied live** (28 Dec 2026, with Ethan's approval). **Nothing is paused, waived or cleared live**: those are Ethan's own steps in Earlydesk (see Waiting on Ethan).
 - Written to Ethan's computer, not committed: `supabase/migrations/0161_holiday_fees_signed_in_only.sql` and its rollback (a permissions-only follow-up to 0160). **0161 applied live 1 Jan 2027 with Ethan's yes.**
 - p216 One-off staff availability and p217 On call: committed and pushed on `main` by Ethan (0cd642f, 2 Jan 2027). Migrations 0164 and 0165 are applied live.
-- Next Claude package number: **p219**. Next migration number: **0166**.
+- Next Claude package number: **p221**. Next migration number: **0167**.
 
 ## Work in progress
 
-- **p218 Share roster as a JPEG (2 Jan 2027). Owner: Claude. Built and tested on made-up staff. In the project folder on `main`, for Ethan to commit and push. No migration.** The folder `claude-roster-jpeg` beside the repo is a spare copy with the sample images.
+- **p220 Roster names (2 Jan 2027). Owner: Claude. Built and tested on made-up staff. In the project folder on `main`, for Ethan to commit and push. Migration 0166 applied live 2 Jan 2027 with Ethan's yes** and checked: one empty column, every other staff detail identical before and after. One optional `staff.roster_name`, the name someone goes by on the shared roster. Saved from Change a name in the Share roster preview, or Roster name under Role & hours on the staff profile. Empty uses their first name; full names never change. Safe to push before the migration: the field stays hidden and the preview works as it did. Unit tests 18/18, browser suite 58/58, staff profile suites pass (52, 38, 36, 32), production build passes.
+
+- **p219 On call in the shared roster image (2 Jan 2027). Owner: Claude. Built and tested on made-up staff. In the project folder on `main`, for Ethan to commit and push. No migration.** People on call appear in the JPEG with their times, outlined rather than filled, and someone only on call gets a row at the end. Left out once they're called in, away for any reason, or the centre is closed. The on call note is never in the image. Files: `src/lib/roster-share.ts`, `roster-share-image.ts`, `data/roster-share.ts`, `components/roster/share-roster.tsx`, `tests/roster-share.test.cjs`. Unit tests 17/17, browser suite 49/49, production build passes.
+
+- **p218 Share roster as a JPEG (2 Jan 2027). Owner: Claude. Built and tested on made-up staff. Committed and pushed on `main` (1a73b3c). No migration.** The folder `claude-roster-jpeg` beside the repo is a spare copy with the sample images.
   - **Who appears:** `src/lib/roster-share.ts` starts from saved shifts, approved annual leave and approved statutory holidays together, so a week of only leave still appears, even with no roster week saved. Only AL and STAT are named; every other absence is a dash.
   - **The image:** `src/lib/roster-share-image.ts` draws it on a canvas (822 units wide, 2,055 px). Not a capture of the page, so nothing else can get into it. The preview, download and share are one file. Nothing is uploaded or stored.
   - **Reading:** `src/lib/data/roster-share.ts` selects only the needed columns and stops if any read fails. Child numbers use the roster's own counts; if they can't be read they're reported missing, never zero.
