@@ -263,9 +263,9 @@ export const WEEKDAYS: Array<{ key: Weekday; label: string }> = [
 
 export const STAFF_LEAVE_TYPES: StaffLeaveType[] = [
   "annual",
+  "other",
   "sick",
   "unpaid",
-  "other",
   "unavailable",
   "day_off",
   "stat_taken",
@@ -277,13 +277,19 @@ export const STAFF_LEAVE_TYPE_LABEL: Record<StaffLeaveType, string> = {
   annual: "Annual",
   sick: "Sick",
   unpaid: "Unpaid",
-  other: "Other",
+  other: "Leave",
   unavailable: "Unavailable",
   day_off: "Day off",
   // 0116 — the names Smartly uses.
   stat_taken: "Statutory Holiday Taken",
   alt_taken: "Alternative Holiday Taken",
   ph_worked: "Public Holiday Worked",
+};
+
+/** In a sentence or title: "Annual leave", and plain "Leave" when no kind was chosen. */
+export const leaveInWords = (t: string): string => {
+  const label = STAFF_LEAVE_TYPE_LABEL[t as StaffLeaveType];
+  return t === "other" || !label ? STAFF_LEAVE_TYPE_LABEL.other : `${label} leave`;
 };
 
 export const STAFF_LEAVE_STATUSES: StaffLeaveStatus[] = ["requested", "approved", "declined", "cancelled"];

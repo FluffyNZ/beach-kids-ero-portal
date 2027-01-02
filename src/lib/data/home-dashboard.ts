@@ -24,7 +24,7 @@ import { hasStarted } from "@/lib/attending";
 import { ageMilestones, centreCoverByTime, shortSummary, type TimeCover, type TimedShift, type TimeNeed } from "@/lib/home/desk";
 import type { RoomDayRoll } from "@/lib/expected-roll";
 import type { RosterShift } from "@/lib/types";
-import { EMAIL_REMINDER_TEMPLATE_KEY, HAZARD_RISK_LABEL, STAFF_DOCUMENT_CATEGORY_LABEL, STAFF_LEAVE_TYPE_LABEL } from "@/lib/constants";
+import { EMAIL_REMINDER_TEMPLATE_KEY, HAZARD_RISK_LABEL, leaveInWords, STAFF_DOCUMENT_CATEGORY_LABEL, STAFF_LEAVE_TYPE_LABEL } from "@/lib/constants";
 import { addDays, formatShortDate, mondayOfDateString, nzTodayDateString, weekdayKeyOfDateString } from "@/lib/utils";
 import type { StaffDocumentCategory } from "@/lib/supabase/database.types";
 import { displayName, possessiveName } from "@/lib/name-format";
@@ -679,7 +679,7 @@ export async function getComingUp(today: string): Promise<ComingUp> {
         title: l.staff_name,
         detail: [
           ["annual", "sick", "unpaid", "other"].includes(l.leave_type)
-            ? `${STAFF_LEAVE_TYPE_LABEL[l.leave_type]} leave`
+            ? leaveInWords(l.leave_type)
             : STAFF_LEAVE_TYPE_LABEL[l.leave_type],
         ]
           .filter(Boolean)

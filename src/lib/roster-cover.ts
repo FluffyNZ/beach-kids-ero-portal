@@ -2,7 +2,7 @@
 // Arrange cover. Kept free of React so they can be checked on their own.
 // The server re-checks leave and clashes when cover is saved.
 
-import { STAFF_LEAVE_TYPE_LABEL } from "@/lib/constants";
+import { leaveInWords, STAFF_LEAVE_TYPE_LABEL } from "@/lib/constants";
 import { formatTime } from "@/lib/utils";
 import { onCallCovers, onCallTime, type OnCall } from "@/lib/on-call";
 import { checkShift, describeAvailability, type DayAvailability } from "@/lib/staff-availability";
@@ -93,7 +93,7 @@ export function coverCandidates({
         if (l.leave_type === "unavailable" || l.leave_type === "day_off") {
           return { ...base, state: "blocked", kind: "unavailable", reason: `${leaveLabel(l.leave_type)}${when || " all day"}` };
         }
-        return { ...base, state: "blocked", kind: "leave", reason: `On ${leaveLabel(l.leave_type).toLowerCase()} leave${when || " all day"}` };
+        return { ...base, state: "blocked", kind: "leave", reason: `On ${leaveInWords(l.leave_type).toLowerCase()}${when || " all day"}` };
       }
       const theirShifts = shifts
         .filter((s) => s.staff_id === p.id && s.shift_date === date && s.id !== ignoreShiftId)
@@ -111,7 +111,7 @@ export function coverCandidates({
       }
       const requested = theirLeave.find((l) => l.status === "requested");
       if (requested) {
-        return { ...base, state: "check", kind: "requested", reason: `${leaveLabel(requested.leave_type)} leave requested (not approved yet)` };
+        return { ...base, state: "check", kind: "requested", reason: `${leaveInWords(requested.leave_type)} requested (not approved yet)` };
       }
       const other = theirShifts.length ? `Also rostered ${theirShifts.map((s) => span(s.start_time, s.end_time)).join(", ")}` : null;
       const av = availabilityOf?.(p.id) ?? null;

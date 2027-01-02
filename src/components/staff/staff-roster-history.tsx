@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { StatusPill } from "@/components/ui/status-pill";
 import { RosterHistoryRange } from "@/components/staff/roster-history-range";
-import { STAFF_LEAVE_TYPE_LABEL } from "@/lib/constants";
+import { leaveInWords, STAFF_LEAVE_TYPE_LABEL } from "@/lib/constants";
 import { isPhLeaveType } from "@/lib/public-holiday-leave";
 import { rosterHref } from "@/lib/roster-links";
 import { formatAmount, formatMinutes, type HistoryRange, type HistoryWeek, type DayLeave } from "@/lib/roster-history";
@@ -29,7 +29,7 @@ function LeaveLine({ l }: { l: DayLeave }) {
   const kind = l.cls === "paid" ? "paid" : l.cls === "unpaid" ? "unpaid" : l.cls === "other" ? "not counted as paid or unpaid" : "not leave";
   return (
     <span className="block" data-leave={l.type}>
-      <span className="font-medium">{l.cls === "not_leave" || isPhLeaveType(l.type) ? leaveName(l.type) : `${leaveName(l.type)} leave`}</span>
+      <span className="font-medium">{l.cls === "not_leave" || isPhLeaveType(l.type) ? leaveName(l.type) : leaveInWords(l.type)}</span>
       {" · "}
       {l.time ? `${formatTime(l.time.start)}–${formatTime(l.time.end)} (${formatMinutes(l.time.minutes)})` : "1 day"}
       <span className="text-charcoal/60">
@@ -163,7 +163,7 @@ export function StaffRosterHistory({
           ) : null}
           {(history.summary.otherLeave.days > 0 || history.summary.otherLeave.minutes > 0) && (
             <p className="text-sm text-charcoal/70">
-              Other leave: {formatAmount(history.summary.otherLeave)} — listed below, not counted as paid or unpaid.
+              Leave: {formatAmount(history.summary.otherLeave)} — listed below, not counted as paid or unpaid.
             </p>
           )}
           </div>

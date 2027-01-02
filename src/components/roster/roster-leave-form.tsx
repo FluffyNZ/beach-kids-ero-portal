@@ -10,6 +10,7 @@ import type { StaffLeave } from "@/lib/types";
 import type { StaffLeaveType } from "@/lib/supabase/database.types";
 
 const HINT: Partial<Record<StaffLeaveType, string>> = {
+  other: "Time off without saying what kind. It isn't counted as paid or unpaid, so choose Annual, Sick or Unpaid if it affects their pay.",
   stat_taken: "A public holiday off on pay, on a day they'd otherwise work. Counts as paid hours, never as hours worked or towards ratios, and never comes off annual or sick leave.",
   alt_taken: "A day in lieu for working a public holiday. Paid, and never comes off annual or sick leave.",
   ph_worked: "Hours worked on a public holiday. They stay on the roster; Smartly pays at least time and a half, and an alternative holiday if it was a day they'd otherwise work.",

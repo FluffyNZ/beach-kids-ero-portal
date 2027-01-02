@@ -3,8 +3,8 @@
 // tested alone.
 //
 // This is an allowlist. Only a shift's times and room or role, on call times,
-// annual leave (AL) and statutory holidays taken (STAT) ever leave here. Every other kind
-// of absence is a plain dash, and pay, notes and paid hours are never read.
+// annual leave (AL), statutory holidays taken (STAT) and plain Leave ever leave here. Every
+// other kind of absence (sick, unpaid, unavailable) is a plain dash, and pay, notes and paid hours are never read.
 
 import { coverPeriod, floatRoomIdOf, ROLE_LABEL, shiftActivity, shiftRooms, type ShiftActivity, type ShiftRole } from "@/lib/roster-activity";
 import { onCallStatus, type OnCall } from "@/lib/on-call";
@@ -19,6 +19,8 @@ export type ShareEntry =
   /** Part-day annual leave has times; a whole day has none. */
   | { kind: "AL"; start: string | null; end: string | null }
   | { kind: "STAT" }
+  /** Leave recorded without a kind (p222): the word only, never a reason. */
+  | { kind: "LEAVE"; start: string | null; end: string | null }
   /** On call (0165): no times means all day. Its note stays in Earlydesk. */
   | { kind: "on_call"; start: string | null; end: string | null }
   /** One room's image only: they're working, but in another room. */
@@ -92,7 +94,7 @@ const roomTone = (color: string | null | undefined): ShareTone => ROOM_TONE[colo
 
 /** The leave types that decide a day's code, with the roster's own order of
  * which one wins. Anything else never gets this far. */
-const CODED = ["annual", "stat_taken", "ph_worked"];
+const CODED = ["annual", "other", "stat_taken", "ph_worked"];
 
 export const weekDates = (monday: string) => Array.from({ length: 5 }, (_, i) => addDays(monday, i));
 
@@ -142,19 +144,21 @@ function noticesFor(dates: string[], days: Record<string, ShareDay>): ShareRoste
 }
 
 /** What someone's confirmed leave says on a date: STAT, AL (with times when
- * it's part of the day), or nothing. A day recorded as a public holiday
+ * it's part of the day), Leave the same way, or nothing. A day recorded as a public holiday
  * worked is a working day, even inside annual leave. */
 function leaveOn(leave: ShareLeave[], staffId: string, date: string): ShareEntry[] {
   const here = leave.filter((l) => l.staff_id === staffId && l.status === "approved" && CODED.includes(l.leave_type) && date >= l.start_date && date <= l.end_date);
   const winner = pickDayLeave(here)?.leave_type;
   if (winner === "stat_taken") return [{ kind: "STAT" }];
-  if (winner !== "annual") return [];
-  const annual = here.filter((l) => l.leave_type === "annual");
-  if (annual.some((l) => !l.start_time || !l.end_time)) return [{ kind: "AL", start: null, end: null }];
-  return annual.map((l) => ({ kind: "AL", start: l.start_time!.slice(0, 5), end: l.end_time!.slice(0, 5) }));
+  if (!winner || winner === "ph_worked") return [];
+  const code = (l: ShareLeave) => (l.leave_type === "annual" ? "AL" : "LEAVE") as "AL" | "LEAVE";
+  const whole = here.filter((l) => !l.start_time || !l.end_time);
+  // A whole day of either is the day. Annual leave is the more exact of the two.
+  if (whole.length) return [{ kind: whole.some((l) => code(l) === "AL") ? "AL" : "LEAVE", start: null, end: null }];
+  return here.map((l) => ({ kind: code(l), start: l.start_time!.slice(0, 5), end: l.end_time!.slice(0, 5) }));
 }
 
-/** Everyone with a shift, annual leave, a statutory holiday or a day on call that week, one
+/** Everyone with a shift, leave, a statutory holiday or a day on call that week, one
  * row each, in the roster's order. Starts from the records, not from who
  * worked, so a week of leave still appears. */
 export function buildShareRoster(input: ShareInput): ShareRoster {
@@ -215,8 +219,8 @@ export function buildShareRoster(input: ShareInput): ShareRoster {
           cover: c && coverRoom ? { label: coverRoom.name, start: c.from, end: c.to } : null,
         };
       });
-      if (today.length && coded.some((c) => c.kind === "STAT" || (c.kind === "AL" && !c.start)))
-        checks.push(`${fullName ?? "Someone"} has a shift and ${coded[0].kind === "STAT" ? "a statutory holiday" : "annual leave"} on ${dayLong(date)}. Both are shown.`);
+      if (today.length && coded.some((c) => c.kind === "STAT" || ((c.kind === "AL" || c.kind === "LEAVE") && !c.start)))
+        checks.push(`${fullName ?? "Someone"} has a shift and ${coded[0].kind === "STAT" ? "a statutory holiday" : coded[0].kind === "AL" ? "annual leave" : "leave"} on ${dayLong(date)}. Both are shown.`);
       entries.push(...coded);
       onCall.filter((o) => o.staff_id === id && o.on_date === date).forEach((o) => entries.push({ kind: "on_call", start: o.start_time?.slice(0, 5) ?? null, end: o.end_time?.slice(0, 5) ?? null }));
       if (today.some((s) => !inScope(s))) entries.push({ kind: "elsewhere" });
@@ -226,7 +230,7 @@ export function buildShareRoster(input: ShareInput): ShareRoster {
     // The first section of the roster they're listed in, the same as the grid.
     const usual = usualRoom(id);
     const listedIn = mine.map((s) => sectionOf(s.activity));
-    if (days.some((d) => d.some((e) => e.kind === "AL" || e.kind === "STAT"))) listedIn.push(usual ? sections.indexOf(`room:${usual}`) : sections.indexOf("float"));
+    if (days.some((d) => d.some((e) => e.kind === "AL" || e.kind === "STAT" || e.kind === "LEAVE"))) listedIn.push(usual ? sections.indexOf(`room:${usual}`) : sections.indexOf("float"));
     return { key: id, fullName, days, rank: Math.min(...listedIn, sections.length + 1) }; // only on call: after everyone else
   });
   people.sort((a, b) => a.rank - b.rank || Number(!a.fullName) - Number(!b.fullName) || (a.fullName ?? "").localeCompare(b.fullName ?? "", "en-NZ") || a.key.localeCompare(b.key));
@@ -258,16 +262,15 @@ export function buildShareRoster(input: ShareInput): ShareRoster {
 // ---------------------------------------------------------------------------
 
 /** The name on each row: what the manager typed, then the roster name saved
- * on their profile, otherwise a first name.
- * Two people who'd look the same become "J. Lake" and "J. Park", then full
- * names, then numbered, so every row can be told apart. */
+ * on their profile, otherwise a first name and last initial: "Jules L".
+ * Two people who'd still look the same get full names, then numbers, so
+ * every row can be told apart. */
 type Named = Pick<SharePerson, "key" | "fullName"> & { rosterName?: string | null };
 export function shareNames(people: Named[], corrections: Record<string, string> = {}): Record<string, string> {
   const words = (p: { fullName: string | null }) => (p.fullName ?? "").trim().split(/\s+/).filter(Boolean);
   const fixed = (p: { key: string }) => corrections[p.key]?.trim() || null;
   const forms = [
-    (p: Named) => p.rosterName?.trim() || words(p)[0] || "Staff member",
-    (p: Named) => { const w = words(p); return w.length > 1 ? `${w[0][0].toUpperCase()}. ${w[w.length - 1]}` : w[0] ?? "Staff member"; },
+    (p: Named) => { const w = words(p); return p.rosterName?.trim() || (w.length > 1 ? `${w[0]} ${Array.from(w[w.length - 1])[0].toLocaleUpperCase("en-NZ")}` : w[0] ?? "Staff member"); },
     (p: Named) => words(p).join(" ") || "Staff member",
   ];
   const step = new Map(people.map((p) => [p.key, 0]));
@@ -328,7 +331,10 @@ export function entryText(e: ShareEntry): string {
   if (e.kind === "STAT") return "Statutory holiday";
   if (e.kind === "elsewhere") return "In another room";
   if (e.kind === "on_call") return `On call, ${e.start && e.end ? shareTimes(e.start, e.end) : "all day"}`;
-  if (e.kind === "AL") return e.start && e.end ? `Annual leave ${shareTimes(e.start, e.end)}` : "Annual leave";
+  if (e.kind === "AL" || e.kind === "LEAVE") {
+    const what = e.kind === "AL" ? "Annual leave" : "Leave";
+    return e.start && e.end ? `${what} ${shareTimes(e.start, e.end)}` : what;
+  }
   return `${shareTimes(e.start, e.end)} ${e.label}${e.cover ? `, covering ${e.cover.label} ${shareTimes(e.cover.start, e.cover.end)}` : ""}`;
 }
 

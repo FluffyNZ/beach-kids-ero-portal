@@ -293,7 +293,7 @@ export function RoleHoursCard({
             <div>
               <label className={label} htmlFor="role-roster-name">Roster name (optional)</label>
               <input id="role-roster-name" className="input" maxLength={40} placeholder={values.firstName} value={f.rosterName} onChange={(e) => ed.set("rosterName", e.target.value)} aria-describedby="role-roster-name-help" />
-              <p id="role-roster-name-help" className="mt-1 text-xs text-charcoal/70">The name they go by, used when you share the roster. Leave it empty to use their first name.</p>
+              <p id="role-roster-name-help" className="mt-1 text-xs text-charcoal/70">The name they go by, used when you share the roster. Leave it empty to use their first name and last initial.</p>
             </div>
           )}
           <label className="flex items-start gap-2.5 text-sm text-charcoal">
@@ -317,7 +317,7 @@ export function RoleHoursCard({
                 muted: !values.contractType,
               },
               { label: "Contracted minimum", value: values.minHours !== null ? `${Math.round(values.minHours * 10) / 10} h a week` : "Not recorded", muted: values.minHours === null },
-              ...(values.rosterName !== undefined ? [{ label: "Roster name", value: values.rosterName ?? `${values.firstName} (first name)`, muted: !values.rosterName }] : []),
+              ...(values.rosterName !== undefined ? [{ label: "Roster name", value: values.rosterName ?? "First name and last initial", muted: !values.rosterName }] : []),
               { label: "Started", value: longDate(values.startDate) ?? "Not recorded", muted: !values.startDate },
               ...(values.endDate ? [{ label: "End date", value: longDate(values.endDate) }] : []),
             ]}

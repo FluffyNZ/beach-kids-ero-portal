@@ -96,7 +96,7 @@ const saveNumbers = (week: string, on: boolean) => {
     /* Private browsing: the switch still works, it just isn't remembered. */
   }
 };
-/** Names typed here but not saved last until Earlydesk is closed or reloaded. Empty means "use their first name". */
+/** Names typed here but not saved last until Earlydesk is closed or reloaded. Empty means "use their first name and last initial". */
 let typedNames: Record<string, string> = {};
 
 /** What an image was made from. A picture is only sent while this is still what's on screen. */
@@ -397,7 +397,7 @@ function SharePanel({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
 
         <p className="hidden items-start gap-2.5 text-sm text-charcoal/70 xl:flex">
           <LockIcon className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>Pay and private notes stay in Earlydesk. Only AL and STAT appear as leave codes.</span>
+          <span>Pay and private notes stay in Earlydesk. Sick and unpaid leave show as no shift.</span>
         </p>
 
         {roster && roster.people.length > 0 && (
@@ -506,7 +506,7 @@ function CloseButton({ onClick }: { onClick: () => void }) {
   );
 }
 
-/** Clearing a saved name goes back to their first name straight away. */
+/** Clearing a saved name goes back to their first name and last initial straight away. */
 const named = <T extends { key: string; rosterName: string | null }>(people: T[], typed: Record<string, string>): T[] => people.map((p) => (typed[p.key]?.trim() === "" ? { ...p, rosterName: null } : p));
 
 /** Redraws once they stop typing, not on every letter. */

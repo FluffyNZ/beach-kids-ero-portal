@@ -24,6 +24,8 @@ Decisions Ethan has made. Add new ones at the top of the right table with the da
 
 | Date | Area | Decision |
 |---|---|---|
+| 2 Jan 2027 | Roster: sharing | (p222, changes the p218 row) Names are first name and last initial. Leave recorded as plain Leave shows as "Leave" in the image, with no reason. Sick and unpaid leave still show as no shift. |
+| 2 Jan 2027 | Roster: leave | (p222) The leave type Other is called Leave. It isn't counted as paid or unpaid. |
 | 2 Jan 2027 | Roster: sharing | (p221) Staff can be put in a different order in the shared roster image, for one week at a time. The order is saved in the browser, as staff ids only, and never changes the roster itself. Working staff first counts a real shift in the week; on call alone doesn't count. |
 | 2 Jan 2027 | Staff: roster names | (p220) Staff who go by another name can have it saved as a roster name for the shared roster image. Their full name stays on every other page and document. |
 | 2 Jan 2027 | Roster: sharing | (p219, adds to the p218 row) On call shows in the shared roster image. |

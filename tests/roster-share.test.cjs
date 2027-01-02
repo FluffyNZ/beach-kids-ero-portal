@@ -61,13 +61,13 @@ test("page 1: 10 staff, 50 days, 20 shifts, 16 AL, 8 STAT, 6 dashes", () => {
   assert.equal(roster.people.flatMap((p) => p.days).length, 50);
   const sheet = S.rosterSheet(roster, { showCounts: false, corrections });
   const days = Object.fromEntries(sheet.rows.map((r) => [r.name, r.days.map(code).join(" | ")]));
-  assert.deepEqual(Object.keys(days).sort(), ["Bo", "Didi", "Em", "J. Lake", "J. Park", "Kiri", "Luca", "Pia", "Viv", "Zac"]);
-  assert.equal(days.Pia, "STAT | AL | AL | AL | AL");
+  assert.deepEqual(Object.keys(days).sort(), ["Bo S", "Didi L", "Em", "Jules L", "Jules P", "Kiri R", "Luca B", "Pia T", "Viv", "Zac"]);
+  assert.equal(days["Pia T"], "STAT | AL | AL | AL | AL");
   assert.equal(days.Viv, "STAT | AL | AL | AL | AL");
   assert.equal(days.Em, "STAT | AL | AL | AL | —");
-  assert.equal(days.Didi, "AL | AL | AL | AL | AL");
-  assert.equal(days.Luca, "— | 8:30–2:30 Tainui | 8:30–2:30 Tainui | — | —");
-  assert.equal(days.Kiri, "STAT | 8:30–2:30 Float | 8:30–2:30 Float | 8:30–2:30 Tainui | 8:30–2:30 Tainui");
+  assert.equal(days["Didi L"], "AL | AL | AL | AL | AL");
+  assert.equal(days["Luca B"], "— | 8:30–2:30 Tainui | 8:30–2:30 Tainui | — | —");
+  assert.equal(days["Kiri R"], "STAT | 8:30–2:30 Float | 8:30–2:30 Float | 8:30–2:30 Tainui | 8:30–2:30 Tainui");
   assert.deepEqual(sheet.notices, [{ when: "Mon 4 Jan", text: "Closed for the public holiday" }]);
   assert.deepEqual(sheet.heads, ["Mon 4", "Tue 5", "Wed 6", "Thu 7", "Fri 8"]);
   assert.equal(sheet.range, "4–8 January 2027");
@@ -82,7 +82,7 @@ test("page 2: counts, totals, and turning the numbers off leaves every staff ent
   const on = S.rosterSheet(roster, { showCounts: true, corrections }), off = S.rosterSheet(roster, { showCounts: false, corrections });
   assert.deepEqual(on.counts.total, [28, 32, 30, 32, 27]);
   assert.deepEqual(on.counts.rooms.map((r) => r.name), ["Tainui", "Pukewa", "Ohinemuri"]); // no empty Float row
-  assert.equal(on.rows.find((r) => r.name === "Luca").days.map(code).join(), "AL,AL,AL,AL,AL");
+  assert.equal(on.rows.find((r) => r.name === "Luca B").days.map(code).join(), "AL,AL,AL,AL,AL");
   assert.deepEqual(off.rows, on.rows);
   assert.equal(off.counts, null);
   assert.equal(on.status, "Approved");
@@ -114,12 +114,28 @@ test("a public holiday worked keeps the work, and is never STAT or AL", () => {
 
 test("only confirmed annual leave and statutory holidays are coded; other absences are a dash", () => {
   for (const status of ["requested", "declined", "cancelled"]) assert.equal(build({ leave: [leave("a", "annual", day(0), day(4), { status })] }).people.length, 0);
-  for (const t of ["sick", "unpaid", "other", "unavailable", "day_off", "alt_taken"]) {
+  for (const t of ["sick", "unpaid", "unavailable", "day_off", "alt_taken"]) {
     assert.equal(build({ leave: [leave("a", t, day(0), day(4))] }).people.length, 0, t);
     assert.equal(row(build({ shifts: [shift("a", 0, "T")], leave: [leave("a", t, day(1))] }), "a"), "8:30–2:30 Tainui | — | — | — | —", t);
   }
   // Sick during annual leave never shows through.
   assert.equal(row(build({ leave: [leave("a", "sick", day(0)), leave("a", "annual", day(0), day(1))] }), "a"), "AL | AL | — | — | —");
+});
+
+test("plain leave shows as Leave, gives way to annual leave and statutory holidays, and never says why", () => {
+  const r = build({ leave: [leave("a", "stat_taken", day(0)), leave("a", "other", day(0), day(2), { notes: "PRIVATE" }), leave("a", "annual", day(1))] });
+  assert.equal(row(r, "a"), "STAT | AL | LEAVE | — | —");
+  assert.ok(!/PRIVATE/.test(JSON.stringify(r)));
+  assert.equal(S.entryText(r.people[0].days[2][0]), "Leave");
+  assert.ok(layoutRoster(S.rosterSheet(r, { showCounts: false }), measure).ops.some((o) => o.text === "Leave"));
+  const part = { start_time: "12:00:00", end_time: "14:30:00" };
+  const half = build({ shifts: [shift("a", 1, "T", "08:30", "12:00"), shift("a", 2, "T")], leave: [leave("a", "other", day(1), day(1), part), leave("a", "other", day(2))] });
+  assert.equal(row(half, "a"), "— | 8:30–12:00 Tainui+LEAVE | LEAVE+8:30–2:30 Tainui | — | —");
+  assert.equal(S.entryText(half.people[0].days[1][1]), "Leave 12:00–2:30");
+  assert.match(half.checks[0], /has a shift and leave on Wed 6 Jan/);
+  assert.equal(build({ leave: [leave("a", "other", day(0), day(4), { status: "requested" })] }).people.length, 0);
+  // Someone with plain leave all week still gets a row, and a worked public holiday isn't leave.
+  assert.equal(row(build({ leave: [leave("a", "other", day(0), day(4)), leave("a", "ph_worked", day(0))] }), "a"), "— | LEAVE | LEAVE | LEAVE | LEAVE");
 });
 
 test("one row each: changed rooms, split shifts, Float cover, Admin and part-day leave, in time order", () => {
@@ -163,19 +179,18 @@ test("the roster's order: by the first room they're listed in, then name", () =>
   assert.deepEqual(r.people.map((p) => p.key), ["z", "b", "m", "a"]);
 });
 
-test("names: first names, clashes told apart, corrections by person, unknown people kept", () => {
+test("names: first name and last initial, clashes told apart, corrections by person, unknown people kept", () => {
   const P = (...n) => n.map((fullName, i) => ({ key: String(i), fullName }));
   const n = (people, c) => Object.values(S.shareNames(people, c));
-  assert.deepEqual(n(P("Jules Lake", "Jules Park", "Pia Taylor")), ["J. Lake", "J. Park", "Pia"]);
-  assert.deepEqual(n(P("Jules Lake", "Jade Lake", "Jules Park")), ["J. Lake", "Jade", "J. Park"]);
-  assert.deepEqual(n(P("Jules Lake", "Jules Ann Lake")), ["Jules Lake", "Jules Ann Lake"]);
+  assert.deepEqual(n(P("Jules Lake", "Jules Park", "Pia Taylor")), ["Jules L", "Jules P", "Pia T"]);
+  assert.deepEqual(n(P("Jules Lake", "Jade Lake", "Jules Ann van Park")), ["Jules L", "Jade L", "Jules P"]);
+  assert.deepEqual(n(P("Jules Lake", "Jules Long", "Pia Taylor")), ["Jules Lake", "Jules Long", "Pia T"]);
   assert.deepEqual(n(P("Jules Lake", "Jules Lake")), ["Jules Lake 1", "Jules Lake 2"]);
-  assert.deepEqual(n(P("Vivian West", "Jules Lake", "Jules Park"), { 0: "Viv", 1: "Jules" }), ["Viv", "Jules", "J. Park"]);
-  assert.deepEqual(n(P("Zachary Hill", "Zac Moe"), { 0: "Zac" }), ["Zac", "Z. Moe"]);
-  assert.deepEqual(n(P("Māia Ōtene", "Cher", null, null)), ["Māia", "Cher", "Staff member 1", "Staff member 2"]);
-  // Saved roster names: used first, told apart when they clash, and a typed correction still wins.
-  const saved = [["0", "Zachary Hill", "Zac"], ["1", "Jules Lake", null], ["2", "Juliet Park", "Jules"]].map(([key, fullName, rosterName]) => ({ key, fullName, rosterName }));
-  assert.deepEqual(n(saved), ["Zac", "J. Lake", "J. Park"]);
+  assert.deepEqual(n(P("Vivian West", "Jules Lake", "Jules Park"), { 0: "Viv", 1: "Jules" }), ["Viv", "Jules", "Jules P"]);
+  assert.deepEqual(n(P("Māia ōtene", "Cher", null, null)), ["Māia Ō", "Cher", "Staff member 1", "Staff member 2"]);
+  // Saved roster names: used exactly as saved, told apart when they clash, and a typed correction still wins.
+  const saved = [["0", "Zachary Hill", "Zac"], ["1", "Jules Lake", "Jules"], ["2", "Juliet Park", "Jules"]].map(([key, fullName, rosterName]) => ({ key, fullName, rosterName }));
+  assert.deepEqual(n(saved), ["Zac", "Jules Lake", "Juliet Park"]);
   assert.deepEqual(n(saved, { 0: "Zee" })[0], "Zee");
   const named = build({ staff: [{ id: "a", full_name: "Zachary Hill", room_id: "T", roster_name: " Zac " }], shifts: [shift("a", 0, "T")] });
   assert.deepEqual([S.rosterSheet(named, { showCounts: false }).rows[0].name, named.savesNames, build().savesNames], ["Zac", true, false]);
@@ -247,7 +262,7 @@ test("the page grows: everyone, all five days and the key stay inside it", () =>
     assert.ok(o.size >= 13.5, `${o.text} ${o.size}`);
   }
   const words = ops.filter((o) => o.t === "text").map((o) => o.text);
-  for (let i = 1; i < 34; i++) assert.ok(words.includes(`Person${i}`));
+  for (let i = 1; i < 34; i++) assert.ok(words.includes(`Person${i} T`));
   assert.equal(words.filter((w) => w === "8:30–2:30").length, 33 * 5);
   assert.ok(words.includes("Annual leave") && words.includes("No shift"));
   const one = layoutRoster({ ...sheet, rows: sheet.rows.slice(1, 2) }, measure).height, two = layoutRoster({ ...sheet, rows: sheet.rows.slice(1, 3) }, measure).height;

@@ -216,6 +216,7 @@ export default async function StaffDetailPage({
   const roomName = new Map(rooms.map((r) => [r.id, r.name]));
   const leaveLabel = (t: string) => {
     const l = STAFF_LEAVE_TYPE_LABEL[t as keyof typeof STAFF_LEAVE_TYPE_LABEL] ?? t;
+    if (t === "other") return l;
     return t === "unavailable" || t === "day_off" ? l : `${l} leave`;
   };
   const weekEnd = new Date(Date.parse(`${rosterWeekStart}T00:00:00Z`) + 4 * 86400000).toISOString().slice(0, 10);

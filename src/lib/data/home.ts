@@ -3,7 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { getRosterRooms } from "@/lib/data/roster";
 import { getWeekdayRoomRoll, minStaffRequired, type Weekday } from "@/lib/data/roster-ratios";
 import { getCalendarMonth, getStaffLeaveForRange } from "@/lib/data/calendar";
-import { STAFF_LEAVE_TYPE_LABEL } from "@/lib/constants";
+import { leaveInWords } from "@/lib/constants";
 import { addDays, formatShortDate } from "@/lib/utils";
 import { possessiveName } from "@/lib/name-format";
 import { floatRoomIdOf } from "@/lib/roster-activity";
@@ -219,7 +219,7 @@ export async function getUpcomingEvents(daysAhead = 14): Promise<UpcomingEvent[]
       events.push({
         date: l.start_date >= todayStr ? l.start_date : todayStr,
         kind: "staff_leave",
-        title: `${l.staff_name} — ${STAFF_LEAVE_TYPE_LABEL[l.leave_type]} leave${rangeLabel}${pendingLabel}`,
+        title: `${l.staff_name} — ${leaveInWords(l.leave_type)}${rangeLabel}${pendingLabel}`,
       });
     });
 

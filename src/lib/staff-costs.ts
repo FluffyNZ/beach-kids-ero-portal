@@ -276,7 +276,7 @@ export function costPersonDay(input: {
 
   if (rate4 === null && entries.some((e) => e.kind !== "unpaid")) problems.push(rateProblemFor(input.rate, input.contractType) ?? "No pay rate");
   if (pd.unknownLeave && pd.unknownLeave !== "unpaid") problems.push(`${pd.unknownLeave === "annual" ? "Annual" : "Sick"} leave: their usual hours that day aren't known, so it isn't costed`);
-  if (pd.otherLeave) problems.push("Other leave: whether it's paid, and for how long, isn't recorded, so it isn't costed");
+  if (pd.otherLeave) problems.push("Leave: whether it's paid, and for how long, isn't recorded, so it isn't costed");
   if (merged.overlapped) notes.push("Shifts overlap: the overlapping time is counted once. Check the roster.");
   if (pd.phWorkedHours > 0) notes.push("Public Holiday Worked: base rate only. The public holiday premium (at least time and a half) isn't included.");
   for (const f of pd.flags) notes.push(f);

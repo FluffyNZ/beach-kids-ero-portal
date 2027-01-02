@@ -207,7 +207,7 @@ export function StaffOverviewTab(p: OverviewProps) {
                 <div className="min-w-0 flex-1">
                   <p className="font-semibold text-charcoal">{leaveDates(l.start, l.end)}</p>
                   <p className="text-sm text-charcoal/70">
-                    {p.leaveTypeLabel[l.type] ?? l.type} leave{l.partDay ? ` · ${l.partDay}` : ""}
+                    {l.type === "other" ? "Leave" : `${p.leaveTypeLabel[l.type] ?? l.type} leave`}{l.partDay ? ` · ${l.partDay}` : ""}
                   </p>
                 </div>
                 <StatusPill tone={l.status === "approved" ? "ready" : "attention"}>{l.status === "approved" ? "Approved" : "Waiting for approval"}</StatusPill>

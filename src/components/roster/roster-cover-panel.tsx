@@ -3,7 +3,7 @@
 import { useId, useMemo, useState, useTransition } from "react";
 import { assignCover, removeCover } from "@/lib/actions/roster";
 import { CloseIcon } from "@/components/icons";
-import { STAFF_LEAVE_TYPE_LABEL } from "@/lib/constants";
+import { leaveInWords } from "@/lib/constants";
 import { formatTime } from "@/lib/utils";
 import { coverCandidates, nobodyAvailableReason } from "@/lib/roster-cover";
 import { ROLE_SECTION_LABEL, floatRoomIdOf, shiftActivity, shiftRooms, type ShiftRole } from "@/lib/roster-activity";
@@ -170,7 +170,7 @@ export function RosterCoverPanel({
   }
 
   const usualRoom = absent.room_id && absent.room_id !== floatRoomId ? roomChoices.find((r) => r.id === absent.room_id) ?? null : null;
-  const leaveLabel = leave ? STAFF_LEAVE_TYPE_LABEL[leave.leave_type] ?? "Leave" : null;
+  const leaveLabel = leave ? leaveInWords(leave.leave_type) : null;
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-cover-panel>
@@ -183,7 +183,7 @@ export function RosterCoverPanel({
           <p className="mt-0.5 text-xs text-charcoal/60">
             {leave ? (
               <>
-                {leaveLabel} leave · {timedLeave ? `${formatTime(timedLeave.start)}–${formatTime(timedLeave.end)}` : "all day"} — stays as recorded
+                {leaveLabel} · {timedLeave ? `${formatTime(timedLeave.start)}–${formatTime(timedLeave.end)}` : "all day"} — stays as recorded
               </>
             ) : (
               "One-off availability change. No leave is recorded."

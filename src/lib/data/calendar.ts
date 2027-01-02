@@ -9,7 +9,7 @@ import { hoursLabel, isPhLeaveType } from "@/lib/public-holiday-leave";
 import { getProfilesMap } from "@/lib/data/profiles";
 import { addDays, addMonths, mondayOfDateString } from "@/lib/utils";
 import { getNzPublicHolidaysInRange } from "@/lib/nz-public-holidays";
-import { STAFF_DOCUMENT_CATEGORY_LABEL, STAFF_LEAVE_TYPE_LABEL } from "@/lib/constants";
+import { leaveInWords, STAFF_DOCUMENT_CATEGORY_LABEL, STAFF_LEAVE_TYPE_LABEL } from "@/lib/constants";
 import { PUBLIC_SUGGESTION_CATEGORIES, categoryOfCentreEvent } from "@/lib/calendar/categories";
 import type { CalendarItem, CentreEvent, CentreNote } from "@/lib/calendar/types";
 import { shortDate } from "@/lib/calendar/dates";
@@ -554,7 +554,7 @@ export async function getCalendarItems(start: string, endExclusive: string, toda
     items.push({
       key: `leave:${r.id}`,
       category: "staff_leave",
-      title: `${leave.staff_name} — ${isPhLeaveType(r.leave_type) ? `${STAFF_LEAVE_TYPE_LABEL[r.leave_type]}${leave.paid_hours ? ` (${hoursLabel(leave.paid_hours)})` : ""}` : r.leave_type === "unavailable" || r.leave_type === "day_off" ? STAFF_LEAVE_TYPE_LABEL[r.leave_type].toLowerCase() : `${STAFF_LEAVE_TYPE_LABEL[r.leave_type].toLowerCase()} leave`}`,
+      title: `${leave.staff_name} — ${isPhLeaveType(r.leave_type) ? `${STAFF_LEAVE_TYPE_LABEL[r.leave_type]}${leave.paid_hours ? ` (${hoursLabel(leave.paid_hours)})` : ""}` : r.leave_type === "unavailable" || r.leave_type === "day_off" ? STAFF_LEAVE_TYPE_LABEL[r.leave_type].toLowerCase() : leaveInWords(r.leave_type).toLowerCase()}`,
       startDate: r.start_date,
       endDate: r.end_date,
       allDay: !r.start_time,

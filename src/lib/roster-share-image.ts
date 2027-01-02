@@ -19,7 +19,7 @@ const TONE: Record<ShareTone, { bg: string; text: string; dot: string }> = {
   sand: { bg: "#F0EDE6", text: "#5A5346", dot: "#A79F8E" },
 };
 const ON_CALL = "#0C4A6E", ON_CALL_LINE = "#7FA9C2";
-const AL = { bg: "#ECE3FA", text: "#62458A" }, STAT = { bg: "#F0EDF5", text: "#5D5272" };
+const AL = { bg: "#ECE3FA", text: "#62458A" }, STAT = { bg: "#F0EDF5", text: "#5D5272" }, LEAVE = { bg: "#F0EDE6", text: "#5A5346" };
 
 type Weight = 400 | 700;
 export type ImageKey = "centre" | "coast" | "earlydesk";
@@ -103,12 +103,12 @@ function entryBlock(e: ShareEntry, minH: number, measure: Measure): Block {
   } else if (e.kind === "elsewhere") {
     lines.push({ text: "Other room", size: 17, weight: 400, color: MUTED, gap: 20 });
   } else {
-    const c = e.kind === "AL" ? AL : STAT;
+    const c = e.kind === "AL" ? AL : e.kind === "STAT" ? STAT : LEAVE;
     bg = c.bg;
-    if (e.kind === "AL" && e.start && e.end) {
+    if (e.kind !== "STAT" && e.start && e.end) {
       lines.push(...timeLines(shareTimes(e.start, e.end), inner, measure));
     }
-    lines.push({ text: e.kind, size: 20.5, weight: 700, color: c.text, gap: 25, spacing: e.kind === "STAT" ? 0.7 : 0 });
+    lines.push({ text: e.kind === "LEAVE" ? "Leave" : e.kind, size: 20.5, weight: 700, color: c.text, gap: 25, spacing: e.kind === "STAT" ? 0.7 : 0 });
   }
   const height = lines.reduce((n, l) => n + l.gap, 0);
   return {

@@ -139,7 +139,7 @@ export function payDay(input: {
       d.label = d.label ?? name;
     }
   } else if (other && !d.label) {
-    d.label = other.type === "other" ? "Other leave (not counted)" : other.type === "day_off" ? "Day off" : other.type === "unavailable" ? "Not available" : null;
+    d.label = other.type === "other" ? "Leave (not counted)" : other.type === "day_off" ? "Day off" : other.type === "unavailable" ? "Not available" : null;
   }
   if (other?.type === "other" && !(ph && ph.type !== "ph_worked")) d.otherLeave = true;
 

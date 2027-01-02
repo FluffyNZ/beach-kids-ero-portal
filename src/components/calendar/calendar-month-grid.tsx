@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { CalendarWeek } from "@/lib/data/calendar";
 import type { CalendarEvent } from "@/lib/types";
-import { STAFF_LEAVE_TYPE_LABEL } from "@/lib/constants";
+import { leaveInWords } from "@/lib/constants";
 import { ChildAvatar } from "@/components/children/child-avatar";
 import { StaffAvatar } from "@/components/staff/staff-avatar";
 
@@ -185,7 +185,7 @@ export function CalendarEventList({ weeks }: { weeks: CalendarWeek[] }) {
                 <Link href={`/staff/${event.leave.staff_id}`} className="font-medium hover:underline">
                   {event.leave.staff_name}
                 </Link>{" "}
-                — {STAFF_LEAVE_TYPE_LABEL[event.leave.leave_type]} leave
+                — {leaveInWords(event.leave.leave_type)}
                 {event.leave.start_date === date && event.leave.end_date !== date
                   ? ` (through ${new Date(`${event.leave.end_date}T00:00:00Z`).toLocaleDateString("en-NZ", { day: "numeric", month: "short", timeZone: "UTC" })})`
                   : ""}
