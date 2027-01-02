@@ -9,6 +9,7 @@
 import { coverPeriod, floatRoomIdOf, ROLE_LABEL, shiftActivity, shiftRooms, type ShiftActivity, type ShiftRole } from "@/lib/roster-activity";
 import { onCallStatus, type OnCall } from "@/lib/on-call";
 import { pickDayLeave } from "@/lib/public-holiday-leave";
+import { applyOrder } from "@/lib/roster-share-order";
 import { addDays } from "@/lib/utils";
 
 export type ShareTone = "mint" | "blue" | "rose" | "butter" | "slate" | "peach" | "sand";
@@ -305,7 +306,9 @@ export type RosterSheet = {
   rows: { name: string; days: ShareEntry[][] }[];
 };
 
-export function rosterSheet(r: ShareRoster, o: { showCounts: boolean; corrections?: Record<string, string> }): RosterSheet {
+/** `order` is the manager's own order for the week, as staff ids. Names are
+ * settled first, so moving someone never changes what anyone is called. */
+export function rosterSheet(r: ShareRoster, o: { showCounts: boolean; corrections?: Record<string, string>; order?: readonly string[] | null }): RosterSheet {
   const names = shareNames(r.people, o.corrections);
   return {
     centre: r.centreName,
@@ -316,7 +319,7 @@ export function rosterSheet(r: ShareRoster, o: { showCounts: boolean; correction
     notices: r.notices,
     heads: r.dates.map(dayHead),
     counts: o.showCounts ? r.counts : null,
-    rows: r.people.map((p) => ({ name: names[p.key], days: p.days })),
+    rows: applyOrder(r.people, o.order ?? null).map((p) => ({ name: names[p.key], days: p.days })),
   };
 }
 

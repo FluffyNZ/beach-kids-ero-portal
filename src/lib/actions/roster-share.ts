@@ -8,7 +8,8 @@ import type { ShareRoster } from "@/lib/roster-share";
 import { createClient } from "@/lib/supabase/server";
 import { mondayOfDateString } from "@/lib/utils";
 
-export type ShareRosterResult = { ok: true; roster: ShareRoster } | { ok: false; error: string };
+/** `viewer` is the signed-in person's own id, so their staff order stays theirs on a shared computer. */
+export type ShareRosterResult = { ok: true; viewer: string; roster: ShareRoster } | { ok: false; error: string };
 
 /** Reads the roster for the Share roster preview. Read only: it never
  * approves, saves or sends anything. Managers and admins only. */
@@ -17,7 +18,7 @@ export async function getShareRoster(weekStartDate: string, roomId: string | nul
   if (!profile || !isManagementRole(profile.role)) return { ok: false, error: "Only a manager or admin can share the roster." };
   if (!/^\d{4}-\d{2}-\d{2}$/.test(weekStartDate) || Number.isNaN(Date.parse(`${weekStartDate}T00:00:00Z`))) return { ok: false, error: "Choose a week to share." };
   try {
-    return { ok: true, roster: await loadShareRoster(mondayOfDateString(weekStartDate), roomId) };
+    return { ok: true, viewer: profile.id, roster: await loadShareRoster(mondayOfDateString(weekStartDate), roomId) };
   } catch {
     return { ok: false, error: "The roster couldn't be loaded in full, so no image was made. Check your connection and try again." };
   }

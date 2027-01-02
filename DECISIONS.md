@@ -24,6 +24,7 @@ Decisions Ethan has made. Add new ones at the top of the right table with the da
 
 | Date | Area | Decision |
 |---|---|---|
+| 2 Jan 2027 | Roster: sharing | (p221) Staff can be put in a different order in the shared roster image, for one week at a time. The order is saved in the browser, as staff ids only, and never changes the roster itself. Working staff first counts a real shift in the week; on call alone doesn't count. |
 | 2 Jan 2027 | Staff: roster names | (p220) Staff who go by another name can have it saved as a roster name for the shared roster image. Their full name stays on every other page and document. |
 | 2 Jan 2027 | Roster: sharing | (p219, adds to the p218 row) On call shows in the shared roster image. |
 | 2 Jan 2027 | Roster: sharing | (p218, Ethan's approved Design 2) The weekly roster can be downloaded or shared as a JPEG. It includes everyone with a shift, approved annual leave or a recorded statutory holiday. Only AL and STAT appear as leave codes; pay, notes and other absences never do. Child numbers are on unless switched off for that week. Nothing is posted automatically. |

@@ -3,6 +3,8 @@
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { CloseIcon, DownloadIcon, ExpandIcon, LockIcon, ShareIcon } from "@/components/icons";
 import { getShareRoster, saveRosterNames } from "@/lib/actions/roster-share";
+import { ReorderStaff } from "@/components/roster/reorder-staff";
+import { applyOrder, readOrder, workingFirst, writeOrder, type OrderScope } from "@/lib/roster-share-order";
 import { entryText, rosterSheet, shareFileName, shareNames, weekRange, type RosterSheet, type ShareRoster } from "@/lib/roster-share";
 import { drawRosterJpeg, RosterTooLargeError } from "@/lib/roster-share-image";
 import { cn } from "@/lib/utils";
@@ -97,7 +99,9 @@ const saveNumbers = (week: string, on: boolean) => {
 /** Names typed here but not saved last until Earlydesk is closed or reloaded. Empty means "use their first name". */
 let typedNames: Record<string, string> = {};
 
-type Picture = { file: File; url: string; sheet: RosterSheet; width: number; height: number };
+/** What an image was made from. A picture is only sent while this is still what's on screen. */
+type Source = { roster: ShareRoster | null; numbers: boolean; names: Record<string, string>; order: string[] | null };
+type Picture = { file: File; url: string; sheet: RosterSheet; width: number; height: number; source: Source };
 const FAILED = "The image couldn't be made. Check your connection and try again.";
 
 function SharePanel({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
@@ -105,6 +109,9 @@ function SharePanel({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
   const heading = useId(), switchId = useId(), panel = useRef<HTMLDivElement>(null);
   const [room, setRoom] = useState<Room | null>(ctx.room);
   const [roster, setRoster] = useState<ShareRoster | null>(null);
+  const [viewer, setViewer] = useState<string | null>(null);
+  const [orderTurn, setOrderTurn] = useState(0);
+  const [orderNote, setOrderNote] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [drawError, setDrawError] = useState<string | null>(null);
   const [numbers, setNumbers] = useState(() => readNumbers(weekStartDate));
@@ -134,6 +141,7 @@ function SharePanel({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
         setLoadError(r.error);
       } else {
         setLoadError(null);
+        setViewer(r.viewer);
         setRoster((old) => (old && JSON.stringify(old) === JSON.stringify(r.roster) ? old : r.roster));
       }
     },
@@ -153,9 +161,28 @@ function SharePanel({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
   const countsMissing = Boolean(roster && numbers && !roster.counts);
   const empty = Boolean(roster && roster.people.length === 0);
 
-  // --- The image. The old one is cleared first, so it can't be sent by mistake. ---
+  // --- The manager's own order for this week, if they've set one (p221). Read from this browser, never the server. ---
+  const scope = useMemo<OrderScope | null>(() => (roster && viewer ? { userId: viewer, centre: roster.centreName, week: roster.weekStartDate, roomId: roster.room?.id ?? null } : null), [roster, viewer]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const order = useMemo(() => (scope ? readOrder(scope) : null), [scope, orderTurn]);
+  const setOrder = (next: string[] | null, note: string | null = null) => {
+    if (!scope) return;
+    const kept = writeOrder(scope, next);
+    setOrderNote(kept ? note : "This browser couldn't save the order, so it lasts until you close or reload Earlydesk.");
+    setOrderTurn((n) => n + 1);
+  };
+  // People who've left this week's roster are dropped from the saved order, and anyone new is kept at the bottom.
   useEffect(() => {
-    setPicture(null);
+    if (!scope || !roster || !order) return;
+    const now = applyOrder(roster.people, order).map((p) => p.key);
+    if (now.length && now.join() !== order.join()) writeOrder(scope, now);
+  }, [scope, roster, order]);
+
+  // --- The image. Until the new one is ready the old one can be seen, but not sent. ---
+  const source = useMemo<Source>(() => ({ roster, numbers, names, order }), [roster, numbers, names, order]);
+  useEffect(() => {
+    // Different roster records: nothing from the old ones stays up.
+    setPicture((old) => (old && roster && old.source.roster === roster && !empty && !countsMissing ? old : null));
     setDrawError(null);
     setNote(null);
     if (!roster || empty || countsMissing) return;
@@ -163,12 +190,13 @@ function SharePanel({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
     let url: string | null = null;
     const wait = setTimeout(async () => {
       try {
-        const sheet = rosterSheet({ ...roster, people: named(roster.people, names) }, { showCounts: numbers, corrections: names });
+        const sheet = rosterSheet({ ...roster, people: named(roster.people, names) }, { showCounts: numbers, corrections: names, order });
         const { blob, width, height } = await drawRosterJpeg(sheet);
         if (!live) return;
         url = URL.createObjectURL(blob);
-        setPicture({ file: new File([blob], shareFileName(roster), { type: "image/jpeg" }), url, sheet, width, height });
+        setPicture({ file: new File([blob], shareFileName(roster), { type: "image/jpeg" }), url, sheet, width, height, source });
       } catch (e) {
+        if (live) setPicture(null);
         if (live) setDrawError(e instanceof RosterTooLargeError ? "This week is too long for one readable image. Share one room at a time instead." : FAILED);
       }
     }, 120);
@@ -178,7 +206,8 @@ function SharePanel({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
       // Later, in case a download has only just started.
       if (url) setTimeout(URL.revokeObjectURL, 60_000, url);
     };
-  }, [roster, numbers, names, empty, countsMissing, attempt]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source, empty, countsMissing, attempt]);
 
   // --- Focus and Escape. On a phone or tablet it covers the page, so Tab stays inside. ---
   useEffect(() => {
@@ -206,25 +235,27 @@ function SharePanel({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /** The picture, once it matches everything chosen. Only this is ever downloaded or shared. */
+  const finished = picture?.source === source ? picture : null;
   const canShare = Boolean(picture && typeof navigator.canShare === "function" && typeof navigator.share === "function" && navigator.canShare({ files: [picture.file] }));
   const download = () => {
-    if (!picture) return;
+    if (!finished) return;
     const a = document.createElement("a");
-    a.href = picture.url;
-    a.download = picture.file.name;
+    a.href = finished.url;
+    a.download = finished.file.name;
     document.body.appendChild(a);
     a.click();
     a.remove();
     setNote("JPEG downloaded.");
   };
   const share = () => {
-    if (!picture || sheetOpen.current) return;
+    if (!finished || sheetOpen.current) return;
     sheetOpen.current = true;
     setNote(null);
     setSharing(true);
     // Called straight from the tap, with the file already made: phones refuse it otherwise.
     navigator
-      .share({ files: [picture.file] })
+      .share({ files: [finished.file] })
       .catch((e: unknown) => {
         if ((e as { name?: string } | null)?.name !== "AbortError") setNote("Sharing didn't open. Download the JPEG and attach it instead.");
       })
@@ -237,6 +268,9 @@ function SharePanel({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
   const problem = loadError ?? drawError;
   const busy = !problem && !empty && !countsMissing && !picture;
   const fallbackNames = roster ? shareNames(roster.people.map((p) => ({ ...p, rosterName: null }))) : {};
+  // The same names, in the same order, as the image.
+  const inOrder = roster ? applyOrder(roster.people, order) : [];
+  const shownNames = roster ? shareNames(named(roster.people, names), names) : {};
   const unsaved = roster ? roster.people.filter((p) => p.key in names) : [];
   const setName = (key: string, v: string) =>
     setNames((old) => {
@@ -286,7 +320,7 @@ function SharePanel({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
           <>
             {/* The finished file itself, not a copy of it. */}
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={picture.url} width={picture.width} height={picture.height} alt={`Weekly roster, ${picture.sheet.range}. The same details are in the table that follows.`} className={zoom ? "h-auto w-[250%] max-w-none xl:w-[1100px]" : "h-auto w-full max-w-[34rem] rounded-xl shadow-cardHover"} data-share-image />
+            <img src={picture.url} width={picture.width} height={picture.height} alt={`Weekly roster, ${picture.sheet.range}. The same details are in the table that follows.`} className={zoom ? "h-auto w-[250%] max-w-none xl:w-[1100px]" : "h-auto w-full max-w-[34rem] rounded-xl shadow-cardHover"} aria-busy={!finished} data-share-image={finished ? "ready" : "updating"} />
             <SheetTable sheet={picture.sheet} />
           </>
         )}
@@ -393,6 +427,32 @@ function SharePanel({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
           </details>
         )}
 
+        {roster && roster.people.length > 1 && (
+          <details className="-mt-4 text-sm" data-share-order>
+            <summary className="flex min-h-[40px] cursor-pointer items-center font-medium text-lilac-700">Reorder staff</summary>
+            <p className="mb-2 text-charcoal/70">Drag staff into the order you&apos;d like them to appear. This only applies to this week&apos;s shared roster.</p>
+            <div className="mb-2 flex flex-wrap gap-x-5">
+              <button
+                type="button"
+                className="min-h-[40px] rounded font-medium text-lilac-700 underline-offset-4 hover:underline"
+                onClick={() => {
+                  const next = workingFirst(inOrder);
+                  if (next.join() === inOrder.map((p) => p.key).join()) setOrderNote("Working staff are already first.");
+                  else setOrder(next, "Working staff are now first.");
+                }}
+                data-working-first
+              >
+                Working staff first
+              </button>
+              <button type="button" className="min-h-[40px] rounded font-medium text-charcoal/70 underline-offset-4 hover:underline disabled:cursor-default disabled:text-charcoal/40 disabled:no-underline" disabled={!order} onClick={() => setOrder(null, "Back to the roster's own order.")} data-reset-order>
+                Reset order
+              </button>
+            </div>
+            <ReorderStaff rows={inOrder.map((p) => ({ key: p.key, name: shownNames[p.key] }))} onOrder={(keys) => setOrder(keys)} />
+            <p role="status" className={cn("mt-2 text-charcoal/70", !orderNote && "sr-only")} data-order-note>{orderNote}</p>
+          </details>
+        )}
+
         {roster?.checks.map((c) => <p key={c} className="rounded-xl bg-status-attentionBg px-3.5 py-3 text-sm text-charcoal" data-share-check>{c}</p>)}
 
         {roster && roster.status === "draft" && (
@@ -415,12 +475,12 @@ function SharePanel({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
           <p role="status" className={cn("text-sm text-charcoal/70", !note && "sr-only")} data-share-note>{note}</p>
           {picture && !canShare && <p className="text-sm text-charcoal/70" data-share-unsupported>This browser can&apos;t share a picture straight to an app. Download it, then attach it to your group chat.</p>}
           {canShare && (
-            <button type="button" className="btn-primary min-h-[46px] w-full max-w-xl xl:order-last xl:!border xl:!border-charcoal/15 xl:!bg-white xl:!text-charcoal xl:hover:!bg-cream" onClick={share} disabled={sharing} data-share-jpeg>
+            <button type="button" className="btn-primary min-h-[46px] w-full max-w-xl xl:order-last xl:!border xl:!border-charcoal/15 xl:!bg-white xl:!text-charcoal xl:hover:!bg-cream" onClick={share} disabled={sharing || !finished} data-share-jpeg>
               <ShareIcon />
               Share JPEG
             </button>
           )}
-          <button type="button" className={cn("min-h-[46px] w-full max-w-xl", canShare ? "btn-secondary xl:!border-transparent xl:!bg-charcoal xl:!text-white" : "btn-primary")} onClick={download} disabled={!picture} data-download-jpeg>
+          <button type="button" className={cn("min-h-[46px] w-full max-w-xl", canShare ? "btn-secondary xl:!border-transparent xl:!bg-charcoal xl:!text-white" : "btn-primary")} onClick={download} disabled={!finished} data-download-jpeg>
             <DownloadIcon className="h-4 w-4" />
             Download JPEG
           </button>

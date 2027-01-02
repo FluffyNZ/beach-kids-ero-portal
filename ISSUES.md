@@ -80,6 +80,7 @@ No personal staff, child or family details here: describe the problem, not the p
 Found by Claude, 2 Jan 2027. p218 is committed and pushed.
 
 - Saved roster names are built (p220); migration 0166 was applied live on 2 Jan 2027.
+- The staff order (p221) is saved in one browser, so it doesn't follow someone to another device, and clearing browser data removes it. Sharing it across devices would need a small database change, to discuss with Ethan first.
 
 ## I-21 On call (p217)
 

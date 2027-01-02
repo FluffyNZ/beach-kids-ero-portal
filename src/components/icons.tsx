@@ -763,3 +763,11 @@ export function ExpandIcon({ className = "h-4 w-4" }: IconProps) {
     </svg>
   );
 }
+
+export function GripIcon({ className = "h-4 w-4" }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+      {[6, 12, 18].flatMap((y) => [9, 15].map((x) => <circle key={`${x}${y}`} cx={x} cy={y} r="1.6" />))}
+    </svg>
+  );
+}

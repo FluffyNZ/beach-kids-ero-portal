@@ -260,6 +260,70 @@ test("another centre never gets the Beach Kids logo", () => {
   assert.ok(images("Beach Kids Waihī").includes("centre"));
 });
 
+const O = load("@/lib/roster-share-order");
+
+test("own order: latest people only, new ones last, nobody twice and nobody lost", () => {
+  const P = (...k) => k.map((key) => ({ key }));
+  const keys = (people, order) => O.applyOrder(people, order).map((p) => p.key).join("");
+  assert.equal(keys(P("a", "b", "c"), ["c", "a", "b"]), "cab");
+  assert.equal(keys(P("a", "b", "c", "d"), ["c", "a"]), "cabd"); // added later: at the bottom
+  assert.equal(keys(P("a", "c"), ["c", "b", "a"]), "ca"); // no longer on the roster
+  assert.equal(keys(P("a", "b"), ["b", "b", "zz", "b"]), "ba");
+  for (const none of [null, [], ["gone"]]) assert.equal(keys(P("a", "b"), none), "ab");
+  assert.deepEqual(O.moveKey(["a", "b", "c"], 0, 2), ["b", "c", "a"]);
+  assert.deepEqual(O.moveKey(["a", "b", "c"], 2, -5), ["c", "a", "b"]);
+  const same = ["a", "b"]; assert.equal(O.moveKey(same, 1, 9), same);
+});
+
+test("working staff first: any real shift counts, everyone keeps their place in the group", () => {
+  const people = ["al", "room", "stat", "float", "mixed", "oncall", "admin", "cover", "both"];
+  const staff = people.map((id) => ({ id, full_name: `${id} Test`, room_id: "T" }));
+  const r = build({ staff, onCall: [{ id: "o", staff_id: "oncall", on_date: day(1), start_time: null, end_time: null, notes: null }],
+    shifts: [shift("room", 2, "T"), shift("float", 1, "float"), shift("mixed", 0, "P"), shift("admin", 3, "admin"), shift("cover", 1, "float", "08:30", "14:30", { cover_room_id: "O", cover_start: "12:00", cover_end: "13:00" })],
+    leave: [leave("al", "annual", day(0), day(4)), leave("stat", "stat_taken", day(0)), leave("mixed", "annual", day(1), day(4)), leave("both", "stat_taken", day(0)), leave("both", "annual", day(1), day(4))] });
+  const byKey = (k) => r.people.find((p) => p.key === k);
+  assert.deepEqual(O.workingFirst(people.map(byKey)), ["room", "float", "mixed", "admin", "cover", "al", "stat", "oncall", "both"]);
+  // In one room's image, working only in another room isn't a shift.
+  const t = build({ roomId: "T", staff, shifts: [shift("al", 0, "P"), shift("room", 0, "T")], leave: [leave("al", "annual", day(1))] });
+  assert.deepEqual(t.people.find((p) => p.key === "al").days[0].map((e) => e.kind), ["elsewhere"]);
+  assert.deepEqual(O.workingFirst(t.people), ["room", "al"]);
+});
+
+test("own order on the sheet: only the rows move, and names never change with it", () => {
+  const { roster } = example(PAGE1, { days: { [MON]: { ...open, kind: "holiday" } } });
+  const plain = S.rosterSheet(roster, { showCounts: true }), order = [...roster.people].reverse().map((p) => p.key), moved = S.rosterSheet(roster, { showCounts: true, order });
+  assert.deepEqual(moved.rows, [...plain.rows].reverse());
+  assert.deepEqual({ ...moved, rows: 0 }, { ...plain, rows: 0 });
+  assert.equal(layoutRoster(moved, measure).height, layoutRoster(plain, measure).height);
+  const twins = { ...roster, people: [{ key: "1", fullName: "Jo Lee", days: [] }, { key: "2", fullName: "Jo Lee", days: [] }] };
+  assert.deepEqual(S.rosterSheet(twins, { showCounts: false, order: ["2", "1"] }).rows.map((x) => x.name), ["Jo Lee 2", "Jo Lee 1"]);
+  assert.deepEqual(S.rosterSheet(roster, { showCounts: true, order: null }), plain);
+});
+
+test("own order is kept per person, centre, week and room, holds ids only, and survives bad storage", () => {
+  const store = new Map();
+  const was = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const set = (v) => Object.defineProperty(globalThis, "localStorage", { value: v, configurable: true, writable: true });
+  set({ getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) });
+  try {
+    const s = { userId: "me", centre: "Beach Kids", week: MON, roomId: null };
+    assert.equal(O.readOrder(s), null);
+    assert.equal(O.writeOrder(s, ["b", "a"]), true);
+    assert.deepEqual(O.readOrder(s), ["b", "a"]);
+    for (const other of [{ userId: "you" }, { centre: "Other" }, { week: "2027-01-11" }, { roomId: "T" }]) assert.equal(O.readOrder({ ...s, ...other }), null);
+    assert.deepEqual([...store.values()], ['["b","a"]']);
+    for (const bad of ["{", "5", '{"a":1}', "[]", "[1,null]", '"x"']) { store.set(O.orderKey(s), bad); assert.equal(O.readOrder(s), null, bad); }
+    store.set(O.orderKey(s), '["a",7,"a","b",""]'); assert.deepEqual(O.readOrder(s), ["a", "b"]);
+    O.writeOrder(s, null); assert.equal(store.size, 0);
+    set({ getItem() { throw new Error(); }, setItem() { throw new Error(); }, removeItem() { throw new Error(); } });
+    assert.equal(O.writeOrder(s, ["c"]), false);
+    assert.deepEqual(O.readOrder(s), ["c"]); // still holds until reload
+    O.writeOrder(s, null); assert.equal(O.readOrder(s), null);
+  } finally {
+    if (was) Object.defineProperty(globalThis, "localStorage", was); else delete globalThis.localStorage;
+  }
+});
+
 test("roster names: managers and admins only, and only that one field is written", async () => {
   const attempt = async (role, names, error = null, rows = [{ id: "a" }]) => {
     const writes = [];
@@ -278,13 +342,13 @@ test("roster names: managers and admins only, and only that one field is written
 test("only managers and admins can read it, and an incomplete read is refused", async () => {
   const attempt = async (role, loader) => load("@/lib/actions/roster-share", {
     "next/cache": { revalidatePath() {} }, "@/lib/supabase/server": {},
-    "@/lib/data/profiles": { getCurrentProfile: async () => (role === "throws" ? Promise.reject(new Error()) : role ? { role } : null) },
+    "@/lib/data/profiles": { getCurrentProfile: async () => (role === "throws" ? Promise.reject(new Error()) : role ? { id: "me", role } : null) },
     "@/lib/data/roster-share": { loadShareRoster: loader },
   }).getShareRoster("2027-01-06", null);
   let reads = 0;
   for (const role of [null, "kaiako", "whanau", "something", "throws"]) assert.equal((await attempt(role, async () => (reads++, {}))).ok, false, String(role));
   assert.equal(reads, 0);
-  for (const role of ["admin", "manager"]) assert.deepEqual(await attempt(role, async (week) => week), { ok: true, roster: MON });
+  for (const role of ["admin", "manager"]) assert.deepEqual(await attempt(role, async (week) => week), { ok: true, viewer: "me", roster: MON });
   const failed = await attempt("admin", async () => { throw new Error("secret detail"); });
   assert.equal(failed.ok, false);
   assert.ok(!/secret/.test(failed.error));
