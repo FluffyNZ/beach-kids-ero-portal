@@ -69,6 +69,19 @@ export function isValidDate(d: string | undefined | null): d is string {
   return !Number.isNaN(t.getTime()) && t.toISOString().slice(0, 10) === d;
 }
 
+/** Birthdays and work anniversaries use the exact month and day in
+ * [start, endExclusive). A 29 February date appears only in leap years. */
+export function anniversariesIn(date: string, start: string, endExclusive: string): string[] {
+  if (!isValidDate(date)) return [];
+  const out: string[] = [];
+  const md = date.slice(5);
+  for (let y = Number(start.slice(0, 4)); y <= Number(endExclusive.slice(0, 4)); y++) {
+    const d = `${y}-${md}`;
+    if (d >= start && d < endExclusive && isValidDate(d)) out.push(d);
+  }
+  return out;
+}
+
 /** Every date from start to end, inclusive. */
 export function eachDay(start: string, endInclusive: string): string[] {
   const out: string[] = [];

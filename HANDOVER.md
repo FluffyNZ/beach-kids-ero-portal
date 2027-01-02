@@ -34,6 +34,8 @@ Update this file at the end of every piece of work. Keep it to the current state
 - Next Claude package number: **p225**. Next migration number: **0169** (0168 is taken by p224).
 
 ## Work in progress
+- **Calendar birthdays and work anniversaries · Built · Codex · Last updated 3 Jan 2027 NZ** on `codex/calendar-work-anniversaries`. Active child and staff birthdays keep their existing entries. The internal Calendar adds a Work anniversaries filter and read-only entries from the first completed year through the last day employed. Both use exact dates, including 29 February only in leap years.
+  - `src/app/(portal)/calendar/page.tsx`, `src/lib/calendar/{categories,dates,work-anniversaries}.ts`, `src/lib/data/calendar.ts`, `src/components/calendar/calendar-item-ui.tsx` and `tests/calendar-anniversaries.test.cjs`. Five unit tests, four local render and data checks with fictional profiles, and targeted TypeScript checks passed. Full build and live records unchecked. No migration, data changes or messages.
 
 - **p224 FamilyBoost redesign (2 Jan 2027). Owner: Claude. Built and tested on made-up families with captured mail. In the project folder, NOT committed. Migration 0168 NOT applied. No real statement has been approved, scheduled or sent.** Suggested branch: `claude/familyboost-redesign`.
   - **The page** (`components/finances/familyboost-statements.tsx`, `familyboost-panels.tsx`, `familyboost-preview.tsx`): one summary line, one next step, blockers with links, one list in four groups that add up. Review never approves; approving never sends. `familyboost-steps.tsx` is no longer used and can be deleted.

@@ -1,6 +1,7 @@
 import { CalendarView, type CalendarLinks } from "@/components/calendar/calendar-view";
 import { getCalendarItems, getCalendarNotes } from "@/lib/data/calendar";
 import { getStaffList } from "@/lib/data/staff";
+import { staffWorkAnniversaries } from "@/lib/calendar/work-anniversaries";
 import { FILTER_GROUPS, type FilterGroup } from "@/lib/calendar/categories";
 import { AGENDA_DAYS, isValidDate, monthGrid, monthTitle, rangeTitle } from "@/lib/calendar/dates";
 import { todayIso } from "@/lib/marketing/timezone";
@@ -56,7 +57,14 @@ export default async function CalendarPage({ searchParams }: { searchParams: Sea
     getSettlingVisitsBetween(rangeStart, addDays(rangeEnd, -1)).catch(() => null),
     getFirstAidCalendarItems(rangeStart, addDays(rangeEnd, -1)).catch(() => [] as CalendarItem[]),
   ]);
-  const items = [...baseItems, ...notes.items, ...(settling?.state === "ready" ? settling.visits.map(settlingItem) : []), ...firstAid];
+  const items = [
+    ...baseItems,
+    ...notes.items,
+    ...(settling?.state === "ready" ? settling.visits.map(settlingItem) : []),
+    ...firstAid,
+    // Keep service milestones on the internal Calendar, out of shared feeds.
+    ...staffWorkAnniversaries(staff, rangeStart, rangeEnd),
+  ];
 
   const href = (p: { view?: "month" | "agenda"; date?: string; hide?: FilterGroup[] }) => {
     const q = new URLSearchParams();

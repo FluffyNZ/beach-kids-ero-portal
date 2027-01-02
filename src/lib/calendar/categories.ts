@@ -12,6 +12,7 @@ export type CalendarCategory =
   | "public_holiday"
   | "staff_leave"
   | "birthday"
+  | "work_anniversary"
   | "child_dates"
   | "child_away"
   | "rooms_combined"
@@ -50,6 +51,7 @@ export const CATEGORY_LABEL: Record<CalendarCategory, string> = {
   public_holiday: "Public holiday",
   staff_leave: "Staff leave",
   birthday: "Birthday",
+  work_anniversary: "Work anniversary",
   child_dates: "Starting / leaving",
   child_away: "Child away",
   rooms_combined: "Combined rooms",
@@ -60,7 +62,7 @@ export const CATEGORY_LABEL: Record<CalendarCategory, string> = {
 };
 
 /** Filter chips — a few categories share one chip. */
-export type FilterGroup = "events" | "notes" | "closures" | "meetings" | "holidays" | "leave" | "birthdays" | "children" | "settling" | "training" | "away" | "rooms" | "reviews";
+export type FilterGroup = "events" | "notes" | "closures" | "meetings" | "holidays" | "leave" | "birthdays" | "anniversaries" | "children" | "settling" | "training" | "away" | "rooms" | "reviews";
 
 export const FILTER_GROUPS: { key: FilterGroup; label: string; categories: CalendarCategory[] }[] = [
   { key: "events", label: "Centre events", categories: ["centre_event", "excursion", "other"] },
@@ -70,6 +72,7 @@ export const FILTER_GROUPS: { key: FilterGroup; label: string; categories: Calen
   { key: "meetings", label: "Staff meetings", categories: ["meeting"] },
   { key: "leave", label: "Staff leave", categories: ["staff_leave"] },
   { key: "birthdays", label: "Birthdays", categories: ["birthday"] },
+  { key: "anniversaries", label: "Work anniversaries", categories: ["work_anniversary"] },
   { key: "children", label: "Starting / leaving", categories: ["child_dates"] },
   { key: "settling", label: "Settling visits", categories: ["settling_visit"] },
   { key: "training", label: "Staff training", categories: ["staff_training"] },
@@ -95,6 +98,7 @@ export const CATEGORY_STYLE: Record<CalendarCategory, { chip: string; dot: strin
   public_holiday: { chip: "bg-white border-l-amber-500 outline-dashed outline-1 -outline-offset-1 outline-amber-400", dot: "bg-amber-500" },
   staff_leave: { chip: "bg-teal-50 border-l-teal-600", dot: "bg-teal-600" },
   birthday: { chip: "bg-orange-50 border-l-orange-400", dot: "bg-orange-400" },
+  work_anniversary: { chip: "bg-lilac-50 border-l-lilac-600", dot: "bg-lilac-600" },
   child_dates: { chip: "bg-indigo-50 border-l-indigo-500", dot: "bg-indigo-500" },
   child_away: { chip: "bg-cyan-50 border-l-cyan-600", dot: "bg-cyan-600" },
   rooms_combined: { chip: "bg-violet-50 border-l-violet-500", dot: "bg-violet-500" },

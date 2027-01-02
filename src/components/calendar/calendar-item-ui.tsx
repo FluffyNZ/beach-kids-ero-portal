@@ -24,6 +24,7 @@ const PRIORITY: Record<CalendarCategory, number> = {
   rooms_combined: 2.5,
   staff_leave: 7,
   birthday: 8,
+  work_anniversary: 8.5,
   review: 9,
 };
 
