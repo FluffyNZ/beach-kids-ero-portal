@@ -6,7 +6,7 @@ import { CalendarIcon, HomeIcon, PhotosIcon, RosterIcon } from "@/components/ico
 import { cn } from "@/lib/utils";
 
 const BASE_ITEMS = [
-  { href: "/my", label: "My day", icon: HomeIcon, match: (p: string) => p === "/my" || p.startsWith("/my/children") },
+  { href: "/my", label: "My day", icon: HomeIcon, match: (p: string) => p === "/my" || p.startsWith("/my/children") || p.startsWith("/my/reviews") || p.startsWith("/my/updates") },
   { href: "/my/roster", label: "Roster", icon: RosterIcon, match: (p: string) => p.startsWith("/my/roster") },
   { href: "/my/leave", label: "Leave", icon: CalendarIcon, match: (p: string) => p.startsWith("/my/leave") },
 ];

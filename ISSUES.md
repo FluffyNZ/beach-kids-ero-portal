@@ -19,6 +19,8 @@ No personal staff, child or family details here: describe the problem, not the p
 | I-10 | Claude, 21 Dec 2026 (corrected 22 Dec) | Low | Correction: `DESIGN_SYSTEM.md` is in the repo on Ethan's computer; the earlier note said it wasn't. The redesigns follow the staff profile and certificate-row styles, which match it. Nothing to do. | — |
 | I-11 | Claude, 21 Dec 2026 | Low | The app font is Inter; DM Sans is used only in emails, PDFs and printouts. Designs are drawn in DM Sans. A single app-wide switch is possible later if wanted. | Ethan |
 | I-9 | Claude, 21 Dec 2026 | Low | Browser test `feeagree` (6 of 23) fails in the weeks around 28 December: it uses today's date rather than a fixed one, so the Christmas closure changes the fees it expects. Test-only; the app isn't affected. Fix by giving the test a fixed date. The same applies to `ppstage4` (1 of 55): on 21 December a Home item it checks is collapsed below other date-driven items. Unit tests `fees` (8 of 52) and `ecesuggest` (2 of 26) are the same kind: all pass with the date set to 8 December. | Claude |
+| I-23 | Claude, 2 Jan 2027 | Medium | Most active staff have no linked Earlydesk login, so they couldn't read or sign a policy review online (p223). Needs logins set up before the first review, or a paper copy. | Ethan |
+| I-24 | Claude, 2 Jan 2027 | Low | The shared pop-up (`components/ui/modal.tsx`) doesn't keep the keyboard inside it or return to the button that opened it. Fixed for the staff update only (`components/staff-update/dialog.tsx`); moving it into the shared one would fix every screen. | Claude |
 
 ## Recently fixed
 

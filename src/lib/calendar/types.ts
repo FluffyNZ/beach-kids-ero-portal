@@ -15,6 +15,10 @@ export type CentreEvent = {
   notes: string | null;
   created_at: string;
   updated_at: string;
+  /** Include in the monthly staff update (0167), with its own staff-facing words. */
+  staff_update?: boolean;
+  staff_update_title?: string | null;
+  staff_update_note?: string | null;
 };
 
 /** A row of centre_notes (migration 0073): a short internal note on one

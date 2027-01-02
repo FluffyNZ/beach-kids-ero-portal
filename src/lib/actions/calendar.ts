@@ -266,11 +266,15 @@ function toRow(input: CentreEventInput) {
     end_time: input.allDay ? null : input.endTime || null,
     location: input.location?.trim() || null,
     notes: input.notes?.trim() || null,
+    // Only mentioned when it's used or being turned off, so saving works the same before 0167.
+    ...(input.staffUpdate !== undefined ? { staff_update: Boolean(input.staffUpdate), staff_update_title: input.staffUpdate?.title.trim() || null, staff_update_note: input.staffUpdate?.note.trim() || null } : {}),
   };
 }
 
 function friendlyDbError(message: string): string {
   if (/relation .*centre_events.* does not exist|could not find the table .*centre_events/i.test(message)) return "Centre events need migration 0067 to be run in Supabase first.";
+  if (/staff_update/.test(message) && /column|schema cache/i.test(message)) return "Including an event in the staff update needs database update 0167 to be run first.";
+  if (/staff_update_ok/.test(message)) return "That event can't go in the staff update.";
   if (/centre_events_category_valid|centre_events_reduced_hours_times/.test(message)) return "Reduced hours need migration 0074 to be run in Supabase first.";
   if (/centre_events_times_valid/.test(message)) return "Check the times: a timed event needs a start time, and the end must be after the start.";
   if (/centre_events_dates_valid/.test(message)) return "The end date can't be before the start date.";

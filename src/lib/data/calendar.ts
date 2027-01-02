@@ -313,12 +313,11 @@ export async function loadCentreEvents(
   client?: ReturnType<typeof createClient>
 ): Promise<CentreEventsResult> {
   const supabase = client ?? createClient();
-  const { data, error } = await supabase
-    .from("centre_events")
-    .select("id, title, category, start_date, end_date, all_day, start_time, end_time, location, notes, created_at, updated_at")
-    .lt("start_date", endExclusive)
-    .gte("end_date", start)
-    .order("start_date", { ascending: true });
+  const columns = "id, title, category, start_date, end_date, all_day, start_time, end_time, location, notes, created_at, updated_at";
+  const load = (cols: string) => (supabase.from("centre_events") as any).select(cols).lt("start_date", endExclusive).gte("end_date", start).order("start_date", { ascending: true });
+  let { data, error } = await load(`${columns}, staff_update, staff_update_title, staff_update_note`);
+  // Before 0167 those three columns aren't there.
+  if (error && /staff_update/.test(error.message ?? "")) ({ data, error } = await load(columns));
   if (error) return { ok: false };
   return { ok: true, events: (data ?? []) as CentreEvent[] };
 }

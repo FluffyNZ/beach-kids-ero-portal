@@ -19,6 +19,8 @@ import { tokenLabel } from "@/lib/email-format";
 import { BUILT_IN_EMAIL_LABELS } from "@/lib/email-design/presets";
 import { readableVisitSubject } from "@/lib/email-design/first-visit";
 import { CERTIFICATE_KEY } from "@/lib/certificates/constants";
+import { getStaffUpdateHome } from "@/lib/staff-update/data";
+import type { EditionRow } from "@/lib/staff-update/types";
 
 export type CopyState = "draft" | "waiting" | "sending" | "sent" | "failed";
 export type GroupCopy = { id: string; name: string | null; email: string; subject: string; state: CopyState; error: string | null; at: string | null };
@@ -28,7 +30,7 @@ export type MessageGroup = {
   /** Changes whenever any copy changes (for "saved at" and stale checks). */
   version: string;
   source: "centre" | "inbox";
-  kind: "quick" | "design" | "welcome" | "business";
+  kind: "quick" | "design" | "welcome" | "business" | "staff";
   state: GroupState;
   title: string;
   /** True when the copies' subjects differ (each copy shows its own). */
@@ -86,7 +88,8 @@ export async function loadMessageGroups(): Promise<MessageGroup[]> {
     .order("created_at", { ascending: false })
     .limit(1500);
   if (error) throw new Error(`Couldn't load emails: ${error.message}`);
-  const rows = (data ?? []) as any[];
+  // Staff update copies (0167) belong to their update: one row, opened there.
+  const rows = ((data ?? []) as any[]).filter((r) => r.template_key !== "staff_update");
   const byKey = new Map<string, any[]>();
   for (const r of rows) {
     const k = `${r.created_at}|${r.created_by ?? ""}`;
@@ -184,7 +187,29 @@ export async function loadMessageGroups(): Promise<MessageGroup[]> {
       alsoSent: state === "attention" && sent.length > 0,
     });
   }
-  return [...groups, ...(await loadWelcomeGroups())];
+  const [welcomes, updates] = await Promise.all([loadWelcomeGroups(), loadStaffUpdateGroups()]);
+  return [...groups, ...welcomes, ...updates];
+}
+
+/** Monthly staff updates (0167): one row each, in the list for where it's up to. Every change is made in Staff Update itself. */
+async function loadStaffUpdateGroups(): Promise<MessageGroup[]> {
+  const home = await getStaffUpdateHome().catch(() => null);
+  return home?.kind === "ok" ? home.data.editions.map(staffUpdateGroup) : [];
+}
+
+export function staffUpdateGroup(e: EditionRow): MessageGroup {
+  const d = e.delivery, edit = `/email/staff-update/${e.id}`, report = `${edit}/responses`;
+  const state: GroupState = e.status === "draft" ? (e.holdReason ? "attention" : "draft") : e.status === "scheduled" ? "scheduled" : d.trouble ? "attention" : d.waiting ? "sending" : "sent";
+  const attention: MessageGroup["attention"] =
+    state !== "attention" ? null
+    : e.status === "draft" ? { reason: e.holdReason!, action: "Review and approve again", href: edit, list: "scheduled" }
+    : { reason: `${d.sent} of ${d.total} emailed. ${d.trouble === 1 ? "1 copy needs" : `${d.trouble} copies need`} checking. The update is in My day either way.`, action: "Check the copies", href: `${report}#emails`, list: "sent" };
+  const count = e.status === "published" ? d.total : 1;
+  return {
+    id: e.id, version: `${e.updatedAt}|${e.version}`, source: "centre", kind: "staff", state, title: e.subject || e.title, personalised: true, typeLabel: "Staff update", templateLabel: null, senderName: e.approvedBy, count,
+    recipients: [e.status === "published" ? "Staff" : "Selected staff"], at: state === "scheduled" ? e.sendAt ?? e.updatedAt : e.status === "published" ? e.publishedAt ?? e.updatedAt : e.updatedAt, scheduledFor: e.status === "scheduled" ? e.sendAt : null, sentCount: d.sent, failedCount: d.trouble, copies: [],
+    href: e.status === "published" ? report : edit, attention, alsoSent: state === "attention" && e.status === "published",
+  };
 }
 
 /** Family welcomes (0141-0154): one message per family, its adults' private

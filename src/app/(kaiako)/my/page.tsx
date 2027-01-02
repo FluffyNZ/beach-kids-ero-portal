@@ -8,6 +8,8 @@ import { getFeed } from "@/lib/data/moments";
 import { MomentList } from "@/components/moments/moment-feed";
 import { ChevronRightIcon, TargetIcon } from "@/components/icons";
 import { MyEvaluationCard } from "@/components/evaluation/my-card";
+import { MyUpdateCard } from "@/components/staff-update/my-card";
+import { getMyUpdates } from "@/lib/staff-update/data";
 import { getIeState } from "@/lib/data/evaluation";
 
 export const metadata = { title: "My day" };
@@ -34,6 +36,8 @@ export default async function MyDayPage({ searchParams }: { searchParams?: { roo
   const moments = photoAccess?.ready && (photoAccess.view || photoAccess.upload) ? await getFeed({ limit: 2 }).catch(() => null) : null;
   // Internal evaluation (0157): any failure just leaves the card out.
   const evaluation = await getIeState(null).catch(() => null);
+  // The monthly staff update (0167): any failure just leaves the card out.
+  const updates = await getMyUpdates().catch(() => null);
 
   return (
     <div className="flex flex-col gap-5">
@@ -47,6 +51,8 @@ export default async function MyDayPage({ searchParams }: { searchParams?: { roo
           {data.status.label}
         </p>
       )}
+
+      <MyUpdateCard r={updates} />
 
       <Link href="/my/growth" className="card flex min-h-[64px] items-center gap-3 p-4 hover:border-lilac-400" data-my-growth-shortcut>
         <span aria-hidden="true" className="flex h-10 w-10 items-center justify-center rounded-xl bg-lilac-50 text-lilac-700">

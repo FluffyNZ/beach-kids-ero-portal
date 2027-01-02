@@ -8,7 +8,7 @@ import { rememberEmailTab } from "@/lib/actions/email-workspace";
 import { EMAIL_TAB_LABEL, emailTabHref, type EmailTab } from "@/lib/email/routes";
 import { cn } from "@/lib/utils";
 
-/** The five Email views. Desktop: tabs. Phone: a labelled view switcher,
+/** The Email views. Desktop: tabs. Phone: a labelled view switcher,
  * so every destination is reachable without scrolling sideways. */
 export function EmailTabs({ current, tabs, counts, remember = true }: { current: EmailTab | null; tabs: EmailTab[]; counts: Partial<Record<EmailTab, number>>; remember?: boolean }) {
   const router = useRouter();

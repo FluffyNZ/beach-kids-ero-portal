@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 export type ShellCounts = { drafts: number; scheduled: number; attention: number; reminders: number };
 
 /** The Email area's frame (Email redesign): the Email heading, one New email
- * menu, Email tools, the five views, and Needs attention. Business Inbox
+ * menu, Email tools, the six views, and Needs attention. Business Inbox
  * appears only for logins with inbox access (the same live status as the
  * sidebar: one connection, one count); everything else in Email works
  * without it. */
@@ -56,7 +56,7 @@ export function EmailShell({
     { key: "history", label: "Full history", href: "/email/history" },
     ...(inbox?.canManage ? [{ key: "mailbox", label: "Mailbox settings", href: "/settings/business-inbox" }] : []),
   ];
-  const here = tab && tab !== "inbox" && tab !== "templates" ? `/email/${tab}` : "/email/drafts";
+  const here = tab && tab !== "inbox" && tab !== "templates" && tab !== "staff-update" ? `/email/${tab}` : "/email/drafts";
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 [contain:inline-size]" data-email-shell={tab ?? "editor"}>

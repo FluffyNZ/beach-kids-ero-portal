@@ -1,7 +1,7 @@
 // Where things live in Email (Email redesign, stage 2). Business Inbox is
 // the first tab inside Email; the old /inbox addresses redirect here.
 
-export const EMAIL_TABS = ["inbox", "drafts", "scheduled", "sent", "templates"] as const;
+export const EMAIL_TABS = ["inbox", "drafts", "scheduled", "sent", "staff-update", "templates"] as const;
 export type EmailTab = (typeof EMAIL_TABS)[number];
 
 export const EMAIL_TAB_LABEL: Record<EmailTab, string> = {
@@ -9,6 +9,7 @@ export const EMAIL_TAB_LABEL: Record<EmailTab, string> = {
   drafts: "Drafts",
   scheduled: "Scheduled",
   sent: "Sent",
+  "staff-update": "Staff Update",
   templates: "Templates",
 };
 

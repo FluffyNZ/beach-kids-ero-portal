@@ -20,6 +20,23 @@ Decisions Ethan has made. Add new ones at the top of the right table with the da
 | Never show placeholders, sample details or unresolved tokens to families. Don't show fee figures when fee information is incomplete. |
 | No new npm dependencies without approval. |
 
+## Monthly staff update (p223, 2 Jan 2027)
+
+From Ethan's brief:
+
+- **Nothing goes without an approval.** The 25th prepares a draft only. Changes after approval hold it.
+- **Three separate things:** reading a draft, acknowledging an approved policy, and the centre's own review or approval. A signature means "I've read it", not "I agree".
+- **Three separate permissions:** approving the email, deciding on a policy, and reading private replies.
+- **Only the person can sign.** Never a colleague, a link, an email address or a shared PIN. Paper and in-person records are labelled as such.
+- **No leaderboard.** Reminders are private and only go to people who still need to sign.
+- **Whānau are asked separately**, with nothing copied from staff.
+
+Claude's choices, for Ethan to change if he'd like:
+
+- An admin who isn't a named lead sees that a reply exists, but not what it says.
+- More than six hours late, or on a closed day, an approved update is held rather than sent.
+- Relievers are left out unless chosen. Calendar events marked Other can't be included.
+
 ## Product decisions
 
 | Date | Area | Decision |

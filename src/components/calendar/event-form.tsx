@@ -5,7 +5,7 @@ import { Modal } from "@/components/ui/modal";
 import { SaveStatus, useSaveState } from "@/components/ui/save-status";
 import { createCentreEvent, updateCentreEvent } from "@/lib/actions/calendar";
 import { CENTRE_EVENT_CATEGORIES, type CentreEventCategory } from "@/lib/calendar/categories";
-import { validateCentreEvent, type CentreEventInput, type FieldErrors } from "@/lib/calendar/validate";
+import { staffUpdateAllowed, validateCentreEvent, type CentreEventInput, type FieldErrors } from "@/lib/calendar/validate";
 import { cn } from "@/lib/utils";
 import type { CentreEvent } from "@/lib/calendar/types";
 
@@ -65,6 +65,9 @@ export function EventForm({
   const [endTime, setEndTime] = useState(editing?.end_time?.slice(0, 5) ?? "");
   const [location, setLocation] = useState(editing?.location ?? "");
   const [notes, setNotes] = useState(editing?.notes ?? "");
+  const [forStaff, setForStaff] = useState(Boolean(editing?.staff_update));
+  const [staffTitle, setStaffTitle] = useState(editing?.staff_update_title ?? "");
+  const [staffNote, setStaffNote] = useState(editing?.staff_update_note ?? "");
   const [submitted, setSubmitted] = useState(false);
   const [serverErrors, setServerErrors] = useState<FieldErrors>({});
 
@@ -83,6 +86,7 @@ export function EventForm({
     endTime: timed ? endTime || null : null,
     location: location || null,
     notes: notes || null,
+    ...(forStaff && staffUpdateAllowed(category) ? { staffUpdate: { title: staffTitle, note: staffNote } } : editing?.staff_update ? { staffUpdate: null } : {}),
   };
   // After the first save attempt, problems are re-checked as you type, so a
   // message disappears as soon as the field is fixed.
@@ -243,6 +247,32 @@ export function EventForm({
             This overlaps the Christmas break already recorded in Marketing settings. Saving it as a centre closure will show this event instead of that one.
           </p>
         )}
+        {staffUpdateAllowed(category) ? (
+          <fieldset className="flex flex-col gap-3 rounded-xl border border-charcoal/10 p-3.5" data-staff-update-event>
+            <legend className="sr-only">Monthly staff update</legend>
+            <label className="flex cursor-pointer items-start gap-2.5 text-sm text-charcoal">
+              <input type="checkbox" className="mt-0.5 h-4 w-4 accent-charcoal" checked={forStaff} onChange={(e) => { setForStaff(e.target.checked); dirty(); }} />
+              <span>
+                <span className="font-medium">Include in monthly staff update</span>
+                <span className="block text-charcoal/70">It&apos;s suggested in that month&apos;s draft. The notes above are never shared.</span>
+              </span>
+            </label>
+            {forStaff && (
+              <>
+                <Field id="ev-staffTitle" label="What staff see (optional)" hint="Leave it empty to use the event's title. Never name a child or family.">
+                  <input id="ev-staffTitle" className="input" maxLength={120} placeholder={title} value={staffTitle} onChange={(e) => { setStaffTitle(e.target.value); dirty(); }} />
+                </Field>
+                <Field id="ev-staffNote" label="A short note for staff (optional)">
+                  <textarea id="ev-staffNote" className="input min-h-[60px]" maxLength={400} value={staffNote} onChange={(e) => { setStaffNote(e.target.value); dirty(); }} />
+                </Field>
+              </>
+            )}
+            {errors.staffUpdate && <p role="alert" className="text-sm font-medium text-status-action">{errors.staffUpdate}</p>}
+          </fieldset>
+        ) : (
+          <p className="text-sm text-charcoal/70">Events marked Other stay out of the monthly staff update.</p>
+        )}
+
         {save.error && !(save.error === "Check the highlighted fields." && Object.keys(errors).length === 0) && (
           <p role="alert" className="rounded-xl bg-status-actionBg px-3.5 py-2.5 text-sm text-charcoal">
             {save.error}

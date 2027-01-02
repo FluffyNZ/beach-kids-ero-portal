@@ -98,7 +98,7 @@ export function HistoryList({ messages, filters, initialOpen }: { messages: Mess
 
   // Tick boxes for unsent emails (drafts and ones that didn't send).
   // A welcome copy is tried again from the welcome itself, never ticked, edited or resent here.
-  const unsent = messages.filter((m) => (m.status === "draft" || m.status === "failed") && !m.welcomeId);
+  const unsent = messages.filter((m) => (m.status === "draft" || m.status === "failed") && !m.welcomeId && m.templateKey !== "staff_update");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirm, setConfirm] = useState<"delete" | "send" | null>(null);
   const [busy, setBusy] = useState<{ label: string } | null>(null);
@@ -294,7 +294,7 @@ export function HistoryList({ messages, filters, initialOpen }: { messages: Mess
                   <tr key={m.id} className={m.id === openId || selected.has(m.id) ? "bg-lilac-50" : "hover:bg-lilac-50"} data-row-status={m.status}>
                     {unsent.length > 0 && (
                       <td className="w-10 py-2.5 pl-5 align-top">
-                        {(m.status === "draft" || m.status === "failed") && !m.welcomeId && (
+                        {(m.status === "draft" || m.status === "failed") && !m.welcomeId && m.templateKey !== "staff_update" && (
                           <input
                             type="checkbox"
                             className="mt-0.5 h-5 w-5 accent-charcoal"
@@ -397,6 +397,10 @@ export function HistoryList({ messages, filters, initialOpen }: { messages: Mess
             <div className="flex flex-wrap items-center justify-end gap-3">
               {open.status === "failed" && <span className="text-sm text-charcoal/70">{open.templateKey === "settling_update_design" ? "An updated visits copy is tried again from that email, where it\u2019s checked first." : "A welcome copy is tried again from the welcome email, where it\u2019s checked first."}</span>}
               <Link href={`/children/welcome?email=${open.welcomeId}`} className="btn-primary" data-open-welcome>{open.templateKey === "settling_update_design" ? "Open the updated visits email" : "Open the welcome email"}</Link>
+            </div>
+          ) : open && open.templateKey === "staff_update" ? (
+            <div className="flex justify-end">
+              <Link href="/email/staff-update" className="btn-primary" data-open-staff-update>Open Staff Update</Link>
             </div>
           ) : open && (open.status === "draft" || open.status === "failed") ? (
             <div className="flex justify-end">

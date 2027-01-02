@@ -16,6 +16,8 @@ import type { PolicyReviewCycle } from "@/lib/supabase/database.types";
 import { PolicyReader } from "./reader/policy-reader";
 import { PopMenu, type MenuItem } from "./reader/menu";
 import { printPolicyFile } from "./reader/print";
+import { TeamReviews } from "./team-reviews";
+import type { PolicyTeamReview } from "@/lib/staff-update/types";
 
 type Props = {
   policy: PolicyRow;
@@ -32,6 +34,8 @@ type Props = {
   /** The version being read: the approved copy, the draft awaiting approval when nothing is approved, or one chosen from the history. */
   selected: SelectedVersion | null;
   initialTab: ReaderTab;
+  /** Staff reviews from the monthly update (0167), for Review & history. */
+  teamReviews?: PolicyTeamReview[];
 };
 
 const PrintIcon = ({ className }: { className?: string }) => (
@@ -50,7 +54,7 @@ const PrintIcon = ({ className }: { className?: string }) => (
  * management, each with its own confirmation. Reading never changes anything.
  */
 export function PolicyView(props: Props) {
-  const { policy, versions, reviews, reviewsReady, lastReviewedByName, canManage, todayNz, backHref, hasBackFilter, backQuery, selected, initialTab } = props;
+  const { policy, versions, reviews, reviewsReady, lastReviewedByName, canManage, todayNz, backHref, hasBackFilter, backQuery, selected, initialTab, teamReviews = [] } = props;
   const router = useRouter();
   const params = useSearchParams();
   const [notice, setNotice] = useState<string | null>(null);
@@ -314,6 +318,8 @@ export function PolicyView(props: Props) {
             </div>
           )}
         </section>
+
+        <TeamReviews items={teamReviews} />
 
         <section aria-labelledby="history-heading" className="card p-4 sm:p-5">
           <h2 id="history-heading" className="mb-3 text-lg font-semibold text-charcoal">

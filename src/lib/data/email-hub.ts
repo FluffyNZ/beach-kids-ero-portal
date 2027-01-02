@@ -236,7 +236,7 @@ export async function getDraftBatch(id: string): Promise<MessageRow[]> {
   const { data: lead } = await supabase.from("email_messages").select("*").eq("id", id).maybeSingle();
   if (!lead) return [];
   // A welcome copy is never a draft to edit, approve, schedule or send from here.
-  if ((lead as any).onboarding_email_id) return [];
+  if ((lead as any).onboarding_email_id || lead.template_key === "staff_update") return [];
   if (lead.status !== "draft" && lead.status !== "failed") return mapRows([lead]);
   let q = supabase.from("email_messages").select("*").eq("created_at", lead.created_at).in("status", ["draft", "failed"]).is("onboarding_email_id", null);
   q = lead.created_by ? q.eq("created_by", lead.created_by) : q.is("created_by", null);
@@ -344,7 +344,7 @@ export async function getEmailOverview(): Promise<EmailOverview> {
     getUpcomingFamilyReminders(7),
     supabase.from("email_messages").select("id", { count: "exact", head: true }).eq("status", "sent").gte("sent_at", since),
   ]);
-  const unsentRows = await mapRows(unsent ?? []);
+  const unsentRows = await mapRows((unsent ?? []).filter((r: any) => r.template_key !== "staff_update"));
   const open = enquiries.filter((e) => e.status === "enquiry");
   return {
     drafts: groupDrafts(unsentRows),

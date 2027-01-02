@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 
 export type ListView = "drafts" | "scheduled" | "sent" | "attention";
 
-type Place = { q: string; type: "" | "quick" | "design" | "welcome" | "business"; sender: string; days: "" | "7" | "30" | "90"; flip: boolean; shown: number; y: number; at: number };
+type Place = { q: string; type: "" | "quick" | "design" | "welcome" | "business" | "staff"; sender: string; days: "" | "7" | "30" | "90"; flip: boolean; shown: number; y: number; at: number };
 const PAGE = 25;
 const START: Place = { q: "", type: "", sender: "", days: "", flip: false, shown: PAGE, y: 0, at: 0 };
 const key = (v: ListView) => `earlydesk:email:${v}`;
@@ -153,6 +153,7 @@ export function MessageList({ view, groups, bulk = false }: { view: ListView; gr
               <option value="design">Design email</option>
               <option value="welcome">Family welcome</option>
               <option value="business">Business Inbox</option>
+              <option value="staff">Staff update</option>
             </select>
           </label>
           <label className="flex flex-col gap-1">
@@ -230,7 +231,7 @@ export function MessageList({ view, groups, bulk = false }: { view: ListView; gr
               return (
                 <li key={g.id} data-group={g.id} data-group-state={g.state} data-copies={g.count}>
                   <div className="flex gap-3 px-4 py-3 sm:px-5">
-                    {bulk && g.state === "draft" && g.kind !== "welcome" && g.kind !== "business" && (
+                    {bulk && g.state === "draft" && g.kind !== "welcome" && g.kind !== "business" && g.kind !== "staff" && (
                       <input
                         type="checkbox"
                         className="mt-1 h-5 w-5 shrink-0 accent-charcoal"
@@ -254,7 +255,7 @@ export function MessageList({ view, groups, bulk = false }: { view: ListView; gr
                       </div>
                       <p className="mt-0.5 text-sm text-charcoal/70">
                         {g.typeLabel}
-                        {g.templateLabel ? ` · ${g.templateLabel}` : ""} · To {g.count === 1 ? g.recipients[0] : people(g.count)}
+                        {g.templateLabel ? ` · ${g.templateLabel}` : ""} · To {g.kind === "staff" && g.state !== "sent" && !g.alsoSent ? "the staff you choose" : g.count === 1 ? g.recipients[0] : people(g.count)}
                         {g.count > 1 ? ", one private copy each" : ""}
                         {g.senderName ? ` · by ${g.senderName}` : ""}
                       </p>
@@ -270,7 +271,7 @@ export function MessageList({ view, groups, bulk = false }: { view: ListView; gr
                         <Link href={a.href} onClick={keepY} className="btn-secondary min-h-[44px] px-3 py-1.5 md:min-h-0" data-group-action>
                           {a.label}
                         </Link>
-                        <button
+                        {g.copies.length > 0 && <button
                           type="button"
                           className="btn-ghost min-h-[44px] px-3 py-1.5 text-sm md:min-h-0"
                           aria-expanded={expanded}
@@ -283,7 +284,7 @@ export function MessageList({ view, groups, bulk = false }: { view: ListView; gr
                           data-show-copies
                         >
                           {expanded ? "Hide copies" : `Show ${g.count === 1 ? "copy" : `${g.count} copies`}`}
-                        </button>
+                        </button>}
                       </div>
                       {expanded && (
                         <ul className="mt-2 divide-y divide-charcoal/10 rounded-xl bg-canvas" data-copy-list>
