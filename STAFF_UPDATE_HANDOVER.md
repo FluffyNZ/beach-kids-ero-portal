@@ -1,6 +1,6 @@
 # Monthly staff update: handover (p223, 2 January 2027)
 
-**Status: Built, on branch `claude/staff-update`. Not merged, not deployed. Migration 0167 is Proposed and has not been run on the live database.**
+**Status: Live (2 January 2027, with Ethan's yes). Merged to `main` and pushed (51d57b2). Migration 0167 is applied live and checked: every function matches the tested copy, all 18 tables are closed to direct access, no update, review or email was created, and policies, staff, calendar events and email history are unchanged. No staff update has been sent yet.**
 
 ## What it does
 
@@ -47,10 +47,10 @@ Migration 0167 adds one Supabase job, `earlydesk-staff-update`. It checks every 
 
 ## Going live (Ethan's steps)
 
-1. Merge and deploy the code. Until 0167 is run, the Staff Update tab says it isn't switched on and everything else works as before.
-2. Approve migration 0167. It adds 18 tables, three empty columns on `centre_events`, functions, one guard on `email_messages` and the job above. It creates no update, review or email. A rollback is at the end of the file; use it only before anything has been signed.
-3. In Settings and planning, choose the sign-off names, who private replies go to, and who can approve.
-4. Check every staff member has their own correct email address. A shared address is held, not sent.
+1. Done: merged and deployed.
+2. Done: migration 0167. It adds 18 tables, three empty columns on `centre_events`, functions, one guard on `email_messages` and the job above. It creates no update, review or email. A rollback is at the end of the file; use it only before anything has been signed.
+3. In Settings and planning, choose the sign-off names and who private replies go to. For now Ethan is the only approver (admins can always approve).
+4. Check every staff member has their own correct email address. A shared address isn't sent. On 2 January two active staff had the same address on their records.
 5. Send a test to yourself and open it on a phone and in Outlook. Its link opens a sample page.
 
 ## Files
