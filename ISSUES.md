@@ -79,7 +79,7 @@ No personal staff, child or family details here: describe the problem, not the p
 
 Found by Claude, 2 Jan 2027. p217 is in a holding folder, not on `main`.
 
-- Migration 0165 is not applied. Until it is, on call stays hidden.
+- 0165 was applied live on 2 Jan 2027. On call shows once the p217 code is pushed.
 - Any pay or allowance for being on call isn't recorded in Earlydesk.
 
 ## I-20 One-off staff availability (p216)

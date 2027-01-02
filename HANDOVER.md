@@ -1,6 +1,6 @@
 # Earlydesk handover
 
-**Last updated:** Saturday 2 January 2027, by Claude (p217 On call on the roster, and p216 one-off staff availability, **both built and tested in Claude's workspace, in a holding folder, NOT in the project folder, NOT committed, NOT live**; its migration 0164 is applied live; p217's migration **0165 is NOT applied**).
+**Last updated:** Saturday 2 January 2027, by Claude (p217 On call on the roster, and p216 one-off staff availability, **both built and tested in Claude's workspace, in a holding folder, NOT in the project folder, NOT committed, NOT live**; its migration migrations **0164 and 0165 are applied live** with Ethan's yes. Every migration is applied).
 
 Update this file at the end of every piece of work. Keep it to the current state; history belongs in git and `EARLYDESK_ROADMAP.md`. No personal staff, child or family details, passwords or confidential records here.
 
@@ -34,7 +34,7 @@ Update this file at the end of every piece of work. Keep it to the current state
 
 ## Work in progress
 
-- **p217 On call on the roster (2 Jan 2027). Built and tested on made-up staff. NOT in the project folder, NOT committed, NOT live. Migration 0165 is NOT applied.** Files are in `BeachkidsERO\claude-on-call-and-availability\`, which also holds all of p216 (both change the same roster files), so it replaces `claude-one-off-availability`.
+- **p217 On call on the roster (2 Jan 2027). Built and tested on made-up staff. NOT in the project folder, NOT committed, NOT live.** Migration **0165 applied live 2 Jan 2027 with Ethan's yes** and checked: table empty, row security on, no signed-out access, shifts, roster weeks and leave identical before and after. Files are in `BeachkidsERO\claude-on-call-and-availability\`, which also holds all of p216 (both change the same roster files), so it replaces `claude-one-off-availability`.
   - **Where:** an On call row on the weekly roster (under Opening & closing), an On call tab on empty roster cells, an outlined label in the person's own row, and My day and Roster for staff logins once the week is approved.
   - **Rules:** `src/lib/on-call.ts`. All day or set times, one entry per person per day. Refused over approved leave, a closed day or a shift at the same time; outside their usual availability it warns but saves.
   - **Never counted:** it lives in its own table, `roster_on_call`, so hours, wages, openers and closers, ratios, leave and payroll can't read it.
