@@ -1,6 +1,6 @@
 # Earlydesk handover
 
-**Last updated:** Saturday 2 January 2027, by Claude (p216 one-off staff availability **built and tested in Claude's workspace, in a holding folder, NOT in the project folder, NOT committed, NOT live**; its migration 0164 is written and tested, **not applied**. Every migration up to 0163 is applied live).
+**Last updated:** Saturday 2 January 2027, by Claude (p217 On call on the roster, and p216 one-off staff availability, **both built and tested in Claude's workspace, in a holding folder, NOT in the project folder, NOT committed, NOT live**; its migration 0164 is applied live; p217's migration **0165 is NOT applied**).
 
 Update this file at the end of every piece of work. Keep it to the current state; history belongs in git and `EARLYDESK_ROADMAP.md`. No personal staff, child or family details, passwords or confidential records here.
 
@@ -30,11 +30,18 @@ Update this file at the end of every piece of work. Keep it to the current state
 - On 28 Dec Ethan's local `main` was at `6fca7b10` (commit "Push"), with p208 (Christmas & New Year email) included.
 - p209 Holiday fees (pause weekly fees, No fees this week, Clear drafts, what whānau see, read-only report): committed by Ethan on his local `main` (8e348cbb, 28 Dec, titled "push"). Migration **0160 is applied live** (28 Dec 2026, with Ethan's approval). **Nothing is paused, waived or cleared live**: those are Ethan's own steps in Earlydesk (see Waiting on Ethan).
 - Written to Ethan's computer, not committed: `supabase/migrations/0161_holiday_fees_signed_in_only.sql` and its rollback (a permissions-only follow-up to 0160). **0161 applied live 1 Jan 2027 with Ethan's yes.**
-- Next Claude package number: **p217**. Next migration number: **0165**.
+- Next Claude package number: **p218**. Next migration number: **0166**.
 
 ## Work in progress
 
-- **p216 One-off staff availability (2 Jan 2027). Built and tested on made-up staff. NOT in the project folder, NOT committed, NOT live.** Files are in the holding folder `BeachkidsERO\claude-one-off-availability\` beside the repo, with a `README.md`. To release: copy its `src` and `supabase` over the project folder (a branch for a PR, or `main`), commit, push, then apply 0164 with Ethan's yes. The code is safe before the migration: everything new stays hidden and the roster is as it was.
+- **p217 On call on the roster (2 Jan 2027). Built and tested on made-up staff. NOT in the project folder, NOT committed, NOT live. Migration 0165 is NOT applied.** Files are in `BeachkidsERO\claude-on-call-and-availability\`, which also holds all of p216 (both change the same roster files), so it replaces `claude-one-off-availability`.
+  - **Where:** an On call row on the weekly roster (under Opening & closing), an On call tab on empty roster cells, an outlined label in the person's own row, and My day and Roster for staff logins once the week is approved.
+  - **Rules:** `src/lib/on-call.ts`. All day or set times, one entry per person per day. Refused over approved leave, a closed day or a shift at the same time; outside their usual availability it warns but saves.
+  - **Never counted:** it lives in its own table, `roster_on_call`, so hours, wages, openers and closers, ratios, leave and payroll can't read it.
+  - **Called in:** the manager adds an ordinary shift (the button fills in the times). A shift at the same time shows as "Called in"; the on call entry is kept. Arrange cover lists people on call for those hours first.
+  - Copy previous week does not copy on call days.
+
+- **p216 One-off staff availability (2 Jan 2027). Built and tested on made-up staff. NOT in the project folder, NOT committed, NOT live.** Files are in the holding folder `BeachkidsERO\claude-on-call-and-availability\` beside the repo (with p217), with a `README.md`. To release: copy its `src` and `supabase` over the project folder (a branch for a PR, or `main`), commit, push. Migration 0164 is already applied live; until the code is pushed nothing uses it.
   - **The calculation:** `availabilityOn` in `src/lib/staff-availability.ts` is still the only one. Order: closure or approved leave, then a one-off change for that exact date, then the regular pattern. `oneOffs` is a required input, so nothing new can leave it out. `pattern` is what applies; `regular` is always the usual pattern.
   - **Screens:** Leave & availability (Change this week, Edit regular availability), the Change availability panel (`components/roster/change-availability-drawer.tsx`), the shift editor ("Available this day only", with "Unavailable on another day instead"), an Availability tab on empty roster cells, a lilac marker on changed dates, and Upcoming availability changes with history on the staff profile.
   - **Saving:** `src/lib/actions/availability-changes.ts` → database function `staff_availability_save` (all dates or none, out-of-date screens refused, every change logged). The server refuses a change over whole-day approved leave or a closure. A shift that stops fitting is kept; an approved roster gets the existing `needs_review` flag and keeps its approval.
@@ -88,7 +95,7 @@ ChatGPT: p183–p188 are on `main` and ready for independent review. Please don'
 
 ## Database migrations not yet applied live
 
-- **0164 one-off availability** (p216, `supabase/migrations/0164_staff_availability_one_off.sql` + rollback, in the holding folder): two new tables and one function. Changes no existing row. 31 of 31 on local Postgres. Waiting on Ethan's yes.
+- **0164 one-off availability** (p216, `supabase/migrations/0164_staff_availability_one_off.sql` + rollback, in the holding folder): two new tables and one function. Changes no existing row. 31 of 31 on local Postgres. **Applied live 2 Jan 2027 with Ethan's yes** and checked: the function matches the tested copy, both tables are empty with row security on, no signed-out access, and availability, shifts, roster weeks and leave have the same checksums before and after.
 
 - **0163 booking changes** (p213, `supabase/migrations/0163_booking_changes.sql` + rollback, both now in the project folder): new table `child_booking_changes` and three functions (schedule, cancel, apply when due). Tested on local Postgres (28 of 28). Changes no existing row. **Applied live 31 Dec 2026 with Ethan's yes** and checked: the three functions match the tested copy, the table is empty with row security on, no anonymous access, and current bookings and booking history are unchanged (62 and 75 rows, same checksums before and after).
 
