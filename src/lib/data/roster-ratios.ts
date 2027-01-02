@@ -48,12 +48,12 @@ type ScheduleRow = { child_id: string; start: string | null; end: string | null 
  * holidays) to count a real date: closed and statutory-holiday days are 0,
  * reduced-hours days count bookings that overlap the open hours. Without
  * one it's a normal week. Sick days and casual bookings aren't tracked. */
-export async function getWeekdayRoomRoll(weekday: Weekday, asOfDate: Date = new Date(), centreDay?: CentreDay, date?: string): Promise<RoomDayRoll[]> {
+export async function getWeekdayRoomRoll(weekday: Weekday, asOfDate: Date = new Date(), centreDay?: CentreDay, date?: string, onReadError?: () => void): Promise<RoomDayRoll[]> {
   const supabase = createClient();
   const startCol = `${weekday}_start`;
   const endCol = `${weekday}_end`;
 
-  const [{ data: childRows }, { data: scheduleRowsNow }, rooms, awayRanges] = await Promise.all([
+  const [{ data: childRows, error: childError }, { data: scheduleRowsNow, error: scheduleError }, rooms, awayRanges] = await Promise.all([
     supabase
       .from("children")
       .select("id, full_name, room_id, age_years, age_months, age_as_of, date_of_birth, start_date")
@@ -61,10 +61,12 @@ export async function getWeekdayRoomRoll(weekday: Weekday, asOfDate: Date = new 
     supabase.from("child_enrolled_schedule").select(`child_id, ${startCol}, ${endCol}`),
     getRosterRooms(),
     // Planned time away (0114): on a real date, those children aren't expected.
-    date ? getAwayRanges(date, date, supabase).catch(() => []) : Promise.resolve([]),
+    date ? getAwayRanges(date, date, supabase, onReadError).catch(() => (onReadError?.(), [])) : Promise.resolve([]),
   ]);
+  // Counts carry on with what could be read; a caller that must not show a part count can ask to be told.
+  if (childError || scheduleError) onReadError?.();
   // 0163: on a real date, a booking change that has started by then counts.
-  const scheduleRows = date ? await overlayBookingChanges(supabase as any, (scheduleRowsNow ?? []) as any[], date) : scheduleRowsNow;
+  const scheduleRows = date ? await overlayBookingChanges(supabase as any, (scheduleRowsNow ?? []) as any[], date, onReadError) : scheduleRowsNow;
   const away = date ? awayOn(awayRanges, date) : new Set<string>();
 
   const scheduleByChild = new Map<string, ScheduleRow>();
@@ -95,7 +97,7 @@ export async function getWeekdayRoomRoll(weekday: Weekday, asOfDate: Date = new 
   // Only manager and admin logins can read them; for anyone else this adds nothing.
   if (date) {
     const counted = new Set(Array.from(enrichedByRoom.values()).flat().map((k) => k.id));
-    for (const v of await settlingVisitorsOn(supabase, date, asOfDate).catch(() => [])) {
+    for (const v of await settlingVisitorsOn(supabase, date, asOfDate, onReadError).catch(() => (onReadError?.(), []))) {
       if (counted.has(v.child.id)) continue;
       const list = enrichedByRoom.get(v.roomId) ?? [];
       list.push(v.child);
@@ -117,15 +119,17 @@ export async function getWeekdayRoomRoll(weekday: Weekday, asOfDate: Date = new 
 }
 
 /** Children here for a settling visit on a date, with the times they're expected (or were here). */
-async function settlingVisitorsOn(supabase: any, date: string, asOfDate: Date): Promise<Array<{ roomId: string | null; child: BookedChild }>> {
+async function settlingVisitorsOn(supabase: any, date: string, asOfDate: Date, onReadError?: () => void): Promise<Array<{ roomId: string | null; child: BookedChild }>> {
   const { data: visits, error } = await supabase
     .from("child_settling_visits")
     .select("child_id, start_time, end_time, arrived_at, left_at, status")
     .eq("visit_date", date)
     .in("status", ["planned", "confirmed", "attended"]);
+  if (error) onReadError?.();
   if (error || !visits?.length) return [];
   const ids = Array.from(new Set((visits as any[]).map((v) => v.child_id)));
-  const { data: kids } = await supabase.from("children").select("id, full_name, room_id, status, age_years, age_months, age_as_of, date_of_birth").in("id", ids);
+  const { data: kids, error: kidsError } = await supabase.from("children").select("id, full_name, room_id, status, age_years, age_months, age_as_of, date_of_birth").in("id", ids);
+  if (kidsError) onReadError?.();
   const byId = new Map(((kids ?? []) as any[]).filter((k) => k.status !== "left").map((k) => [k.id, k]));
   const out: Array<{ roomId: string | null; child: BookedChild }> = [];
   for (const v of visits as any[]) {
@@ -195,7 +199,7 @@ export async function getWeekRoomRatioSummary(week?: {
   weekStartDate: string;
   /** That week's closed / reduced days (lib/data/day-status). */
   centreDays: Record<string, CentreDay>;
-}): Promise<{
+}, onReadError?: () => void): Promise<{
   rows: RoomWeekRatioRow[];
   centreRow: Record<Weekday, WeekdayRatioCell>;
 }> {
@@ -203,7 +207,7 @@ export async function getWeekRoomRatioSummary(week?: {
   const [rollsByWeekday, rooms, combos] = await Promise.all([
     Promise.all(
       weekdayKeys.map((wd, i) =>
-        week ? getWeekdayRoomRoll(wd, new Date(), week.centreDays[addDays(week.weekStartDate, i)], addDays(week.weekStartDate, i)) : getWeekdayRoomRoll(wd)
+        week ? getWeekdayRoomRoll(wd, new Date(), week.centreDays[addDays(week.weekStartDate, i)], addDays(week.weekStartDate, i), onReadError) : getWeekdayRoomRoll(wd, undefined, undefined, undefined, onReadError)
       )
     ),
     getRosterRooms(),

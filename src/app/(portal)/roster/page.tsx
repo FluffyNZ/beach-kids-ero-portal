@@ -14,6 +14,7 @@ import { addDays } from "@/lib/utils";
 import { nzThisWeek, weekFromParam } from "@/lib/roster-links";
 import { RosterGrid } from "@/components/roster/roster-grid";
 import { RosterWeekNav } from "@/components/roster/roster-week-nav";
+import { RosterShareArea, RosterShareProvider } from "@/components/roster/share-roster";
 import { RosterNav } from "@/components/roster/roster-nav";
 import { shiftRooms } from "@/lib/roster-activity";
 import Link from "next/link";
@@ -112,6 +113,11 @@ export default async function RosterPage({
         </p>
       )}
 
+      <RosterShareProvider
+        weekStartDate={weekStartDate}
+        room={selectedRoom ? { id: selectedRoom.id, name: selectedRoom.name } : null}
+        status={`${status} ${week?.needs_review ?? false} ${week?.last_modified_at ?? ""}`}
+      >
       <RosterWeekNav
         weekStartDate={weekStartDate}
         thisWeek={thisWeek}
@@ -128,6 +134,7 @@ export default async function RosterPage({
         duplicateFromLabel={priorWeekWithShifts?.week_start_date ?? null}
       />
 
+      <RosterShareArea>
       <StatHolidayBar
         holidays={getNzPublicHolidaysInRange(weekStartDate, addDays(weekStartDate, 5)).map((h) => ({
           date: h.date,
@@ -176,6 +183,8 @@ export default async function RosterPage({
         availability={availability}
         onCall={onCall}
       />
+      </RosterShareArea>
+      </RosterShareProvider>
     </div>
   );
 }

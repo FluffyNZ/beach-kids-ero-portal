@@ -75,18 +75,25 @@ No personal staff, child or family details here: describe the problem, not the p
 - A full waiver added from the older "Waivers for a week" form on a child's fee settings has no family-facing reason, so families read "Fee waived". Use No fees this week when the reason should be shown.
 - `feeagree`, `ecesuggest` and `timeaway` browser tests depend on the calendar week they run in (public holidays); `timeaway` also has three older expectations that no longer match Attendance and Ratios. Not caused by p209.
 
+## I-22 Share roster (p218)
+
+Found by Claude, 2 Jan 2027. p218 is in the project folder on `main`.
+
+- There is no saved roster name for staff, so familiar names are first names unless typed in the preview, and typed names last only until Earlydesk is reloaded. Proposed: one optional `roster_name` field on the staff profile.
+- On call days (p217) are not in the image. Ethan to decide.
+
 ## I-21 On call (p217)
 
-Found by Claude, 2 Jan 2027. p217 is in the project folder on `main`.
+Found by Claude, 2 Jan 2027. p217 is committed and pushed.
 
-- 0165 was applied live on 2 Jan 2027. On call shows once the p217 code is pushed.
+- 0165 was applied live on 2 Jan 2027. On call is live once Vercel has deployed.
 - Any pay or allowance for being on call isn't recorded in Earlydesk.
 
 ## I-20 One-off staff availability (p216)
 
-Found by Claude, 2 Jan 2027. p216 is in the project folder on `main`.
+Found by Claude, 2 Jan 2027. p216 is committed and pushed.
 
-- 0164 was applied live on 2 Jan 2027. The new actions show once the p216 code is pushed.
+- 0164 was applied live on 2 Jan 2027. The code is pushed.
 - **Kaiako don't see it.** One-off changes are for managers and admins; nothing was added to `/my`.
 - **A cover shift outside someone's usual days** opens Arrange cover, not the shift editor, so "Available this day only" isn't there. Use Change this week in Leave & availability.
 - **Weekdays only,** like the rest of the roster.

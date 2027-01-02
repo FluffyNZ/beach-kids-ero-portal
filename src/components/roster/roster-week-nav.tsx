@@ -6,6 +6,7 @@ import { addDays, formatShortDate, formatDateTime } from "@/lib/utils";
 import { rosterHref } from "@/lib/roster-links";
 import { duplicateRosterWeek, approveRosterWeek, revertRosterWeekToDraft } from "@/lib/actions/roster";
 import { PrintButton } from "@/components/audit-pack/print-button";
+import { ShareRosterButton } from "@/components/roster/share-roster";
 import type { RosterWeekStatus } from "@/lib/supabase/database.types";
 
 /** The Roster header bar: Draft/Approved status, week navigation, Copy
@@ -119,6 +120,7 @@ export function RosterWeekNav({
             </button>
           )}
           <PrintButton />
+          <ShareRosterButton />
           {hasWeekData && status === "draft" && (
             <button type="button" onClick={handleApprove} disabled={pending} className="btn-primary">
               {pending ? "Approving…" : "✓ Approve roster"}

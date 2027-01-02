@@ -1,0 +1,248 @@
+// node --test tests/roster-share.test.cjs
+// Share roster (p218). Fictional people only.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const ts = require("typescript");
+
+function load(name, mocks = {}) {
+  if (name in mocks) return mocks[name];
+  if (!name.startsWith("@/")) return require(name);
+  const base = __dirname + "/../src/" + name.slice(2);
+  const fileName = fs.existsSync(base + ".ts") ? base + ".ts" : base + ".tsx";
+  const compilerOptions = { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX };
+  const { outputText } = ts.transpileModule(fs.readFileSync(fileName, "utf8"), { compilerOptions, fileName });
+  const exports = (mocks[name] = {});
+  require("node:vm").compileFunction(outputText, ["require", "exports"])((id) => load(id, mocks), exports);
+  return exports;
+}
+const S = load("@/lib/roster-share");
+const { layoutRoster, PAGE_WIDTH } = load("@/lib/roster-share-image", { "@/lib/roster-share": S });
+const { addDays } = load("@/lib/utils");
+
+const ROOMS = [["T", "Tainui", "kelp"], ["P", "Pukewa", "blue"], ["O", "Ohinemuri", "pink"], ["F", "Float", "orange"]].map(([id, name, color]) => ({ id, name, color }));
+const MON = "2027-01-04";
+const open = { kind: "open", opens: null, closes: null, christmas: false };
+const day = (i, mon = MON) => addDays(mon, i);
+const shift = (staff_id, i, room, start = "08:30", end = "14:30", x = {}) => ({ staff_id, shift_date: day(i, x.mon), start_time: start + ":00", end_time: end + ":00", room_id: ["float", "admin", "event"].includes(room) ? null : room, role: ["float", "admin", "event"].includes(room) ? room : null, notes: null, ...x });
+const leave = (staff_id, leave_type, a, z = a, x = {}) => ({ staff_id, leave_type, status: "approved", start_date: a, end_date: z, start_time: null, end_time: null, ...x });
+const build = (x = {}) => S.buildShareRoster({ weekStartDate: MON, roomId: null, centreName: "Example centre", week: null, shifts: [], leave: [], staff: [{ id: "a", full_name: "Ari Test", room_id: "T" }, { id: "b", full_name: "Bea Test", room_id: "P" }], rooms: ROOMS, days: {}, booked: null, ...x });
+const code = (d) => (d.length ? d.map((e) => (e.kind === "shift" ? `${S.shareTimes(e.start, e.end)} ${e.label}` : e.kind)).join("+") : "—");
+const row = (r, key) => r.people.find((p) => p.key === key)?.days.map(code).join(" | ");
+// Roughly DM Sans: wide enough to make the layout work for its living.
+const measure = (t, size, weight) => t.length * size * (weight === 700 ? 0.56 : 0.53);
+
+// The two approved examples, as roster records. "S" STAT, "A" AL, "." nothing, otherwise a room and times.
+const W1 = { T: "8:30-14:30 T", O: "8:30-14:30 O", P: "8:30-14:30 P", F: "8:30-14:30 float" };
+const PAGE1 = { mon: MON, rows: [["Jules Lake", "S T T T T"], ["Zachary Hill", "S O O O F", "Zac"], ["Pia Taylor", "S A A A A"], ["Jules Park", "S P P P P"], ["Emery Carson", "S A A A .", "Em"], ["Kiri Reid", "S F F T T"], ["Luca Bell", ". T T . ."], ["Vivian West", "S A A A A", "Viv"], ["Bo Snow", "S . . F O"], ["Didi Lowe", "A A A A A"]].map(([n, d, p]) => [n, d.split(" ").map((c) => W1[c] ?? c), p]) };
+const PAGE2 = { mon: "2027-01-11", rows: [
+  ["Jules Lake", "8:00-15:00 T,8:00-14:30 T,8:30-15:00 T,8:30-15:00 T,8:30-15:30 T"], ["Zachary Hill", "8:30-15:30 T,.,8:00-14:30 T,8:00-15:00 T,8:00-14:30 T", "Zac"], ["Pia Taylor", "8:30-14:45 O,8:30-14:45 O,A,A,8:30-14:45 O"],
+  ["Jules Park", "8:00-16:00 P,8:30-16:00 P,8:00-16:00 P,8:00-16:00 P,8:00-15:30 P"], ["Emery Carson", ".,8:15-15:00 P,8:15-15:00 P,8:15-15:00 P,8:30-14:45 P", "Em"], ["Kiri Reid", "8:30-16:00 O,8:00-15:00 O,8:15-15:00 O,8:15-16:00 O,8:20-15:30 O"],
+  ["Luca Bell", "A,A,A,A,A"], ["Vivian West", "8:45-15:00 float,8:30-15:30 T,.,9:00-14:30 float,8:30-15:00 P", "Viv"], ["Bo Snow", ".,9:00-14:00 float,8:30-16:00 O,8:30-15:00 O,."], ["Didi Lowe", "8:30-14:30 P,8:30-16:00 O,9:00-14:30 float,.,9:00-14:00 float"],
+].map(([n, d, p]) => [n, d.split(","), p]) };
+function example(page, more = {}) {
+  const staff = page.rows.map(([full_name], i) => ({ id: `p${i}`, full_name, room_id: "T" })), shifts = [], leaves = [], corrections = {};
+  page.rows.forEach(([, days, name], i) => {
+    if (name) corrections[`p${i}`] = name;
+    days.forEach((c, d) => {
+      const date = day(d, page.mon);
+      if (c === "S" || c === "A") leaves.push(leave(`p${i}`, c === "S" ? "stat_taken" : "annual", date));
+      else if (c !== ".") { const [t, r] = c.split(" "), [s, e] = t.split("-").map((x) => x.padStart(5, "0")); shifts.push(shift(`p${i}`, d, r, s, e, { mon: page.mon, shift_date: date })); }
+    });
+  });
+  return { roster: build({ weekStartDate: page.mon, staff, shifts, leave: leaves, ...more }), corrections };
+}
+const tally = (r) => r.people.flatMap((p) => p.days).reduce((n, d) => { const k = d[0]?.kind ?? "dash"; n[k] = (n[k] ?? 0) + 1; return n; }, {});
+
+test("page 1: 10 staff, 50 days, 20 shifts, 16 AL, 8 STAT, 6 dashes", () => {
+  const { roster, corrections } = example(PAGE1, { days: { [MON]: { ...open, kind: "holiday" } } });
+  assert.deepEqual(tally(roster), { STAT: 8, shift: 20, AL: 16, dash: 6 });
+  assert.equal(roster.people.length, 10);
+  assert.equal(roster.people.flatMap((p) => p.days).length, 50);
+  const sheet = S.rosterSheet(roster, { showCounts: false, corrections });
+  const days = Object.fromEntries(sheet.rows.map((r) => [r.name, r.days.map(code).join(" | ")]));
+  assert.deepEqual(Object.keys(days).sort(), ["Bo", "Didi", "Em", "J. Lake", "J. Park", "Kiri", "Luca", "Pia", "Viv", "Zac"]);
+  assert.equal(days.Pia, "STAT | AL | AL | AL | AL");
+  assert.equal(days.Viv, "STAT | AL | AL | AL | AL");
+  assert.equal(days.Em, "STAT | AL | AL | AL | —");
+  assert.equal(days.Didi, "AL | AL | AL | AL | AL");
+  assert.equal(days.Luca, "— | 8:30–2:30 Tainui | 8:30–2:30 Tainui | — | —");
+  assert.equal(days.Kiri, "STAT | 8:30–2:30 Float | 8:30–2:30 Float | 8:30–2:30 Tainui | 8:30–2:30 Tainui");
+  assert.deepEqual(sheet.notices, [{ when: "Mon 4 Jan", text: "Closed for the public holiday" }]);
+  assert.deepEqual(sheet.heads, ["Mon 4", "Tue 5", "Wed 6", "Thu 7", "Fri 8"]);
+  assert.equal(sheet.range, "4–8 January 2027");
+  assert.equal(sheet.status, "Draft");
+  assert.equal(sheet.counts, null);
+});
+
+test("page 2: counts, totals, and turning the numbers off leaves every staff entry alone", () => {
+  const booked = { rooms: [["T", [6, 7, 6, 6, 5]], ["P", [13, 14, 14, 15, 11]], ["O", [9, 11, 10, 11, 11]], ["F", [0, 0, 0, 0, 0]]].map(([id, days]) => ({ room: ROOMS.find((r) => r.id === id), days })), total: [28, 32, 30, 32, 27] };
+  const { roster, corrections } = example(PAGE2, { booked, week: { status: "approved", needs_review: false } });
+  assert.deepEqual(tally(roster), { shift: 37, dash: 6, AL: 7 });
+  const on = S.rosterSheet(roster, { showCounts: true, corrections }), off = S.rosterSheet(roster, { showCounts: false, corrections });
+  assert.deepEqual(on.counts.total, [28, 32, 30, 32, 27]);
+  assert.deepEqual(on.counts.rooms.map((r) => r.name), ["Tainui", "Pukewa", "Ohinemuri"]); // no empty Float row
+  assert.equal(on.rows.find((r) => r.name === "Luca").days.map(code).join(), "AL,AL,AL,AL,AL");
+  assert.deepEqual(off.rows, on.rows);
+  assert.equal(off.counts, null);
+  assert.equal(on.status, "Approved");
+  const words = (s) => layoutRoster(s, measure).ops.filter((o) => o.t === "text").map((o) => o.text);
+  assert.ok(words(on).includes("Whole centre") && words(on).includes("Children"));
+  assert.ok(!words(off).some((t) => /Whole centre|Children|^\d+$/.test(t)));
+});
+
+test("weeks of only leave appear without any shift or roster week record", () => {
+  assert.equal(row(build({ leave: [leave("a", "annual", "2026-12-21", "2027-01-15")] }), "a"), "AL | AL | AL | AL | AL");
+  assert.equal(row(build({ leave: [0, 1, 2, 3, 4].map((i) => leave("b", "stat_taken", day(i))) }), "b"), "STAT | STAT | STAT | STAT | STAT");
+  const r = build({ leave: [leave("a", "annual", day(4), "2027-02-01")] });
+  assert.equal(row(r, "a"), "— | — | — | — | AL");
+  assert.equal(r.status, "draft");
+});
+
+test("a statutory holiday inside annual leave wins on its day; a closure alone gives nobody STAT", () => {
+  const days = { [MON]: { ...open, kind: "holiday" } };
+  assert.equal(row(build({ days, leave: [leave("a", "annual", day(0), day(4)), leave("a", "stat_taken", day(0))] }), "a"), "STAT | AL | AL | AL | AL");
+  assert.equal(row(build({ days, leave: [leave("a", "annual", day(0), day(4))] }), "a"), "AL | AL | AL | AL | AL");
+  assert.equal(row(build({ days, shifts: [shift("a", 1, "T")] }), "a"), "— | 8:30–2:30 Tainui | — | — | —");
+});
+
+test("a public holiday worked keeps the work, and is never STAT or AL", () => {
+  const r = build({ shifts: [shift("a", 0, "T")], leave: [leave("a", "ph_worked", day(0)), leave("a", "annual", day(0), day(1))] });
+  assert.equal(row(r, "a"), "8:30–2:30 Tainui | AL | — | — | —");
+  assert.equal(build({ leave: [leave("a", "ph_worked", day(0))] }).people.length, 0);
+});
+
+test("only confirmed annual leave and statutory holidays are coded; other absences are a dash", () => {
+  for (const status of ["requested", "declined", "cancelled"]) assert.equal(build({ leave: [leave("a", "annual", day(0), day(4), { status })] }).people.length, 0);
+  for (const t of ["sick", "unpaid", "other", "unavailable", "day_off", "alt_taken"]) {
+    assert.equal(build({ leave: [leave("a", t, day(0), day(4))] }).people.length, 0, t);
+    assert.equal(row(build({ shifts: [shift("a", 0, "T")], leave: [leave("a", t, day(1))] }), "a"), "8:30–2:30 Tainui | — | — | — | —", t);
+  }
+  // Sick during annual leave never shows through.
+  assert.equal(row(build({ leave: [leave("a", "sick", day(0)), leave("a", "annual", day(0), day(1))] }), "a"), "AL | AL | — | — | —");
+});
+
+test("one row each: changed rooms, split shifts, Float cover, Admin and part-day leave, in time order", () => {
+  const r = build({
+    shifts: [shift("a", 0, "P", "13:00", "17:00"), shift("a", 0, "T", "08:00", "12:00"), shift("a", 1, "float", "08:30", "14:30", { cover_room_id: "O", cover_start: "12:00:00", cover_end: "13:00:00" }), shift("a", 2, "admin"), shift("a", 3, "event"), shift("a", 4, "T", "08:30", "12:00"), shift("a", 2, "F", "15:00", "16:00")],
+    leave: [leave("a", "annual", day(4), day(4), { start_time: "12:00:00", end_time: "14:30:00" })],
+  });
+  assert.equal(r.people.length, 1);
+  assert.equal(row(r, "a"), "8:00–12:00 Tainui+1:00–5:00 Pukewa | 8:30–2:30 Float | 8:30–2:30 Admin+3:00–4:00 Float | 8:30–2:30 Event | 8:30–12:00 Tainui+AL");
+  assert.deepEqual(r.people[0].days[1][0].cover, { label: "Ohinemuri", start: "12:00", end: "13:00" });
+  assert.deepEqual(r.checks, []);
+  const both = build({ shifts: [shift("a", 0, "T")], leave: [leave("a", "annual", day(0))] });
+  assert.equal(row(both, "a"), "AL+8:30–2:30 Tainui | — | — | — | —");
+  assert.match(both.checks[0], /has a shift and annual leave on Mon 4 Jan/);
+});
+
+test("the roster's order: by the first room they're listed in, then name", () => {
+  const staff = [["z", "Zoe Test", "T"], ["a", "Ari Test", "O"], ["m", "Mia Test", null], ["b", "Bea Test", "P"]].map(([id, full_name, room_id]) => ({ id, full_name, room_id }));
+  const r = build({ staff, shifts: [shift("z", 0, "T"), shift("a", 0, "O"), shift("m", 0, "float"), shift("m", 1, "P")], leave: [leave("b", "annual", day(0), day(4))] });
+  assert.deepEqual(r.people.map((p) => p.key), ["z", "b", "m", "a"]);
+});
+
+test("names: first names, clashes told apart, corrections by person, unknown people kept", () => {
+  const P = (...n) => n.map((fullName, i) => ({ key: String(i), fullName }));
+  const n = (people, c) => Object.values(S.shareNames(people, c));
+  assert.deepEqual(n(P("Jules Lake", "Jules Park", "Pia Taylor")), ["J. Lake", "J. Park", "Pia"]);
+  assert.deepEqual(n(P("Jules Lake", "Jade Lake", "Jules Park")), ["J. Lake", "Jade", "J. Park"]);
+  assert.deepEqual(n(P("Jules Lake", "Jules Ann Lake")), ["Jules Lake", "Jules Ann Lake"]);
+  assert.deepEqual(n(P("Jules Lake", "Jules Lake")), ["Jules Lake 1", "Jules Lake 2"]);
+  assert.deepEqual(n(P("Vivian West", "Jules Lake", "Jules Park"), { 0: "Viv", 1: "Jules" }), ["Viv", "Jules", "J. Park"]);
+  assert.deepEqual(n(P("Zachary Hill", "Zac Moe"), { 0: "Zac" }), ["Zac", "Z. Moe"]);
+  assert.deepEqual(n(P("Māia Ōtene", "Cher", null, null)), ["Māia", "Cher", "Staff member 1", "Staff member 2"]);
+  const r = build({ shifts: [shift("gone", 0, "T")] });
+  assert.equal(row(r, "gone"), "8:30–2:30 Tainui | — | — | — | —");
+  assert.match(r.checks[0], /name couldn't be found/);
+});
+
+test("one room: its shifts, its own people's leave, recorded cover, and no whole-centre total", () => {
+  const booked = { rooms: [{ room: ROOMS[0], days: [1, 2, 3, 4, 5] }, { room: ROOMS[1], days: [9, 9, 9, 9, 9] }], total: [10, 11, 12, 13, 14] };
+  const r = build({ roomId: "T", booked, staff: [["a", "T"], ["b", "P"], ["c", "P"], ["d", "P"]].map(([id, room_id]) => ({ id, full_name: `${id} Test`, room_id })),
+    shifts: [shift("b", 0, "T"), shift("b", 1, "P"), shift("c", 0, "P"), shift("d", 2, "float", "08:30", "14:30", { cover_room_id: "T", cover_start: "12:00", cover_end: "13:00" })], leave: [leave("a", "annual", day(0), day(4)), leave("c", "annual", day(1), day(4)), leave("b", "annual", day(3))] });
+  assert.deepEqual(r.people.map((p) => p.key).sort(), ["a", "b", "d"]);
+  assert.equal(row(r, "b"), "8:30–2:30 Tainui | elsewhere | — | AL | —");
+  assert.equal(r.room.name, "Tainui");
+  assert.deepEqual(r.counts.rooms.map((x) => x.name), ["Tainui"]);
+  assert.equal(r.counts.total, null);
+  assert.equal(S.rosterSheet(r, { showCounts: true }).roomOnly, "Tainui");
+});
+
+test("counts that couldn't be read are missing, never zero; a closed day is a real zero", () => {
+  assert.equal(build({ shifts: [shift("a", 0, "T")] }).counts, null);
+  const r = build({ booked: { rooms: [{ room: ROOMS[0], days: [0, 4, 4, 6, 5] }, { room: null, days: [0, 1, 0, 0, 0] }], total: [0, 5, 4, 6, 5] } });
+  assert.deepEqual(r.counts.rooms.map((x) => [x.name, x.days[0]]), [["Tainui", 0], ["No room set", 0]]);
+});
+
+test("dates, times, notices, status and file names", () => {
+  assert.equal(S.weekRange("2026-12-28"), "28 December 2026 – 1 January 2027");
+  assert.equal(S.weekRange("2026-11-30"), "30 November – 4 December 2026");
+  assert.deepEqual(S.weekDates("2026-12-28"), ["2026-12-28", "2026-12-29", "2026-12-30", "2026-12-31", "2027-01-01"]);
+  assert.equal(row(build({ weekStartDate: "2026-12-28", leave: [leave("a", "stat_taken", "2027-01-01")], shifts: [] }), "a"), "— | — | — | — | STAT");
+  assert.deepEqual([["08:30", "14:30"], ["12:00", "18:30"], ["06:30", "14:30"], ["14:00", "19:15"]].map(([a, b]) => S.shareTimes(a, b)), ["8:30–2:30", "12:00–6:30", "6:30am–2:30pm", "2:00pm–7:15pm"]);
+  const closed = { ...open, kind: "closed" };
+  assert.deepEqual(build({ days: { [day(0)]: { ...closed, christmas: true }, [day(1)]: { ...closed, christmas: true }, [day(2)]: closed, [day(3)]: { ...open, kind: "reduced", opens: "08:30", closes: "14:30" } } }).notices,
+    [{ when: "Mon 4 Jan – Tue 5 Jan", text: "Closed for the Christmas break" }, { when: "Wed 6 Jan", text: "Centre closed" }, { when: "Thu 7 Jan", text: "Open 8:30am–2:30pm" }]);
+  const reviewed = build({ week: { status: "approved", needs_review: true } });
+  assert.equal(reviewed.needsReview, true);
+  assert.equal(build({ week: { status: "draft", needs_review: true } }).needsReview, false);
+  assert.equal(S.shareFileName({ ...reviewed, centreName: "Beach Kids Waihī" }), "Beach-Kids-Waihi-Weekly-Roster-2027-01-04-Approved-Needs-Review.jpg");
+  assert.equal(S.shareFileName(build({ roomId: "T" })), "Example-centre-Weekly-Roster-2027-01-04-Tainui-Draft.jpg");
+  assert.equal(build().people.length, 0);
+});
+
+test("nothing private leaves the builder, even when it's on the records", () => {
+  const secret = "PRIVATE";
+  const r = build({
+    shifts: [{ ...shift("a", 0, "T"), notes: `${secret} note`, pay_rate: secret, covering_for_staff_id: secret }, { ...shift("a", 1, null), notes: `admin ${secret}` }],
+    leave: [{ ...leave("a", "annual", day(2)), notes: secret, private_notes: secret, paid_hours: 7.77 }, { ...leave("b", "sick", day(0), day(4)), notes: secret }],
+    staff: [{ id: "a", full_name: "Ari Test", room_id: "T", pay_rate: secret, email: secret, tax_code: secret }],
+  });
+  assert.equal(row(r, "a"), "8:30–2:30 Tainui | 8:30–2:30 Admin | AL | — | —");
+  assert.ok(!/PRIVATE|7\.77|sick|pay|notes/i.test(JSON.stringify(r)));
+  const sheet = S.rosterSheet(r, { showCounts: true });
+  assert.deepEqual(Object.keys(sheet).sort(), ["centre", "counts", "heads", "needsReview", "notices", "range", "roomOnly", "rows", "status"]);
+  assert.deepEqual(Object.keys(sheet.rows[0]).sort(), ["days", "name"]);
+  assert.ok(!JSON.stringify(layoutRoster(sheet, measure)).includes('"a"'));
+});
+
+test("the page grows: everyone, all five days and the key stay inside it", () => {
+  const long = "Wilhelmina-Alexandrina Te Whakaruruhau-Montgomery";
+  const rooms = [...ROOMS, { id: "X", name: "Kōwhai Extension Learning Space", color: "other" }];
+  const people = Array.from({ length: 34 }, (_, i) => ({ id: `s${i}`, full_name: i ? `Person${i} Test` : long, room_id: "T" }));
+  const shifts = people.flatMap((p) => [0, 1, 2, 3, 4].flatMap((d) => (p.id === "s0" ? [shift(p.id, d, "X", "06:00", "10:00"), shift(p.id, d, "T", "11:00", "14:00"), shift(p.id, d, "float", "15:00", "19:30", { cover_room_id: "X", cover_start: "15:00", cover_end: "16:00" })] : [shift(p.id, d, "P")])));
+  const sheet = S.rosterSheet(build({ staff: people, rooms, shifts }), { showCounts: true, corrections: { s0: long } });
+  const { ops, height } = layoutRoster(sheet, measure);
+  for (const o of ops.filter((x) => x.t === "text")) {
+    const w = measure(o.text, o.size, o.weight), left = o.align === "left" ? o.x : o.align === "right" ? o.x - w : o.x - w / 2;
+    assert.ok(left >= 9 && left + w <= PAGE_WIDTH - 9 && o.y > 0 && o.y < height, o.text);
+    assert.ok(o.size >= 13.5, `${o.text} ${o.size}`);
+  }
+  const words = ops.filter((o) => o.t === "text").map((o) => o.text);
+  for (let i = 1; i < 34; i++) assert.ok(words.includes(`Person${i}`));
+  assert.equal(words.filter((w) => w === "8:30–2:30").length, 33 * 5);
+  assert.ok(words.includes("Annual leave") && words.includes("No shift"));
+  const one = layoutRoster({ ...sheet, rows: sheet.rows.slice(1, 2) }, measure).height, two = layoutRoster({ ...sheet, rows: sheet.rows.slice(1, 3) }, measure).height;
+  assert.ok(two - one >= 73 && two - one <= 75);
+});
+
+test("another centre never gets the Beach Kids logo", () => {
+  const images = (centre) => layoutRoster(S.rosterSheet(build({ centreName: centre }), { showCounts: false }), measure).ops.filter((o) => o.t === "image").map((o) => o.key);
+  assert.ok(!images("Example centre").includes("centre"));
+  assert.ok(images("Beach Kids Waihī").includes("centre"));
+});
+
+test("only managers and admins can read it, and an incomplete read is refused", async () => {
+  const attempt = async (role, loader) => load("@/lib/actions/roster-share", {
+    "@/lib/data/profiles": { getCurrentProfile: async () => (role === "throws" ? Promise.reject(new Error()) : role ? { role } : null) },
+    "@/lib/data/roster-share": { loadShareRoster: loader },
+  }).getShareRoster("2027-01-06", null);
+  let reads = 0;
+  for (const role of [null, "kaiako", "whanau", "something", "throws"]) assert.equal((await attempt(role, async () => (reads++, {}))).ok, false, String(role));
+  assert.equal(reads, 0);
+  for (const role of ["admin", "manager"]) assert.deepEqual(await attempt(role, async (week) => week), { ok: true, roster: MON });
+  const failed = await attempt("admin", async () => { throw new Error("secret detail"); });
+  assert.equal(failed.ok, false);
+  assert.ok(!/secret/.test(failed.error));
+});

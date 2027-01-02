@@ -31,6 +31,7 @@ import { usualHoursFor } from "@/lib/staff-availability";
 import { DAY_STATUS_LABEL, isClosedKind, type DayStatus } from "@/lib/day-status";
 import { ChangeAvailabilityDrawer } from "@/components/roster/change-availability-drawer";
 import { OneOffMarker } from "@/components/roster/one-off-marker";
+import { useRosterEditing } from "@/components/roster/share-roster";
 import { OnCallForm } from "@/components/roster/on-call-form";
 import { onCallStatus, onCallTime, type OnCall, type OnCallReadState, type OnCallStatus } from "@/lib/on-call";
 import { DayStatusDialog } from "@/components/roster/day-status-dialog";
@@ -177,6 +178,8 @@ export function RosterGrid({
   const [addPickerValue, setAddPickerValue] = useState("");
   const [dayDialog, setDayDialog] = useState<string | null>(null);
   const [dayNotice, setDayNotice] = useState<string | null>(null);
+  // Share roster says so when something is open here that might not be saved.
+  useRosterEditing(Boolean(editing || covering || changing || onCallFor || dayDialog));
 
   const days = Array.from({ length: 5 }, (_, i) => addDays(weekStartDate, i));
   const statusOf = (d: string): DayStatus | null => dayStatuses?.[d] ?? null;

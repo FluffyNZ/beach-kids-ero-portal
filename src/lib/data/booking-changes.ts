@@ -63,8 +63,9 @@ export async function applyDueBookingChanges(supabase: Client): Promise<void> {
  * started by `onDate` laid over the top, so a roll or ratio for a future week
  * already shows the new days. Only the columns already on each row are changed.
  */
-export async function overlayBookingChanges<T extends { child_id: string }>(supabase: Client, rows: T[], onDate: string): Promise<T[]> {
+export async function overlayBookingChanges<T extends { child_id: string }>(supabase: Client, rows: T[], onDate: string, onReadError?: () => void): Promise<T[]> {
   const pending = await readPendingBookingChanges(supabase);
+  if (!pending.ok) onReadError?.();
   if (!pending.rows.length) return rows;
   const latest = new Map<string, BookingChangeRow>();
   for (const r of pending.rows.filter((x) => x.effective_from <= onDate).sort((a, b) => a.effective_from.localeCompare(b.effective_from) || a.created_at.localeCompare(b.created_at))) latest.set(r.child_id, r);

@@ -1,6 +1,6 @@
 # Earlydesk handover
 
-**Last updated:** Saturday 2 January 2027, by Claude (p217 On call on the roster, and p216 one-off staff availability, **both in the project folder on `main`, for Ethan to commit and push**; its migration migrations **0164 and 0165 are applied live** with Ethan's yes. Every migration is applied).
+**Last updated:** Saturday 2 January 2027, by Claude (p218 Share roster as a JPEG **built, in the project folder on `main`, for Ethan to commit and push**; p216 and p217 are committed and pushed; its migration migrations **0164 and 0165 are applied live** with Ethan's yes. Every migration is applied).
 
 Update this file at the end of every piece of work. Keep it to the current state; history belongs in git and `EARLYDESK_ROADMAP.md`. No personal staff, child or family details, passwords or confidential records here.
 
@@ -30,18 +30,26 @@ Update this file at the end of every piece of work. Keep it to the current state
 - On 28 Dec Ethan's local `main` was at `6fca7b10` (commit "Push"), with p208 (Christmas & New Year email) included.
 - p209 Holiday fees (pause weekly fees, No fees this week, Clear drafts, what whānau see, read-only report): committed by Ethan on his local `main` (8e348cbb, 28 Dec, titled "push"). Migration **0160 is applied live** (28 Dec 2026, with Ethan's approval). **Nothing is paused, waived or cleared live**: those are Ethan's own steps in Earlydesk (see Waiting on Ethan).
 - Written to Ethan's computer, not committed: `supabase/migrations/0161_holiday_fees_signed_in_only.sql` and its rollback (a permissions-only follow-up to 0160). **0161 applied live 1 Jan 2027 with Ethan's yes.**
-- Next Claude package number: **p218**. Next migration number: **0166**.
+- p216 One-off staff availability and p217 On call: committed and pushed on `main` by Ethan (0cd642f, 2 Jan 2027). Migrations 0164 and 0165 are applied live.
+- Next Claude package number: **p219**. Next migration number: **0166**.
 
 ## Work in progress
 
-- **p217 On call on the roster (2 Jan 2027). Built and tested on made-up staff. In the project folder on `main`, for Ethan to commit and push.** Migration **0165 applied live 2 Jan 2027 with Ethan's yes** and checked: table empty, row security on, no signed-out access, shifts, roster weeks and leave identical before and after. Goes out together with p216 (both change the same roster files). The folders `claude-on-call-and-availability` and `claude-one-off-availability` beside the repo are spare copies.
+- **p218 Share roster as a JPEG (2 Jan 2027). Owner: Claude. Built and tested on made-up staff. In the project folder on `main`, for Ethan to commit and push. No migration.** The folder `claude-roster-jpeg` beside the repo is a spare copy with the sample images.
+  - **Who appears:** `src/lib/roster-share.ts` starts from saved shifts, approved annual leave and approved statutory holidays together, so a week of only leave still appears, even with no roster week saved. Only AL and STAT are named; every other absence is a dash.
+  - **The image:** `src/lib/roster-share-image.ts` draws it on a canvas (822 units wide, 2,055 px). Not a capture of the page, so nothing else can get into it. The preview, download and share are one file. Nothing is uploaded or stored.
+  - **Reading:** `src/lib/data/roster-share.ts` selects only the needed columns and stops if any read fails. Child numbers use the roster's own counts; if they can't be read they're reported missing, never zero.
+  - **Order:** the weekly roster's own order (first room listed in, then name).
+  - **Tests:** `tests/roster-share.test.cjs` 16/16, browser suite 46/46, production build passes. Seven older unit tests (certificate renewals, planned absence) fail the same without this change. Not tried on a real iPhone or Android phone.
+
+- **p217 On call on the roster (2 Jan 2027). Committed and pushed on `main` (0cd642f).** Migration **0165 applied live 2 Jan 2027 with Ethan's yes** and checked: table empty, row security on, no signed-out access, shifts, roster weeks and leave identical before and after. Goes out together with p216 (both change the same roster files). The folders `claude-on-call-and-availability` and `claude-one-off-availability` beside the repo are spare copies.
   - **Where:** an On call row on the weekly roster (under Opening & closing), an On call tab on empty roster cells, an outlined label in the person's own row, and My day and Roster for staff logins once the week is approved.
   - **Rules:** `src/lib/on-call.ts`. All day or set times, one entry per person per day. Refused over approved leave, a closed day or a shift at the same time; outside their usual availability it warns but saves.
   - **Never counted:** it lives in its own table, `roster_on_call`, so hours, wages, openers and closers, ratios, leave and payroll can't read it.
   - **Called in:** the manager adds an ordinary shift (the button fills in the times). A shift at the same time shows as "Called in"; the on call entry is kept. Arrange cover lists people on call for those hours first.
   - Copy previous week does not copy on call days.
 
-- **p216 One-off staff availability (2 Jan 2027). Built and tested on made-up staff. In the project folder on `main`, for Ethan to commit and push.** Migration 0164 is already applied live; until the code is pushed nothing uses it.
+- **p216 One-off staff availability (2 Jan 2027). Committed and pushed on `main` (0cd642f).** Migration 0164 is applied live.
   - **The calculation:** `availabilityOn` in `src/lib/staff-availability.ts` is still the only one. Order: closure or approved leave, then a one-off change for that exact date, then the regular pattern. `oneOffs` is a required input, so nothing new can leave it out. `pattern` is what applies; `regular` is always the usual pattern.
   - **Screens:** Leave & availability (Change this week, Edit regular availability), the Change availability panel (`components/roster/change-availability-drawer.tsx`), the shift editor ("Available this day only", with "Unavailable on another day instead"), an Availability tab on empty roster cells, a lilac marker on changed dates, and Upcoming availability changes with history on the staff profile.
   - **Saving:** `src/lib/actions/availability-changes.ts` → database function `staff_availability_save` (all dates or none, out-of-date screens refused, every change logged). The server refuses a change over whole-day approved leave or a closure. A shift that stops fitting is kept; an approved roster gets the existing `needs_review` flag and keeps its approval.

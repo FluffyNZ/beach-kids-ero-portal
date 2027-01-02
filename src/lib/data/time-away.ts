@@ -11,8 +11,9 @@ import type { AwayRange, AwayReason } from "@/lib/time-away";
 type Client = ReturnType<typeof createClient>;
 
 /** Time away overlapping from…to (inclusive), active children only. */
-export async function getAwayRanges(from: string, to: string, client?: Client): Promise<AwayRange[]> {
+export async function getAwayRanges(from: string, to: string, client?: Client, onReadError?: () => void): Promise<AwayRange[]> {
   const { data, error } = await ((client ?? createClient()).from("children_away") as any).select("id, child_id, start_date, end_date").lte("start_date", to).gte("end_date", from);
+  if (error) onReadError?.();
   if (error) return [];
   return ((data ?? []) as any[]).map((r) => ({ id: r.id, childId: r.child_id, start: String(r.start_date).slice(0, 10), end: String(r.end_date).slice(0, 10) }));
 }
